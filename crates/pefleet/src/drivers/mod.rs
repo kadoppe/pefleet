@@ -7,6 +7,7 @@
 pub mod claude;
 pub mod delivery;
 pub mod desktop;
+pub mod disk;
 pub mod git;
 pub mod github;
 pub mod herdr;
@@ -750,8 +751,26 @@ pub struct Background {
     pub agents: std::collections::BTreeSet<String>,
 }
 
+/// What the system knows about its disks
+pub trait Disk: fmt::Debug + Send + Sync {
+    /// About the disk on which this path is, or would be if it does not exist yet. `None` if there is no answer.
+    fn space(&self, path: &Path) -> Option<Space>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Space {
+    /// The same number for all paths on one disk
+    pub disk: u64,
+    /// In bytes
+    pub free: u64,
+}
+
 /// Where the worker of a goal works.
 pub trait Workspace: Send + Sync {
+    /// Below which directory the place of a new goal would be. Its tool is not asked, so if the goal begins deep in a
+    /// repository, this is not the exact place.
+    fn root(&self, cwd: &Path) -> PathBuf;
+
     /// Is the tool there that this needs? `None` if it needs none.
     fn look(&self, probe: &Probe) -> Option<Look>;
 

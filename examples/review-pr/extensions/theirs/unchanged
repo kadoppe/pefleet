@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Check: the goal has committed nothing.
+set -euo pipefail
+head=$(git rev-parse HEAD)
+[ "$head" != "$PEFLEET_GOAL_BASE" ] || exit 0
+echo "This goal only reads, but there are commits on its branch. See what it did: git log -p $PEFLEET_GOAL_BASE..$PEFLEET_GOAL_BRANCH"
+echo "To keep the review, run this in its worktree, and then use accept: git reset --hard $PEFLEET_GOAL_BASE"
+exit 20

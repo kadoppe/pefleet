@@ -23,7 +23,7 @@
 | `insights [--since TIME] [--until TIME] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
-| `approve <id>` | Approve a gate. Refused during an errand |
+| `approve <id> [--tell TEXT]` | Approve a gate. Refused during an errand. The worker gets the text [with its next step](GATES.md#approving-and-rejecting). It can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
@@ -42,7 +42,7 @@
 | `help` | Show the usage |
 | `--version` | Print the version |
 
-`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
 A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on to the agent.
 
@@ -86,6 +86,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 | `change` | `--prompt TEXT` |
 | `reject` | `<feedback>` |
 | `continue` | `[text]` |
+| `approve` | `--tell TEXT` |
 
 - A relative path starts in the directory where you call pefleet. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
 - The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
@@ -164,7 +165,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `new_worker` | `true` from the moment an errand needs a new worker until a request has arrived there |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
-| `instructions` | What you have said with `continue`, with the step that it is for. Without `delivered_at`, no worker has it yet as far as pefleet knows, and the next request for this step has it |
+| `instructions` | What you have said with `continue` or `approve --tell`, with the step that it is for. Without `delivered_at`, no worker has it yet as far as pefleet knows, and the next request for this step has it |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
 | `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
@@ -172,11 +173,12 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, there are four more keys of pefleet:
+Beside `goals`, there are five more keys of pefleet:
 
 - `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version [notifies you once](OPERATING.md#the-daemon) and does nothing until it is [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
+- `disk` says why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left: the `path` that is on that disk, the `limit` in bytes, and since when (`since`). `told_at` is when you were last notified. It is there alone once there is enough room.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
 
 ## Where the state is
@@ -221,6 +223,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
 | `PEFLEET_PROJECT` | `1` | Use what the [project brings for pefleet](TEAM.md#sharing-with-a-team), once you have allowed it. With `0`, it is ignored |
 | `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time. Steps with `past_limit` and one [urgent](CONCEPTS.md#putting-a-goal-first) goal can begin beyond that. With `0`, no goal starts or resumes |
+| `PEFLEET_MIN_FREE_GB` | `5` | With fewer GB free on a disk that goals use, [no new goal starts](OPERATING.md#when-little-disk-space-is-left). A whole number. `0` switches this off |
 | `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time. With `0`, watchers still run, but no worker gets an errand |
 | `PEFLEET_ERRAND_NEW_WORKER` | `0` | With `1`, an errand of a goal at a gate starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone) if the old one is gone. It may push if an earlier step was allowed to |
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |

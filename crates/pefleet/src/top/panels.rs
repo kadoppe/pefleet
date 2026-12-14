@@ -436,6 +436,13 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
                 false => missing(name, ": ", format!("{what}: {problem}")),
             });
         }
+        if let Some(why) = queue["disk"]["text"].as_str() {
+            let what = "little disk space";
+            first.push(match is_one {
+                true => missing(what, ": ", why.into()),
+                false => missing(name, ": ", format!("{what}: {why}")),
+            });
+        }
         let open = open(queue);
         if queue["daemon"].is_null() && open > 0 {
             let goals = if open == 1 { "goal is" } else { "goals are" };

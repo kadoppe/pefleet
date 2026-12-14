@@ -586,6 +586,7 @@ impl Witness {
                     goal: goal_id(),
                     seen: Some(goal.stamp()),
                     by: by(),
+                    text: String::new(),
                     stop: None,
                     commit: String::new(),
                 };

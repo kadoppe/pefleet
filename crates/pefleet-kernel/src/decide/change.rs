@@ -311,10 +311,22 @@ impl Work<'_> {
             ));
         }
 
-        // Only a goal without a worker can lose a step like this. It may have been sent back there by a person.
-        let only = ["main".to_string()];
-        let left: &[String] = if old.is_empty() { &only } else { &gone };
-        let is_lost = |step: &String| left.contains(step) && !new_names.contains(step);
+        // A goal without a worker can lose a step that it was sent back to, and any goal one that a person has said
+        // something about when they approved a gate before it.
+        let is_work = |steps: &[Value], name: &String| {
+            let mut steps = steps.iter();
+            steps.any(|step| text(get(step, "name")) == *name && get(step, "type") != "gate")
+        };
+        let is_lost = |step: &String| {
+            let was = is_work(old, step) || old.is_empty() && step == "main";
+            was && !is_work(&new, step)
+        };
+        let again = match goal.not_started() {
+            true => "Put it into the prompt with --prompt if it still counts",
+            false => {
+                "It is still in queue.json. If it counts, say it again with approve --tell at a gate, or with continue"
+            }
+        };
         for (key, what) in [("feedback", "feedback"), ("instructions", "text")] {
             let lost = items(goal.get(key)).iter();
             let lost = lost.filter(|it| get(it, "delivered_at").is_null());
@@ -323,7 +335,7 @@ impl Work<'_> {
             if !lost.is_empty() {
                 let lost = lost.join(", ");
                 self.reply(format!(
-                    "Its worker does not get your {what} for {lost}. Put it into the prompt with --prompt if it still counts"
+                    "Its worker does not get your {what} for {lost}. {again}"
                 ));
             }
         }

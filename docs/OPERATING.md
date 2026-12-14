@@ -154,6 +154,7 @@ It waits for a person at 2/3 await-review
 - **A gate that the goal has come to stays, with its own [conditions](GATES.md#gates-that-open-by-themselves).** If they are being asked, the answer still counts. The goal then goes on with the new steps.
 - **The checks of a step go with it.** Without `suite`, nobody runs all tests.
 - **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
+- **A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) goes with the step that it was for,** if no worker has it yet. The answer says so. The text is still in `queue.json`, under `instructions`.
 - If another goal waits for a step that would go, the change is refused. The answer says what to change first.
 - The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
 - A changed request in `prompts/` needs no command. It is read when the step begins.
@@ -201,6 +202,18 @@ It waits for a person at 2/3 await-review
   - `KillMode=process` keeps the workers. The tmux server in which they run can belong to the same unit as the daemon, and without this setting systemd ends it together with the daemon, also at `pefleet stop`. A server that `pefleet start` has started before goes at your next logout, so change over when no worker is busy. A unit file of your own needs the setting too.
   - A unit does not get the environment of your shell. So its `PATH` lacks `~/.local/bin`, where the installer of Claude Code puts `claude`. Put what the daemon needs into `pefleet.conf`, such as `export PATH="$HOME/.local/bin:$PATH"`. If you use `PEFLEET_HOME`, pass it on with `--setenv=PEFLEET_HOME`.
 
+### When little disk space is left
+
+With less than 5 GB free, no new goal starts, and you are notified once. Goals under way go on, because they need what is left, and only their end frees some again. New ones start by themselves as soon as that disk has a fifth more than the limit, which is 6 GB.
+
+- **Which disks count:** the one with `$PEFLEET_HOME`, and those with the worktrees of unfinished goals, also of goals that get theirs later. If one of them is short, no new goal starts. The directory for temporary files does not count if it is on another disk.
+- **What says so:** `list` shows `disk` under WAITING-ON and the reason under NOTE. NEEDS YOU in `top` and `doctor` have the reason too, and `wait` reports it once as a `warning`. `doctor` looks anew, and the others say what the last round has found.
+- **To make room,** remove the worktrees of finished goals that you do not need any more, with [`pefleet clean`](WORKTREES.md#cleaning-up). The notification says how many there are.
+- **If you always have little space and do not mind,** set `PEFLEET_MIN_FREE_GB=0` in [`pefleet.conf`](REFERENCE.md#settings), then stop and start the daemon. Another number sets another limit.
+- If the space goes up and down around the limit, you hear of it again after an hour at the earliest, and only if too little is left then. The log has every change.
+- "Under way" means everything but `pending`. If the worker of such a goal is gone, the goal gets a new one, also now. A goal that is `pending` again, after `reset`, or after `continue` at its first step when its worker is gone, counts as new.
+- If the system does not say within 2 seconds how much is free on a disk, for example because a network is gone, that disk does not count.
+
 ## When a goal waits for a person
 
 You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone).
@@ -239,10 +252,10 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 ```
 
 - **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
-- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and whether [little disk space](#when-little-disk-space-is-left) is left, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **Your own commands** do not end it, if the agent is Claude Code. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Subagents belong to their session, and so does a program that the agent itself has started and that gives commands. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, which Claude Code gives to every command, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
 - **Two at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
-- **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
+- **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. If no new goal starts because of little disk space, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
 - It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new. What came into the old one after the last call is not looked up.
 - An error that lasts is in the log again after each round, and so ends every call.
@@ -270,7 +283,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `done` | The goal is done, or a person has marked it as done |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |
 | `errand_failed` | An errand has failed |
-| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
+| `warning`, `error` | Something went wrong, or [little disk space](#when-little-disk-space-is-left) is left. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |

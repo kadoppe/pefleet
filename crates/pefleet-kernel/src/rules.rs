@@ -64,15 +64,16 @@ impl Opening<'_> {
 
 impl Goal {
     pub fn step_label(&self) -> String {
+        self.label_of(self.step_idx())
+    }
+
+    /// The same for any step, by its position
+    pub(crate) fn label_of(&self, step: usize) -> String {
         if !self.has_steps() {
             return "-".into();
         }
-        format!(
-            "{}/{} {}",
-            self.step_idx() + 1,
-            self.step_count(),
-            self.step_name()
-        )
+        let name = self.step(step).map_or("null".into(), |step| step.name());
+        format!("{}/{} {name}", step + 1, self.step_count())
     }
 
     pub fn warned(&self) -> String {
@@ -456,22 +457,34 @@ impl Goal {
 
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
-        self.undelivered("feedback")
+        self.undelivered("feedback", self.step_idx())
     }
 
-    /// What a person has said with `continue` about the current step, as far as the worker has not been given it yet. This
-    /// is no feedback: nobody has rejected anything, so the gates of the goal can still open by themselves.
+    /// What a person has said about the current step, as far as the worker has not been given it yet: with `continue`, or
+    /// when they approved a gate before it. This is no feedback: nobody has rejected anything, so the gates of the goal can
+    /// still open by themselves.
     pub(crate) fn pending_instructions(&self) -> Vec<String> {
-        let pending = self.undelivered("instructions").into_iter();
+        self.instructions_for(self.step_idx())
+    }
+
+    /// The same for any step, by its position
+    pub(crate) fn instructions_for(&self, step: usize) -> Vec<String> {
+        let pending = self.undelivered("instructions", step).into_iter();
         let said = pending.filter_map(|it| get(it, "text").as_str());
         said.filter(|said| !said.is_empty())
             .map(String::from)
             .collect()
     }
 
-    /// The entries for the current step in one of the lists of what people have said
-    fn undelivered(&self, key: &str) -> Vec<&Value> {
-        let step = self.cur_step();
+    /// The position of the next step after the current one that a worker does, also if gates come before it
+    pub fn next_work(&self) -> Option<usize> {
+        let mut later = self.step_idx() + 1..self.step_count();
+        later.find(|i| self.step(*i).is_some_and(|step| step.is_work()))
+    }
+
+    /// The entries for a step in one of the lists of what people have said
+    fn undelivered(&self, key: &str, step: usize) -> Vec<&Value> {
+        let step = self.step(step);
         let name = step.as_ref().map_or(&Value::Null, |s| s.get("name"));
         let said = items(self.get(key)).iter();
         said.filter(|it| same(get(it, "step"), name) && get(it, "delivered_at").is_null())
@@ -480,11 +493,12 @@ impl Goal {
 
     // --- Changes ---
 
-    /// Keep what a person says about the current step until a worker has been given it. Whoever repeats a text that did
-    /// not arrive does not want to say it twice.
-    pub(crate) fn instruct(&mut self, said: &str, now: Time) {
-        if !said.is_empty() && !self.pending_instructions().iter().any(|it| it == said) {
-            let entry = json!({"step": self.step_name(), "text": said, "at": now});
+    /// Keep what a person says about a step until a worker has been given it. Whoever repeats a text that did not arrive
+    /// does not want to say it twice.
+    pub(crate) fn instruct(&mut self, step: usize, said: &str, now: Time) {
+        if !said.is_empty() && !self.instructions_for(step).iter().any(|it| it == said) {
+            let step = self.step(step).map_or("null".into(), |step| step.name());
+            let entry = json!({"step": step, "text": said, "at": now});
             self.push("instructions", entry);
         }
     }
@@ -1193,7 +1207,8 @@ impl Queue {
         let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
         Outlook {
             busy: self.active()
-                + self.claimable(config).len()
+                // There can be room on the disk again without a person.
+                + self.with_room().claimable(config).len()
                 + self.open_errands()
                 + checks
                 + asking

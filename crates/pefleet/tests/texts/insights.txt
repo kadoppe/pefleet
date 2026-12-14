@@ -12,10 +12,14 @@ a slot                                20m00s  3
 db, which a goal parked at land held  15m00s  3
 db, while an errand at look used it   14m30s  3
 other                                 5m30s   -
-total                                 2h10m   10     in line: 9 at the start, 0 at the end of this time
+total                                 2h10m   10     under way in line: 9 at the start, 0 at the end
 
 SLOTS   all taken 60% of the time (limit 2): work 83%, test 16%, land 2%
+READY   1 goal was ready to start at the end. Such goals waited about 30m00s in total with all slots taken
 PERSON  2h40m at gates, 18m20s parked. Goals under way waited 15m00s for what parked goals held. For 14m20s, nobody worked while goals were there
+        36m00s  g7 at the gate look
+        27m40s  g9 at the gate look
+        15m00s  g0 at the gate look
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 
 TRY
@@ -29,10 +33,14 @@ The history begins at 2026-12-12 20:10:00
 
 GOALS UNDER WAY WAITED FOR   TIME   GOALS
 db, while step test used it  1h15m  9
-total                        1h15m  9      in line: 9 at the start, 0 at the end of this time
+total                        1h15m  9      under way in line: 9 at the start, 0 at the end
 
 SLOTS   all taken 100% of the time (limit 2): work 50%, test 50%
+READY   1 goal was ready to start at the end. Such goals waited about 16m00s in total with all slots taken
 PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goals held
+        14m20s  g0 at the gate look
+        12m40s  g1 at the gate look
+        11m00s  g2 at the gate look
 AGAIN   lint asked for a fix 3 times in work
 
 NOT NOW
@@ -42,15 +50,28 @@ $ pefleet insights --since 2026-12-12 20:11 --until 2026-12-12 20:26
 
 GOALS UNDER WAY WAITED FOR   TIME   GOALS
 db, while step test used it  1h06m  9
-total                        1h06m  9      in line: 9 at the start, 0 at the end of this time
+total                        1h06m  9      under way in line: 9 at the start, 0 at the end
 
 SLOTS   all taken 100% of the time (limit 2): work 50%, test 50%
+READY   1 goal was ready to start at the end. Such goals waited about 15m00s in total with all slots taken
 PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goals held
+        14m20s  g0 at the gate look
+        12m40s  g1 at the gate look
+        11m00s  g2 at the gate look
 
 NOT NOW
 - A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
 $ pefleet insights --since 2026-12-12 20:59 --until 2026-12-12 21:00:30
-Cannot tell: 2 of at least 5 goals came to another step or state in 1m30s. Try a longer time with --since
+Cannot tell what to change: 2 of at least 5 goals came to another step or state. Try a longer time with --since
+1m30s, 2 goals done after `look`
+
+No goal under way waited for anything
+
+SLOTS   all taken 0% of the time (limit 2): nobody worked
+READY   1 goal was ready to start at the end. No wait of such goals for a slot is recorded
+PERSON  30s at gates, 0s parked. No goal under way waited for what parked goals held
+        20s  g7 at the gate look
+        10s  g9 at the gate look
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:00
 ! pefleet: the time of --since has to be before that of --until, and not in the future
 (exit code 1)
@@ -73,7 +94,11 @@ The history begins at 2026-12-12 20:10:00
 No goal under way waited for anything
 
 SLOTS   all taken 100% of the time (limit 2): work 100%
+READY   1 goal was ready to start at the end. Such goals waited about 20m00s in total with all slots taken
 PERSON  0s at gates, 3m00s parked. No goal under way waited for what parked goals held
+        1m00s  c parked at work
+        1m00s  d parked at work
+        1m00s  e parked at work
 
 TRY
 - A higher PEFLEET_MAX_PARALLEL than 2. Others waited for a slot to start, and goals under way hardly waited.
@@ -84,8 +109,12 @@ The history begins at 2026-12-12 20:10:00
 
 No goal under way waited for anything
 
-SLOTS   all taken 100% of the time (limit 2): work 100%. Whether more goals were ready is not recorded
+SLOTS   all taken 100% of the time (limit 2): work 100%
+READY   How many goals were ready to start is not recorded. How long such goals waited is not recorded
 PERSON  0s at gates, 3m00s parked. No goal under way waited for what parked goals held
+        1m00s  c parked at work
+        1m00s  d parked at work
+        1m00s  e parked at work
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:30:00
 20m00s, no goal done
 The history begins at 2026-12-12 20:10:00
@@ -93,7 +122,11 @@ The history begins at 2026-12-12 20:10:00
 No goal under way waited for anything
 
 SLOTS   all taken 0% of the time (limit 7, 3): nobody worked
+READY   1 goal was ready to start at the end. No wait of such goals for a slot is recorded
 PERSON  0s at gates, 1h40m parked. No goal under way waited for what parked goals held. For 10m00s, nobody worked while goals were there
+        20m00s  c parked at work
+        20m00s  d parked at work
+        20m00s  e parked at work
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:59
 Cannot tell what to change: for 11% of the time of goals under way, nobody knows where they were
 49m00s, no goal done
@@ -103,10 +136,14 @@ GOALS UNDER WAY WAITED FOR           TIME    GOALS
 db, while step test used it          1h15m   9
 db, while an errand at look used it  14m30s  3
 other                                30s     -
-total                                1h30m   10     in line: 9 at the start, 0 at the end of this time
+total                                1h30m   10     under way in line: 9 at the start, 0 at the end
 
 SLOTS   all taken 0% of the time (limit 2): test 91%, land 9%
+READY   1 goal was ready to start at the end. No wait of such goals for a slot is recorded
 PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked goals held
+        15m00s  g0 at the gate look
+        15m00s  g3 at the gate look
+        13m20s  g1 at the gate look
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:43
 33m00s, no goal done
@@ -117,10 +154,14 @@ GOALS UNDER WAY WAITED FOR           TIME    GOALS
 db, while step test used it          1h15m   9
 db, while an errand at look used it  14m30s  3
 other                                30s     -
-total                                1h30m   10     in line: 9 at the start, 0 at the end of this time
+total                                1h30m   10     under way in line: 9 at the start, 0 at the end
 
 SLOTS   all taken 0% of the time (limit 2): test 91%, land 9%
+READY   1 goal was ready to start at the end. No wait of such goals for a slot is recorded
 PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked goals held
+        15m00s  g0 at the gate look
+        15m00s  g3 at the gate look
+        13m20s  g1 at the gate look
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 
 TRY

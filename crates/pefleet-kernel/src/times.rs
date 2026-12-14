@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What a goal does with its time
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// From the moment a goal gets its slot until the request has arrived, with the setup
@@ -363,13 +363,23 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
             });
         }
     }
-    let ready =
-        |goal: &&Goal| goal.status() == Status::Pending && after.unmet_after(goal).is_empty();
-    let ready = (!moves.is_empty()).then(|| after.goals().iter().filter(ready).count());
+    let ready = (!moves.is_empty()).then(|| after.ready_to_start());
     for line in &mut moves {
         line.ready = ready;
     }
     moves
+}
+
+impl Queue {
+    /// How many goals have not started although their `after` is met. See [`Move::ready`].
+    pub(crate) fn ready_to_start(&self) -> usize {
+        // More slots would not help those that wait for room on a disk.
+        let is_short = self.shortage().is_some();
+        let ready = |goal: &&Goal| {
+            goal.status() == Status::Pending && self.unmet_after(goal).is_empty() && !is_short
+        };
+        self.goals().iter().filter(ready).count()
+    }
 }
 
 /// What has happened to a goal that has moved. See [`Move::event`].

@@ -196,6 +196,22 @@ or sent twice. Facts such as the commit of the branch are looked up again, becau
 changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
 entry either, so the log gets another one when it is over, with the reason.
 
+**A disk that is nearly full** should stop only what would make it worse. Starting a goal makes a new
+worktree, and what is built in there can take gigabytes. A goal under way has its worktree, and when it is
+finished and merged, that goes. So below a limit, no new goal starts, and all others go on. A goal that
+cannot start claims no resource either, or one under way could wait for it.
+
+- The limit is a number of bytes and not a part of the disk. What a worktree takes does not depend on how
+  large the disk is: a tenth of a large server is far too much, and a tenth of a small laptop can be too little.
+- Goals start again only when the disk that was short has a fifth more than the limit. With a single number, the first worktree would
+  bring the next shortage.
+- The queue keeps the shortage and when the person was told. So all rounds and commands give the same reason, a
+  restart is no news, and neither is space that goes up and down.
+- The disks of the queue and of the worktrees count. A separate one for temporary files is often small
+  on purpose, and a limit for worktrees would block it for ever.
+- How much the old worktrees take is not said, because adding that up can take minutes. The message only
+  counts them.
+
 **A queue that cannot be read** stops all goals too, for example after a person has edited it and left
 out a comma. A round then does nothing but look again, and the person hears of it once. Most programs
 do not replace a file in one go when they save it, so a single look proves nothing, and nobody hears of
@@ -1317,6 +1333,16 @@ the commit that was seen (see "Landing"). Nothing compares if the gate ends a pi
 pushes nothing, but a later errand can push such a commit, and the pull request then shows it. A pipeline of your own
 that pushes after a gate, or works between the gate and the landing, has no such comparison either.
 
+A person often means "yes, but do this in the next step". Without a place for the second half, they had to reject work
+that was fine, or to wait for the next step and type into the terminal of the worker. So an approval can have a text. It
+is written together with the approval, for the next step that a worker does, and goes the way of the text that comes
+with resuming a parked goal: it stays in the queue until a worker has it. It is no feedback, because nothing was
+rejected. Gates in between do not get it, since nobody works there. If no work step follows, the approval is refused as
+a whole. Opening the gate and dropping the text would lose the half that the person cared to type.
+
+The text has an option of its own. A bare word after the ID could be a second goal or a condition, and pefleet would
+have opened the gate on a guess.
+
 A rejection sends the goal back to an earlier work step with feedback. By default that is the work
 step right before the gate, and an earlier one can be named. All steps after it run again in order.
 If the goal goes back to the design, it passes through the implementation and the gates in between
@@ -1374,7 +1400,8 @@ looking at. If it cannot be done safely, the goal is parked, like everything tha
 has moved on. Asking again every time would make the approval worthless. Never asking would let code in
 that nobody has seen. What git makes of the approved commit and the trunk without help needs no new
 look. Neither do files in which git found a conflict, since resolving these is what the worker was asked
-to do. Everything else does. The check repeats the merge on its own and compares, so this does not
+to do. Everything else does, also what the person has asked for along with the approval: the worker may do that while it
+lands the work, but nobody has seen the result. The check repeats the merge on its own and compares, so this does not
 depend on what the worker says. For the same reason, the commits of another goal that has not landed
 need a look, even if they came in before the approval: the person who approved one goal may not know
 that it brings another one. If that other goal was rejected after this one had started from it, the check

@@ -1884,5 +1884,70 @@
       ]
     },
     "gate_note": {"a": "read {{state}}/a.md"}
+  },
+  {
+    "name": "with too little room on a disk, new goals wait for that and are not in line, and the daemon stays for them",
+    "config": {
+      "max_parallel": 2
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        },
+        {
+          "id": "b",
+          "prompt": "do a",
+          "status": "pending",
+          "after": [
+            "a"
+          ]
+        },
+        {
+          "id": "c",
+          "prompt": "do a",
+          "status": "running",
+          "resources": [
+            "db"
+          ]
+        },
+        {
+          "id": "d",
+          "prompt": "do a",
+          "status": "pending",
+          "resources": [
+            "db"
+          ]
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 9000,
+        "told_at": 9000
+      }
+    },
+    "waits_for": {
+      "a": [
+        "disk"
+      ],
+      "b": [
+        "after:a"
+      ],
+      "d": [
+        "disk",
+        "res:db"
+      ]
+    },
+    "claimable": [],
+    "order": [],
+    "outlook": {
+      "busy": 2,
+      "waiting_for_a_person": 0,
+      "summary": "pending=3 running=1"
+    }
   }
 ]

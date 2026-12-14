@@ -2303,5 +2303,109 @@
       {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/4 review"}},
       {"reply": "It waits for a person at 3/4 review"}
     ]
+  },
+  {
+    "name": "with too little room on a disk, a goal that has not started would not start with more slots either",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one"
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "step": 0,
+          "parked_at": 9000,
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "one",
+            "state": "parked",
+            "steps": {
+              "one": {
+                "visits": 1,
+                "working": 500
+              }
+            }
+          }
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 9000,
+        "told_at": 9000
+      }
+    },
+    "event": {
+      "type": "continue",
+      "goal": "a",
+      "text": "",
+      "alive": false,
+      "token": "t2"
+    },
+    "moves": [
+      {
+        "at": 10000,
+        "event": "reset",
+        "goal": "a",
+        "was": "one/parked",
+        "since": 9000,
+        "step": "one",
+        "index": 0,
+        "of": 3,
+        "gate": false,
+        "resources": [],
+        "state": null,
+        "commit": null,
+        "ready": 0
+      }
+    ],
+    "change": {
+      "a": {
+        "set": {
+          "status": "pending",
+          "marked_by_human_at": 10000,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "steps": {
+              "one": {
+                "visits": 1,
+                "working": 500,
+                "parked": 1000
+              }
+            }
+          }
+        },
+        "unset": [
+          "step"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "MARK a: set to pending by a person"
+      },
+      {
+        "reply": "a: the worker is gone, so the goal is pending again"
+      }
+    ]
   }
 ]

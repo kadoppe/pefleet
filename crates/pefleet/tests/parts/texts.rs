@@ -571,12 +571,88 @@ fn what_insights_says() {
         "waiting",
         "in_line",
         "slots",
+        "not_started",
         "person",
         "steps",
         "suggestions",
     ];
     assert_eq!(keys, expected);
     assert_eq!(found["from"], at("2026-12-12 20:10:00"));
+}
+
+/// With few goals, `insights` judges nothing, but shows what it has, also why a single goal waited. Three goals wait to start, and one is at a gate until
+/// now.
+#[test]
+fn what_insights_says_about_few_goals() {
+    let stage = Stage::new();
+    let begin = pefleet::engine::seconds("2026-12-12 20:00:00").unwrap();
+    let steps = json!([{"name": "work", "prompt": "x"}, {"name": "look", "type": "gate"}]);
+    let new = |id: &str| json!({"id": id, "prompt": "x", "status": "pending", "steps": steps});
+    let mut a = new("a");
+    let here = json!({"status": "gate", "step": 1, "gate_since": begin + 60, "claimed_at": begin});
+    a.as_object_mut()
+        .unwrap()
+        .extend(here.as_object().unwrap().clone());
+    put(&stage, &json!([a, new("p"), new("q"), new("r")]));
+    let line = |at: i64,
+                event: &str,
+                goal: &str,
+                was: Option<(&str, i64)>,
+                to: (usize, Option<&str>)| {
+        json!({"at": begin + at, "event": event, "goal": goal, "was": was.map(|(was, _)| was),
+            "since": was.map(|(_, since)| begin + since), "step": steps[to.0]["name"], "index": to.0, "of": 2,
+            "gate": to.0 == 1, "resources": [], "state": to.1, "commit": null, "ready": 3})
+    };
+    let starting = Some("starting");
+    let lines = [
+        history::run(begin, 1, "0.10.0", 1, &BTreeMap::new()),
+        line(0, "launch", "a", None, (0, starting)),
+        line(
+            60,
+            "arrive",
+            "a",
+            Some(("work/starting", 0)),
+            (1, Some("gate")),
+        ),
+        line(60, "launch", "b", None, (0, starting)),
+        line(
+            300,
+            "park",
+            "b",
+            Some(("work/starting", 60)),
+            (0, Some("parked")),
+        ),
+        line(300, "launch", "c", None, (0, starting)),
+        line(
+            330,
+            "continue",
+            "b",
+            Some(("work/parked", 300)),
+            (0, Some("waiting")),
+        ),
+        line(400, "remove", "c", Some(("work/starting", 300)), (0, None)),
+        line(
+            400,
+            "launch",
+            "b",
+            Some(("work/waiting", 330)),
+            (0, starting),
+        ),
+        line(780, "remove", "b", Some(("work/starting", 400)), (0, None)),
+    ];
+    history::append(&stage.home(), &lines).unwrap();
+    let period = [
+        "insights",
+        "--since",
+        "2026-12-12 20:00",
+        "--until",
+        "2026-12-12 20:13",
+    ];
+    // In the first minute, nobody waited for a person.
+    let mut minute = period;
+    minute[4] = "2026-12-12 20:01";
+    let text = session(&stage, "herdr", &[&period, &minute]);
+    expect("insights-few.txt", &text);
 }
 
 /// The same with tokens: stored, read from a session, and unknown
@@ -838,6 +914,7 @@ fn what_decisions_say_and_write() {
         &["approve", "a"],
         &["approve", "a"],
         &["approve", "a"],
+        &["approve", "b", "--tell", "x"],
         &["approve", "b"],
         &["approve", "c"],
         &["approve", "nobody"],

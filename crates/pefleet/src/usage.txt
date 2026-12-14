@@ -4,8 +4,8 @@ Usage: pefleet <command> [arguments]
   init                     create an empty queue.json
   add <id> <prompt> [...]  add a goal. Options:
                              --prompt-file FILE  read the prompt from a file, in place of <prompt>. With - as FILE,
-                                                 read the standard input. adopt, change, reject and continue have
-                                                 this option too, for the text that they take
+                                                 read the standard input. adopt, change, approve, reject and
+                                                 continue have this option too, for the text that they take
                              --after a,b@STEP    wait for goal a, and for b to reach STEP
                              --resources r,s     never run together with goals that use r or s
                              --steps-file JSON   steps and gates
@@ -45,7 +45,9 @@ Usage: pefleet <command> [arguments]
   run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
-  approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
+  approve <id> [--tell TEXT]
+                           approve the gate a goal is waiting at and move on (not during an errand). The worker gets
+                           the text with its next step. Refused if no step for a worker follows
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
   opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]

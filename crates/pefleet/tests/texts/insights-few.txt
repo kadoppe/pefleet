@@ -1,0 +1,22 @@
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:13
+Cannot tell what to change: 3 of at least 5 goals came to another step or state. Try a longer time with --since
+13m00s, no goal done
+
+GOALS UNDER WAY WAITED FOR  TIME   GOALS
+a slot                      1m10s  1
+total                       1m10s  1      under way in line: 0 at the start, 0 at the end
+
+SLOTS   all taken 100% of the time (limit 1): work 100%
+READY   3 goals were ready to start at the end. Such goals waited about 39m00s in total with all slots taken
+PERSON  12m00s at gates, 30s parked. No goal under way waited for what parked goals held
+        12m00s  a at the gate look, still there
+        30s     b parked at work
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:01
+Cannot tell what to change: 1 of at least 5 goals came to another step or state. Try a longer time with --since
+1m00s, no goal done
+
+No goal under way waited for anything
+
+SLOTS   all taken 100% of the time (limit 1): work 100%
+READY   3 goals were ready to start at the end. Such goals waited about 3m00s in total with all slots taken
+PERSON  0s at gates, 0s parked. No goal under way waited for what parked goals held

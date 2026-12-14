@@ -7,6 +7,9 @@ a: the next round starts step 5/6 three (use run or tick if no daemon is running
 $ pefleet approve a
 ! pefleet: a is not waiting at a gate
 (exit code 1)
+$ pefleet approve b --tell x
+! pefleet: b has no step for a worker after 6/6 last, so nobody would read your text. Nothing was approved. Use approve without a text, or reject to have something changed
+(exit code 1)
 $ pefleet approve b
 ! TIME APPROVE b: approved 6/6 last
 ! TIME DONE b
