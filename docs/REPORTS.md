@@ -71,7 +71,7 @@ other                            1m10s   -
 total                            1h44m   14     under way in line: 1 at the start, 3 at the end
 
 SLOTS   all taken 98% of the time (limit 4, 5, 6): impl 49%, design 39%, suite 6%, land 6%
-READY   2 goals were ready to start at the end of this time. Such goals waited about 1h21m with all slots taken
+READY   2 goals were ready to start at the end. Such goals waited about 1h21m in total with all slots taken
 PERSON  1h18m at gates, 49m09s parked. Goals under way waited 26s for what parked goals held
         48m19s  search parked at impl
         18m58s  tags at the gate await-review, still there
@@ -93,7 +93,7 @@ NOT NOW
 - **A goal under way has started and is not done.** Those that have not started do not count in the table, nor in the numbers "in line" below it, because a long list of plans is no bottleneck. They have the line READY. So this does not show whom a goal at a gate held up that others come `after`.
 - **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. A goal at a gate with `hold` counts as having no resources, so what waits for it is in `other` too. `--json` has all of them.
 - **SLOTS** says what the workers were used for, and not what others waited for. The step with the most work is often not the one that holds things up.
-- **READY** is about goals that had not started although those that they come `after` were done. Their waiting counts while all slots were taken, also if a resource was missing as well. The history does not know their names, and if you add a goal or change its `after`, that counts only from the next move of any goal on. So the time is not exact. The line is missing if no such goal waited while all slots were taken, and none was left at the end.
+- **READY** is about goals that had not started although those that they come `after` were done. Their waiting counts while all slots were taken, added up over the goals, also if a resource was missing as well. The history does not know their names, and if you add a goal or change its `after`, that counts only from the next move of any goal on. So the time is not exact. The line is missing if no such goal waited while all slots were taken, and none was left at the end.
 - **PERSON** names the three places where a goal waited for a person longest, below the sums. Only the time in the period counts, and if the goal came to the same gate again, that is added. `still there` means that it waits there now, whenever the period ended. A goal on an errand does not wait for a person in that time.
 - **PERSON** also says for how long nobody worked while goals were at gates or parked, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.

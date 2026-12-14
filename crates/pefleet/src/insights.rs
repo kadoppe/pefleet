@@ -207,15 +207,15 @@ fn not_started(found: &Insights) -> Option<String> {
         return None;
     }
     let count = match end {
-        Some(1) => "1 goal was ready to start at the end of this time".into(),
-        Some(end) => format!("{end} goals were ready to start at the end of this time"),
+        Some(1) => "1 goal was ready to start at the end".into(),
+        Some(end) => format!("{end} goals were ready to start at the end"),
         None => "How many goals were ready to start is not recorded".into(),
     };
     let waited = match waited {
         Some(0) => "No wait of such goals for a slot is recorded".into(),
         // Adding a goal or changing its `after` leaves no line in the history.
         Some(secs) => format!(
-            "Such goals waited about {} with all slots taken",
+            "Such goals waited about {} in total with all slots taken",
             fmt_secs(secs)
         ),
         None => "How long such goals waited is not recorded".into(),

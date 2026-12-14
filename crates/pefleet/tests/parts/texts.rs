@@ -648,7 +648,11 @@ fn what_insights_says_about_few_goals() {
         "--until",
         "2026-12-12 20:13",
     ];
-    expect("insights-few.txt", &session(&stage, "herdr", &[&period]));
+    // In the first minute, nobody waited for a person.
+    let mut minute = period;
+    minute[4] = "2026-12-12 20:01";
+    let text = session(&stage, "herdr", &[&period, &minute]);
+    expect("insights-few.txt", &text);
 }
 
 /// The same with tokens: stored, read from a session, and unknown
