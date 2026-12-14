@@ -82,11 +82,20 @@ pefleet add tags-api "Implement the API for tags" --after tags-schema
 With `--after search@acceptance`, a goal starts as soon as `search` arrives at its `acceptance` step. It does not wait for the review there. `search` has to be in the queue already.
 
 - The new goal starts from the commit at which the other goal reached that step, even if that goal has moved on. To start from the final result, use the form with only the ID.
-- If the other goal is rejected back to an earlier step, goals that have not started wait until it arrives again. Goals that have already started keep running.
+- If the other goal is rejected back to an earlier step, goals that have not started wait until it arrives again. Goals that have already started keep running, [with the rejected work in them](#when-the-other-goal-is-rejected).
 - If you mark the other goal as `done` before it reaches the step, or before it reaches it again after a rejection, the new goal starts from the end of the other goal's branch.
 - The step must exist and cannot be the first one. `add` refuses other values, and it refuses cycles.
 
 The work you build on may still change. Use this form only where that is acceptable.
+
+#### When the other goal is rejected
+
+If you reject `search` after `search-docs` has started from it, `search-docs` goes on with what you have rejected. You hear of that twice:
+
+- **At its gates,** `list` and the notification say `it contains rejected work of search`, until `search` is done. Wait with `approve` until then: the step `land` merges the new work.
+- **If it gets to `land` before that,** `trunk/land` parks it. It names the rejected commits and the command that sends the goal back. `reject` with `--to impl` also frees the resources that `search` needs to get on. `accept` puts the rejected commits on your branch.
+
+Goals that have started from `search-docs` meanwhile are treated in the same way.
 
 ### Who goes first
 

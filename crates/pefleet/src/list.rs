@@ -151,6 +151,9 @@ fn note(
                 let mark = if look.is_some() { ";" } else { ":" };
                 note += &format!("{mark} {own}");
             }
+            if let Some(rejected) = queue.rejected_base_note(goal) {
+                note += &format!(" ({rejected})");
+            }
             let warned = goal.warned();
             if !warned.is_empty() {
                 note += &format!(" ({warned})");
@@ -192,11 +195,15 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
     let at_gate = matches!(goal.status(), Status::Gate { .. });
     let mut notes: Vec<String> = match why_parked(goal) {
         Some(why) => return Some(why),
-        None => [goal.look_again(), goal.gate_note()]
-            .into_iter()
-            .flatten()
-            .filter(|_| at_gate)
-            .collect(),
+        None => [
+            goal.look_again(),
+            goal.gate_note(),
+            queue.rejected_base_note(goal),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|_| at_gate)
+        .collect(),
     };
     notes.extend(Some(goal.warned()).filter(|warned| !warned.is_empty()));
     notes.extend(why_not_opened(goal));

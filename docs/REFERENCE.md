@@ -111,6 +111,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 |---|---|
 | `worktree`, `repo`, `workdir` | The worktree, the main checkout, and the directory the worker started in |
 | `base_commit`, `base_ref` | The starting point and where it came from |
+| `rejected_bases` | The goals that were [rejected after this one had started from their work](CONCEPTS.md#when-the-other-goal-is-rejected), with the commit of that work, and when |
 | `target` | The branch the work is meant for, settled when the worktree is created. Empty if there is none |
 | `adopted` | When the goal was taken over, the worktree and the agent that came with it, and the `--note` for the person at its gate |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason. Each has at most 100 paths that a pattern has named |

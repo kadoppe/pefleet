@@ -274,6 +274,10 @@ fn environment(
     };
     let attempts = get(goal.get("attempts"), &text(&duty.name));
     let arrival = get(goal.get("reached"), &text(&duty.name));
+    let rejected = goal.rejected_bases();
+    let rejected: Vec<String> = rejected
+        .map(|(id, commit)| format!("{id} {commit}"))
+        .collect();
     let session = facts::session(&settings.harness(), goal);
     let about = [
         ("ID", goal.id().into()),
@@ -284,6 +288,7 @@ fn environment(
         ("WORKDIR", own(goal.get("workdir"))),
         ("BASE", own(goal.get("base_commit"))),
         ("TARGET", own(goal.get("target"))),
+        ("REJECTED_BASES", rejected.join("\n").into()),
         ("STATUS", own(goal.get("status"))),
         ("TRANSCRIPT", session.unwrap_or_default().into()),
     ]

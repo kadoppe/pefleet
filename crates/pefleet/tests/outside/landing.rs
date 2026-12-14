@@ -12,6 +12,11 @@ fn at_the_gate(s: &Scene, id: &str) {
     s.run(&format!("add {id} {id} --pipeline quick-trunk"));
     s.behave(id, &format!("commit:{id}.txt"));
     s.run("tick");
+    through_suite(s, id);
+}
+
+/// The worker of a goal has finished `impl`. From there to the gate, with a record that all tests passed
+fn through_suite(s: &Scene, id: &str) {
     s.behave(id, "working");
     s.run("tick");
     assert_eq!(s.step(id), "2/4 suite");
@@ -136,5 +141,75 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
         for file in ["a.txt", "b.txt", "other.txt"] {
             assert!(s.dir().join(file).exists(), "{file}");
         }
+    });
+}
+
+/// Let the worker of a goal merge main and finish the step `land`.
+fn finish_landing(s: &Scene, id: &str) {
+    s.git(&format!(
+        "-C ../repo.worktrees/{id} merge -q --no-edit main"
+    ));
+    write(
+        &s.goal_dir(id).join("tested"),
+        &s.tip(&format!("pefleet/{id}")),
+    );
+    s.finish(id);
+    s.run("tick");
+}
+
+#[test]
+fn a_goal_that_has_started_from_rejected_work_says_so_and_the_command_it_names_lets_both_land() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.repository();
+        at_the_gate(s, "a");
+        let rejected = s.tip("pefleet/a");
+        s.run("add b b --pipeline quick-trunk --after a@await-review");
+        s.behave("b", "commit:b.txt");
+        s.run("tick");
+        assert_eq!(s.goal("b")["base_commit"], *rejected.trim());
+        assert!(!s.run("list").contains("rejected work"));
+
+        s.behave("a", "working");
+        s.run("reject a again --to impl");
+        through_suite(s, "b");
+        let note = "it contains rejected work of a. Better approve it when that is done";
+        assert!(s.run("list").contains(note), "{}", s.run("list"));
+        assert!(s.run("state").contains(note), "{}", s.run("state"));
+        let told = format!("GATE b: waiting for a person at 3/4 await-review ({note})");
+        assert!(s.log().contains(&told), "{}", s.log());
+
+        // Approved all the same
+        let before = s.tip("main");
+        assert!(s.run("approve b").contains("rejected work of a"));
+        s.run("tick");
+        finish_landing(s, "b");
+        assert_eq!(s.status("b"), "park");
+        assert_eq!(s.tip("main"), before);
+        let way = "pefleet reject b \"Fit your work to the new a\" --to impl";
+        let list = s.run("list");
+        assert!(list.contains("this goal started from a"), "{list}");
+        assert!(list.contains(way), "{list}");
+
+        // What it names frees the resources, so that the other one gets on.
+        s.run("reject b fit --to impl");
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m repaired");
+        s.finish("a");
+        s.run("tick");
+        through_suite(s, "a");
+        s.run("approve a");
+        s.run("tick");
+        finish_landing(s, "a");
+        assert_eq!(s.tip("main"), s.tip("pefleet/a"), "{}", s.log());
+
+        s.finish("b");
+        s.run("tick");
+        through_suite(s, "b");
+        assert!(!s.run("list").contains("rejected work"));
+        s.run("approve b");
+        s.run("tick");
+        finish_landing(s, "b");
+        assert!(s.has_left("b"), "{}", s.log());
+        assert!(s.dir().join("b.txt").exists());
     });
 }

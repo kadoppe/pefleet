@@ -141,7 +141,8 @@ again, and a goal that has not started yet waits until the other one arrives the
 A goal that has already started is not stopped. This is the risk of this form. It starts before the
 other goal is finished, so the results it builds on may change after a rejection. Use it only where
 a person has decided that the results at that point are good enough to start from. The orchestrator
-neither looks for later goals affected by a rejection nor makes them redo their work.
+does not make them redo their work after a rejection. It only notes which of them have started from the
+rejected work, and tells the person at their gates. Whether they have to change is a matter of judgement.
 
 The cycle check can stay at the level of goals. A dependency only limits when a goal starts, and
 whatever step it names, the other goal has to have started. A cycle across steps is therefore always
@@ -1314,7 +1315,11 @@ look. Neither do files in which git found a conflict, since resolving these is w
 to do. Everything else does. The check repeats the merge on its own and compares, so this does not
 depend on what the worker says. For the same reason, the commits of another goal that has not landed
 need a look, even if they came in before the approval: the person who approved one goal may not know
-that it brings another one.
+that it brings another one. If that other goal was rejected after this one had started from it, the check
+says so and names `reject` as the way out, because `accept` would land what a person has turned down.
+Only the queue knows of the rejection, and only git knows whether the commits are still there. So the
+rules note at the moment of the rejection which goals have started from that work, and the check compares
+the commits.
 
 **After conditions, nobody has looked.** The trust in how a worker resolves conflicts comes from a person who knows
 the work. If the gate opened by itself, the resolved files are compared too: each side must have kept its

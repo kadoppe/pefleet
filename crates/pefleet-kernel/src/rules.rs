@@ -111,6 +111,28 @@ impl Goal {
         traces.iter().any(|key| !self.get(key).is_null())
     }
 
+    /// Can the goal have a branch or a place already that the next launch goes on with? Otherwise it starts from what the
+    /// goals in `after` have then.
+    pub(crate) fn has_a_start(&self) -> bool {
+        // The base is recorded before the worktree.
+        !self.get("base_commit").is_null() || self.has_traces()
+    }
+
+    /// The goals that were rejected after this one had started from their work, each with a commit of that work. The
+    /// commit tells whether the work is still in this goal, and whether it has landed since. No rule can see that.
+    pub fn rejected_bases(&self) -> impl Iterator<Item = (&str, &str)> {
+        let bases = items(self.get("rejected_bases")).iter();
+        bases.filter_map(|base| Some((get(base, "goal").as_str()?, get(base, "commit").as_str()?)))
+    }
+
+    fn add_rejected_base(&mut self, goal: &str, commit: &str, now: Time) {
+        // It has started from the first one.
+        if self.rejected_bases().all(|(known, _)| known != goal) {
+            let base = json!({"goal": goal, "commit": commit, "at": now});
+            self.push("rejected_bases", base);
+        }
+    }
+
     /// How many of its steps the goal has begun. These stay as they are if it gets another pipeline. A step that only
     /// waits for its turn has not begun. If that is not certain, it counts as begun, because what a worker has done for
     /// it must not get lost.
@@ -936,6 +958,9 @@ impl Queue {
     ) {
         let Some(goal) = self.goal(id) else { return };
         let taken = self.taken_at(goal, to, config);
+        for (other, commit) in self.started_from(id) {
+            self.update(&other, |g| g.add_rejected_base(id, &commit, now));
+        }
         self.update(id, |g| {
             let kept = g.holds(config.park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
@@ -964,6 +989,76 @@ impl Queue {
             ]);
             g.del_in("adopted", "note");
         });
+    }
+
+    /// The goals that have the work of this one in them because they started at a step that it had reached, or from
+    /// another such goal. Each comes with the commit of that step.
+    fn started_from(&self, id: &str) -> Vec<(String, String)> {
+        let reached = self.goal(id).map_or(&Value::Null, |g| g.get("reached"));
+        let mut found: Vec<(String, String)> = Vec::new();
+        let commit_in = |goal: &Goal, found: &[(String, String)]| {
+            items(goal.get("after")).iter().find_map(|dep| {
+                let (other, step) = dependency(dep.as_str()?);
+                if other != id {
+                    let through = found.iter().find(|(known, _)| known == other)?;
+                    return Some(through.1.clone());
+                }
+                let commit = get(get(reached, step?), "commit").as_str()?;
+                Some(commit.to_string()).filter(|commit| !commit.is_empty())
+            })
+        };
+        loop {
+            let next = self.goals().iter().find_map(|goal| {
+                let begun = goal.has_a_start() || goal.status() == Status::Launching;
+                let new = goal.id() != id && found.iter().all(|(known, _)| known != goal.id());
+                let commit = commit_in(goal, &found).filter(|_| begun && new)?;
+                Some((goal.id().to_string(), commit))
+            });
+            match next {
+                Some(next) => found.push(next),
+                None => return found,
+            }
+        }
+    }
+
+    /// A goal starts for the first time, or with nothing left of an earlier start. What it starts from was not
+    /// rejected since, unless another goal has brought that along.
+    pub(crate) fn settle_rejected_bases(&mut self, id: &str, now: Time) {
+        let Some(goal) = self.goal(id).filter(|g| !g.has_a_start()) else {
+            return;
+        };
+        let after = strings(goal.get("after"));
+        let others = after.filter_map(|dep| self.goal(dependency(&dep).0));
+        let brought = others.flat_map(Goal::rejected_bases);
+        let brought: Vec<(String, String)> = brought
+            .map(|(goal, commit)| (goal.into(), commit.into()))
+            .collect();
+        self.update(id, |g| {
+            g.del(&["rejected_bases"]);
+            for (goal, commit) in &brought {
+                g.add_rejected_base(goal, commit, now);
+            }
+        });
+    }
+
+    /// The goals whose rejected work is in this one, separated by commas. Once such a goal is done, its new work is there
+    /// to be merged, so it does not count any more.
+    pub(crate) fn rejected_below(&self, goal: &Goal) -> Option<String> {
+        let open = |id: &&str| {
+            let other = self.goal(id);
+            other.is_some_and(|g| !matches!(g.status(), Status::Done { .. }))
+        };
+        let bases = goal.rejected_bases().map(|(id, _)| id);
+        let bases: Vec<&str> = bases.filter(open).collect();
+        (!bases.is_empty()).then(|| bases.join(", "))
+    }
+
+    /// What a person has to know before they approve a goal that was built on rejected work
+    pub fn rejected_base_note(&self, goal: &Goal) -> Option<String> {
+        let bases = self.rejected_below(goal)?;
+        Some(format!(
+            "it contains rejected work of {bases}. Better approve it when that is done"
+        ))
     }
 
     /// What `run` has to know at the end of a round, from one look at the queue

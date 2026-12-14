@@ -7,7 +7,8 @@
 # Needs git 2.38. Writes to the state directory:
 #   landing.diff   what the worker changed after the approval, beyond files with conflicts. If a conflict is the
 #                  reason to look again, all that would land
-#   shown          the commits that a person was asked to look at again. Accepting the goal after that lands them
+#   shown          the commits that a person was asked to look at again, and the goals whose rejected work is in them.
+#                  Accepting the goal after that lands them
 set -uo pipefail
 export LC_ALL=C
 person() { printf '%s\n' "$*"; exit 20; }
@@ -139,16 +140,35 @@ sources=$(git rev-list --merges --first-parent --parents "${base:-$trunk}..$work
 sources="$base $sources"
 known="$trunk"
 for remote in $(git remote); do known="$known $(commit "refs/remotes/$remote/$target")"; done
+rejected=""   # the goals whose rejected work would land
 if [ -n "${sources//[[:space:]]/}" ]; then
-  # These are lists of commits.
-  # shellcheck disable=SC2086
-  foreign=$(git -c log.showSignature=false log --no-merges --format='%h %s' $sources --not $known) || exit 1
-  [ -z "$foreign" ] || look="$look It would also bring commits that are not from this goal and not on $target: $(some <<<"$foreign")."
+  strange() { # strange [<commit>...]: the commits that are not on the trunk, and not in one of these either
+    # The first two are lists of commits.
+    # shellcheck disable=SC2086
+    git -c log.showSignature=false log --no-merges --format='%h %s' $sources --not $known "$@"
+  }
+  foreign=$(strange) || exit 1
+  # Are some of them from a goal that was rejected after this one had started from its work?
+  rest="$foreign"; starts=()
+  while read -r goal start; do
+    start=$(commit "$start") || continue
+    others=$(strange "$start") || exit 1
+    [ "$others" = "$foreign" ] || { rejected="$rejected${rejected:+, }$goal"; starts+=("$start"); }
+  done <<<"${PEFLEET_GOAL_REJECTED_BASES:-}"
+  if [ -n "$rejected" ]; then
+    rest=$(strange "${starts[@]}") || exit 1
+    theirs="$foreign"
+    [ -z "$rest" ] || theirs=$(grep -vxF -e "$rest" <<<"$foreign")
+  fi
+  [ -z "$rest" ] || look="$look It would also bring commits that are not from this goal and not on $target: $(some <<<"$rest")."
 fi
 # Only accept runs this for a parked goal. In a round the goal is running, so a daemon that died right after writing
 # the file cannot pass for a person who has looked.
-if [ -n "$look" ] && ! { [ "${PEFLEET_GOAL_STATUS:-}" = park ] && [ "$(cat "$state/shown" 2>/dev/null)" = "$work $trunk" ]; }; then
-  echo "$work $trunk" > "$state/shown" || exit 1
+shown="$work $trunk${rejected:+ with $rejected}"
+if [ -n "$look$rejected" ] && ! { [ "${PEFLEET_GOAL_STATUS:-}" = park ] && [ "$(cat "$state/shown" 2>/dev/null)" = "$shown" ]; }; then
+  echo "$shown" > "$state/shown" || exit 1
+  # The list of goals shows only the first 300 characters, so the way out comes before the commits.
+  [ -z "$rejected" ] || person "This would put rejected work on $target: this goal started from $rejected, which was rejected later. Use: pefleet reject ${PEFLEET_GOAL_ID:-} \"Fit your work to the new $rejected\" --to impl. Approve it again when $rejected has landed. accept would land the rejected commits: $(some <<<"$theirs").$look"
   person "Look again, then accept (at a gate: approve) or reject.$look"
 fi
 
