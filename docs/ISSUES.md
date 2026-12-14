@@ -80,7 +80,7 @@ With `--json` there is one object per line:
 
 ## Another tracker
 
-A tracker is an [extension](EXTENSIONS.md): a program of its own in `.pefleet/extensions/`, which knows one service. It gets one argument and one JSON object on its standard input, at the top of the main checkout, with all settings of pefleet as variables. It prints one JSON object. It reports facts and judges nothing, and it changes nothing.
+A tracker is an [extension](EXTENSIONS.md): a program of its own in `.pefleet/extensions/`, which knows one service. It gets one argument and one JSON object on its standard input, at the top of the main checkout, with all settings of pefleet as variables. It may end without having read all of the input. It prints one JSON object. It reports facts and judges nothing, and it changes nothing.
 
 | Argument | Input | Output |
 |---|---|---|

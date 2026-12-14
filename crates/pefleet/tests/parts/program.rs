@@ -256,6 +256,23 @@ fn program_that_hangs_and_reads_nothing_is_cut_off() {
     assert_eq!(end, End::Exited(1));
 }
 
+#[test]
+fn program_that_may_leave_its_input_ends_with_its_own_code() {
+    let t = Temp::new();
+    // More than fits into a pipe
+    let text = "x".repeat(1 << 20);
+    let (bash, out) = (Program::new("bash"), t.join("out"));
+    for code in [0, 3] {
+        let args = args(&["-c", &format!("exit {code}")]);
+        let run = Run {
+            input: Some(text.as_bytes()),
+            may_leave_input: true,
+            ..Run::new(&bash, &args, &out)
+        };
+        assert_eq!(run.run(), End::Exited(code));
+    }
+}
+
 /// A terminal starts its server like this, and a `PEFLEET_NOTIFY` a mail that takes long.
 #[test]
 fn limited_call_can_leave_something_in_the_background() {

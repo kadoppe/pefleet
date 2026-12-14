@@ -258,6 +258,7 @@ CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
+examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side
@@ -271,6 +272,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-orca              stand-in for the orca CLI and the shells in its terminals
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
+tests/fake-crit              stand-in for crit, the review tool of examples/crit-adapter.sh
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty

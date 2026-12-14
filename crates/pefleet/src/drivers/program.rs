@@ -547,8 +547,11 @@ pub struct Run<'a> {
     pub grace: Duration,
     /// Let children live on when the program ends by itself. A setup may start a server.
     pub keep_children: bool,
-    /// A text for its standard input. A program that ends well before all of it is written counts as failed.
+    /// A text for its standard input. A program that ends well before all of it is written counts as failed, unless
+    /// `may_leave_input` is set.
     pub input: Option<&'a [u8]>,
+    /// Set this if the answer is judged by itself, so that it does not matter how much of the text was read.
+    pub may_leave_input: bool,
     /// Give it a session of its own, as [`apart`] does.
     pub apart: bool,
     /// Set from elsewhere to end the run early.
@@ -603,6 +606,7 @@ impl<'a> Run<'a> {
             grace: Duration::from_secs(5),
             keep_children: false,
             input: None,
+            may_leave_input: false,
             apart: false,
             stop: None,
             pass: None,
@@ -647,7 +651,9 @@ impl<'a> Run<'a> {
         }
         match stopped_by.map_or_else(|| code_of(status), |signal| 128 + signal) {
             124 => End::Exited(1),
-            0 if written.is_some_and(|done| !has_written(&done)) => End::Exited(1),
+            0 if !self.may_leave_input && written.is_some_and(|done| !has_written(&done)) => {
+                End::Exited(1)
+            }
             code => End::Exited(code),
         }
     }
