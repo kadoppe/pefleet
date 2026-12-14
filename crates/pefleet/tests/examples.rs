@@ -1,12 +1,12 @@
-//! The commands in `docs/EXAMPLES.md` can be pasted as they stand there, and pefleet takes the goals and files that
-//! they make.
+//! The commands in `docs/EXAMPLES.md` have nothing that zsh would change or refuse when somebody pastes them, and pefleet
+//! takes the goals and files that they make.
 
 mod common;
 
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use common::{Stage, commit_text, executable, outcome, read, repository, root};
+use common::{Stage, executable, outcome, read, repository, root, script};
 use serde_json::Value;
 
 /// The examples by their titles, each with its blocks of commands
@@ -57,13 +57,14 @@ fn typed(block: &str) -> Vec<&str> {
     typed
 }
 
-/// The shell of macOS takes no comments when somebody pastes a command.
+/// zsh, the shell of macOS, takes no comments when somebody pastes a command. It looks for `!` in its history, and for
+/// files that fit a pattern.
 #[test]
-fn no_command_has_a_comment() {
+fn no_command_has_what_zsh_reads_in_another_way() {
     for (title, blocks) in examples() {
         assert!(!blocks.is_empty(), "{title}");
         for line in blocks.iter().flat_map(|block| typed(block)) {
-            assert!(!line.contains('#'), "{title}: {line}");
+            assert!(!line.contains(['#', '!', '*', '?']), "{title}: {line}");
         }
     }
 }
@@ -74,23 +75,24 @@ fn every_example_makes_a_queue_that_is_valid() {
         let stage = Stage::new();
         let repo = stage.dir.join("repo");
         repository(&repo);
-        commit_text(&repo, "Makefile", "test:\n\ttrue\n");
         let bin = stage.dir.join("bin");
         fs::create_dir(&bin).unwrap();
         symlink(executable(), bin.join("pefleet")).unwrap();
+        script(&bin.join("make"), "#!/bin/sh\necho \"make $*\"");
         let mut path = bin.into_os_string();
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap());
 
-        // Those that add goals. What comes after that needs workers, and so does the daemon.
+        // Those that add or change goals or write files. The others need workers, and so does the daemon.
         let begin = blocks.iter().filter(|block| {
             let mut typed = typed(block).into_iter();
-            typed.any(|line| line.starts_with("pefleet add ") || line.starts_with("mkdir "))
+            let begins = ["pefleet add ", "pefleet change ", "mkdir ", "echo "];
+            typed.any(|line| begins.iter().any(|begin| line.starts_with(begin)))
         });
         let begin: String = begin.cloned().collect();
         let begin = begin.replace("pefleet start\n", "");
         assert!(begin.contains("pefleet add "), "{title}");
-        let script = format!("set -e\npefleet init\n{begin}pefleet check\npefleet list\n");
+        let commands = format!("set -e\npefleet init\n{begin}pefleet check\npefleet list\n");
 
         let mut command = stage.command("bash", "herdr");
         command
@@ -98,7 +100,7 @@ fn every_example_makes_a_queue_that_is_valid() {
             .env_remove("PEFLEET_HOME")
             .current_dir(&repo)
             .env("PWD", &repo)
-            .args(["-c", &script]);
+            .args(["-c", &commands]);
         let tried = outcome(&stage, command, "");
         assert_eq!(tried.code, Some(0), "{title}: {}{}", tried.out, tried.err);
         assert!(tried.out.contains("\nOK: "), "{title}: {}", tried.out);

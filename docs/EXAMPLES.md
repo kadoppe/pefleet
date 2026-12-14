@@ -9,7 +9,7 @@ Four ways of working that come up often, each with the commands, what you see, a
 
 If several people work on the repository, each with a queue of their own, read [Sharing pefleet with a team](TEAM.md).
 
-**Before you copy one,** [set up your repository](INSTALL.md#in-a-repository-of-your-own), and run `pefleet doctor`. Nobody answers when a worker asks for a permission at night, so [allow what it needs](../README.md#before-you-run-it) beforehand. If the daemon runs already, leave out `pefleet start`.
+**Before you copy one,** [set up your repository](INSTALL.md#in-a-repository-of-your-own), and run `pefleet doctor`. Nobody answers when a worker asks for a permission at night, so [allow what it needs](../README.md#before-you-run-it) beforehand. Run the commands at the top of your main checkout, because some of them write files in `.pefleet` there. If the daemon runs already, leave out `pefleet start`.
 
 **The output is real, but the agents were not.** It comes from a small program that keeps bookmarks, with the [stand-ins of the tests](TERMINALS.md#what-has-been-tested) in place of the terminal and the workers. So minutes and hours are seconds here. Only the paths are shortened.
 
@@ -19,6 +19,12 @@ All four end on your local branch, here `main`, and nothing is pushed. If you wo
 
 **The situation:** you have a list of small things that nobody gets around to. You want to find them done in the morning, and to look at each one before it goes in.
 
+**Before you start,** think of the night. Your computer has to stay awake. And a goal that is parked while it runs all tests, for example with a question, keeps the others from running theirs until you are back. With this setting, they go on. [How long resources are held](CONCEPTS.md#how-long-resources-are-held) says what else it changes. The daemon reads it when it starts, so restart one that runs already:
+
+```bash
+echo 'PEFLEET_PARK_HOLDS=0' >> .pefleet/pefleet.conf
+```
+
 **In the evening,** add a goal for each fix. `quick-trunk` starts with the code, runs all tests, and then waits for you:
 
 ```bash
@@ -26,10 +32,9 @@ pefleet add same-twice "Adding an address that is in the list already must not a
 pefleet add empty-list "The command list fails if nothing was ever added. It has to print nothing" --pipeline quick-trunk
 pefleet add help-remove "The help does not mention the command remove" --pipeline quick-trunk
 pefleet start
-pefleet list
 ```
 
-Two goals run at the same time, and the third one waits for a slot:
+A little later, `pefleet list` shows that two goals run at the same time, and that the third one waits for a slot:
 
 ```text
 ID           STATUS   STEP      QUIET  WAITING-ON  NOTE
@@ -37,8 +42,6 @@ same-twice   running  1/4 impl  1s     -           -
 empty-list   running  1/4 impl  0s     -           -
 help-remove  pending  1/4 impl  -      slot        -
 ```
-
-Your computer has to stay awake. And if a worker has a question while it runs all tests, its goal keeps the others from running theirs until you answer. With `PEFLEET_PARK_HOLDS=0` in `.pefleet/pefleet.conf`, they go on. [How long resources are held](CONCEPTS.md#how-long-resources-are-held) says what else that changes.
 
 **In the morning,** `pefleet list` shows two that are ready, and one with a question. The question has not kept the others from going on:
 
@@ -148,7 +151,7 @@ The worker changes the design, and the goal comes back to the gate. Read it agai
 pefleet approve search
 ```
 
-The goal stops once more at `7/8 await-review`, with the code written, tried out and tested. Now you decide whether the result is what you approved. `git diff main...pefleet/search` shows it, and `.pefleet/goals/search/verify.md` says what the worker has tried. After a second `pefleet approve search`, it is on `main`.
+The goal stops once more at `7/8 await-review`, with the code written, tried out and tested. Now you decide whether the result is what you approved. `git diff main...pefleet/search` shows it, and `.pefleet/goals/search/verify.md` says what the worker has tried. If the code has to change, use `reject` with `--to impl`, because without it the goal only goes back to the tests. After a second `pefleet approve search`, it is on `main`.
 
 ## A change that other goals wait for
 
@@ -159,10 +162,9 @@ pefleet add tags-schema "Add a table for tags to schema.sql, and nothing that us
 pefleet add tags-add "Let the command add take tags for the new address" --after tags-schema --pipeline quick-trunk
 pefleet add tags-list "Show the tags of each address in the command list" --after tags-schema --pipeline quick-trunk
 pefleet start
-pefleet list
 ```
 
-**What you see:** only the first goal runs.
+**What you see:** a little later, `pefleet list` shows that only the first goal runs.
 
 ```text
 ID           STATUS   STEP      QUIET  WAITING-ON         NOTE
@@ -173,7 +175,9 @@ tags-list    pending  1/4 impl  -      after:tags-schema  -
 
 When `tags-schema` is at its gate, look at `git diff main...pefleet/tags-schema`, and use `pefleet approve tags-schema`. Once the table is on `main`, the other two start from there.
 
-**What you decide:** is the table right? Two goals will build on it, so this is the gate to take your time for. And can both wait until you have looked? If not, let one start as soon as the table is at the gate:
+**What you decide:** is the table right? Two goals will build on it, so this is the gate to take your time for. If it is not right, `pefleet reject tags-schema` with a sentence and `--to impl` sends it back, and the other two go on waiting.
+
+And can both wait until you have looked? If not, let one start as soon as the table is at the gate. This was typed while the worker was still writing the table:
 
 ```bash
 pefleet change tags-list --after tags-schema@await-review
@@ -194,10 +198,16 @@ tags-add     pending  1/4 impl          -      after:tags-schema  -
 tags-list    running  1/4 impl          0s     -                  -
 ```
 
-This saves time if you approve the table. If you reject it, `tags-list` goes on with the old one. When we approved `tags-list` before the new table was there, pefleet did not let it land, and asked:
+This saves time if you approve the table. If you reject it, `tags-list` goes on with the old one. **Then approve `tags-list` only after the new table is on `main`.** We approved it too early, and pefleet parked it:
 
 ```text
 the check trunk/land needs a person: Look again, then accept (at a gate: approve) or reject. It would also bring commits that are not from this goal and not on main: ed70e3b Add a table for tags.
+```
+
+That commit is the table that we had rejected, and `accept` would put it on `main`. So send the goal back, which also lets the new table go on:
+
+```bash
+pefleet reject tags-list "The table will not allow the same tag twice for an address. Fit your work to that" --to impl
 ```
 
 [Starting at a reached step](CONCEPTS.md#starting-at-a-reached-step) has the details.
@@ -222,7 +232,7 @@ echo 'PEFLEET_EXTENSION_TIMEOUT_SECS=600' >> .pefleet/pefleet.conf
 pefleet extension run suite/ran
 ```
 
-The line for `pefleet.conf` gives checks 10 minutes, because a check is stopped after one minute otherwise. If a daemon runs already, restart it with `pefleet stop` and `pefleet start`. The last command tries the check on what you have now:
+The line for `pefleet.conf` gives each check, watcher and condition 10 minutes in place of one. Choose a number well above what your tests need: a check that takes longer is stopped and [tried again](EXTENSIONS.md#exit-codes), and the goal is parked only after 10 times. If a test of yours can hang, give it a limit of its own. If a daemon runs already, restart it with `pefleet stop` and `pefleet start`. The last command tries the check on what you have now:
 
 ```text
 Running .pefleet/extensions/suite/ran in /home/me/app, as a check of a goal made up for this run
@@ -249,7 +259,7 @@ pefleet start
 2026-12-14 12:11:39 GATE shout: waiting for a person at 3/4 await-review
 ```
 
-The worker got the output of the tests, and its next try passed. If the tests fail a second time, the goal is parked, and `pefleet list` shows why.
+The worker got the output of the tests, and its next try passed. If the tests fail a second time, the goal is parked, and `pefleet list` shows why. Then help the worker with `pefleet continue` and a hint, or repair it yourself and use `pefleet accept`. Until you do, no other goal can run all its tests, unless you use `PEFLEET_PARK_HOLDS=0` as in [the first example](#small-fixes-overnight).
 
 **What you decide:**
 
@@ -271,5 +281,5 @@ The worker got the output of the tests, and its next try passed. If the tests fa
   +[ "$(../bookmarks list)" = HTTPS://EXAMPLE.COM ]
   ```
 
-  That is right for this goal. In another one, it could hide a mistake.
+  That is right for this goal. In another one, it could hide a mistake. The same goes for the files that your command uses, such as the `Makefile`.
 - **Are your tests fast enough for this?** The check runs them after the worker has, and again before the work lands. [Everything else in the queue waits](EXTENSIONS.md#while-a-check-runs) meanwhile. If they take long, let the check run only the most important ones.
