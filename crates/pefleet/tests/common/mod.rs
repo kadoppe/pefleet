@@ -213,6 +213,7 @@ impl Stage {
         Orca {
             program: self.fake("orca"),
             cwd: self.dir.to_path_buf(),
+            stop: None,
             reports,
             ps,
             limits,

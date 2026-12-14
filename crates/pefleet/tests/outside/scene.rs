@@ -71,7 +71,7 @@ fn play_once(terminal: &'static str, story: &impl Fn(&mut Scene)) {
 
 /// A queue of its own, with a terminal and whatever the test adds
 pub struct Scene {
-    stage: Stage,
+    pub stage: Stage,
     terminal: &'static str,
     settings: Vec<(String, String)>,
 }

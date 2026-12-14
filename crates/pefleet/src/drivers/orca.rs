@@ -9,9 +9,11 @@
 //!
 //! pefleet never starts Orca, adds nothing to it, and changes none of its settings.
 
-use std::ffi::OsStr;
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,8 @@ const SILENT: &str = "Orca does not answer";
 const DRAFT: &str =
     "there is text in the input line of the worker. Send or delete it (prompt not sent)";
 const UNSEEN: &str = "Orca does not show the screen of the worker, so there may be text in its input line (prompt not sent)";
+const LOST: &str = "an agent for this goal still runs, but Orca has no terminal for it, so nobody can reach it. End its process: `ps -e -ww -o pid=,args=` shows it, with `workers/` and the ID of the goal in its arguments (prompt not sent)";
+const MAY_RUN: &str = "The agent may be running all the same, so look before you use continue";
 const NO_PROCESSES: &str = "cannot list the processes, so nobody knows which agents run";
 
 /// The variables that a worker must not get, if Orca has them from the terminal or the session in which it was started.
@@ -107,6 +111,7 @@ fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
         verify: Duration::from_secs(values.count("PEFLEET_VERIFY_SECS")?),
         settle: Duration::from_millis(500),
         second: Duration::from_secs(1),
+        stop: needs.stop,
         osascript: Program::new("osascript"),
         notify_send: Program::new("notify-send"),
     }))
@@ -128,6 +133,8 @@ pub struct Orca {
     pub settle: Duration,
     /// How long a round of `ready_secs` is. Only tests want another value than a second.
     pub second: Duration,
+    /// Set when pefleet is told to end
+    pub stop: Option<&'static AtomicBool>,
     /// Orca shows notifications only about its own agents.
     pub osascript: Program,
     pub notify_send: Program,
@@ -159,6 +166,11 @@ impl<'a> Address<'a> {
     }
 }
 
+const NOTHING_SEEN: reports::Look = reports::Look {
+    events: vec![],
+    listed: Listed::Missing,
+};
+
 /// What Orca has said
 enum Answer {
     Done(Value),
@@ -170,6 +182,14 @@ enum Answer {
     },
     /// Nothing that can be read
     Silent(End),
+}
+
+/// Where a worker is that is not gone
+enum Whereabouts {
+    Here(Spot),
+    /// Its process runs, and Orca has no terminal for it or nobody knows which one. This is its PID. It is not the same
+    /// as no answer: Orca may be there for all other workers.
+    Lost(u32),
 }
 
 /// A worker whose terminal is there
@@ -219,18 +239,24 @@ fn worktree(top: &Path) -> String {
     format!("--worktree=path:{}", top.display())
 }
 
-/// The main checkout of a worktree. `.git` is a file there: `gitdir: <main checkout>/.git/worktrees/x`
-fn main_checkout(top: &Path) -> PathBuf {
+/// The main checkout of a worktree. `.git` is a file there: `gitdir: <main checkout>/.git/worktrees/x`. `None` if the
+/// repository has its files elsewhere, because then they do not say where its main checkout is.
+fn main_checkout(top: &Path) -> Option<PathBuf> {
     let file = fs::read_to_string(top.join(".git")).unwrap_or_default();
-    let dir = file.trim().strip_prefix("gitdir: ");
-    let main = dir.and_then(|dir| Some(dir.rsplit_once("/.git/worktrees/")?.0));
-    main.map_or_else(|| top.into(), PathBuf::from)
+    let Some(dir) = file.trim().strip_prefix("gitdir: ") else {
+        return Some(top.into());
+    };
+    match dir.rsplit_once("/.git/worktrees/") {
+        Some((main, _)) => Some(main.into()),
+        // Only a worktree has this file.
+        None => (!top.join(dir).join("commondir").exists()).then(|| top.into()),
+    }
 }
 
 /// What a person has to do so that Orca takes workers in this checkout. Only the second line shows worktrees that Orca
 /// has not made, and workers run without it too.
 fn add(top: &Path) -> String {
-    let repo = main_checkout(top);
+    let repo = main_checkout(top).unwrap_or_else(|| "<main checkout>".into());
     let repo = repo.to_string_lossy().replace('\'', r"'\''");
     format!(
         "add the repository to Orca with `orca repo add --path '{repo}'`, and let Orca show its worktrees with `orca repo set --repo 'path:{repo}' --external-worktree-visibility show`"
@@ -244,6 +270,12 @@ fn takes_commands(screen: &str) -> bool {
     let lines: Vec<&str> = screen.lines().map(str::trim_start).collect();
     let mut pairs = lines.windows(2);
     pairs.any(|pair| is_frame(pair[0]) && pair[1].starts_with('!'))
+}
+
+fn still_runs(pid: u32) -> String {
+    format!(
+        "an agent for this goal still runs (PID {pid}), and a second one would work in the same place. End it first"
+    )
 }
 
 impl Orca {
@@ -352,39 +384,41 @@ impl Orca {
     }
 
     /// Where a worker is. It is gone only if its terminal and its process are. If only the terminal is missing, Orca has
-    /// lost it and the agent works on, so a new one would be the second.
-    fn spot(&self, worker: &Worker) -> Result<Option<Spot>, NoAnswer> {
+    /// lost it, or its answer never came, and the agent works on. So a new one would be the second, and the worktree
+    /// is in use.
+    fn spot(&self, worker: &Worker) -> Result<Option<Whereabouts>, NoAnswer> {
+        let goal = goal(worker);
         let Some(address) = Address::of(worker.place) else {
-            return Ok(None);
+            let agent = self.agent_of(goal)?;
+            return Ok(agent.map(|agent| Whereabouts::Lost(agent.pid)));
         };
-        let launch = self.launch(goal(worker), &address);
+        let launch = self.launch(goal, &address);
         // The terminal first: if both end in between, that looks like an agent that is not in front.
         let Some(handle) = self.find(&address)? else {
-            return match self.has_ended(&launch)? {
-                true => Ok(None),
-                false => Err(NoAnswer),
-            };
+            return Ok(self.left_of(goal, &launch)?.map(Whereabouts::Lost));
         };
         let agent = self.agent(&launch)?.filter(|agent| agent.in_front);
-        Ok(Some(Spot {
+        Ok(Some(Whereabouts::Here(Spot {
             handle,
             launch,
             agent,
-        }))
+        })))
     }
 
-    /// Is there no process of this agent? It may need a moment to end after its terminal.
-    fn has_ended(&self, launch: &Launch) -> Result<bool, NoAnswer> {
-        for attempt in 1.. {
-            if self.agent(launch)?.is_none() {
-                return Ok(true);
-            }
-            if attempt == 4 {
-                break;
+    /// The process of this agent, or of another one for the same goal. It may need a moment to end after its terminal.
+    fn left_of(&self, goal: &str, launch: &Launch) -> Result<Option<u32>, NoAnswer> {
+        let mut attempt = 1;
+        loop {
+            let left = match self.agent(launch)? {
+                None => self.agent_of(goal)?,
+                found => found,
+            };
+            match left {
+                Some(_) if attempt < 4 => attempt += 1,
+                left => return Ok(left.map(|agent| agent.pid)),
             }
             sleep(self.reports.pause);
         }
-        Ok(false)
     }
 
     /// What the agent at this place does. If it is not in front, nobody asks: whatever the answer was, nothing must be
@@ -399,11 +433,14 @@ impl Orca {
         }
     }
 
-    fn look_at(&self, worker: &Worker) -> Result<Option<(Spot, reports::Look)>, NoAnswer> {
+    fn look_at(&self, worker: &Worker) -> Result<Option<(Whereabouts, reports::Look)>, NoAnswer> {
         self.reports.look_again(|| {
             let spot = self.spot(worker)?;
             Ok(spot.map(|spot| {
-                let look = self.look(&spot);
+                let look = match &spot {
+                    Whereabouts::Here(spot) => self.look(spot),
+                    Whereabouts::Lost(_) => NOTHING_SEEN,
+                };
                 (spot, look)
             }))
         })
@@ -494,18 +531,61 @@ impl Orca {
         Ok(line + "; exit")
     }
 
-    /// Does Orca say that it does not have this checkout? Not if it says nothing.
-    fn lacks(&self, top: &Path) -> bool {
-        let args = ["worktree", "show", &worktree(top), "--json"];
-        let answer = self.ask(&args, &self.limits.question());
-        matches!(answer, Answer::Refused { code, .. } if code == "selector_not_found")
+    /// Does Orca say that it does not have this repository? Not if it says nothing.
+    fn lacks(&self, main: &Path) -> bool {
+        let question = &self.limits.question();
+        let shown = self.ask(&["worktree", "show", &worktree(main), "--json"], question);
+        if !matches!(shown, Answer::Refused { code, .. } if code == "selector_not_found") {
+            return false;
+        }
+        // It has to look for the main checkout too, but not for the repositories that a person has added.
+        let Answer::Done(answer) = self.ask(&["repo", "list", "--json"], question) else {
+            return false;
+        };
+        let is_it = |repo: &Value| {
+            let path = repo["path"].as_str().map(Path::new);
+            path.is_some_and(|path| {
+                path == main || path.canonicalize().is_ok_and(|path| path == main)
+            })
+        };
+        let repos = answer["repos"].as_array();
+        repos.is_some_and(|repos| !repos.iter().any(is_it))
+    }
+
+    /// The names of all launches of a goal
+    fn launches(&self, goal: &str) -> BTreeSet<OsString> {
+        let launches = fs::read_dir(self.reports.workers.join(goal));
+        let launches = launches.into_iter().flatten().flatten();
+        launches.map(|launch| launch.file_name()).collect()
+    }
+
+    /// Why there must not be another attempt to open a terminal. The waiting between two can be long, and a person may
+    /// have put the goal back meanwhile, so that another process starts it too.
+    fn no_other_attempt(&self, goal: &str, before: &BTreeSet<OsString>) -> Option<String> {
+        if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            let why = "pefleet was told to end while it waited for Orca to find the new worktree";
+            return Some(format!(
+                "{why}. Nothing was started, and continue tries again"
+            ));
+        }
+        // The later one goes on.
+        if !self.launches(goal).is_subset(before) {
+            return Some("another start of this goal has begun meanwhile".into());
+        }
+        match self.agent_of(goal) {
+            Ok(None) => None,
+            Ok(Some(agent)) => Some(still_runs(agent.pid)),
+            Err(NoAnswer) => Some(NO_PROCESSES.into()),
+        }
     }
 
     /// Open a terminal and type the line. The failure says whether the agent may run all the same.
-    fn create(&self, name: &str, dir: &Path, line: &str) -> Result<Place, (bool, String)> {
+    fn create(&self, worker: &str, dir: &Path, line: &str) -> Result<Place, (bool, String)> {
+        let goal = worker.strip_prefix("pf-").unwrap_or(worker);
+        let before = self.launches(goal);
         let top = top(dir);
         let (worktree, shown) = (worktree(&top), top.display());
-        let (title, command) = (format!("--title={name}"), format!("--command={line}"));
+        let (title, command) = (format!("--title={worker}"), format!("--command={line}"));
         // Never with `--focus`
         let args = ["terminal", "create", &worktree, &title, &command, "--json"];
         let begin = Instant::now();
@@ -516,8 +596,8 @@ impl Orca {
                 // has taken more than 4 seconds.
                 Answer::Refused { code, .. } if code == "selector_not_found" => {
                     // Waiting does not help if a person has to do something first.
-                    if attempt == 4 && self.lacks(&main_checkout(&top)) {
-                        let todo = add(&top);
+                    let todo = add(&top);
+                    if attempt == 4 && main_checkout(&top).is_some_and(|main| self.lacks(&main)) {
                         let why = format!(
                             "Orca does not know {shown}. To repair it, {todo}. Then use continue. If you have just added it, Orca may only need more time"
                         );
@@ -525,26 +605,30 @@ impl Orca {
                     }
                     if attempt >= 4 && begin.elapsed() >= self.second * self.ready_secs {
                         let why = format!(
-                            "Orca does not know {shown} yet, although it has the repository. It may only need more time, and continue tries again"
+                            "Orca does not know {shown} yet. It may only need more time, and continue tries again. If Orca does not have the repository, {todo}"
                         );
                         return Err((false, why));
                     }
                 }
                 Answer::Refused {
                     message, untouched, ..
-                } => return Err((!untouched, beginning(&message))),
+                } if untouched => return Err((false, beginning(&message))),
+                Answer::Refused { message, .. } => {
+                    return Err((true, format!("{}. {MAY_RUN}", beginning(&message))));
+                }
                 Answer::Silent(End::TimedOut) => {
                     return Err((true, too_late_to_tell("Orca", self.limits.change)));
                 }
                 Answer::Silent(_) => {
-                    let why =
-                        "The agent may be running all the same, so look before you use continue";
-                    return Err((true, format!("{SILENT}. {why}")));
+                    return Err((true, format!("{SILENT}. {MAY_RUN}")));
                 }
                 Answer::Done(answer) => break answer,
             }
             attempt += 1;
             sleep(self.second);
+            if let Some(why) = self.no_other_attempt(goal, &before) {
+                return Err((false, why));
+            }
         };
         let terminal = &answer["terminal"];
         let Some(handle) = terminal["handle"].as_str() else {
@@ -624,9 +708,7 @@ impl Terminal for Orca {
         let goal = goal(&opening.old);
         let found = self.agent_of(goal).map_err(|NoAnswer| NO_PROCESSES)?;
         if let Some(Found { pid, .. }) = found {
-            return Err(format!(
-                "an agent for this goal still runs (PID {pid}), and a second one would work in the same place. End it first"
-            ));
+            return Err(still_runs(pid));
         }
         let (agent, launch) = self.reports.prepare(goal, &opening.launch.kind)?;
         let line = self.line(opening.dir, &agent, &launch, &opening.launch.args);
@@ -656,15 +738,18 @@ impl Terminal for Orca {
         self.reports
             .wait_until_ready(self.ready_secs, self.second, || {
                 let spot = match self.spot(worker) {
-                    Ok(spot) => spot,
                     // It may not know for a moment which terminals there are.
-                    Err(NoAnswer) if silent < 2 => {
+                    Err(NoAnswer) | Ok(Some(Whereabouts::Lost(_))) if silent < 2 => {
                         silent += 1;
-                        return Ok(reports::Look {
-                            events: vec![],
-                            listed: Listed::Missing,
-                        });
+                        return Ok(NOTHING_SEEN);
                     }
+                    Ok(Some(Whereabouts::Lost(pid))) => {
+                        return Err(format!(
+                            "Orca has lost the terminal of the agent (PID {pid})"
+                        ));
+                    }
+                    Ok(Some(Whereabouts::Here(spot))) => Some(spot),
+                    Ok(None) => None,
                     Err(NoAnswer) => return Err(format!("cannot start the agent: {SILENT}")),
                 };
                 silent = 0;
@@ -682,6 +767,10 @@ impl Terminal for Orca {
         match self.look_at(worker) {
             Err(NoAnswer) => Presence::NoAnswer,
             Ok(None) => Presence::Gone,
+            Ok(Some((Whereabouts::Lost(pid), _))) => Presence::Alive {
+                status: Status::Other(format!("without a terminal in Orca, PID {pid}")),
+                marker: String::new(),
+            },
             Ok(Some((_, look))) => Presence::Alive {
                 status: look.status(),
                 marker: look.events.len().to_string(),
@@ -699,7 +788,8 @@ impl Terminal for Orca {
             // Orca has an eye on dialogs as well, but not in every case. And it types into a shell without asking, and
             // wakes an agent that it has put to sleep.
             let (spot, look) = match self.look_at(worker) {
-                Ok(Some(found)) => found,
+                Ok(Some((Whereabouts::Here(spot), look))) => (spot, look),
+                Ok(Some((Whereabouts::Lost(_), _))) => return SendAnswer::Refused(LOST),
                 Ok(None) => return SendAnswer::NotInFront,
                 Err(NoAnswer) => return SendAnswer::NoAnswer,
             };
@@ -790,7 +880,9 @@ impl Terminal for Orca {
             return true;
         };
         // Its reports are the trace of an agent that has not ended, so they stay then.
-        let closed = self.has_ended(&launch) == Ok(true);
+        let goal = launch.dir.parent().and_then(Path::file_name);
+        let goal = goal.unwrap_or_default().to_string_lossy();
+        let closed = matches!(self.left_of(&goal, &launch), Ok(None));
         if closed {
             launch.remove();
         }

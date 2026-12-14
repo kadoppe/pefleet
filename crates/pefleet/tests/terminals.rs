@@ -1534,9 +1534,9 @@ fn orca_that_does_not_know_the_worktree_yet_is_asked_again() {
     let why = start(&stage.orca(), &stage, &NOWHERE).0.unwrap_err();
     let dir = stage.dir.display();
     let expected = format!(
-        "cannot create a terminal in Orca: Orca does not know {dir} yet, although it has the repository. It may only need more time, and continue tries again"
+        "cannot create a terminal in Orca: Orca does not know {dir} yet. It may only need more time, and continue tries again. If Orca does not have the repository, add"
     );
-    assert_eq!(why, expected);
+    assert!(why.starts_with(&expected), "{why}");
     assert_eq!(stage.count("orca-calls.log", "terminal create"), 4);
 
     // A person has not added the repository. That is said without all the waiting.
@@ -1551,6 +1551,77 @@ fn orca_that_does_not_know_the_worktree_yet_is_asked_again() {
     assert_eq!(why, expected);
     let left = fs::read_dir(stage.home().join("workers/a")).unwrap();
     assert_eq!(left.count(), 0);
+}
+
+/// It looks for the main checkout as well, and may not have found that either. And not every repository says where that is.
+#[test]
+fn orca_gets_its_time_if_it_may_have_the_repository() {
+    let waits = |stage: &Stage| {
+        write(&stage.stub.join("orca-unknown"), "8");
+        start(&patient_in(stage), stage, &NOWHERE).0.unwrap();
+        assert!(stage.count("orca-calls.log", "terminal create") > 4);
+    };
+    let stage = Stage::new();
+    write(
+        &stage.stub.join("orca-repos"),
+        &format!("/elsewhere\n{}\n", stage.dir.display()),
+    );
+    waits(&stage);
+
+    let stage = Stage::new();
+    let elsewhere = stage.dir.join("files/worktrees/x");
+    write(&elsewhere.join("commondir"), "../..");
+    let _ = fs::remove_dir_all(stage.dir.join(".git"));
+    write(
+        &stage.dir.join(".git"),
+        &format!("gitdir: {}\n", elsewhere.display()),
+    );
+    waits(&stage);
+}
+
+/// Somebody has put the goal back while Orca looked for the worktree, and another process starts it too.
+#[test]
+fn orca_gets_one_agent_from_two_starts() {
+    let stage = Stage::new();
+    write(&stage.stub.join("orca-late"), "9999");
+    let creates = || stage.count("orca-calls.log", "terminal create");
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| start(&patient_in(&stage), &stage, &NOWHERE).0);
+        let begin = Instant::now();
+        while creates() < 2 && begin.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let second = scope.spawn(|| start(&patient_in(&stage), &stage, &NOWHERE).0);
+        let why = first.join().unwrap().unwrap_err();
+        assert!(
+            why.ends_with("another start of this goal has begun meanwhile"),
+            "{why}"
+        );
+        write(&stage.stub.join("orca-late"), "0");
+        second.join().unwrap().unwrap();
+    });
+    assert_eq!(
+        stage.count("orca-calls.log", "the shell starts the agent"),
+        1
+    );
+}
+
+#[test]
+fn orca_is_not_waited_for_when_pefleet_has_to_end() {
+    static STOP: AtomicBool = AtomicBool::new(true);
+    let stage = Stage::new();
+    write(&stage.stub.join("orca-late"), "9999");
+    let mut orca = patient_in(&stage);
+    orca.stop = Some(&STOP);
+    let why = start(&orca, &stage, &NOWHERE).0.unwrap_err();
+    assert!(why.contains("told to end"), "{why}");
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 1);
+    assert_eq!(
+        fs::read_dir(stage.home().join("workers/a"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 /// What `doctor` says about it
@@ -1717,9 +1788,21 @@ fn orca_starts_no_second_agent() {
     let stage = Stage::new();
     let (orca, place) = in_orca(&stage);
     fs::create_dir(stage.stub.join("lost")).unwrap();
-    let lost = stage.stub.join("lost/term_1");
-    fs::rename(stage.stub.join("orca/term_1"), &lost).unwrap();
-    assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
+    let lost_dir = stage.stub.join("lost/term_1");
+    fs::rename(stage.stub.join("orca/term_1"), &lost_dir).unwrap();
+    // That is not "no answer", which would say something about the other goals in Orca too.
+    let lost = || match orca.state(&at(&place)) {
+        Presence::Alive { status, .. } => status,
+        presence => panic!("{presence:?}"),
+    };
+    let without = Status::Other("without a terminal in Orca, PID 9001".into());
+    assert_eq!(lost(), without);
+    assert_eq!(status(&orca, &NOWHERE), Some(without));
+    for place in [&place, &NOWHERE] {
+        let answer = orca.send(&at(place), PROMPT);
+        assert!(matches!(answer, SendAnswer::Refused(_)), "{answer:?}");
+    }
+    assert_eq!(typed_in_orca(&stage), 0);
     // Also if nobody knows its place, because the answer of Orca was lost
     let why = "an agent for this goal still runs (PID 9001), and a second one would work in the same place. End it first";
     for old in [&place, &NOWHERE] {
@@ -1728,11 +1811,14 @@ fn orca_starts_no_second_agent() {
     assert_eq!(stage.count("orca-calls.log", "terminal create"), 1);
     assert!(reports_in_orca(&stage, &place).exists());
     // `PEFLEET_HOME` was moved after the agent was started.
-    let launch = read(&lost.join("launch"));
+    let launch = read(&lost_dir.join("launch"));
     let name = launch.trim().rsplit_once('/').unwrap().1;
-    write(&lost.join("launch"), &format!("/before/workers/a/{name}\n"));
+    write(
+        &lost_dir.join("launch"),
+        &format!("/before/workers/a/{name}\n"),
+    );
     assert_eq!(start(&orca, &stage, &NOWHERE).0, Err(why.into()));
-    write(&lost.join("launch"), &launch);
+    write(&lost_dir.join("launch"), &launch);
 
     stage.end_agent(NAME);
     assert_eq!(orca.state(&at(&place)), Presence::Gone);
@@ -1950,7 +2036,8 @@ fn orca_tells_how_to_get_to_a_worker() {
             pane: None,
             workspace: Some(workspace.into()),
         };
-        assert_eq!(orca.state(&at(&place)), Presence::Gone, "{workspace}");
+        let lost = Status::Other("without a terminal in Orca, PID 9001".into());
+        assert_eq!(status(&orca, &place), Some(lost), "{workspace}");
         assert!(!orca.close(workspace));
     }
     assert_eq!(status(&orca, &place), Some(Status::Idle));

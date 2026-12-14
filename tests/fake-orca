@@ -15,6 +15,7 @@
 #   on-close              a script of the test that runs before a terminal is closed. If it fails, the terminal stays
 #   orca-unknown          how many more calls say that Orca does not know the worktree
 #   orca-late             how many more calls of `terminal create` say that. Orca knows the repository
+#   orca-repos            the paths of the repositories that were added, for `repo list`
 #   orca-list             a filter of jq that changes the answer of `terminal list`
 #   shell/<handle>        the shell of this terminal stays although the agent has ended
 #   behind/<handle>       the agent runs, but the shell is in front (fake-ps reads this too)
@@ -150,6 +151,7 @@ case "$what" in
   "worktree show")
     known "$worktree" || refuse selector_not_found
     done_with "{\"worktree\": {\"path\": \"$worktree\"}}" ;;
+  "repo list") done_with "{\"repos\": $(jq -Rnc '[inputs | {id: ., path: .}]' < <(cat "$STUB/orca-repos" 2>/dev/null))}" ;;
   "terminal create") create ;;
   "terminal list")
     all='{"handle": "term_other", "ptyId": "other", "connected": true}'
