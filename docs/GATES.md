@@ -183,6 +183,20 @@ Any program that can write to this directory can pass a gate, and its feedback g
 
 [examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result. It names no `commit`, because its tool does not say which one was reviewed.
 
+[examples/crit-adapter.sh](../examples/crit-adapter.sh) is one for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It is not part of the installation, so copy it. You start it for one goal at a gate, where you call pefleet:
+
+```bash
+path/to/crit-adapter.sh search
+```
+
+- It opens crit in the worktree, with what the goal has changed since its branch left the one that it is meant for. `--base REF` compares with another one, for example if the goal builds on work that is not on that branch yet.
+- **When you finish the review with open comments, the goal is rejected,** and the worker gets them with their paths and lines. It goes back to the step before the gate.
+- **An approval in crit approves the gate only with `--approve`.** Without it, the script only says how to do that. crit takes every review without an open comment for an approval.
+- If you end it in another way, such as with Ctrl-C or `crit stop`, nothing is passed on, and the goal stays at the gate. crit keeps your comments, and shows them when you start the script again for the same commits. Closing the tab of the browser ends nothing.
+- The verdict names the commit that you have seen. If the branch has moved on since, it does not count.
+
+It was written for crit 0.25.1 and needs `jq`. Everything about crit is in one function, `review`. To use another tool, replace that one, and keep the rest.
+
 ### The keys of gates
 
 | Key | Meaning |
