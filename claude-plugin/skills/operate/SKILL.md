@@ -42,6 +42,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
+- `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - "Letting an agent look after the queue" in the documentation has all events.
 - Not every event is worth a message. If a goal is done and nobody has to do anything, one line is enough.
@@ -49,7 +50,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 
 ## At a gate
 
-1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it.
+1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it. If `look` is not `null`, the goal has been here before, and a check of a later step wants a person to look again: show them what it names. Approving then also approves what the worker has added since.
 2. **Look at the result yourself,** against the purpose and not only against the list of conditions. What the worker says about its work is a claim, not a finding.
 3. **Check in proportion.** Do not repeat what a step or CI has done. Look at its record. Then try the one thing that would hurt most if it were wrong.
 4. Report so that the person only has to say yes or no:
@@ -80,7 +81,7 @@ If the goal has passed that point, do not send it back for this. All later steps
 | A dialog, a login or a missing permission | Tell the person where it is. Never answer it. Afterwards `continue` |
 | A question that the goal's text or an earlier decision answers | `continue` with the answer. Tell the person |
 | Any other question | Ask the person, with a recommendation |
-| A check wants a person to decide, or the work differs from what was approved, **also if `list` says that it meets its conditions** | Show the person the difference, and wait for their yes. Only then `accept`. It counts as their decision, and can move their branch |
+| A check wants a person to decide, or the work differs from what was approved, **also if `list` says that it meets its conditions** | Show the person the difference, and wait for their yes. Only then `accept`, or `approve` if the goal is back at its gate by then. It counts as their decision, and can move their branch |
 | A check was broken or got no answer, for example from GitHub | The work may be fine, so do not send the worker back. Find the cause. When it is gone, `accept` runs the checks again |
 | The worker is still busy, or got the last request after all | Leave it. `wait` reports `ready` when it has finished |
 | It is finished after all, and was parked only because of a timeout, a stall or the like | Look at the result, then `accept` |

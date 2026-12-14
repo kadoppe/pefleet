@@ -161,10 +161,13 @@ These keys keep their meaning, and all of them are always there. Later versions 
 
 ## The queue on the whole screen
 
-`pefleet top --from FILE` shows how a queue is: who works on what, what needs you, who waits for whom, and how it came to that. It only looks and changes nothing. So far, it can only show a file with the state of a queue, as [`pefleet state`](#the-whole-queue-for-other-programs) prints it. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example.
+`pefleet top` shows how the queue is: who works on what, what needs you, who waits for whom, and how it came to that. It looks again each second, whether or not a daemon runs. It only looks: it changes nothing, takes no lock and asks no terminal.
+
+**It also shows what the workers run.** Such a command can contain a secret, so use `--no-text` if others can see your screen. Reasons and notes stay, and they can quote a worker or the output of a command.
 
 - **The graph at the top** shows how many records the workers wrote, with the newest on the right. The height of a column is their number in the minute before it, and the number at the top left is the end of the scale. An orange `▴` below it is a goal that got done at that time.
 - **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
+- **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
 | Key | What it does |
@@ -174,7 +177,11 @@ These keys keep their meaning, and all of them are always there. Later versions 
 | Ctrl-L | Draw everything again |
 | `q`, Ctrl-C | Quit |
 
-`top` reads the file again each second. All of it is how things were when the state was written down. If that was more than 15 seconds ago, the first line says when. The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
+If the queue cannot be read, the view stays as it was for up to 3 seconds, because somebody may be writing the file. After that, NEEDS YOU says why, and the goals come back as soon as the queue can be read. If what is shown is more than 15 seconds old, for example because a disk does not answer, the first line says how old it is. `top` keeps the settings from its start, so start it again after you have changed `pefleet.conf`.
+
+`pefleet top --from FILE` shows a file instead, with what [`pefleet state --work`](#the-whole-queue-for-other-programs) has printed, and reads it again each second. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example. `t` cannot show more of the past than the file has.
+
+The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
 
 ## The whole queue for other programs
 
@@ -200,10 +207,10 @@ All times are in seconds since 1970, and durations in seconds.
 | `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |
-| `order` | The goals that wait for their turn, the next one first. See [Who goes first](CONCEPTS.md#who-goes-first). Goals that need something that only a person can free are not in it |
+| `order` | The goals that wait for their turn, the next one first. See [Who goes first](CONCEPTS.md#who-goes-first). Goals that need something that only a person can free are not in it. Those behind a worker at a dialog are, because it can go on by itself |
 | `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
 | `goals` | The goals, see below |
-| `pulse` | How busy the workers are: `counts` has the number of records that they wrote in each part of the last hour. A part has `every` seconds |
+| `pulse` | How busy the workers are: `counts` has the number of records that they wrote in each part of the last hour. A part has `every` seconds and begins at a multiple of that, so the last one is not over yet |
 | `quiet_from` | After so many seconds of silence, a worker is worth a look. It is half of `PEFLEET_STALL_SECS`, and `null` if that is 0 |
 | `history_since` | When the [history](#where-the-time-goes) begins, or `null` |
 | `span` | How many seconds `trace` goes back |
@@ -219,20 +226,20 @@ A goal has these keys:
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
 | `done_at` | When it got done |
-| `needs_person` | What only a person can do, or `null`, as while the [conditions](GATES.md#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
+| `needs_person` | What only a person can do, or `null`, as while the [conditions](GATES.md#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal), `dialog` (the worker is [at a dialog](OPERATING.md#a-worker-at-a-dialog) and has to be answered in its terminal, also during an errand) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
 | `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot` or `check` (a check of the goal itself has to end). Empty if the next round starts the goal |
 | `holds` | The resources that it holds |
 | `holds_up` | The goals that cannot go on before this one does, also because of others in between. If it shares a resource with several places, another holder can let go of it first |
 | `quiet`, `record_at` | How long the worker has been silent, as QUIET in `list`, and when it wrote its last record. `null` if it is not at work |
 | `doing` | What the worker is doing, or `null` if it is not at work: the call of a tool that has not ended, with `open` as `true`, or else the last one since the request: `tool`, `at`, `open` and `text` |
 | `busy_with` | `check` while a check runs for the goal, `errand` while its worker is on one, otherwise `null` |
-| `activity` | The number of records that the worker wrote in each of the last 60 minutes, or `null` if it is not at work |
+| `activity` | The number of records that the worker wrote in each of the last 60 minutes of the clock, the present one included, or `null` if it is not at work |
 | `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
 | `branch`, `worktree`, `target` | Where the work is and where it goes |
 | `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
 | `commands`, `diff` | Always `[]` and `null` in this version |
 
-There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
+There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
 
 These keys keep their meaning, and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 

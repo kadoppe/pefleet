@@ -6,6 +6,7 @@ use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -16,8 +17,8 @@ use pefleet::commands;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe, SendAnswer, StartError,
-    Terminal, Worker,
+    Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Terminal, Worker,
 };
 use pefleet::engine::{Engine, Failure};
 use pefleet::settings::Settings;
@@ -61,8 +62,11 @@ impl Terminal for Trap {
     fn close(&self, workspace: &str) -> bool {
         self.inner.close(workspace)
     }
-    fn notify(&self, title: &str, body: &str) {
-        self.inner.notify(title, body);
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        self.inner.notify(title, body)
+    }
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        self.inner.cannot_notify()
     }
     fn handover(&self) -> Option<&dyn Handover> {
         self.inner.handover()
@@ -107,6 +111,84 @@ fn spoil_the_next_write(home: &Path) {
     let _ = symlink(home.join("no/such/place"), home.join(name));
 }
 
+/// Let no write of the queue succeed until [`end_outage`], as when the disk is full.
+fn begin_outage(home: &Path) {
+    std::fs::create_dir_all(obstacle(home).join("full")).unwrap();
+}
+
+fn end_outage(home: &Path) {
+    std::fs::remove_dir_all(obstacle(home)).unwrap();
+}
+
+fn obstacle(home: &Path) -> PathBuf {
+    home.join(format!("queue.json.tmp.{}", process::id()))
+}
+
+/// Herdr, and after one of its calls for a launch, the queue cannot be written any more.
+struct Full {
+    trap: Trap,
+    after: &'static str,
+}
+
+impl Full {
+    fn then<T>(&self, call: &str, answer: T) -> T {
+        if call == self.after {
+            begin_outage(&self.trap.home);
+        }
+        answer
+    }
+}
+
+impl Terminal for Full {
+    fn cannot_notify(&self) -> Option<pefleet::drivers::Obstacle> {
+        self.trap.cannot_notify()
+    }
+
+    fn look(&self, probe: &Probe) -> Look {
+        self.trap.look(probe)
+    }
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        self.then("send", self.trap.send(worker, text))
+    }
+    fn open(&self, opening: &Opening) -> Result<Place, String> {
+        self.then("open", self.trap.open(opening))
+    }
+    fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError> {
+        self.then("start", self.trap.start(worker, launch))
+    }
+    fn state(&self, worker: &Worker) -> Presence {
+        self.trap.state(worker)
+    }
+    fn read(&self, worker: &Worker) -> Option<String> {
+        self.trap.read(worker)
+    }
+    fn process_group(&self, worker: &Worker) -> Option<u32> {
+        self.trap.process_group(worker)
+    }
+    fn close(&self, workspace: &str) -> bool {
+        self.trap.close(workspace)
+    }
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        self.trap.notify(title, body)
+    }
+}
+
+fn full_after(
+    settings: &Settings,
+    backend: &str,
+    after: &'static str,
+) -> Option<Box<dyn Terminal>> {
+    Some(Box::new(Full {
+        trap: Trap {
+            inner: settings.real_terminal(backend)?,
+            home: settings.home.clone(),
+            spring: |_| {},
+            answer: None,
+        },
+        after,
+    }))
+}
+
 const IN_PLACE: (&str, &str) = ("PEFLEET_WORKTREE", "0");
 
 fn engine(stage: &Stage) -> Engine {
@@ -147,7 +229,6 @@ fn log(stage: &Stage) -> String {
 
 #[test]
 fn a_goal_is_parked_with_what_the_terminal_knows() {
-    type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
     let cases: [(Terminals, &str); 2] = [
         (
             |settings, backend| that_answers(settings, backend, SendAnswer::AtDialog),
@@ -346,6 +427,182 @@ fn tokens_of_a_done_goal_outlast_the_records_of_its_agent() {
     assert_eq!(read(&stage.queue()), before, "once is enough");
 }
 
+// --- A queue that cannot be written ------------------------------------------------
+
+type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
+
+/// An engine that tries again soon, and what tells it to end
+fn impatient(stage: &Stage, terminals: Terminals) -> (Engine, &'static AtomicBool) {
+    let stop: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+    let mut settings = stage.settings_for_rounds(&[IN_PLACE, ("PEFLEET_TICK_SECS", "0.1")]);
+    settings.terminals = terminals;
+    settings.stop = Some(stop);
+    (Engine::new(settings), stop)
+}
+
+const AFTER_OPEN: Terminals = |settings, backend| full_after(settings, backend, "open");
+const AFTER_START: Terminals = |settings, backend| full_after(settings, backend, "start");
+const AFTER_SEND: Terminals = |settings, backend| full_after(settings, backend, "send");
+
+/// Run a round in which the launch of `a` cannot be written. `then` happens while it waits, after some more tries.
+fn tick_in_outage(stage: &Stage, engine: &Engine, then: impl FnOnce()) {
+    std::thread::scope(|scope| {
+        let round = scope.spawn(|| engine.tick());
+        let start = Instant::now();
+        while notices(stage) == 0 && start.elapsed() < Duration::from_secs(20) {
+            sleep(Duration::from_millis(10));
+        }
+        sleep(Duration::from_millis(500));
+        let waits = !round.is_finished();
+        then();
+        round.join().unwrap();
+        assert!(waits, "{}", log(stage));
+    });
+}
+
+fn notices(stage: &Stage) -> usize {
+    stage.calls("notify.log").len()
+}
+
+#[test]
+fn a_launch_goes_on_when_the_queue_can_be_written_again() {
+    for terminals in [AFTER_OPEN, AFTER_START, AFTER_SEND] {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let (engine, _) = impatient(&stage, terminals);
+        tick_in_outage(&stage, &engine, || {
+            assert_eq!(goal(&stage, "a")["status"], "launching");
+            end_outage(&stage.home());
+        });
+        let log = log(&stage);
+        assert_eq!(goal(&stage, "a")["status"], "running", "{log}");
+        for call in ["workspace create", "agent start pf-a", "agent prompt pf-a"] {
+            assert_eq!(stage.count("calls.log", call), 1, "{call}");
+        }
+        assert_eq!(notices(&stage), 1);
+        assert_eq!(log.matches("ERROR the queue cannot be used: ").count(), 1);
+        assert!(log.contains("WARN the queue can be used again after "));
+    }
+}
+
+#[test]
+fn rounds_in_which_nothing_can_be_written_are_told_once() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    for turn in 1..=2 {
+        begin_outage(&stage.home());
+        engine.tick();
+        engine.tick();
+        let log = log(&stage);
+        assert_eq!(log.matches("ERROR ").count(), turn, "{log}");
+        // The second one comes so soon that only the log has it.
+        assert_eq!(notices(&stage), 1);
+        end_outage(&stage.home());
+        engine.tick();
+        assert_eq!(
+            goal(&stage, "a")["step"].as_u64().unwrap_or(0) + 1,
+            turn as u64
+        );
+        assert_eq!(goal(&stage, "a")["status"], "running");
+    }
+}
+
+#[test]
+fn a_signal_ends_the_wait_for_the_queue() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let (engine, stop) = impatient(&stage, AFTER_SEND);
+    tick_in_outage(&stage, &engine, || stop.store(true, Ordering::Relaxed));
+    // The next daemon finds it like this, and parks it.
+    assert_eq!(goal(&stage, "a")["status"], "launching");
+    let log = log(&stage);
+    assert!(log.contains("ERROR a: the launch crashed: cannot write the queue: "));
+}
+
+/// The daemon has nothing to write between the two, so it has to find out that the first one is over.
+#[test]
+fn a_second_outage_is_not_taken_for_the_first_one() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    begin_outage(&stage.home());
+    engine.tick();
+    end_outage(&stage.home());
+    command(&stage, &["done", "a"]);
+    engine.tick();
+    begin_outage(&stage.home());
+    add_by_hand(&stage, "b");
+    engine.tick();
+    let log = log(&stage);
+    assert_eq!(
+        log.matches("ERROR the queue cannot be used").count(),
+        2,
+        "{log}"
+    );
+    end_outage(&stage.home());
+}
+
+/// Commands of this process could not write either.
+fn add_by_hand(stage: &Stage, id: &str) {
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let goal = json!({"id": id, "prompt": "x", "status": "pending"});
+    queue["goals"].as_array_mut().unwrap().push(goal);
+    write(&stage.queue(), &queue.to_string());
+}
+
+#[test]
+fn a_launch_goes_on_when_the_queue_can_be_read_again() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let terminals: Terminals = |settings, backend| {
+        trap(settings, backend, |home| {
+            std::fs::rename(home.join("queue.json"), home.join("away")).unwrap();
+        })
+    };
+    let (engine, _) = impatient(&stage, terminals);
+    let home = stage.home();
+    tick_in_outage(&stage, &engine, || {
+        std::fs::rename(home.join("away"), home.join("queue.json")).unwrap();
+    });
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    assert_eq!(stage.count("calls.log", "agent prompt pf-a"), 1);
+    assert_eq!(notices(&stage), 1);
+}
+
+#[test]
+fn nothing_gets_into_another_home() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+    }
+    let (engine, _) = impatient(&stage, AFTER_SEND);
+    let (home, moved) = (stage.home(), stage.dir.join("moved"));
+    tick_in_outage(&stage, &engine, || {
+        std::fs::create_dir(stage.dir.join("new")).unwrap();
+        std::fs::copy(stage.queue(), stage.dir.join("new/queue.json")).unwrap();
+        std::fs::rename(&home, &moved).unwrap();
+        std::fs::rename(stage.dir.join("new"), &home).unwrap();
+    });
+    assert_eq!(goal(&stage, "a")["status"], "launching");
+    assert_eq!(goal(&stage, "b")["status"], "pending", "the round is over");
+}
+
+#[test]
+fn a_home_that_goes_ends_the_wait_for_the_queue() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let (engine, _) = impatient(&stage, AFTER_SEND);
+    let moved = stage.dir.join("moved");
+    tick_in_outage(&stage, &engine, || {
+        std::fs::rename(stage.home(), &moved).unwrap();
+    });
+    assert!(!stage.home().exists());
+    assert_eq!(notices(&stage), 1);
+    engine.tick();
+    assert_eq!(notices(&stage), 1);
+}
+
 // --- Crashes ----------------------------------------------------------------------
 
 #[test]
@@ -375,19 +632,17 @@ fn a_panic_ends_only_the_work_on_one_goal() {
 }
 
 #[test]
-fn a_park_that_cannot_be_written_is_still_a_crash() {
+fn a_park_that_cannot_be_written_waits_until_it_can() {
     let stage = Stage::new();
     add(&stage, "a", &two_steps());
-    let mut engine = engine(&stage);
-    engine.tick();
+    engine(&stage).tick();
     stage.behave("pf-a", "nodeliver");
-    engine.settings.terminals = that_spoils_the_queue;
-    engine.tick();
+    impatient(&stage, that_spoils_the_queue).0.tick();
     let a = goal(&stage, "a");
-    assert_eq!(a["park_reason"], "the launch crashed", "{a}");
+    let why = a["park_reason"].as_str().unwrap();
+    assert!(why.starts_with("cannot confirm that the prompt"), "{why}");
     let log = log(&stage);
-    let line = "ERROR a: collecting the result crashed: cannot write the queue: ";
-    assert!(log.contains(line), "{log}");
+    assert!(log.contains("ERROR the queue cannot be used: ") && !log.contains("crashed"));
 }
 
 #[test]
@@ -439,7 +694,7 @@ fn a_verdict_is_not_lost_if_the_queue_cannot_be_written() {
     spoil_the_next_write(&stage.home());
     engine.tick();
     assert!(file.is_file());
-    assert!(log(&stage).contains("ERROR processing verdicts crashed: cannot write the queue: "));
+    assert!(log(&stage).contains("ERROR the queue cannot be used: "));
     engine.tick();
     assert_eq!(goal(&stage, "a")["status"], "done");
     assert!(!file.exists());
