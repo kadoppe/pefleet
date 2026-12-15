@@ -1,8 +1,10 @@
 //! `pefleet card` and `pefleet inbox`, next to a queue that moves
 
+use std::fs;
 use std::io::Write;
+use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -106,6 +108,30 @@ fn worker_before_gate(s: &mut Scene) -> String {
     s.tip("pefleet/search").trim().to_string()
 }
 
+/// The only open card, and its file
+fn the_card(s: &Scene) -> (PathBuf, Value) {
+    let cards = s.stage.dir.join("state-home/pefleet/cards");
+    let files = fs::read_dir(&cards).unwrap().flatten();
+    let mut files = files.map(|file| file.path());
+    let file = files.find(|path| path.extension().is_some_and(|end| end == "json"));
+    let file = file.expect("a card");
+    let card = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    (file, card)
+}
+
+fn edit_card(s: &Scene, key: &str, value: Value) {
+    let (file, mut card) = the_card(s);
+    card[key] = value;
+    write(&file, &card.to_string());
+}
+
+/// The person has just written an answer, as `inbox` keeps it.
+fn answer_in_the_file(s: &Scene) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let answer = json!({"answer": "text", "text": "Why?", "at": now.as_secs(), "via": "inbox"});
+    edit_card(s, "answers", json!([answer]));
+}
+
 #[test]
 fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
     play_on_one_terminal(|s| {
@@ -135,13 +161,24 @@ fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
         assert!(!shown.contains("No card."), "{shown}");
         assert!(!shown.contains("has changed"), "{shown}");
 
-        // Whoever looks after the queue has read the work.
+        // The worker waits for no answer, so whoever looks after the queue hears of it at once.
         s.set("CLAUDE_CODE_SESSION_ID", "other");
+        s.run("wait --timeout-min 0");
+        let asked_at = the_card(s).1["asked_at"].clone();
+        answer_in_the_file(s);
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains("search has an answer"), "{said}");
+        edit_card(s, "answers", json!([]));
+
+        // Whoever looks after the queue has read the work.
+        thread::sleep(Duration::from_millis(1100));
         write_card(s, "Read and tried");
         s.run(&write_it);
         let shown = s.run("inbox");
         assert!(shown.contains("Read and tried"), "{shown}");
         assert!(!shown.contains("Written by the worker"), "{shown}");
+        // It is still the same question.
+        assert_eq!(the_card(s).1["asked_at"], asked_at);
     });
 }
 
@@ -191,15 +228,7 @@ fn a_worker_is_not_told_to_take_the_answer_of_the_person() {
         let tip = worker_before_gate(s);
         let write_it = format!("card --goal search --commit {tip} card.json");
         s.run(&write_it);
-        let cards = s.stage.dir.join("state-home/pefleet/cards");
-        let file = std::fs::read_dir(&cards).unwrap().flatten();
-        let file = file.map(|file| file.path());
-        let mut files = file.filter(|path| path.extension().is_some_and(|end| end == "json"));
-        let file = files.next().expect("a card");
-        let mut card: Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        card["answers"] = json!([{"answer": "text", "text": "Why?", "at": 1, "via": "inbox"}]);
-        write(&file, &card.to_string());
+        answer_in_the_file(s);
         let refused = s.refused(&write_it);
         assert!(refused.contains("go on without a card"), "{refused}");
         assert!(!refused.contains("--take"), "{refused}");

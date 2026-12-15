@@ -70,7 +70,7 @@ If a gate comes after a step, the request says so, and how the worker can write 
 If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.
 ```
 
-It does no harm in a step without a gate after it. For no cards from workers, use copies of the shipped requests without the sentence. The worker needs [permission for the command](OPERATING.md#writing-a-card).
+It does no harm in a step without a gate after it. For no cards from workers, use copies of the shipped requests without the sentence. The worker needs [permission for the command and the file](OPERATING.md#writing-a-card).
 
 ### Shipped pipelines and checks
 

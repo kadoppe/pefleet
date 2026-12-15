@@ -254,7 +254,7 @@ The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-c
 - **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), and `q` leaves.
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
-- **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now.
+- **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
 - If its output goes to a program or a file, it prints everything once and ends.
 
@@ -306,7 +306,7 @@ A card is a JSON object for somebody who has forgotten all of it:
 ```
 
 ```bash
-pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate, or a parked one
+pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate or at the step before it, or a parked one
 pefleet card release-date card.json                     # a question that is about no goal
 pefleet card --close release-date --say "It is out."    # what came of the answer
 ```
@@ -315,7 +315,7 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
 - **The worker of the step before a gate writes the first card,** if [its request asks for one](PIPELINES.md#a-card-for-the-gate), before it declares completion. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same.
-- **The worker has to be allowed to run `pefleet card`.** If Claude Code asks you first, the goal stops [at a dialog](#a-worker-at-a-dialog). `Bash(pefleet card:*)` under `permissions.allow` in your settings for Claude Code allows it. If you name the state with `PEFLEET_HOME`, the command in the request begins with that, and as far as we know this entry does not cover it. Then allow the command as the request has it.
+- **The worker has to be allowed to run `pefleet card`.** If Claude Code asks you first, the goal stops [at a dialog](#a-worker-at-a-dialog). `Bash(pefleet card:*)` under `permissions.allow` in your settings for Claude Code allows it. It also writes the file `card.json` into the directory of the goal, `.pefleet/goals/<goal ID>`, which is outside of its worktree. If you name the state with `PEFLEET_HOME`, or the goal works in another repository than that of the queue, the command in the request begins with `PEFLEET_HOME=`, and as far as we know this entry does not cover it. Then allow the command as the request has it.
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`.
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so.
@@ -324,7 +324,7 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 
 #### Reading an answer
 
-`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
+`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. If a worker has written it before its gate, everybody hears at once, because that worker does not wait. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
 
 ```bash
 pefleet card --take release-date

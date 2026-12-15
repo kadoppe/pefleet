@@ -1664,6 +1664,24 @@ fn what_a_worker_is_sent() {
     );
 }
 
+/// From its own worktree, a worker finds the queue of that repository, but not that of another one.
+#[test]
+fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
+    let mut scene = Scene::new();
+    let goal = scene.goal(json!({"step": 2}));
+    let named = format!("Run `PEFLEET_HOME={}", scene.stage.home().display());
+    for (queue_of, finds) in [("repo", true), ("other", false)] {
+        let dir = scene.stage.dir.join(queue_of);
+        if !finds {
+            repository(&dir);
+        }
+        scene.settings.cwd = dir;
+        let request = scene.request(&goal, What::Step, "").unwrap();
+        assert_eq!(request.contains("Run `pefleet card --goal a "), finds);
+        assert_eq!(request.contains(&named), !finds, "{request}");
+    }
+}
+
 /// Which of them comes before a gate depends on the pipeline. Nothing comes before one after `land`.
 #[test]
 fn the_shipped_requests_ask_for_a_card() {

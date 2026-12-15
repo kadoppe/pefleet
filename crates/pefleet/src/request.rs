@@ -363,6 +363,25 @@ impl Requests<'_> {
         Ok(lines.join("\n"))
     }
 
+    /// A command that the worker can run where it is. In another repository than that of the queue, it has to name the
+    /// queue, also if git does not say which one this is.
+    fn command_for(&self, goal: &Goal, words: &str) -> String {
+        let settings = self.settings;
+        let dir = alt(goal.get("worktree"), goal.get("cwd"));
+        let dir = Path::new(dir.as_str().unwrap_or("."));
+        let common = |dir| Repo { git: self.git, dir }.common();
+        let finds_queue = settings.given_home().is_some()
+            || match (common(dir), common(&settings.cwd)) {
+                (None, None) => dir == settings.cwd,
+                (its, ours) => its == ours,
+            };
+        if finds_queue {
+            return settings.command(words);
+        }
+        let home = program::quoted(&settings.cwd.join(&settings.home));
+        format!("PEFLEET_HOME={home} pefleet {words}")
+    }
+
     /// What a worker has to know about the gate after its step, and how it writes the card for it. Whether it writes one
     /// is up to the request of the step.
     fn gate_rule(&self, goal: &Goal, gate: &Step) -> Result<String, String> {
@@ -382,10 +401,8 @@ impl Requests<'_> {
             ),
             None => ("", String::new()),
         };
-        let language = self.settings.command("card --language");
-        let write = self
-            .settings
-            .command(&format!("card --goal {id}{commit} {file}"));
+        let language = self.command_for(goal, "card --language");
+        let write = self.command_for(goal, &format!("card --goal {id}{commit} {file}"));
         Ok(format!(
             "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} If the request for this step asks for a card, write it after your last commit and before you declare completion. It is for somebody who has forgotten all of this. Run `{language}` first. Then write one JSON object to {file}, with the texts `title` (the question, on one line of at most 100 characters), `about` (why this exists, who wanted it and what changes), `decide` (what the person has to decide, and what happens after a yes), `recommend` (what you would do, and why) and `unsure` (what you did not check, and what can go wrong), and if it helps `more`, a list of links and files. No secrets. Run `{write}`.{which} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
             gate.name()
