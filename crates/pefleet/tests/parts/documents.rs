@@ -248,6 +248,22 @@ fn the_skill_for_feedback_has_the_questions_of_the_forms() {
     }
 }
 
+/// An issue that an agent writes has the same headings as one from the form. The first two fields of the form are questions
+/// about the problem, which needs no heading.
+#[test]
+fn the_skill_for_goals_has_the_parts_of_an_issue() {
+    let form = read(&root().join(".github/ISSUE_TEMPLATE/idea.yml"));
+    let parts = between(&form, "      label: ", '\n').split_off(2);
+    assert_eq!(parts.len(), 4, "{parts:?}");
+    let skill = read(&root().join("claude-plugin/skills/add-goals/SKILL.md"));
+    for part in parts {
+        assert!(
+            skill.contains(&format!("| `### {part}` |")),
+            "not in the skill: {part}"
+        );
+    }
+}
+
 /// A run that nobody watches may call only what the documentation lists. So it has to list what the skill calls, in the
 /// same form, and nothing else.
 #[test]
