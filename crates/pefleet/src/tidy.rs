@@ -16,7 +16,7 @@ use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
 use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
-use crate::engine::{Engine, Failure, Refused, now};
+use crate::engine::{Engine, Failure, Fault, Refused, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
@@ -558,7 +558,8 @@ impl Engine {
     fn retire(&self, id: &str, seen: Stamp, branch: &Branch) -> Chain<bool> {
         // Not under the lock: this can wait for git.
         self.need_own_home()?;
-        let lock = self.store.lock().map_err(Halt::NoQueue)?;
+        let failed = |why| Halt::NoQueue(Fault::write(why));
+        let lock = self.lock().map_err(failed)?;
         let Ok(queue) = lock.read() else {
             drop(lock);
             // If it can be read again, the next round tries this anew.

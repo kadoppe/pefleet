@@ -1575,6 +1575,9 @@ only say where the branch was when the card was written, and not that somebody h
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
 
+The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
+checks whether it has followed: a card in another language still says more than none.
+
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
 hides what is over, and the next command for that queue tidies it away.

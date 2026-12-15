@@ -191,7 +191,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]";
+    const USAGE: &str =
+        "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
     let mut wishes = top::Wishes::default();
@@ -199,6 +200,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         match option {
             "--still" => wishes.still = true,
             "--ascii" => wishes.ascii = true,
+            "--terminal-colors" => wishes.scheme = true,
             "--all" => all = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
@@ -1206,7 +1208,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
 /// Delete the files of a goal that is not in the queue any more. False if there is nothing to delete.
 fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     // Nobody can add a goal with this ID meanwhile.
-    let lock = engine.store.lock()?;
+    let lock = engine.lock()?;
     let gone = lock.read()?.goal(id).is_none();
     if !gone || files::left_behind(&engine.settings, id).is_none() {
         return Ok(false);

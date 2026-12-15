@@ -15,7 +15,7 @@ use crate::queues;
 use crate::screen::harmless;
 use crate::stop;
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --close NAME | card --close --goal ID";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --close NAME | card --close --goal ID | card --language";
 
 #[derive(Default)]
 struct Wish<'a> {
@@ -23,6 +23,7 @@ struct Wish<'a> {
     commit: Option<&'a str>,
     from: Option<&'a str>,
     close: bool,
+    language: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
 }
@@ -36,6 +37,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--commit" => wish.commit = Some(options.value_of(word)?),
             "--from" => wish.from = Some(options.value_of(word)?),
             "--close" => wish.close = options.flag(word)?,
+            "--language" => wish.language = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
             _ => wish.words.push(word),
@@ -46,6 +48,13 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let wish = wish(words)?;
+    if wish.language {
+        if words.len() > 1 {
+            return told(USAGE);
+        }
+        say(&language(&engine.settings.card_language()));
+        return Ok(());
+    }
     let cards = Cards::of(engine.settings.given.as_ref())?;
     let (name, file) = match (wish.goal, &wish.words[..]) {
         (Some(goal), []) if wish.close => (goal, None),
@@ -116,6 +125,18 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         place.in_words()
     ));
     Ok(())
+}
+
+/// For the agent that writes a card. Nobody can check whether it does so.
+fn language(wanted: &str) -> String {
+    let wanted: String = harmless(wanted).collect();
+    match wanted.trim() {
+        "" => {
+            "Write cards in the language of the person. PEFLEET_CARD_LANGUAGE can name another one."
+                .into()
+        }
+        wanted => format!("Write cards in {wanted}."),
+    }
 }
 
 fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) -> Done {

@@ -299,6 +299,8 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 **Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
 
+With `--terminal-colors`, `top` takes the background, the text and the palette that you have chosen for your terminal, as [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) always does. A color means the same as before. But a palette has no shades, so what is old or over is only faint, what is new is not brighter, and panels have no tint.
+
 **Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. In names and texts, only these same characters are replaced.
 
 ### The diff of a goal
