@@ -1,0 +1,118 @@
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 12:00 --compare-until 2026-12-12 13:00
+BEFORE  2026-12-12 12:00:00 to 2026-12-12 13:00:00, 1h00m, limit 2
+AFTER   2026-12-12 15:00:00 to 2026-12-12 16:30:00, 1h30m, limit 4
+
+GOALS                                 BEFORE       AFTER       DIFFERENCE
+done                                  12           10          -2
+done per 24 hours                     288          160         -128
+done after `look`                     100%         100%        0 points
+
+WAITED, PER GOAL DONE                 BEFORE       AFTER       DIFFERENCE
+db, while step test used it           11m00s (11)  45s (9)     -10m15s
+total                                 11m00s (11)  45s (9)     -10m15s
+
+WORKED, PER VISIT TO THE STEP         BEFORE       AFTER       DIFFERENCE
+work                                  1m38s (15)   1m35s (13)  -3s
+test                                  3m00s (12)   1m10s (10)  -1m50s
+
+SLOTS, READY AND PERSON               BEFORE       AFTER       DIFFERENCE
+all slots taken                       20%          0%          -20 points
+ready to start at the end             -            1           -
+waited to start, per goal done        -            0s          -
+at gates, per goal done               1m03s        1m03s       0s
+nobody worked while goals were there  1%           2%          +1 point
+
+AGAIN, PER 100 VISITS TO THE STEP     BEFORE       AFTER       DIFFERENCE
+sent back from look                   20 (15)      23 (13)     +3
+
+(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 11:00
+BEFORE  2026-12-12 12:00:00 to 2026-12-12 15:00:00, 3h00m, limit 2
+AFTER   2026-12-12 15:00:00 to 2026-12-12 16:30:00, 1h30m, limit 4
+The history begins at 2026-12-12 12:00:00
+
+GOALS                                 BEFORE       AFTER       DIFFERENCE
+done                                  12           10          -2
+done per 24 hours                     96           160         +64
+done after `look`                     100%         100%        0 points
+
+WAITED, PER GOAL DONE                 BEFORE       AFTER       DIFFERENCE
+db, while step test used it           11m00s (11)  45s (9)     -10m15s
+total                                 11m00s (11)  45s (9)     -10m15s
+
+WORKED, PER VISIT TO THE STEP         BEFORE       AFTER       DIFFERENCE
+work                                  1m38s (15)   1m35s (13)  -3s
+test                                  3m00s (12)   1m10s (10)  -1m50s
+
+SLOTS, READY AND PERSON               BEFORE       AFTER       DIFFERENCE
+all slots taken                       7%           0%          -7 points
+ready to start at the end             -            1           -
+waited to start, per goal done        -            0s          -
+at gates, per goal done               1m03s        1m03s       0s
+nobody worked while goals were there  0%           2%          +2 points
+
+AGAIN, PER 100 VISITS TO THE STEP     BEFORE       AFTER       DIFFERENCE
+sent back from look                   20 (15)      23 (13)     +3
+
+(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 15:08 --compare-since 2026-12-12 12:00
+Cannot tell whether anything is different: 4 goals done after, and it takes at least 10
+BEFORE  2026-12-12 12:00:00 to 2026-12-12 15:00:00, 3h00m, limit 2
+AFTER   2026-12-12 15:00:00 to 2026-12-12 15:08:00, 8m00s, limit 4
+
+GOALS                              BEFORE       AFTER      DIFFERENCE
+done                               12           4          -8
+done per 24 hours                  96           720        +624
+done after `look`                  100%         100%       0 points
+
+WAITED, PER GOAL DONE              BEFORE       AFTER      DIFFERENCE
+db, while step test used it        11m00s (11)  38s (5)    -10m22s
+total                              11m00s (11)  38s (5)    -10m22s
+
+WORKED, PER VISIT TO THE STEP      BEFORE       AFTER      DIFFERENCE
+work                               1m38s (15)   2m30s (6)  +52s
+test                               3m00s (12)   1m12s (5)  -1m48s
+
+SLOTS, READY AND PERSON            BEFORE       AFTER      DIFFERENCE
+all slots taken                    7%           0%         -7 points
+ready to start at the end          -            1          -
+waited to start, per goal done     -            0s         -
+at gates, per goal done            1m03s        1m03s      0s
+
+AGAIN, PER 100 VISITS TO THE STEP  BEFORE       AFTER      DIFFERENCE
+sent back from look                20 (15)      0 (4)      -20
+
+(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 10:00 --compare-until 2026-12-12 11:00
+Cannot compare: nothing is recorded for the time before. What goals do is written to DIR/home/history.jsonl
+$ pefleet insights --since 2026-12-12 11:00 --until 2026-12-12 12:00 --compare-since 2026-12-12 10:00
+Cannot compare: nothing is recorded for either time. What goals do is written to DIR/home/history.jsonl
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 15:00
+! pefleet: the time of --compare-since has to be before that of --compare-until, which is the time of --since if it is missing
+(exit code 1)
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 12:00 --compare-until 2026-12-12 15:01
+! pefleet: the period of --compare-since has to end before that of --since begins
+(exit code 1)
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-until 2026-12-12 13:00
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
+(exit code 1)
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since noon
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
+(exit code 1)
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since
+! pefleet: unknown option, or one without a value: --compare-since
+! usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
+(exit code 1)
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2d --compare-since 3d
+! pefleet: option given twice: --compare-since
+(exit code 1)
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 11:00
+BEFORE  2026-12-12 12:00:00 to 2026-12-12 15:00:00, 3h00m, limit 2
+AFTER   2026-12-12 15:00:00 to 2026-12-12 16:30:00, 1h30m, limit 4
+The history begins at 2026-12-12 12:00:00
+Incomplete: for 2% of the time of goals under way before, nobody knows where they were
+$ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 11:00
+Cannot tell whether anything is different: for 37% of the time of goals under way before, nobody knows where they were
+BEFORE  2026-12-12 12:00:00 to 2026-12-12 15:00:00, 3h00m, limit 2
+AFTER   2026-12-12 15:00:00 to 2026-12-12 16:30:00, 1h30m, limit 4
+The history begins at 2026-12-12 12:00:00

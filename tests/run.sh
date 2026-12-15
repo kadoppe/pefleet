@@ -6,7 +6,7 @@
 #     test_*            the group "general": the terminal is only there so that a goal gets on, or there is none.
 #                       Once, on the stand-in that GENERAL_ON names. That does not make them tests of this terminal
 #     terminal_test_*   the subject is what pefleet asks of the terminal, or what that answers. On every terminal
-#     herdr_test_*, rex_test_*, tmux_test_*   only this terminal can do it, or the test needs it. Only there
+#     herdr_test_*, rex_test_*, tmux_test_*, orca_test_*   only this terminal can do it, or the test needs it. Only there
 #   --group GROUP        only what belongs to general, herdr, rex, tmux or orca
 #   --all-on TERMINAL    every test there is, on one of these terminals, for a release. Only a test that needs another
 #                        terminal still uses that. TEST_BACKEND=TERMINAL in the environment means the same
@@ -99,9 +99,9 @@ calls() { cat "$STUB/calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 rex_calls() { cat "$STUB/rex-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 tmux_calls() { cat "$STUB/tmux-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 orca_calls() { cat "$STUB/orca-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
-# Places opened and closed for workers, whatever the backend
+# Places opened and really closed for workers, whatever the backend
 opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') + $(tmux_calls '^new-session ') + $(orca_calls '^terminal create ') )); }
-closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-pane ') + $(orca_calls '^terminal close ') )); }
+closed() { cat "$STUB/closed.log" 2>/dev/null | wc -l | tr -d ' '; }
 
 # Write step definitions (a JSON array) to a file and print its path
 steps_file() { printf '%s\n' "$1" > "$T/steps.json"; echo "$T/steps.json"; }
@@ -3049,7 +3049,8 @@ herdr_test_clean_of_an_adopted_goal_leaves_its_terminal() {
   with_agent; quiet adopt final --worktree "$OLD" --agent searcher; quiet p approve x; eq "done" "$(status x)"
   touch "$OLD/junk"; ng quiet p clean x; ok test -d "$OLD"; rm "$OLD/junk"
   has "$(p clean x 2>/dev/null)" "herdr agent rename pf-x searcher"
-  ng test -e "$OLD"; ok quiet git rev-parse --verify refs/heads/feature/x; eq 0 "$(closed)"; ok test -e "$STUB/agents/pf-x"
+  ng test -e "$OLD"; ok quiet git rev-parse --verify refs/heads/feature/x; ok test -e "$STUB/agents/pf-x"
+  eq 0 "$(calls '^workspace close')" "nobody even asks"
   has "$(p rm x)" "herdr agent rename pf-x searcher"
 }
 

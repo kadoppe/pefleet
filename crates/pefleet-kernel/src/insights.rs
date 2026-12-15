@@ -33,6 +33,8 @@ const SAME_OF_TEN: usize = 9;
 const FULL_TENTHS: i64 = 8;
 /// More goals at once only make a line longer if goals under way wait for more than this part of the time of the work.
 const WAITED_PART: i64 = 10;
+/// So many rejections, or fixes that the same check asked for, are worth a word.
+pub const AGAIN: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Period {
@@ -178,6 +180,8 @@ pub struct PersonWait {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct StepInsights {
     pub step: String,
+    /// How many visits ended: the goal went on, was sent back, or left the queue. Not if it only waited to begin
+    pub ended: usize,
     /// As in [`crate::times::StepTimes`], with the launch
     pub working: i64,
     /// For each resource, how long goals at this step had it
@@ -233,6 +237,14 @@ impl Insights {
         self.causes_if(|_| true)
     }
 
+    /// Those that have a line: with too few goals for a suggestion, also small ones
+    pub fn named_causes(&self) -> (Vec<Cause>, i64) {
+        match self.why_not {
+            Some(WhyNot::FewGoals) => self.all_causes(),
+            _ => self.causes(),
+        }
+    }
+
     fn causes_if(&self, fits: impl Fn(&Cause) -> bool) -> (Vec<Cause>, i64) {
         let mut causes: Vec<Cause> = Vec::new();
         for part in &self.waiting {
@@ -263,6 +275,18 @@ impl Insights {
 
     pub fn waited(&self) -> i64 {
         self.waiting.iter().map(|part| part.secs).sum()
+    }
+
+    /// The part of that for what parked goals held
+    pub fn held_by_parked(&self) -> i64 {
+        let held = self.waiting.iter();
+        let held = held.filter(|part| part.holder == Some(Holder::Parked));
+        held.map(|part| part.secs).sum()
+    }
+
+    /// Is it unknown for too much of the time where goals were?
+    pub fn has_holes(&self) -> bool {
+        self.unknown_secs * HOLES_PART > self.known_secs + self.unknown_secs
     }
 
     pub fn worked(&self) -> i64 {
@@ -337,12 +361,11 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
     visits(past, period, &mut found, &mut steps);
     found.steps = steps.in_order();
 
-    let unknown = found.unknown_secs;
-    found.complete = known && unknown == 0;
+    found.complete = known && found.unknown_secs == 0;
     found.why_not = match () {
         _ if !known => Some(WhyNot::NoHistory),
         _ if found.moved < GOALS_MIN => Some(WhyNot::FewGoals),
-        _ if unknown * HOLES_PART > found.known_secs + unknown => Some(WhyNot::Holes),
+        _ if found.has_holes() => Some(WhyNot::Holes),
         _ => None,
     };
     if found.why_not.is_none() {
@@ -721,6 +744,14 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
         // Otherwise a line is missing in between.
         let visit = visit.filter(|visit| was.is_some_and(|(step, _)| step == visit.step));
         let back = line.event == "reject";
+        // Where a line is missing, the work is not known either, so that visit does not count.
+        if counts
+            && let (Some((_, state)), Some(visit)) = (was, &visit)
+            && state != "waiting"
+            && (back || line.state.is_none() || visit.step != line.step)
+        {
+            steps.at(visit.step, visit.index).ended += 1;
+        }
         if back
             && counts
             && let Some((step, _)) = was

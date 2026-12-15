@@ -1811,5 +1811,482 @@
         "expect": {"slots": {"ready_secs": null}, "not_started": {"waited_secs": null, "end": null}}
       }
     ]
+  },
+  {
+    "name": "two periods of different length: waiting is for each goal done, and work for each visit to the step that ended, but not for one that only waited before it. A cause that has a line in one period has its true number in the other",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 50},
+      [0, "b0", "launch", "work", "starting"],
+      [0, "b1", "launch", "work", "starting"],
+      [0, "b2", "launch", "work", "starting"],
+      [0, "b3", "launch", "work", "starting"],
+      [0, "b4", "launch", "work", "starting"],
+      [0, "b5", "launch", "work", "starting"],
+      [0, "b6", "launch", "work", "starting"],
+      [0, "b7", "launch", "work", "starting"],
+      [0, "b8", "launch", "work", "starting"],
+      [0, "b9", "launch", "work", "starting"],
+      [100, "b0", "done", "work", null],
+      [100, "b1", "done", "work", null],
+      [100, "b2", "done", "work", null],
+      [100, "b3", "done", "work", null],
+      [100, "b4", "done", "work", null],
+      [100, "b5", "done", "work", null],
+      [100, "b6", "start", "test", "working"],
+      [100, "b7", "wait", "test", "waiting"],
+      [100, "b8", "wait", "test", "waiting"],
+      [100, "b9", "wait", "test", "waiting"],
+      [400, "b6", "done", "test", null],
+      [400, "b7", "start", "test", "working"],
+      [700, "b7", "done", "test", null],
+      [700, "b8", "start", "test", "working"],
+      [800, "b8", "done", "test", null],
+      [800, "b9", "start", "test", "working"],
+      [850, "b9", "done", "test", null],
+      [1000, "a0", "launch", "work", "starting"],
+      [1000, "a1", "launch", "work", "starting"],
+      [1000, "a2", "launch", "work", "starting"],
+      [1000, "a3", "launch", "work", "starting"],
+      [1000, "a4", "launch", "work", "starting"],
+      [1000, "a5", "launch", "work", "starting"],
+      [1000, "a6", "launch", "work", "starting"],
+      [1000, "a7", "launch", "work", "starting"],
+      [1000, "a8", "launch", "work", "starting"],
+      [1000, "a9", "launch", "work", "starting"],
+      [1000, "a10", "launch", "work", "starting"],
+      [1000, "a11", "launch", "work", "starting"],
+      [1150, "a0", "done", "work", null],
+      [1150, "a1", "done", "work", null],
+      [1150, "a2", "done", "work", null],
+      [1150, "a3", "done", "work", null],
+      [1150, "a4", "done", "work", null],
+      [1150, "a5", "done", "work", null],
+      [1150, "a6", "done", "work", null],
+      [1150, "a7", "done", "work", null],
+      [1150, "a8", "done", "work", null],
+      [1150, "a9", "done", "work", null],
+      [1150, "a10", "start", "test", "working"],
+      [1150, "a11", "wait", "test", "waiting"],
+      [1200, "gone", "wait", "test", "waiting"],
+      [1210, "gone", "remove", "test", null],
+      [1350, "a10", "done", "test", null],
+      [1350, "a11", "start", "test", "working"],
+      [1400, "a11", "done", "test", null]
+    ],
+    "compares": [
+      {
+        "before": [0, 1000],
+        "after": [1000, 3000],
+        "expect": {
+          "doubts": [],
+          "numbers": [
+            {"what": "done", "unit": "goals", "before": 10, "after": 12, "difference": 2, "counts": null},
+            {"what": "done_rate", "unit": "goals_per_day", "before": 864, "after": 518, "difference": -346, "counts": null},
+            {"what": "done_after", "step": "work", "unit": "percent_of_done", "before": 60, "after": 83, "difference": 23, "counts": null},
+            {"what": "done_after", "step": "test", "unit": "percent_of_done", "before": 40, "after": 17, "difference": -23, "counts": null},
+            {"what": "waited", "kind": "resource", "name": "db", "used_by": "test", "holder": "working", "unit": "secs_per_done", "before": 160, "after": 18, "difference": -142, "counts": {"before": 3, "after": 2}},
+            {"what": "waited_other", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "waited_total", "unit": "secs_per_done", "before": 160, "after": 18, "difference": -142, "counts": {"before": 3, "after": 2}},
+            {"what": "in_line_start", "unit": "goals", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "in_line_end", "unit": "goals", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "worked", "step": "work", "unit": "secs_per_visit", "before": 100, "after": 150, "difference": 50, "counts": {"before": 10, "after": 12}},
+            {"what": "worked", "step": "test", "unit": "secs_per_visit", "before": 188, "after": 125, "difference": -63, "counts": {"before": 4, "after": 2}},
+            {"what": "slots_full", "unit": "percent_of_time", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "ready_end", "unit": "goals", "before": null, "after": null, "difference": null, "counts": null},
+            {"what": "waited_to_start", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "at_gates", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "parked", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "held_by_parked", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "alone", "unit": "percent_of_time", "before": 0, "after": 0, "difference": 0, "counts": null}
+          ]
+        }
+      },
+      {
+        "before": [0, 500],
+        "after": [500, 1000],
+        "expect": {"doubts": [{"period": "before", "why": "few_done"}, {"period": "after", "why": "few_done"}]},
+        "has": [
+          {"what": "in_line_start", "unit": "goals", "before": 0, "after": 2, "difference": 2, "counts": null},
+          {"what": "in_line_end", "unit": "goals", "before": 2, "after": 0, "difference": -2, "counts": null}
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ten goals have to be done in a period to tell anything. Without any, nothing can be divided by them",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 50},
+      [0, "long", "launch", "work", "starting"],
+      [100, "g0", "launch", "work", "starting"],
+      [100, "g1", "launch", "work", "starting"],
+      [100, "g2", "launch", "work", "starting"],
+      [100, "g3", "launch", "work", "starting"],
+      [100, "g4", "launch", "work", "starting"],
+      [100, "g5", "launch", "work", "starting"],
+      [100, "g6", "launch", "work", "starting"],
+      [100, "g7", "launch", "work", "starting"],
+      [100, "g8", "launch", "work", "starting"],
+      [100, "g9", "launch", "work", "starting"],
+      [150, "g0", "done", "work", null],
+      [150, "g1", "done", "work", null],
+      [150, "g2", "done", "work", null],
+      [150, "g3", "done", "work", null],
+      [150, "g4", "done", "work", null],
+      [150, "g5", "done", "work", null],
+      [150, "g6", "done", "work", null],
+      [150, "g7", "done", "work", null],
+      [150, "g8", "done", "work", null],
+      [190, "g9", "done", "work", null]
+    ],
+    "compares": [
+      {
+        "before": [0, 100],
+        "after": [100, 190],
+        "expect": {"doubts": [{"period": "before", "why": "few_done"}, {"period": "after", "why": "few_done"}]},
+        "has": [
+          {"what": "done", "unit": "goals", "before": 0, "after": 9, "difference": 9, "counts": null},
+          {"what": "done_rate", "unit": "goals_per_day", "before": 0, "after": 8640, "difference": 8640, "counts": null},
+          {"what": "done_after", "step": "work", "unit": "percent_of_done", "before": null, "after": 100, "difference": null, "counts": null},
+          {"what": "waited_total", "unit": "secs_per_done", "before": null, "after": 0, "difference": null, "counts": {"before": 0, "after": 0}},
+          {"what": "at_gates", "unit": "secs_per_done", "before": null, "after": 0, "difference": null, "counts": null},
+          {"what": "worked", "step": "work", "unit": "secs_per_visit", "before": null, "after": 70, "difference": null, "counts": {"before": 0, "after": 9}}
+        ]
+      },
+      {
+        "before": [0, 100],
+        "after": [100, 191],
+        "expect": {"doubts": [{"period": "before", "why": "few_done"}]}
+      }
+    ]
+  },
+  {
+    "name": "nothing is recorded for the earlier period: that is not zero, also if the queue knows about a goal that waited then",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 2000, "event": "run", "pid": 1, "version": "0.13.0", "limit": 50},
+      [2000, "a", "launch", "work", "starting"],
+      [2100, "a", "arrive", "look", "gate"],
+      [2200, "a", "done", "look", null]
+    ],
+    "compares": [
+      {
+        "before": [0, 1000],
+        "after": [2000, 3000],
+        "goals": [{"id": "q", "status": "waiting", "step": 1, "times": {"since": 100, "step": "test", "state": "waiting", "at": 500, "steps": {}}}],
+        "as_of": 3000,
+        "expect": {"doubts": [{"period": "before", "why": "no_history"}, {"period": "after", "why": "few_done"}]},
+        "has": [
+          {"what": "done", "unit": "goals", "before": null, "after": 1, "difference": null, "counts": null},
+          {"what": "done_after", "step": "look", "unit": "percent_of_done", "before": null, "after": 100, "difference": null, "counts": null},
+          {"what": "waited_total", "unit": "secs_per_done", "before": null, "after": 1000, "difference": null, "counts": {"before": null, "after": 1}},
+          {"what": "in_line_end", "unit": "goals", "before": null, "after": 1, "difference": null, "counts": null},
+          {"what": "slots_full", "unit": "percent_of_time", "before": null, "after": 0, "difference": null, "counts": null},
+          {"what": "at_gates", "unit": "secs_per_done", "before": null, "after": 100, "difference": null, "counts": null},
+          {"what": "worked", "step": "work", "unit": "secs_per_visit", "before": null, "after": 100, "difference": null, "counts": {"before": null, "after": 1}},
+          {"what": "alone", "unit": "percent_of_time", "before": null, "after": 10, "difference": null, "counts": null}
+        ]
+      }
+    ]
+  },
+  {
+    "name": "what one period does not know has no difference: how many goals were ready to start, or where a goal was, also if too few got done",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 1},
+      [0, "a", "launch", "work", "starting", {"ready": 2}],
+      [50, "a", "done", "work", null, {"ready": 2}],
+      [100, "b", "launch", "work", "starting"],
+      [190, "b", "done", "work", null],
+      [200, "c", "launch", "work", "starting"],
+      [250, "c", "arrive", "look", "gate", {"was": "test/working", "since": 210}],
+      [260, "c", "done", "look", null]
+    ],
+    "compares": [
+      {
+        "before": [0, 100],
+        "after": [100, 200],
+        "has": [
+          {"what": "ready_end", "unit": "goals", "before": 2, "after": null, "difference": null, "counts": null},
+          {"what": "waited_to_start", "unit": "secs_per_done", "before": 100, "after": null, "difference": null, "counts": null},
+          {"what": "slots_full", "unit": "percent_of_time", "before": 50, "after": 90, "difference": 40, "counts": null}
+        ]
+      },
+      {
+        "before": [0, 100],
+        "after": [200, 300],
+        "expect": {"doubts": [{"period": "before", "why": "few_done"}, {"period": "after", "why": "few_done"}, {"period": "after", "why": "holes"}]}
+      }
+    ]
+  },
+  {
+    "name": "what was done again has a number from three times in one of the periods on, for each hundred visits that ended",
+    "steps": [
+      {"name": "work"},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 50},
+      [0, "a", "launch", "work", "starting"],
+      [1, "a", "fix", "work", "starting", {"check": "lint"}],
+      [5, "a", "arrive", "look", "gate"],
+      [10, "a", "reject", "work", "working"],
+      [11, "a", "fix", "work", "starting", {"check": "lint"}],
+      [15, "a", "arrive", "look", "gate"],
+      [20, "a", "reject", "work", "working"],
+      [25, "a", "done", "work", null],
+      [100, "b", "launch", "work", "starting"],
+      [101, "b", "fix", "work", "starting", {"check": "lint"}],
+      [105, "b", "arrive", "look", "gate"],
+      [110, "b", "reject", "work", "working"],
+      [111, "b", "fix", "work", "starting", {"check": "lint"}],
+      [115, "b", "arrive", "look", "gate"],
+      [120, "b", "reject", "work", "working"],
+      [121, "b", "fix", "work", "starting", {"check": "lint"}],
+      [125, "b", "arrive", "look", "gate"],
+      [130, "b", "reject", "work", "working"],
+      [135, "b", "done", "work", null],
+      [190, "c", "launch", "work", "starting"],
+      [195, "c", "done", "work", null],
+      [200, "d", "launch", "work", "starting"],
+      [201, "d", "fix", "work", "starting", {"check": "lint"}],
+      [205, "d", "arrive", "look", "gate"],
+      [210, "d", "reject", "work", "working"],
+      [211, "d", "fix", "work", "starting", {"check": "lint"}],
+      [215, "d", "arrive", "look", "gate"],
+      [220, "d", "reject", "work", "working"],
+      [225, "d", "done", "work", null]
+    ],
+    "compares": [
+      {
+        "before": [0, 100],
+        "after": [100, 200],
+        "has": [
+          {"what": "fixes", "step": "work", "check": "lint", "unit": "per_100_visits", "before": 67, "after": 60, "difference": -7, "counts": {"before": 3, "after": 5}},
+          {"what": "sent_back", "step": "look", "unit": "per_100_visits", "before": 100, "after": 100, "difference": 0, "counts": {"before": 2, "after": 3}}
+        ]
+      },
+      {
+        "before": [0, 100],
+        "after": [200, 300],
+        "lacks": [{"what": "fixes"}, {"what": "sent_back"}]
+      }
+    ]
+  },
+  {
+    "name": "the cause that is largest in either period comes first. What a parked goal held is in the waiting and has a number of its own",
+    "steps": [
+      {"name": "work"},
+      {"name": "land", "resources": ["db"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 50},
+      [0, "p", "launch", "land", "working"],
+      [0, "x", "wait", "land", "waiting"],
+      [100, "p", "park", "land", "parked"],
+      [400, "p", "remove", "land", null],
+      [400, "x", "start", "land", "working"],
+      [500, "x", "done", "land", null],
+      [1000, "p", "launch", "land", "working"],
+      [1000, "y", "wait", "land", "waiting"],
+      [1500, "p", "park", "land", "parked"],
+      [1600, "p", "remove", "land", null],
+      [1600, "y", "start", "land", "working"],
+      [1700, "y", "done", "land", null],
+      [1700, "z", "launch", "work", "starting"]
+    ],
+    "compares": [
+      {
+        "before": [0, 1000],
+        "after": [1000, 2000],
+        "expect": {
+          "doubts": [{"period": "before", "why": "few_done"}, {"period": "after", "why": "few_done"}],
+          "numbers": [
+            {"what": "done", "unit": "goals", "before": 1, "after": 1, "difference": 0, "counts": null},
+            {"what": "done_rate", "unit": "goals_per_day", "before": 86, "after": 86, "difference": 0, "counts": null},
+            {"what": "done_after", "step": "land", "unit": "percent_of_done", "before": 100, "after": 100, "difference": 0, "counts": null},
+            {"what": "waited", "holder": "working", "kind": "resource", "name": "db", "used_by": "land", "unit": "secs_per_done", "before": 100, "after": 500, "difference": 400, "counts": {"before": 1, "after": 1}},
+            {"what": "waited", "holder": "parked", "kind": "resource", "name": "db", "used_by": "land", "unit": "secs_per_done", "before": 300, "after": 100, "difference": -200, "counts": {"before": 1, "after": 1}},
+            {"what": "waited_other", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "waited_total", "unit": "secs_per_done", "before": 400, "after": 600, "difference": 200, "counts": {"before": 1, "after": 1}},
+            {"what": "in_line_start", "unit": "goals", "before": 1, "after": 1, "difference": 0, "counts": null},
+            {"what": "in_line_end", "unit": "goals", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "worked", "step": "land", "unit": "secs_per_visit", "before": 100, "after": 300, "difference": 200, "counts": {"before": 2, "after": 2}},
+            {"what": "worked", "step": "work", "unit": "secs_per_visit", "before": null, "after": null, "difference": null, "counts": {"before": 0, "after": 0}},
+            {"what": "slots_full", "unit": "percent_of_time", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "ready_end", "unit": "goals", "before": null, "after": null, "difference": null, "counts": null},
+            {"what": "waited_to_start", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "at_gates", "unit": "secs_per_done", "before": 0, "after": 0, "difference": 0, "counts": null},
+            {"what": "parked", "unit": "secs_per_done", "before": 300, "after": 100, "difference": -200, "counts": null},
+            {"what": "held_by_parked", "unit": "secs_per_done", "before": 300, "after": 100, "difference": -200, "counts": null},
+            {"what": "alone", "unit": "percent_of_time", "before": 30, "after": 10, "difference": -20, "counts": null}
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "nothing changes, and each goal works for 300 seconds: a short period shows the same as a long one, although goals are at work at its borders",
+    "steps": [
+      {"name": "work"},
+      {"name": "land", "resources": ["db"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 500},
+      [0, "s00", "launch", "work", "working"],
+      [100, "s01", "launch", "work", "working"],
+      [200, "s02", "launch", "work", "working"],
+      [300, "s00", "done", "work", null],
+      [300, "s03", "launch", "work", "working"],
+      [400, "s01", "done", "work", null],
+      [400, "s04", "launch", "work", "working"],
+      [500, "s02", "done", "work", null],
+      [500, "s05", "launch", "work", "working"],
+      [600, "s03", "done", "work", null],
+      [600, "s06", "launch", "work", "working"],
+      [700, "s04", "done", "work", null],
+      [700, "s07", "launch", "work", "working"],
+      [800, "s05", "done", "work", null],
+      [800, "s08", "launch", "work", "working"],
+      [900, "s06", "done", "work", null],
+      [900, "s09", "launch", "work", "working"],
+      [1000, "s07", "done", "work", null],
+      [1000, "s10", "launch", "work", "working"],
+      [1100, "s08", "done", "work", null],
+      [1100, "s11", "launch", "work", "working"],
+      [1200, "s09", "done", "work", null],
+      [1200, "s12", "launch", "work", "working"],
+      [1300, "s10", "done", "work", null],
+      [1300, "s13", "launch", "work", "working"],
+      [1400, "s11", "done", "work", null],
+      [1400, "s14", "launch", "work", "working"],
+      [1500, "s12", "done", "work", null],
+      [1500, "s15", "launch", "work", "working"],
+      [1600, "s13", "done", "work", null],
+      [1600, "s16", "launch", "work", "working"],
+      [1700, "s14", "done", "work", null],
+      [1700, "s17", "launch", "work", "working"],
+      [1800, "s15", "done", "work", null],
+      [1800, "s18", "launch", "work", "working"],
+      [1900, "s16", "done", "work", null],
+      [1900, "s19", "launch", "work", "working"],
+      [2000, "s17", "done", "work", null],
+      [2000, "s20", "launch", "work", "working"],
+      [2100, "s18", "done", "work", null],
+      [2100, "s21", "launch", "work", "working"],
+      [2200, "s19", "done", "work", null],
+      [2200, "s22", "launch", "work", "working"],
+      [2300, "s20", "done", "work", null],
+      [2300, "s23", "launch", "work", "working"],
+      [2400, "s21", "done", "work", null],
+      [2400, "s24", "launch", "work", "working"],
+      [2500, "s22", "done", "work", null],
+      [2500, "s25", "launch", "work", "working"],
+      [2600, "s23", "done", "work", null],
+      [2600, "s26", "launch", "work", "working"],
+      [2700, "s24", "done", "work", null],
+      [2700, "s27", "launch", "work", "working"],
+      [2800, "s25", "done", "work", null],
+      [2800, "s28", "launch", "work", "working"],
+      [2900, "s26", "done", "work", null],
+      [2900, "s29", "launch", "work", "working"],
+      [3000, "s27", "done", "work", null],
+      [3000, "s30", "launch", "work", "working"],
+      [3100, "s28", "done", "work", null],
+      [3100, "s31", "launch", "work", "working"],
+      [3200, "s29", "done", "work", null],
+      [3200, "s32", "launch", "work", "working"],
+      [3300, "s30", "done", "work", null],
+      [3300, "s33", "launch", "work", "working"],
+      [3400, "s31", "done", "work", null],
+      [3400, "s34", "launch", "work", "working"],
+      [3500, "s32", "done", "work", null],
+      [3500, "s35", "launch", "work", "working"],
+      [3600, "s33", "done", "work", null],
+      [3600, "s36", "launch", "work", "working"],
+      [3700, "s34", "done", "work", null],
+      [3700, "s37", "launch", "work", "working"],
+      [3800, "s35", "done", "work", null],
+      [3800, "s38", "launch", "work", "working"],
+      [3900, "s36", "done", "work", null],
+      [3900, "s39", "launch", "work", "working"],
+      [4000, "s37", "done", "work", null],
+      [4100, "s38", "done", "work", null],
+      [4200, "s39", "done", "work", null]
+    ],
+    "compares": [
+      {
+        "before": [500, 3000],
+        "after": [3000, 3400],
+        "has": [
+          {"what": "worked", "step": "work", "unit": "secs_per_visit", "before": 300, "after": 300, "difference": 0, "counts": {"before": 25, "after": 4}}
+        ]
+      }
+    ]
+  },
+  {
+    "name": "causes are different if the resource or the step is. What has no line is in other, what parked goals held is not all the time that goals were parked, and a step without work has no number",
+    "steps": [
+      {"name": "one", "resources": ["db", "web"]},
+      {"name": "two", "resources": ["db"]},
+      {"name": "three", "resources": ["web"]},
+      {"name": "look", "type": "gate"},
+      {"name": "last", "resources": ["web"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.13.0", "limit": 50},
+      [0, "h1", "start", "one", "working"],
+      [0, "h2", "start", "three", "working"],
+      [0, "a", "wait", "two", "waiting"],
+      [0, "b", "wait", "two", "waiting"],
+      [0, "c", "wait", "two", "waiting"],
+      [0, "d", "wait", "last", "waiting"],
+      [0, "e", "wait", "last", "waiting"],
+      [0, "f", "wait", "last", "waiting"],
+      [0, "idle", "park", "look", "parked"],
+      [300, "h1", "done", "one", null],
+      [300, "h3", "start", "two", "working"],
+      [400, "h2", "done", "three", null],
+      [700, "h3", "done", "two", null],
+      [730, "a", "remove", "two", null],
+      [730, "b", "remove", "two", null],
+      [730, "c", "remove", "two", null],
+      [730, "d", "remove", "last", null],
+      [730, "e", "remove", "last", null],
+      [730, "f", "remove", "last", null]
+    ],
+    "compares": [
+      {
+        "before": [0, 1000],
+        "after": [1000, 2000],
+        "has": [
+          {"what": "waited", "kind": "resource", "name": "db", "used_by": "one", "holder": "working", "unit": "secs_per_done", "before": 300, "after": null, "difference": null, "counts": {"before": 3, "after": 0}},
+          {"what": "waited", "kind": "resource", "name": "db", "used_by": "two", "holder": "working", "unit": "secs_per_done", "before": 400, "after": null, "difference": null, "counts": {"before": 3, "after": 0}},
+          {"what": "waited", "kind": "resource", "name": "web", "used_by": "one", "holder": "working", "unit": "secs_per_done", "before": 300, "after": null, "difference": null, "counts": {"before": 3, "after": 0}},
+          {"what": "waited_other", "unit": "secs_per_done", "before": 460, "after": null, "difference": null, "counts": null},
+          {"what": "waited_total", "unit": "secs_per_done", "before": 1460, "after": null, "difference": null, "counts": {"before": 6, "after": 0}},
+          {"what": "parked", "unit": "secs_per_done", "before": 333, "after": null, "difference": null, "counts": null},
+          {"what": "held_by_parked", "unit": "secs_per_done", "before": 0, "after": null, "difference": null, "counts": null}
+        ],
+        "lacks": [{"what": "worked", "step": "look"}]
+      }
+    ]
   }
 ]

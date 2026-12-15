@@ -7,8 +7,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::compare::compare;
 use pefleet_kernel::event::Spot;
-use pefleet_kernel::insights::find;
+use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
 use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
@@ -45,8 +46,7 @@ const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const CLEAN_USAGE: &str = "usage: clean [id...]";
 const CONTINUE_USAGE: &str = "usage: continue <id> [extra instructions | --prompt-file FILE]";
-const INSIGHTS_USAGE: &str =
-    "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM\"] [--until TIME] [--json]";
+const INSIGHTS_USAGE: &str = "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM\"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]";
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
@@ -857,18 +857,25 @@ fn other_queues(engine: &Engine) -> Vec<Settings> {
     others
 }
 
-/// Print what goals under way waited for in a period, and what may be worth a change.
+/// Print what goals under way waited for in a period, and what may be worth a change. Or the numbers of two periods side
+/// by side.
 fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let (mut json, mut since, mut until) = (false, "24h", None);
+    let (mut compare_since, mut compare_until) = (None, None);
     let mut words = Options::of(words, INSIGHTS_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = words.flag(word)?,
             "--since" => since = words.value_of(word)?,
             "--until" => until = Some(words.value_of(word)?),
+            "--compare-since" => compare_since = Some(words.value_of(word)?),
+            "--compare-until" => compare_until = Some(words.value_of(word)?),
             _ => return told(INSIGHTS_USAGE),
         }
+    }
+    if compare_since.is_none() && compare_until.is_some() {
+        return told(INSIGHTS_USAGE);
     }
     // The queue first: what moves after that is in the history, with its time.
     let now = now();
@@ -879,16 +886,58 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     if period.from >= period.to {
         return told("the time of --since has to be before that of --until, and not in the future");
     }
+    let earlier = match compare_since {
+        Some(begin) => Some(earlier_period(
+            begin,
+            compare_until.unwrap_or(since),
+            period,
+            now,
+        )?),
+        None => None,
+    };
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0)?;
-    let found = find(&past, &queue, &settings.kernel, period, now);
-    if json {
-        say(&json!(found).to_string());
-    } else {
-        let text = insights::in_words(&found, period, &history::path(&settings.home));
-        say(text.trim_end_matches('\n'));
-    }
+    let look = |period| find(&past, &queue, &settings.kernel, period, now);
+    let path = history::path(&settings.home);
+    let text = match earlier {
+        Some(earlier) => {
+            let found = compare(look(earlier), look(period));
+            match json {
+                true => json!(found).to_string(),
+                false => insights::compared_in_words(&found, [earlier, period], &path),
+            }
+        }
+        None => {
+            let found = look(period);
+            match json {
+                true => json!(found).to_string(),
+                false => insights::in_words(&found, period, &path),
+            }
+        }
+    };
+    say(text.trim_end_matches('\n'));
     Ok(())
+}
+
+/// The period to compare `later` with. The two may touch, but not overlap, or the same time would be on both sides.
+fn earlier_period(
+    since: &str,
+    until: &str,
+    later: Period,
+    now: pefleet_kernel::Time,
+) -> Result<Period, Failure> {
+    let Some(period) = insights::period(since, Some(until), now) else {
+        return told(INSIGHTS_USAGE);
+    };
+    if period.from >= period.to {
+        return told(
+            "the time of --compare-since has to be before that of --compare-until, which is the time of --since if it is missing",
+        );
+    }
+    if period.to > later.from {
+        return told("the period of --compare-since has to end before that of --since begins");
+    }
+    Ok(period)
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {

@@ -22,6 +22,7 @@
 #                    its argument. It plays what the agent does before it goes on as in behavior/<name>
 #   open/<workspace> a workspace that was made and not closed, as it is in workspace list. Those of workers are w1, w2 and so
 #                    on. worktree open makes one for the repository itself, r1 and so on, unless one is open there, and that stays
+#   closed.log       the places of workers that were really closed, one per line. The stand-ins for the other terminals write it too
 #   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
@@ -119,7 +120,9 @@ case "${1:-} ${2:-}" in
   "workspace close")
     [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || err close_failed
     case "$3" in r*) ! grep -qsF '"is_linked_worktree":true' "$STUB"/open/* || err workspace_group_close_required ;; esac
-    rm -f "$STUB/open/$3" 2>/dev/null
+    if [ -f "$STUB/open/$3" ] && rm -f "$STUB/open/$3"; then
+      case "$3" in w*) echo "$3" >> "$STUB/closed.log" ;; esac
+    fi
     echo '{"result":{"type":"ok"}}' ;;
   "tab rename")
     [ ! -f "$STUB/no-tab-rename" ] || err tab_not_found

@@ -62,9 +62,11 @@ Usage: pefleet <command> [arguments]
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
-  insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+  insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
                            show what goals under way waited for in a period, who had it, and what may be worth a
-                           change. Without --since, it is about the last 24 hours
+                           change. Without --since, it is about the last 24 hours. --compare-since shows its
+                           numbers beside those of an earlier period, which ends at --compare-until, or else where
+                           the later one begins
   top [--all | --from FILE] [--no-text] [--still] [--ascii]
                            show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
                            leaves out what the workers use their tools for, which can contain secrets. --still

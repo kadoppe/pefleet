@@ -76,16 +76,16 @@ $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:00
 ! pefleet: the time of --since has to be before that of --until, and not in the future
 (exit code 1)
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-02-30 20:00
-! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
 (exit code 1)
 $ pefleet insights --since yesterday
-! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
 (exit code 1)
 $ pefleet insights --json --json
 ! pefleet: option given twice: --json
 (exit code 1)
 $ pefleet insights a
-! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
 (exit code 1)
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:30:00
 20m00s, no goal done

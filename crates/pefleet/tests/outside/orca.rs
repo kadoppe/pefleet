@@ -56,7 +56,7 @@ fn a_worktree_is_not_removed_while_orca_is_not_running() {
             "{said}"
         );
         assert!(Path::new(&worktree).exists());
-        assert_eq!(s.closed(), 0);
+        assert_eq!(s.asked_to_close(), 0);
 
         s.terminal_answers(true);
         s.run("clean a");

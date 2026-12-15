@@ -77,7 +77,7 @@ fn cleaning_up_waits_for_a_terminal_that_does_not_answer() {
         is_whole(s, "a");
         let said = s.run("list");
         assert!(said.contains("the terminal does not answer"), "{said}");
-        assert_eq!((s.closed(), s.notices()), (0, 0));
+        assert_eq!((s.asked_to_close(), s.notices()), (0, 0));
         s.refused("clean a");
         is_whole(s, "a");
 
@@ -104,11 +104,14 @@ fn a_worktree_stays_if_the_place_of_its_worker_cannot_be_closed() {
         let said = s.refused("clean a");
         assert!(said.contains("does not close its place"), "{said}");
         is_whole(s, "a");
+        assert!(s.asked_to_close() > 0);
+        assert_eq!(s.closed(), 0, "it has refused");
 
         s.on_close("exit 0");
         s.run("tidy");
         has_gone(s, "a");
         has_gone(s, "b");
+        assert_eq!(s.closed(), 2);
     });
 }
 
@@ -194,7 +197,7 @@ fn a_place_that_somebody_uses_is_not_closed() {
         s.refused("clean b");
         is_whole(s, "a");
         is_whole(s, "b");
-        assert_eq!(s.closed(), 0);
+        assert_eq!(s.asked_to_close(), 0);
     });
 }
 
@@ -410,7 +413,7 @@ fn two_do_not_remove_the_same_worktree() {
         s.on_close(round);
         s.run("clean a");
         assert!(!s.worktree("a").exists());
-        assert_eq!((s.closed(), s.notices()), (1, 0));
+        assert_eq!((s.closed(), s.asked_to_close(), s.notices()), (1, 1, 0));
         assert!(!s.log().contains("KEEP"));
         s.run("tick");
         has_gone(s, "a");
@@ -612,6 +615,32 @@ fn a_goal_does_not_take_over_the_agent_of_a_removed_one_with_its_id() {
             );
         });
     }
+}
+
+/// `reset` does not end the worker. The goal begins again with it, whether it is busy or not.
+#[test]
+fn no_second_agent_starts_after_a_reset_while_the_old_worker_lives() {
+    play(|s| {
+        s.repository();
+        for (id, behavior, before) in [("busy", "working", "running"), ("idle", "human", "park")] {
+            s.run(&format!("add {id} 'Do it'"));
+            s.behave(id, behavior);
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status(id), before);
+            let places = s.opened();
+
+            s.run(&format!("reset {id}"));
+            assert_eq!(s.status(id), "pending");
+            s.behave(id, "working");
+            s.run("tick");
+            // Whatever terminal it is, its stand-in starts the agent with this call.
+            let starts = format!("agent start pf-{id} ");
+            assert_eq!(s.stage.count("calls.log", &starts), 1);
+            assert_eq!(s.opened(), places);
+            assert_eq!((s.status(id).as_str(), s.prompts(id)), ("running", 2));
+        }
+    });
 }
 
 /// `rm` keeps the worktree, so a goal that gets the same ID in the same repository would share it with the old agent. Rex

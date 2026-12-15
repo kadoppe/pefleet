@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use pefleet_kernel::Time;
+use pefleet_kernel::compare::{Comparison, DONE_MIN, Number, Side, Unit, What, Why};
 use pefleet_kernel::insights::{
-    CAUSE_SECS, Cause, GOALS_MIN, Holder, Insights, Kind, Period, Suggestion, WhyNot,
+    AGAIN, CAUSE_SECS, GOALS_MIN, Holder, Insights, Kind, Period, Suggestion, WhyNot,
 };
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::times::State;
@@ -12,9 +13,6 @@ use pefleet_kernel::times::State;
 use crate::engine::{local_time, seconds};
 use crate::list::{align, escape};
 use crate::state::span;
-
-/// So many rejections, or fixes that the same check asked for, are worth a word.
-const AGAIN: usize = 3;
 
 /// So many of the places where a person was waited for have a line.
 const LONGEST: usize = 3;
@@ -51,7 +49,7 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
         );
     }
     let mut lines = Vec::new();
-    let unknown = percent(found.unknown_secs, found.known_secs + found.unknown_secs);
+    let unknown = unknown(found);
     let gap = format!("for {unknown} of the time of goals under way, nobody knows where they were");
     match found.why_not {
         Some(WhyNot::FewGoals) => lines.push(format!(
@@ -92,6 +90,11 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     lines.collect()
 }
 
+/// For which part of the time of goals under way nobody knows where they were
+fn unknown(found: &Insights) -> String {
+    percent(found.unknown_secs, found.known_secs + found.unknown_secs)
+}
+
 fn percent(part: i64, whole: i64) -> String {
     format!("{}%", (part * 100 + whole / 2) / whole.max(1))
 }
@@ -128,10 +131,7 @@ fn waiting(found: &Insights) -> Vec<String> {
     if found.waiting.is_empty() {
         return vec!["No goal under way waited for anything".into()];
     }
-    let (causes, other) = match found.why_not {
-        Some(WhyNot::FewGoals) => found.all_causes(),
-        _ => found.causes(),
-    };
+    let (causes, other) = found.named_causes();
     let row = |what: &str, secs: i64, goals: String| vec![what.into(), fmt_secs(secs), goals];
     let mut rows = vec![vec![
         "GOALS UNDER WAY WAITED FOR".into(),
@@ -139,7 +139,8 @@ fn waiting(found: &Insights) -> Vec<String> {
         "GOALS".into(),
     ]];
     for cause in &causes {
-        rows.push(row(&what(cause), cause.secs, cause.goals.len().to_string()));
+        let what = what(cause.kind, &cause.name, &cause.used_by, cause.holder);
+        rows.push(row(&what, cause.secs, cause.goals.len().to_string()));
     }
     if other > 0 {
         rows.push(row("other", other, "-".into()));
@@ -156,10 +157,16 @@ fn waiting(found: &Insights) -> Vec<String> {
     align(&rows).lines().map(String::from).collect()
 }
 
-fn what(cause: &Cause) -> String {
-    let name = cause.name.as_deref().unwrap_or_default();
-    let step = cause.used_by.as_deref().unwrap_or_default();
-    match (cause.kind, cause.holder) {
+/// A cause of waiting in words
+fn what(
+    kind: Kind,
+    name: &Option<String>,
+    used_by: &Option<String>,
+    holder: Option<Holder>,
+) -> String {
+    let name = name.as_deref().unwrap_or_default();
+    let step = used_by.as_deref().unwrap_or_default();
+    match (kind, holder) {
         (Kind::Slot, _) => "a slot".into(),
         (Kind::Other, _) => "other".into(),
         (Kind::Resource, Some(Holder::Parked)) => {
@@ -172,13 +179,18 @@ fn what(cause: &Cause) -> String {
     }
 }
 
-fn slots(found: &Insights) -> String {
+/// Each limit of goals at once in the period, in the order in which they came
+fn limits(found: &Insights) -> String {
     let mut limits: Vec<String> = Vec::new();
     for limit in found.limits.iter().map(|limit| limit.limit.to_string()) {
         if !limits.contains(&limit) {
             limits.push(limit);
         }
     }
+    limits.join(", ")
+}
+
+fn slots(found: &Insights) -> String {
     let worked = found.worked();
     let mut steps: Vec<(i64, &str)> = Vec::new();
     for step in found.steps.iter().filter(|step| step.working > 0) {
@@ -196,7 +208,7 @@ fn slots(found: &Insights) -> String {
     format!(
         "SLOTS   all taken {} of the time (limit {}): {steps}",
         percent(found.slots.full_secs, found.to - found.from),
-        limits.join(", ")
+        limits(found)
     )
 }
 
@@ -225,9 +237,7 @@ fn not_started(found: &Insights) -> Option<String> {
 
 fn person(found: &Insights) -> String {
     let person = &found.person;
-    let held = found.waiting.iter();
-    let held = held.filter(|part| part.holder == Some(Holder::Parked));
-    let held: i64 = held.map(|part| part.secs).sum();
+    let held = found.held_by_parked();
     let because = match held {
         0 => "No goal under way waited for what parked goals held".into(),
         _ => format!(
@@ -335,6 +345,176 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
         lines.push(format!("  {but}"));
     }
     lines
+}
+
+// --- Two periods ------------------------------------------------------------------
+
+/// The blocks of the table, in the order in which the kernel has the numbers
+const BLOCKS: [&str; 5] = [
+    "GOALS",
+    "WAITED, PER GOAL DONE",
+    "WORKED, PER VISIT TO THE STEP",
+    "SLOTS, READY AND PERSON",
+    "AGAIN, PER 100 VISITS TO THE STEP",
+];
+
+/// The numbers of two periods side by side. `asked` has them as they were typed.
+pub fn compared_in_words(found: &Comparison, asked: [Period; 2], history: &Path) -> String {
+    let sides = [
+        (Side::Before, "before", &found.before, asked[0]),
+        (Side::After, "after", &found.after, asked[1]),
+    ];
+    let doubts = |side: Side| {
+        found
+            .doubts
+            .iter()
+            .filter(move |doubt| doubt.period == side)
+    };
+    let nothing = |side| doubts(side).any(|doubt| doubt.why == Why::NoHistory);
+    let time = match (nothing(Side::Before), nothing(Side::After)) {
+        (true, true) => Some("either time"),
+        (true, false) => Some("the time before"),
+        (false, true) => Some("the time after"),
+        (false, false) => None,
+    };
+    if let Some(time) = time {
+        return format!(
+            "Cannot compare: nothing is recorded for {time}. What goals do is written to {}\n",
+            history.display()
+        );
+    }
+    let gap = |name: &str, found: &Insights| {
+        format!(
+            "for {} of the time of goals under way {name}, nobody knows where they were",
+            unknown(found)
+        )
+    };
+    let mut lines = Vec::new();
+    for (side, name, found, _) in sides {
+        for doubt in doubts(side) {
+            let why = match doubt.why {
+                Why::FewDone => {
+                    let done = plural(found.done.len(), "goal");
+                    format!("{done} done {name}, and it takes at least {DONE_MIN}")
+                }
+                Why::Holes => gap(name, found),
+                Why::NoHistory => continue, // has its own answer above
+            };
+            lines.push(format!("Cannot tell whether anything is different: {why}"));
+        }
+    }
+    for (_, name, found, _) in sides {
+        lines.push(format!(
+            "{:<6}  {} to {}, {}, limit {}",
+            name.to_uppercase(),
+            local_time(found.from),
+            local_time(found.to),
+            fmt_secs(found.to - found.from),
+            limits(found)
+        ));
+    }
+    // Only the earlier one can begin before the history, or nothing would be recorded for it.
+    let (_, _, before, asked) = sides[0];
+    if before.from > asked.from {
+        let begin = local_time(before.from);
+        lines.push(format!("The history begins at {begin}"));
+    }
+    for (_, name, found, _) in sides {
+        if found.unknown_secs > 0 && !found.has_holes() {
+            lines.push(format!("Incomplete: {}", gap(name, found)));
+        }
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (block, head) in BLOCKS.iter().enumerate() {
+        let numbers = found.numbers.iter();
+        let numbers = numbers.filter(|number| label(&number.what).0 == block && is_shown(number));
+        let mut numbers = numbers.map(row).peekable();
+        if numbers.peek().is_some() {
+            rows.push(Vec::new());
+            rows.push(
+                [head, "BEFORE", "AFTER", "DIFFERENCE"]
+                    .map(String::from)
+                    .into(),
+            );
+            rows.extend(numbers);
+        }
+    }
+    let table = align(&rows);
+    lines.extend(table.lines().map(String::from));
+    lines.push(String::new());
+    lines.push("(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.".into());
+    let lines = lines.iter().map(|line| escape(line) + "\n");
+    lines.collect()
+}
+
+/// Something that happened in neither period needs no row.
+fn is_shown(number: &Number) -> bool {
+    let nothing = (number.before, number.after) == (Some(0), Some(0));
+    !nothing || matches!(number.what, What::Done | What::WaitedTotal)
+}
+
+/// The block of a number, and its name there
+fn label(number: &What) -> (usize, String) {
+    let (block, text) = match number {
+        What::Done => (0, "done"),
+        What::DoneRate => (0, "done per 24 hours"),
+        What::DoneAfter { step } => return (0, format!("done after `{step}`")),
+        What::Waited {
+            kind,
+            name,
+            used_by,
+            holder,
+        } => return (1, what(*kind, name, used_by, *holder)),
+        What::WaitedOther => (1, "other"),
+        What::WaitedTotal => (1, "total"),
+        What::InLineStart => (1, "under way in line at the start"),
+        What::InLineEnd => (1, "under way in line at the end"),
+        What::Worked { step } => (2, step.as_str()),
+        What::SlotsFull => (3, "all slots taken"),
+        What::ReadyEnd => (3, "ready to start at the end"),
+        What::WaitedToStart => (3, "waited to start, per goal done"),
+        What::AtGates => (3, "at gates, per goal done"),
+        What::Parked => (3, "parked, per goal done"),
+        What::HeldByParked => (3, "held up by parked goals, per goal done"),
+        What::Alone => (3, "nobody worked while goals were there"),
+        What::Fixes { step, check } => return (4, format!("{check} asked for a fix in {step}")),
+        What::SentBack { step } => return (4, format!("sent back from {step}")),
+    };
+    (block, text.into())
+}
+
+fn row(number: &Number) -> Vec<String> {
+    let unit = number.unit;
+    let counts = number.counts;
+    let cell = |value: Option<i64>, count: Option<usize>| match (value, count) {
+        (None, _) => "-".into(),
+        (Some(value), None) => amount(unit, value, "%"),
+        (Some(value), Some(count)) => format!("{} ({count})", amount(unit, value, "%")),
+    };
+    let difference = number.difference.map_or("-".into(), |by| {
+        let sign = match by {
+            ..0 => "-",
+            0 => "",
+            1.. => "+",
+        };
+        let points = if by.abs() == 1 { " point" } else { " points" };
+        format!("{sign}{}", amount(unit, by.abs(), points))
+    });
+    vec![
+        label(&number.what).1,
+        cell(number.before, counts.and_then(|counts| counts.before)),
+        cell(number.after, counts.and_then(|counts| counts.after)),
+        difference,
+    ]
+}
+
+/// A value with its unit. `percent` is what stands behind a percentage.
+fn amount(unit: Unit, value: i64, percent: &str) -> String {
+    match unit {
+        Unit::Goals | Unit::GoalsPerDay | Unit::Per100Visits => value.to_string(),
+        Unit::SecsPerDone | Unit::SecsPerVisit => fmt_secs(value),
+        Unit::PercentOfDone | Unit::PercentOfTime => format!("{value}{percent}"),
+    }
 }
 
 #[cfg(test)]
