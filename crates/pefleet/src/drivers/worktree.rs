@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use super::git::{Listed, Repo};
 use super::include::{self, Include};
+use super::leftovers::{self, Marks};
 use super::program::{End, Program, Run};
 use super::{
     Fact, Foresight, Inspection, Landed, Level, Look, Made, Obstacle, Predecessor, Prepared, Probe,
@@ -238,8 +239,8 @@ impl Worktrees {
     }
 
     /// Remove a worktree. git refuses if there are uncommitted changes or untracked files. If this is cut off, what is
-    /// left counts as unfinished.
-    fn take_away(&self, repo: &Path, place: &Path) -> Result<(), Failed> {
+    /// left counts as unfinished. What the setup has left goes first.
+    fn take_away(&self, repo: &Path, place: &Path, left: &Marks) -> Result<(), Failed> {
         let refused = |why: String| Failed::Refused(why);
         let record = self.record_of(repo, place).map_err(refused)?;
         let record = record.ok_or_else(|| {
@@ -261,9 +262,10 @@ impl Worktrees {
             self.change(repo, &["worktree", "unlock", &path], None)?;
         }
         let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
-        let removed = self.change(repo, &remove, None);
+        let cleared = self.clear(place, left);
+        let removed = cleared.and_then(|()| self.change(repo, &remove, None));
         match &removed {
-            // It looks before it begins, so nothing is missing.
+            // It looks before it begins, so nothing is missing that anybody has made.
             Err(Failed::Refused(_)) if was_whole => {
                 let _ = fs::remove_file(&mark);
             }
@@ -273,6 +275,33 @@ impl Worktrees {
             _ => {}
         }
         removed
+    }
+
+    /// Undo what the setup has left, so that git has no reason to refuse. With `--force`, it would not look any more, and
+    /// something could be lost that somebody writes at this moment. If there is anything else, all of it stays.
+    fn clear(&self, place: &Path, left: &Marks) -> Result<(), Failed> {
+        if left.is_empty() {
+            return Ok(());
+        }
+        let found = leftovers::only(&self.repo(place), left).map_err(Failed::Refused)?;
+        let found = found.unwrap_or_default();
+        let tracked = found.iter().filter(|file| file.is_tracked);
+        let tracked: Vec<&str> = tracked.map(|file| &*file.path).collect();
+        if !tracked.is_empty() {
+            let restore = ["checkout-index", "--force", "--"];
+            self.change(place, &[&restore, &tracked[..]].concat(), None)?;
+        }
+        for file in found.iter().filter(|file| !file.is_tracked) {
+            let path = place.join(&file.path);
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != ErrorKind::NotFound => {
+                    let path = path.display();
+                    return Err(Failed::Refused(format!("cannot delete {path}: {error}")));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Where new worktrees of a repository go.
@@ -488,7 +517,7 @@ impl Worktrees {
             Err(obstacle) => return (Look::Obstacle(obstacle), true),
             Ok(Way::Reuse) => return (Look::Fine(START.into()), true),
             Ok(Way::Anew) => {
-                let look = match self.removable(main, &place) {
+                let look = match self.removable(main, &place, &Marks::new()) {
                     Ok(()) => Look::Fine(START.into()),
                     Err(why) => Look::obstacle(why, "then use `pefleet continue`"),
                 };
@@ -634,7 +663,7 @@ impl Worktrees {
             };
             let why = self.conflicts(place).unwrap_or_else(|| last_line(&out));
             let _ = self.change(place, &["merge", "--abort"], None);
-            let _ = self.take_away(top, place);
+            let _ = self.take_away(top, place, &Marks::new());
             return Err(format!(
                 "cannot combine the starting point: merging {label} into {labels} failed ({why}). \
                  Prepare a merged branch and set it as base"
@@ -648,7 +677,7 @@ impl Worktrees {
                 left(&commit, &labels, tell);
                 return Err(match failed {
                     Failed::Refused(out) => {
-                        let _ = self.take_away(top, place);
+                        let _ = self.take_away(top, place, &Marks::new());
                         format!("cannot create the branch {branch}: {}", last_line(&out))
                     }
                     Failed::CutOff(why) => self.cut_off(top, place, &why),
@@ -906,7 +935,13 @@ impl Worktrees {
     }
 
     /// What [`Workspace::removable`] asks, without a word about a worktree that is not whole
-    fn loses_nothing(&self, repo: &Path, dir: &Path, unfinished: bool) -> Result<(), String> {
+    fn loses_nothing(
+        &self,
+        repo: &Path,
+        dir: &Path,
+        left: &Marks,
+        unfinished: bool,
+    ) -> Result<(), String> {
         let git = &self.for_questions();
         let asked = Repo { git, dir: repo };
         let listed = asked.worktrees();
@@ -967,7 +1002,13 @@ impl Worktrees {
         let status = ["status", "--porcelain", "--ignore-submodules=none"];
         match git.merged(&worktree.args(&[&SHOW_ALL[..], &status].concat())) {
             (true, changes) if changes.is_empty() => Ok(()),
-            (true, _) => Err(format!("uncommitted or untracked files in {shown}")),
+            (true, _) => {
+                let only_left = !left.is_empty() && leftovers::only(&worktree, left)?.is_some();
+                match only_left {
+                    true => Ok(()),
+                    false => Err(format!("uncommitted or untracked files in {shown}")),
+                }
+            }
             (false, out) => Err(last_line(&out)),
         }
     }
@@ -1064,7 +1105,7 @@ impl Worktrees {
         };
         let (mut way, mut place) = find(&listed)?;
         if matches!(way, Way::Anew) {
-            self.remove(&main, &place)
+            self.remove(&main, &place, &Marks::new())
                 .map_err(|why| format!("{why}, and use continue"))?;
             let text = format!("removed an unfinished worktree: {}", place.display());
             tell(Fact::Log(Level::Info, text));
@@ -1270,21 +1311,24 @@ impl Workspace for Worktrees {
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
-    /// files. What it does not mind is looked for first: commits that only a detached HEAD holds, changes that git
+    /// files. Those that the setup has left are undone before that. What it does not mind is looked for first: commits that only a detached HEAD holds, changes that git
     /// was told not to show, and other worktrees in an ignored directory of this one.
     ///
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
-    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+    fn removable(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String> {
         let patient = Worktrees {
             git: self.for_questions(),
             ..self.clone()
         };
         let unfinished = match patient.unfinished(repo, dir) {
             Ok(unfinished) => unfinished,
-            Err(why) => return Err(self.loses_nothing(repo, dir, false).err().unwrap_or(why)),
+            Err(why) => {
+                let lost = self.loses_nothing(repo, dir, left, false);
+                return Err(lost.err().unwrap_or(why));
+            }
         };
-        let safe = self.loses_nothing(repo, dir, unfinished.is_some());
+        let safe = self.loses_nothing(repo, dir, left, unfinished.is_some());
         safe.map_err(|why| match &unfinished {
             None => why,
             Some(story) => {
@@ -1297,8 +1341,9 @@ impl Workspace for Worktrees {
         })
     }
 
-    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
-        self.removable(repo, dir)?;
+    fn remove(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String> {
+        let why_not = || self.removable(repo, dir, left).err();
+        self.removable(repo, dir, left)?;
         let place = real(dir);
         let git = &self.for_questions();
         // It may be gone already, see above. Without an answer, nobody knows.
@@ -1311,16 +1356,14 @@ impl Workspace for Worktrees {
             return Ok(());
         }
         // git looks once more for uncommitted changes and untracked files.
-        match self.patient(self.limit).take_away(repo, dir) {
+        match self.patient(self.limit).take_away(repo, dir, left) {
             Ok(()) => Ok(()),
             // A person was faster.
             Err(_) if has_gone() => Ok(()),
             // git gives the advice to use --force here.
-            Err(Failed::Refused(out)) => {
-                Err(self.removable(repo, dir).err().unwrap_or(last_line(&out)))
-            }
+            Err(Failed::Refused(out)) => Err(why_not().unwrap_or(last_line(&out))),
             // The next look says the same, so a person hears of it once.
-            Err(Failed::CutOff(why)) => Err(self.removable(repo, dir).err().unwrap_or(why)),
+            Err(Failed::CutOff(why)) => Err(why_not().unwrap_or(why)),
         }
     }
 
@@ -1447,11 +1490,11 @@ impl Workspace for PlainDirectory {
         Ok(None)
     }
 
-    fn removable(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {
+    fn removable(&self, _repo: &Path, _dir: &Path, _left: &Marks) -> Result<(), String> {
         Ok(())
     }
 
-    fn remove(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {
+    fn remove(&self, _repo: &Path, _dir: &Path, _left: &Marks) -> Result<(), String> {
         Ok(())
     }
 

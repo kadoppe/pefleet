@@ -616,6 +616,14 @@ changes". The minimal implementation records it when a setup leaves new changes 
 ignore. It does not stop the goal, because some of these changes, such as an updated lock file, may
 well belong in a commit.
 
+Nobody would miss these files, so they do not keep the worktree when the goal is over. But only the setup
+knows which ones they are, and the worker can change them. So right after the setup, the goal remembers
+each of them with a mark of its content, kind and permission. The list is a part of the record of the setup, and goes with
+it when the worktree is made anew. Whatever was there before the setup is somebody's work, also if the setup
+has changed it. That would include the files of a first run that failed, so they are remembered after a failure too, and
+the next run takes over those that are still the same. Without a list, because the setup was cut off or has left
+too many files, everything counts as work, and the worktree stays.
+
 The setup runs with the permissions of the orchestrator. The permission settings of the agent do not
 apply. Only someone who can write the settings or the queue can specify it. It cannot be set through
 the directory that receives verdicts from outside.
@@ -658,7 +666,10 @@ If a worktree cannot be removed, a person hears of it once, and not in every rou
 remembers the reason in `kept`.
 
 The removal of the worktree is left to git and never forced, for `clean` as well. If there are
-uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
+uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. What the
+[setup has left](#preparation-is-left-to-a-command) would stop git too. If there is nothing else, and all of it is
+unchanged, pefleet undoes it right before: it deletes the new files and restores those that git tracks. Then
+git still has the last word about what somebody writes at that moment. Some
 things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
 told not to show. All this is asked before anything is changed, because the worker's place in the terminal

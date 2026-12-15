@@ -12,6 +12,7 @@ pub mod git;
 pub mod github;
 pub mod herdr;
 pub mod include;
+pub mod leftovers;
 mod merges;
 pub mod orca;
 pub mod processes;
@@ -28,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use leftovers::Marks;
 use program::{End, Program};
 
 /// Where a worker is, in words that only its terminal understands. The queue stores both.
@@ -803,11 +805,12 @@ pub trait Workspace: Send + Sync {
     fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String>;
 
     /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
-    /// so that whoever has to end something else first can ask before that.
-    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+    /// so that whoever has to end something else first can ask before that. `left` is what the setup has left there. It
+    /// is no loss if nobody has changed it.
+    fn removable(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String>;
 
-    /// Remove the directory, but not what is committed. Fails if something would be lost.
-    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+    /// Remove the directory, but not what is committed. Fails if something would be lost, as above.
+    fn remove(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String>;
 
     /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
     /// asking for all at once is much faster. An answer is why nobody can tell now if that is so for this one, and all
