@@ -323,6 +323,17 @@
     "branch_clashes": ["several goals use the branch x\\u{1b}]0;evil\\u{7}\\ny: a\\u{1b}[2J, b\\r"]
   },
   {
+    "name": "the branch of a goal with a repo is not checked, but its clash is safe to print",
+    "queue": {
+      "goals": [
+        {"id": "a", "cwd": "/r", "repo": "/r", "branch": "x\u001b]0;evil\u0007"},
+        {"id": "b", "cwd": "/r", "repo": "/r", "branch": "x\u001b]0;evil\u0007"}
+      ]
+    },
+    "problems": [],
+    "branch_clashes": ["several goals use the branch x\\u{1b}]0;evil\\u{7}: a, b"]
+  },
+  {
     "name": "an ID that is not a string",
     "queue": {
       "goals": [{"id": "a"}, {"id": 5}]
