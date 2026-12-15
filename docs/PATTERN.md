@@ -802,6 +802,9 @@ The differences between the terminals stay inside the backend functions.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
+  A name is no proof: a removed goal can have had the same ID, and its agent may still be there. So an
+  agent is reused only if it is in the pane that was stored for this goal, or works in its worktree.
+  Otherwise the goal is parked, because nobody but a person knows what the agent is for.
   In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
   session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.
   Orca may give its terminals new names when it starts again, and the agents go on meanwhile. So the

@@ -68,6 +68,55 @@ pub fn presence(settings: &Settings, goal: &Goal) -> Presence {
     terminal.map_or(Presence::NoAnswer, |t| t.state(&Handle::of(goal).worker()))
 }
 
+/// For an agent that [`presence`] has found: does it belong to the goal as it is now? If not, says which agent is in the
+/// way, and it must neither get a request nor a second one beside it.
+///
+/// A terminal can find an agent by the name that follows from the ID of the goal. After `rm`, another goal can get that ID,
+/// and another queue can have it too. What a launch or `adopt` has written down tells them apart: the place of the
+/// worker, and where it works. A person can have moved the agent, so one of the two is enough.
+pub fn intruder(settings: &Settings, goal: &Goal) -> Result<Option<String>, NoAnswer> {
+    let terminal = terminal(settings, goal).ok_or(NoAnswer)?;
+    let Handle { name, place } = Handle::of(goal);
+    let has_place = place.pane.is_some() || place.workspace.is_some();
+    let where_it_is = match terminal.handover() {
+        Some(handover) => {
+            let found = handover.find(&name).map_err(|_| NoAnswer)?;
+            // Without a worktree, other goals work in the same directory, so it counts only if this one had a worker.
+            let own_dir = goal.text("workdir").filter(|_| has_place);
+            let own_dir = goal.text("worktree").or(own_dir);
+            let is_there = |dir: &PathBuf| own_dir.is_some_and(|own| is_in(dir, Path::new(own)));
+            let is_own_pane = found.pane.is_some() && found.pane == place.pane;
+            if is_own_pane || found.dir.as_ref().is_some_and(is_there) {
+                return Ok(None);
+            }
+            let dir = found.dir.map(|dir| format!(" ({})", dir.display()));
+            let pane = found.pane.map(|pane| format!(" in the pane {pane}"));
+            pane.unwrap_or_default() + &dir.unwrap_or_default()
+        }
+        // The others go by the place. Without one, they can only know that there is an agent.
+        None if has_place || goal.text("worktree").is_some() => return Ok(None),
+        None => match terminal.state(&Handle::of(goal).worker()) {
+            Presence::Gone => return Ok(None),
+            Presence::NoAnswer => return Err(NoAnswer),
+            Presence::Alive { status, .. } => format!(" ({status})"),
+        },
+    };
+    Ok(Some(format!(
+        "the agent {name}{where_it_is} does not belong to this goal. It may be from a removed goal with the same ID, or from another queue. Close it or give it another name"
+    )))
+}
+
+/// What a person does after that, if the goal is parked
+pub fn then_continue(settings: &Settings, goal: &Goal, why: &str) -> String {
+    let command = settings.command(&format!("continue {}", goal.id()));
+    format!("{why}, then: {command}")
+}
+
+fn is_in(dir: &Path, place: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    real(dir).starts_with(real(place))
+}
+
 /// The reason why nobody can work on this goal, if its terminal does not exist
 pub fn without_terminal(settings: &Settings, goal: &Goal) -> Option<String> {
     let name = backend(settings, goal);

@@ -463,6 +463,16 @@ impl Engine {
             settings: &self.settings,
             git: &git,
         };
+        // A launch and `continue` have asked this already. An errand goes to whoever is there.
+        if what == What::Errand {
+            let why = match facts::presence(&self.settings, goal) {
+                Presence::Alive { .. } => facts::intruder(&self.settings, goal),
+                Presence::Gone | Presence::NoAnswer => Ok(None),
+            };
+            if let Some(why) = why.unwrap_or_else(|NoAnswer| Some(facts::NO_ANSWER.into())) {
+                return self.answer(queue, id, &|_| failed(&why));
+            }
+        }
         let prompt = requests.prompt(goal, what, text);
         // Only now, so that nothing can come between the answer and the reading of the files. The other requests use
         // none.

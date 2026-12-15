@@ -1,0 +1,3 @@
+### Fixed
+
+- In Herdr and Orca, a new goal no longer takes over the agent of a removed goal with the same ID, or in Herdr that of another queue. Such a goal got no worktree, and was parked with a reason like `prompts/impl.md uses {{base}}, but the goal has none`, or its request went to the old agent. Now nothing is typed into that agent, the goal is parked, and the reason names the agent and says what to do. `continue` refuses as long as the agent is there. [An agent that belongs to another goal](https://github.com/kadoppe/pefleet/blob/main/docs/TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) says more.

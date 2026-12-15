@@ -24,6 +24,14 @@ If the terminal does not answer, pefleet cannot know whether the worker is still
 
 If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. A goal that is about to start is parked. A [new worker for an errand](EXTENSIONS.md#if-the-worker-is-gone) does not start. If git cannot even be killed, the round hangs.
 
+## An agent that belongs to another goal
+
+A goal uses an agent that is already there only if it is its own: it is in the place that pefleet knows from the launch or from `adopt`, or it works in the worktree of the goal. You can move a worker to another place, and it stays the worker of its goal.
+
+In Herdr and Orca, an agent with the right name can belong to somebody else: to a goal with the same ID that you have removed with `rm`, or in Herdr to a goal in another queue. pefleet types nothing into it and starts no second agent beside it. The goal is parked, and the reason names the agent, with its pane in Herdr and its process in Orca. `continue` refuses as long as the agent is there, and an errand fails.
+
+See what the agent is. Close it, or give it another name if you still need it (in Herdr, `herdr agent rename`), then use `continue`.
+
 ## A worktree that is not whole
 
 Creating a worktree, merging into it, copying a directory into it and removing it may take 30 minutes each, because a large repository or a hook can need many. All other goals wait meanwhile. After that, git is stopped with everything it has started:
