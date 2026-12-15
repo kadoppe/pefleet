@@ -1782,8 +1782,10 @@ record shows.
 
 **How to use it.** Look at a period in which you worked as usual. Change one thing, and write down when and why.
 Leave it until about ten goals have started and landed, and for at least two days: goals that wait in the same
-line are not independent, so one bad hour looks like ten slow goals. Then look again, and keep the change or take
-it back. On the day above, four changes came within two and a half hours, and nobody can tell what each of them
+line are not independent, so one bad hour looks like ten slow goals. Then compare the time before the change with
+the time after it, and keep the change or take it back. Two sums do not compare, because the periods differ in
+length and the goals in number. So the minimal implementation divides the waiting by the goals that got done, and
+the work at a step by the goals that were there, because not every goal has every step. On the day above, four changes came within two and a half hours, and nobody can tell what each of them
 did.
 
 ### What the work costs

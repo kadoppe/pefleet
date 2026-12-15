@@ -667,6 +667,130 @@ fn what_insights_says() {
     assert_eq!(found["from"], at("2026-12-12 20:10:00"));
 }
 
+/// `count` goals, one a minute: each works for `work` seconds, does `test` with the only db, and is at a gate for a
+/// minute. The last one is sent back from there three times. `ready` is what each line says about goals that could start.
+fn steady_hours(from: i64, name: &str, count: i64, test: i64, ready: Option<u64>) -> Vec<Value> {
+    let steps = ["work", "test", "look"];
+    let mut lines = Vec::new();
+    let mut free = from;
+    for i in 0..count {
+        let goal = format!("{name}{i}");
+        let mut here: Option<(String, i64)> = None;
+        let mut line = |at: i64, event: &str, step: usize, state: Option<&str>| {
+            let was = here.take();
+            here = state.map(|state| (format!("{}/{state}", steps[step]), at));
+            lines.push(json!({"at": at, "event": event, "goal": goal, "was": was.as_ref().map(|was| &was.0),
+                "since": was.as_ref().map(|was| was.1), "step": steps[step], "index": step, "of": 3, "gate": step == 2,
+                "resources": if step == 1 { json!(["db"]) } else { json!([]) }, "state": state, "commit": null, "ready": ready}));
+        };
+        let begin = from + 60 * i;
+        line(begin, "launch", 0, Some("working"));
+        line(begin + 120, "wait", 1, Some("waiting"));
+        let start = free.max(begin + 120);
+        free = start + test;
+        line(start, "start", 1, Some("working"));
+        line(free, "arrive", 2, Some("gate"));
+        let mut at = free;
+        for _ in 0..if i == count - 1 { 3 } else { 0 } {
+            line(at + 10, "reject", 0, Some("working"));
+            line(at + 20, "arrive", 2, Some("gate"));
+            at += 20;
+        }
+        line(at + 60, "done", 2, None);
+    }
+    lines.sort_by_key(|line| line["at"].as_i64());
+    lines
+}
+
+/// Two periods side by side, also if one of them has too few goals or no history
+#[test]
+fn what_insights_says_about_two_periods() {
+    let stage = Stage::new();
+    let at = |time| pefleet::engine::seconds(time).unwrap();
+    put(
+        &stage,
+        &json!([{"id": "next", "prompt": "x", "status": "pending"}]),
+    );
+    let before = read(&stage.queue());
+    let noon = at("2026-12-12 12:00:00");
+    let three = at("2026-12-12 15:00:00");
+    let mut lines = vec![history::run(noon, 1, "0.12.0", 2, &BTreeMap::new())];
+    lines.extend(steady_hours(noon, "a", 12, 180, None));
+    lines.push(history::run(three, 2, "0.13.0", 4, &BTreeMap::new()));
+    lines.extend(steady_hours(three, "b", 10, 70, Some(1)));
+    history::append(&stage.home(), &lines).unwrap();
+
+    let words = |since, until, more: &[&'static str]| -> Vec<&'static str> {
+        [&["insights", "--since", since, "--until", until], more].concat()
+    };
+    let later = |more: &[&'static str]| words("2026-12-12 15:00", "2026-12-12 16:30", more);
+    let all = [
+        later(&[
+            "--compare-since",
+            "2026-12-12 12:00",
+            "--compare-until",
+            "2026-12-12 13:00",
+        ]),
+        // Without --compare-until, it ends where the other one begins. The history begins an hour later than asked.
+        later(&["--compare-since", "2026-12-12 11:00"]),
+        words(
+            "2026-12-12 15:00",
+            "2026-12-12 15:08",
+            &["--compare-since", "2026-12-12 12:00"],
+        ),
+        later(&[
+            "--compare-since",
+            "2026-12-12 10:00",
+            "--compare-until",
+            "2026-12-12 11:00",
+        ]),
+        words(
+            "2026-12-12 11:00",
+            "2026-12-12 12:00",
+            &["--compare-since", "2026-12-12 10:00"],
+        ),
+        later(&["--compare-since", "2026-12-12 15:00"]),
+        later(&[
+            "--compare-since",
+            "2026-12-12 12:00",
+            "--compare-until",
+            "2026-12-12 15:01",
+        ]),
+        later(&["--compare-until", "2026-12-12 13:00"]),
+        later(&["--compare-since", "noon"]),
+        later(&["--compare-since"]),
+        later(&["--compare-since", "2d", "--compare-since", "3d"]),
+    ];
+    let all: Vec<&[&str]> = all.iter().map(Vec::as_slice).collect();
+    let mut text = session(&stage, "herdr", &all);
+
+    // For a part of the time nobody knows where a goal was: first a small one, then a large one.
+    let lost = |since: i64| {
+        json!({"at": three - 60, "event": "done", "goal": "lost", "was": "look/gate", "since": since, "step": "look",
+            "index": 2, "of": 3, "gate": true, "resources": [], "state": null, "commit": null, "ready": null})
+    };
+    for since in [three - 360, three - 7200] {
+        fs::remove_file(history::path(&stage.home())).unwrap();
+        history::append(&stage.home(), &[&lines[..], &[lost(since)]].concat()).unwrap();
+        let found = session(&stage, "herdr", &all[1..2]);
+        let (head, _) = found.split_once("\n\n").unwrap();
+        text += &format!("{head}\n");
+    }
+    expect("insights-compare.txt", &text);
+    assert_eq!(read(&stage.queue()), before, "looking changes nothing");
+
+    let json = |words: &[&str]| -> Value {
+        let found = run(&stage, "herdr", &[words, &["--json"]].concat(), "");
+        serde_json::from_str(&found.out).unwrap()
+    };
+    let found = json(all[0]);
+    let keys: Vec<&String> = found.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["doubts", "numbers", "before", "after"]);
+    let alone = json(&words("2026-12-12 12:00", "2026-12-12 13:00", &[]));
+    assert_eq!(found["before"], alone);
+    assert_eq!(found["after"], json(&later(&[])));
+}
+
 /// With few goals, `insights` judges nothing, but shows what it has, also why a single goal waited. Three goals wait to start, and one is at a gate until
 /// now.
 #[test]
