@@ -222,6 +222,7 @@ fn worktree_on_another_branch_of_the_goal() {
     write(&wt.join("notes"), "mine");
     let error = f.prepare(&spec).0.unwrap_err();
     assert!(error.starts_with("cannot switch the worktree"), "{error}");
+    assert!(error.contains("overwritten by checkout: notes "), "{error}");
     assert!(error.ends_with("then use continue"), "{error}");
     assert_eq!(
         (on().as_str(), read(&wt.join("notes")).as_str()),
@@ -229,6 +230,18 @@ fn worktree_on_another_branch_of_the_goal() {
     );
     fs::remove_file(wt.join("notes")).unwrap();
 
+    // Somebody looks at the branch of the goal in the meantime.
+    run_git(&f.repo, &["switch", "-q", "pefleet/a"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("pefleet/a is in use in"), "{error}");
+    assert!(matches!(f.foresee(&spec).start, Look::Obstacle(_)));
+    run_git(&f.repo, &["switch", "-q", "main"]);
+
+    // A hook that fails after the switch does not undo it.
+    script(
+        &f.repo.join(".git/hooks/post-checkout"),
+        "#!/bin/sh\nexit 1\n",
+    );
     let (prepared, facts) = f.prepare(&spec);
     assert!(!prepared.unwrap().worktree.unwrap().fresh);
     assert_eq!(on(), "pefleet/a");

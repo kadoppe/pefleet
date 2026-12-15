@@ -142,3 +142,4 @@ Do not take these as examples.
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
+- `files.rs` reads the branches in `segments.json`, a file that otherwise only the shipped requests and extensions know.

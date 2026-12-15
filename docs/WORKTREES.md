@@ -25,12 +25,12 @@ pefleet does not resolve merge conflicts. It undoes the merge, removes the new w
 
 ### A goal that goes back
 
-A step with [`any_branch`](PIPELINES.md#steps-and-gates), such as `split`, can leave the worktree on another branch than that of the goal. If you then send the goal back to a step without it, for example with `reject --to impl`, the work goes on on the branch of the goal:
+A step with [`any_branch`](PIPELINES.md#steps-and-gates), such as `split`, can leave the worktree on another branch than that of the goal. If you then send the goal back to a step before that one, for example with `reject --to impl`, the work goes on on the branch of the goal:
 
 - **If the worker is still there,** its request says to switch back first.
 - **If a new worker has to start,** pefleet switches the worktree back before that. The log says so, and the request names the other branches of the goal. Nothing on them changes.
 
-pefleet switches only if nothing is uncommitted, and only from a branch that the goal is known to have worked on: one on which such a step or an errand has ended, or one that `segments.json` names. Otherwise the goal is parked, and the worktree stays as it is. The reason says what is in the way, such as uncommitted changes, a detached HEAD, or a branch that somebody else may have checked out there. Put that right and use `pefleet continue`. [After a split](PIPELINES.md#a-split-goal-that-goes-back) says what becomes of the segments.
+pefleet switches only if nothing is uncommitted, and only from a branch that the goal is known to have worked on: one on which such a step or an errand has ended, or one that `segments.json` names. Otherwise the goal is parked, and the worktree stays as it is. The reason says what is in the way, such as uncommitted changes, a detached HEAD, another worktree that uses the branch of the goal, or a branch that somebody else may have checked out there. Put that right and use `pefleet continue`. [After a split](PIPELINES.md#a-split-goal-that-goes-back) says what becomes of the segments.
 
 ### Cleaning up
 

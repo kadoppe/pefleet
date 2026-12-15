@@ -473,11 +473,31 @@ impl Worktrees {
                 format!("{on}. No step of the goal is known to have ended there"),
                 format!("see who uses it, then {switch}"),
             ),
+            Some(_) if self.repo(place).branch_tip(branch).is_none() => (
+                format!("{on}, and there is no branch {branch} any more"),
+                "create that branch again, or remove the goal".into(),
+            ),
             Some(from) => match self.repo(place).changes() {
-                Some(0) => return Way::Back { from },
+                Some(0) => {
+                    let worktrees = self.repo(place).worktrees();
+                    let mut holders = worktrees.iter();
+                    let holder = holders.find(|known| known.branch.as_ref() == Some(branch));
+                    let Some(holder) = holder else {
+                        return Way::Back { from };
+                    };
+                    let holder = holder.path.display();
+                    (
+                        format!("{on}, and {branch} is in use in {holder}"),
+                        format!("switch to another branch in {holder}"),
+                    )
+                }
+                // After a switch that was cut off, they are no work of anybody.
                 Some(changes) => (
                     format!("{on}, with uncommitted changes: {changes}"),
-                    "commit them there, or remove them".into(),
+                    format!(
+                        "commit them there, or remove them if `git diff {branch}` shows that they are only what a switch \
+                         to {branch} has left behind"
+                    ),
                 ),
                 None => (
                     format!("{on}, and git does not say whether everything is committed there"),
@@ -499,17 +519,33 @@ impl Worktrees {
             "--no-overwrite-ignore",
             branch,
         ];
-        self.change(place, &switch, None).map_err(|failed| {
-            let why = match failed {
-                Failed::Refused(said) => last_line(&said),
-                Failed::CutOff(why) => why,
-            };
-            let wt = place.display();
-            format!(
-                "cannot switch the worktree {wt} from {from} back to {branch}: {why}. Switch it there yourself, then use \
-                 continue"
-            )
-        })
+        // Being told to end does not cut it off, because half a switch is work for a person.
+        let why = match self.change(place, &switch, None) {
+            Ok(()) => return Ok(()),
+            // Only a hook has failed, after the switch.
+            Err(Failed::Refused(_))
+                if self.repo(place).current_branch().as_deref() == Some(branch) =>
+            {
+                return Ok(());
+            }
+            // The last line alone can be no more than "Aborting". The files that are in the way come before it.
+            Err(Failed::Refused(said)) => {
+                let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
+                let lines: Vec<&str> = lines.collect();
+                let rest = lines.len().saturating_sub(10);
+                let first = lines[..lines.len() - rest].join(" ");
+                match rest {
+                    0 => first,
+                    _ => format!("{first} (and {rest} more lines)"),
+                }
+            }
+            Err(Failed::CutOff(why)) => why,
+        };
+        let wt = place.display();
+        Err(format!(
+            "cannot switch the worktree {wt} from {from} back to {branch}: {why}. To go on, put that right there, \
+             without losing a file that you need, then use continue"
+        ))
     }
 
     /// Does the start need a commit that merges the results of several goals?
