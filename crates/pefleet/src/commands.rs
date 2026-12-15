@@ -59,6 +59,9 @@ const ALONE: &[&str] = &[
     "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
 ];
 
+/// The commands after which something is going to happen that somebody has to hear of
+const MOVES_GOALS: &[&str] = &["add", "approve", "reject", "continue", "accept"];
+
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
 /// is about all of them.
 pub fn need_nothing(command: &str, words: usize) -> Done {
@@ -137,9 +140,15 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     let done = run_command(&mut engine, command, rest);
     // Whatever came of it ends for this reason, and the person has to hear it.
     match engine.settings.refusal.get() {
-        Some(why) => told(why),
-        None => done,
+        Some(why) => return told(why),
+        None => done?,
     }
+    if MOVES_GOALS.contains(command)
+        && let Some(hint) = wait::hint(&engine)
+    {
+        complain(&hint);
+    }
+    Ok(())
 }
 
 fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {

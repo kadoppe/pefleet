@@ -205,7 +205,14 @@ impl Scene {
         Daemon(start(command, &said))
     }
 
-    /// The same for a test that sends it signals, see [`spawn_with_usual_signals`]
+    /// Start `wait`. It ends with the test at the latest.
+    #[track_caller]
+    pub fn wait_in_background(&self) -> Daemon {
+        let said = File::create(self.stage.stub.join("wait.said")).unwrap();
+        Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
     #[track_caller]
     pub fn daemon_with_usual_signals(&self) -> Daemon {
         let (mut command, said) = self.run_in_background();

@@ -16,7 +16,7 @@ use pefleet_kernel::cards::{Answer, Card, Fit, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::{Queue, Time};
 
-use crate::flock::flock;
+use crate::flock::{self, flock};
 use crate::queues::{self, fingerprint};
 use crate::settings::{Given, Settings};
 
@@ -120,31 +120,12 @@ impl Cards {
     /// ends it too, however the view ends. `None` if that does not work, and then `card` says that there is none.
     pub fn hold_open(&self) -> Option<File> {
         self.create_dirs().ok()?;
-        let mut file = OpenOptions::new();
-        let file = file.create(true).append(true).mode(0o600);
-        let file = file.open(self.dir.join(OPEN)).ok()?;
-        // Whoever looks has it for a moment only.
-        flock(&file, libc::LOCK_SH).ok()?;
-        Some(file)
+        flock::hold(&self.dir.join(OPEN)).ok()
     }
 
     /// Is there such a view? That does not mean that somebody looks at it.
     pub fn is_one_open(&self) -> bool {
-        let Ok(file) = File::open(self.dir.join(OPEN)) else {
-            return false;
-        };
-        let is_held = || {
-            let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
-            locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
-        };
-        // Another command that looks has it for a moment too, and a view keeps it.
-        (0..3).all(|_| {
-            let is_held = is_held();
-            if is_held {
-                thread::sleep(Duration::from_millis(10));
-            }
-            is_held
-        })
+        flock::is_held(&self.dir.join(OPEN))
     }
 
     /// For whoever changes something. Two sessions can do that at the same moment, and tidying moves the cards of others.

@@ -97,6 +97,68 @@ fn wait_leaves_out_what_the_same_agent_has_just_decided_and_nothing_else() {
 }
 
 #[test]
+fn an_agent_hears_after_its_command_that_nobody_waits() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "D"},
+            {"name": "one", "type": "gate"},
+            {"name": "two", "type": "gate"},
+        ]));
+        s.set("PEFLEET_TICK_SECS", "60"); // Nobody misses a daemon here.
+        s.set("CLAUDE_CODE_SESSION_ID", "me");
+        let hints = |said: &str| {
+            let lines = said.lines();
+            let hints = lines.filter(|line| line.starts_with("Nobody waits for news"));
+            assert!(hints.clone().all(|line| line.ends_with("pefleet wait")));
+            hints.count()
+        };
+        assert_eq!(hints(&s.run("add a A --steps-file steps.json")), 1);
+        s.run("wait --timeout-min 0"); // It has ended, so it does not count.
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(hints(&s.run("reject a 'not yet'")), 1);
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(hints(&s.run("approve a")), 1);
+        s.run("add b B");
+        s.behave("b", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("b"), "park");
+        assert_eq!(hints(&s.run("continue b 'go on'")), 1);
+        s.run("tick");
+        assert_eq!(s.status("b"), "park");
+        s.finish("b");
+        assert_eq!(hints(&s.run("accept b")), 1, "a is at its gate");
+        assert_eq!(s.status("b"), "done");
+
+        assert_eq!(hints(&s.run("approve a")), 0, "all is done");
+    });
+}
+
+#[test]
+fn nobody_hears_of_it_while_somebody_waits_or_without_an_agent() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_TICK_SECS", "60"); // Nobody misses a daemon here.
+        assert!(!s.run("add a A").contains("Nobody waits"), "by hand");
+
+        s.set("CLAUDE_CODE_SESSION_ID", "me");
+        assert!(s.run("add b B").contains("Nobody waits"));
+        let mut waits = s.wait_in_background();
+        // It has the file before it writes this one.
+        let memory = s.home().join("wait.json");
+        s.wait_until("it waits", || memory.exists());
+        let said = s.run("add c C");
+        assert!(!said.contains("Nobody waits"), "{said}");
+        assert!(waits.is_running());
+
+        // However it ends
+        drop(waits);
+        assert!(s.run("add d D").contains("Nobody waits"));
+    });
+}
+
+#[test]
 fn whoever_takes_work_over_can_say_what_the_person_has_to_decide() {
     play_on_one_terminal(|s| {
         s.repository();
