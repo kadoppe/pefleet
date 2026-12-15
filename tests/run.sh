@@ -1756,7 +1756,7 @@ test_wait_tells_what_happened_between_two_calls() {
   before=$(cat "$PEFLEET_HOME/queue.json" "$log")
   has "$(p wait --json --timeout-min 0 | tee "$T/news")" '"goal":"a"'
   eq "gate a,park b" "$(jq -r '"\(.event) \(.goal)"' "$T/news" | sort | paste -sd, -)"
-  ok jq -es --argjson start "$start" 'all(keys == ["at", "event", "goal", "text"] and .at >= $start and .at <= now and .text != "")' "$T/news"
+  ok jq -es --argjson start "$start" 'all(keys == ["at", "event", "goal", "quick_decision", "text"] and .at >= $start and .at <= now and .text != "")' "$T/news"
   eq "timeout -" "$(news)" "nothing is told twice"
   eq "$before" "$(cat "$PEFLEET_HOME/queue.json" "$log")" "waiting changes neither the queue nor the log"
   has "$(p wait --timeout-min 0)" "a (gate for "; has "$(p wait --timeout-min 0)" "no daemon is running"
