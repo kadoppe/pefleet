@@ -1,6 +1,5 @@
 //! The queues of this user. Each daemon leaves a note about its queue when it starts, so that one view can show all of
-//! them. Nothing else depends on these notes: one that is missing or wrong only means that a queue is not shown, or that
-//! one which is named with `PEFLEET_HOME` is taken for a scratch one.
+//! them. Nothing else depends on these notes: one that is missing or wrong only means that a queue is not shown.
 //!
 //! A note says where a queue is and not how it is. Whoever reads it finds the settings like a command that is called
 //! there, with the same questions about whose files these are.
@@ -142,35 +141,6 @@ impl Note {
     }
 }
 
-/// Did the caller name a home with `PEFLEET_HOME` that has no note? Then somebody tries something there. Such a home
-/// neither gets a note nor sees the other queues by itself. In doubt, it is one.
-pub fn is_scratch(settings: &Settings) -> bool {
-    let Some(given) = settings.given.as_ref() else {
-        return false;
-    };
-    let is_noted = || {
-        let home = home_of(settings).ok()?;
-        let note = Note::read(&dir(given)?.join(name_of(home.to_str()?)))?;
-        Some(note.home == home)
-    };
-    settings.given_home().is_some() && is_noted() != Some(true)
-}
-
-/// Is there any note? This opens none of them.
-pub fn is_any_noted(settings: &Settings) -> bool {
-    let dir = settings.given.as_ref().and_then(dir);
-    !dir.map(|dir| files(&dir)).unwrap_or_default().is_empty()
-}
-
-/// The files with notes, without one that is being written
-fn files(dir: &Path) -> Vec<PathBuf> {
-    let files = fs::read_dir(dir).into_iter().flatten().flatten();
-    let files = files.map(|file| file.path());
-    files
-        .filter(|file| file.extension().is_some_and(|end| end == "json"))
-        .collect()
-}
-
 /// The settings of the noted queues that still exist, without that of `own`. The second list says for the person which
 /// of them cannot be shown, and why.
 pub fn others(own: &Settings, kept: Kept) -> (Vec<Settings>, Vec<String>) {
@@ -178,8 +148,15 @@ pub fn others(own: &Settings, kept: Kept) -> (Vec<Settings>, Vec<String>) {
     let Some(given) = &own.given else {
         return (found, refused);
     };
-    let files = dir(given).map(|dir| files(&dir)).unwrap_or_default();
-    let mut notes: Vec<Note> = files.iter().filter_map(|file| Note::read(file)).collect();
+    let files = dir(given).and_then(|dir| fs::read_dir(dir).ok());
+    let files = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path());
+    // Not one that is being written
+    let files = files.filter(|file| file.extension().is_some_and(|end| end == "json"));
+    let mut notes: Vec<Note> = files.filter_map(|file| Note::read(&file)).collect();
     notes.sort_by(|one, other| one.home.cmp(&other.home));
     let own = own.cwd.join(&own.home);
     for note in notes {

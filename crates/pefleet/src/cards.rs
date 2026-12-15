@@ -27,8 +27,7 @@ const KEPT: i64 = 30 * 86400;
 const TAKEN: i64 = 86400;
 /// How long another command may keep the lock
 const PATIENCE: Duration = Duration::from_secs(10);
-/// Locked by each view that takes answers. There is nothing in it. A view that shows only one queue locks a file of its
-/// own, with the fingerprint of that home behind this name, because nobody sees the cards of the others there.
+/// Locked by each view that takes answers. There is nothing in it.
 const OPEN: &str = ".open";
 
 pub struct Cards {
@@ -119,26 +118,33 @@ impl Cards {
 
     /// Say that a view is open in which the person can answer, for as long as the file exists that this returns. The system
     /// ends it too, however the view ends. `None` if that does not work, and then `card` says that there is none.
-    /// With `only`, the view has nothing but the cards of that home.
-    pub fn hold_open(&self, only: Option<&str>) -> Option<File> {
+    pub fn hold_open(&self) -> Option<File> {
         self.create_dirs().ok()?;
         let mut file = OpenOptions::new();
         let file = file.create(true).append(true).mode(0o600);
-        let file = file.open(self.open_file(only)).ok()?;
+        let file = file.open(self.dir.join(OPEN)).ok()?;
         // Whoever looks has it for a moment only.
         flock(&file, libc::LOCK_SH).ok()?;
         Some(file)
     }
 
-    fn open_file(&self, only: Option<&str>) -> PathBuf {
-        let of_home = |home: &str| format!("{OPEN}-{}", fingerprint(home.as_bytes()));
-        self.dir.join(only.map_or(OPEN.into(), of_home))
-    }
-
-    /// Is there such a view, with the cards of this home? That does not mean that somebody looks at it.
-    pub fn is_one_open(&self, home: Option<&str>) -> bool {
-        let own = home.is_some_and(|home| is_held(&self.open_file(Some(home))));
-        own || is_held(&self.open_file(None))
+    /// Is there such a view? That does not mean that somebody looks at it.
+    pub fn is_one_open(&self) -> bool {
+        let Ok(file) = File::open(self.dir.join(OPEN)) else {
+            return false;
+        };
+        let is_held = || {
+            let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
+            locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        };
+        // Another command that looks has it for a moment too, and a view keeps it.
+        (0..3).all(|_| {
+            let is_held = is_held();
+            if is_held {
+                thread::sleep(Duration::from_millis(10));
+            }
+            is_held
+        })
     }
 
     /// For whoever changes something. Two sessions can do that at the same moment, and tidying moves the cards of others.
@@ -162,25 +168,6 @@ impl Cards {
             _lock: file,
         })
     }
-}
-
-/// Does a view hold this file?
-fn is_held(file: &Path) -> bool {
-    let Ok(file) = File::open(file) else {
-        return false;
-    };
-    let is_held = || {
-        let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
-        locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
-    };
-    // Another command that looks has it for a moment too, and a view keeps it.
-    (0..3).all(|_| {
-        let is_held = is_held();
-        if is_held {
-            thread::sleep(Duration::from_millis(10));
-        }
-        is_held
-    })
 }
 
 /// Does the queue or the directory of a card not exist any more? Then nobody can go there to close it.
@@ -265,20 +252,6 @@ impl Locked<'_> {
         for file in closed.into_iter().flatten().flatten() {
             let at = closed_at(&file.file_name().to_string_lossy());
             if at.is_some_and(|at| now - at > KEPT) {
-                let _ = fs::remove_file(file.path());
-            }
-        }
-        // Each scratch home in which somebody has opened a view leaves one.
-        let files = fs::read_dir(&self.cards.dir);
-        for file in files.into_iter().flatten().flatten() {
-            let name = file.file_name();
-            let is_of_home = name.to_string_lossy().starts_with(&format!("{OPEN}-"));
-            let is_old = || {
-                let changed = file.metadata().and_then(|about| about.modified());
-                let age = changed.ok().and_then(|at| at.elapsed().ok());
-                age.is_some_and(|age| age.as_secs() > KEPT.unsigned_abs())
-            };
-            if is_of_home && is_old() && !is_held(&file.path()) {
                 let _ = fs::remove_file(file.path());
             }
         }

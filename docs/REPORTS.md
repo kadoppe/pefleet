@@ -320,8 +320,6 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 `pefleet top --all` shows all your queues in one view, from every directory in which other commands of pefleet work, and outside of repositories. The name of the queue comes before each goal, as in `web/search`, cut if it is long, and steps of the same name share a column. The first line has the slots of each queue, or `NO DAEMON`. `tab` shows one queue alone.
 
 - **pefleet knows a queue from the first start of its daemon.** The daemon leaves a note about where its queue is in `~/.local/state/pefleet/queues`, or below `XDG_STATE_HOME` if you have set that. If it cannot write the note, the log says so, and the daemon goes on. You can delete a note at any time, and the next start of the daemon writes it again.
-- **A queue that you only name with `PEFLEET_HOME` is kept apart,** so that somebody who tries something in a new directory does not reach your real queues. As long as there is no note about it, `top --all`, `state --all` and [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) show only this queue there and run no other `pefleet.conf`, and its daemon leaves no note. If there are other queues, a line says so. `--everywhere` in place of `--all` shows all of them.
-- **To have such a queue in the list,** start its daemon once without `PEFLEET_HOME`, where pefleet finds the queue by itself: in its repository, if necessary after [`git config pefleet.home DIR`](REFERENCE.md#where-the-state-is), or outside of one in the directory that has it as `.pefleet`. After that, you can name it with `PEFLEET_HOME` as before, also for the daemon.
 - Shown are the queue of the directory you are in, and those with a daemon or an open goal. If two projects have the same name, the directories above them come before it.
 - **The name of a queue** is that of its repository. With `PEFLEET_HOME` or outside of a repository, it is the directory above a home such as `.pefleet`, `.local/pefleet` or `.state`, and any other home has its own name. Of two queues in one project, the one that is not in `.pefleet` has its place behind the name, as in `web/.local`. [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) uses the same names and does not cut them.
 - **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. You are told why when `top` starts, and see it again when you quit.
@@ -329,7 +327,7 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 - `top` looks for queues when it starts. Start it again to see one that is new.
 - Before there is a view, `top` reads the settings of one queue after the other, so a `pefleet.conf` that takes long holds it up. After that, if one queue gives no answer, the others go on, and the first line says how old it is.
 
-`pefleet state --all` prints the same queues as JSON, one line for each, also with `--everywhere`, and `top --from FILE` shows such a file too.
+`pefleet state --all` prints the same queues as JSON, one line for each, and `top --from FILE` shows such a file too.
 
 ## The whole queue for other programs
 
@@ -346,7 +344,7 @@ $ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
 - **`--work` adds what the workers use their tools for.** These texts can contain secrets, for example in a command. Without it, they are `null`. No prompts and no feedback are in there in any case. But as in `list`, there are the reasons for which goals are parked and the notes of watchers. Such a reason can quote a worker that asked for a decision, or the output of a command that failed. So do not publish the object without a look.
 - If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
 - If it can be read, but [a value in there is wrong](OPERATING.md#the-daemon) or two goals have the same ID, `queue.problem` says where, and all goals wait. `goals` and everything else are there as usual, and the exit code is 0.
-- `--all` prints one object for each of [your queues](#several-queues), each on a line of its own, and so does `--everywhere`. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
+- `--all` prints one object for each of [your queues](#several-queues), each on a line of its own. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
 
 All times are in seconds since 1970, and durations in seconds.
 

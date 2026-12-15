@@ -234,7 +234,6 @@ fn a_tracked_home_is_refused_although_its_daemon_was_given_it() {
     let scene = Scene::new();
     let shop = scene.queue("shop", &["cart"]);
     let home = shop.join(".pefleet");
-    scene.note("shop");
     let mut command = scene.command("elsewhere", &["run"]);
     command.env("PEFLEET_HOME", &home);
     assert_eq!(outcome(&scene.0, command, "").code, Some(0));
@@ -259,7 +258,6 @@ fn the_command_for_another_queue_does_not_lead_back_to_the_own_one() {
     let scene = Scene::new();
     let web = scene.queue("web", &["search"]);
     scene.queue("infra", &["dns"]);
-    scene.note("web");
     scene.note("infra");
     let mut command = scene.command("web", &["state", "--all"]);
     command.env("PEFLEET_HOME", web.join(".pefleet"));
@@ -373,11 +371,6 @@ fn each_queue_has_its_own_settings() {
     scene.queue("infra", &["dns"]);
     let named = scene.dir("notes");
     fs::rename(scene.dir("infra/.pefleet"), &named).unwrap();
-    // This is how a home gets into the list that is only named with the variable otherwise.
-    let infra = scene.dir("infra");
-    run_git(&infra, &["config", "pefleet.home", "../notes"]);
-    scene.note("infra");
-    run_git(&infra, &["config", "--unset", "pefleet.home"]);
     let mut command = scene.command("infra", &["run"]);
     command.env("PEFLEET_HOME", &named);
     assert_eq!(outcome(&scene.0, command, "").code, Some(0));
@@ -410,207 +403,4 @@ fn each_queue_has_its_own_settings() {
         json!(["DIR/web/.pefleet", "cd DIR/web && pefleet", 5, 40]),
     ];
     assert_eq!(found, expected);
-}
-
-/// Two queues in the list, with a card and a question, and a new home of somebody who tries something
-struct Scratch {
-    scene: Scene,
-    home: PathBuf,
-    /// Is there once the `pefleet.conf` of `infra` has run
-    trace: PathBuf,
-}
-
-impl Scratch {
-    fn new() -> Scratch {
-        let scene = Scene::new();
-        scene.queue("web", &["search"]);
-        let infra = scene.queue("infra", &["dns"]);
-        for name in ["web", "infra"] {
-            scene.note(name);
-        }
-        for (place, words, title) in [
-            ("web", &["card", "--goal", "search"][..], "Which search?"),
-            ("elsewhere", &["card", "release"], "When to release?"),
-            ("web", &["card", "old"], "Closed by now?"),
-        ] {
-            let card = json!({"title": title, "about": "A", "decide": "D", "recommend": "R", "unsure": "U"});
-            let file = scene.dir("card.json");
-            write(&file, &card.to_string());
-            let said = scene.run(place, &[words, &[file.to_str().unwrap()]].concat());
-            assert_eq!(said.code, Some(0), "{}", said.err);
-        }
-        let said = scene.run("web", &["card", "--close", "old", "--say", "It is."]);
-        assert_eq!(said.code, Some(0), "{}", said.err);
-        let trace = scene.dir("ran");
-        let conf = format!("touch '{}'\n", trace.display());
-        write(&infra.join(".pefleet/pefleet.conf"), &conf);
-        let home = scene.dir("scratch-home");
-        Scratch { scene, home, trace }
-    }
-
-    fn command(&self, words: &[&str]) -> Command {
-        let mut command = self.scene.command("scratch", words);
-        command.env("PEFLEET_HOME", &self.home);
-        command
-    }
-
-    #[track_caller]
-    fn run(&self, words: &[&str]) -> Outcome {
-        let said = outcome(&self.scene.0, self.command(words), "");
-        assert_eq!(said.code, Some(0), "{words:?}: {}", said.err);
-        said
-    }
-
-    /// A queue in there, with a goal that waits for a person
-    fn fill(&self) {
-        self.run(&["init"]);
-        let goal = json!({"id": "trial", "prompt": "x", "status": "park", "park_reason": "look", "parked_at": 5});
-        let queue = json!({"version": 1, "goals": [goal]});
-        write(&self.home.join("queue.json"), &queue.to_string());
-    }
-
-    /// Everything in the list of queues, and when it was written
-    fn list(&self) -> Vec<(PathBuf, String, std::time::SystemTime)> {
-        let about = |file: PathBuf| {
-            let changed = fs::metadata(&file).unwrap().modified().unwrap();
-            (file.clone(), read(&file), changed)
-        };
-        let mut list: Vec<_> = files(&self.scene.notes()).into_iter().map(about).collect();
-        list.sort();
-        list
-    }
-}
-
-const OF_OTHERS: [&str; 5] = [
-    "search",
-    "dns",
-    "Which search?",
-    "When to release?",
-    "Closed by now?",
-];
-
-#[test]
-fn a_scratch_home_sees_and_changes_no_other_queue() {
-    let scratch = Scratch::new();
-    let before = scratch.list();
-    assert_eq!(before.len(), 2);
-
-    // Before there is a queue
-    let refused = outcome(&scratch.scene.0, scratch.command(&["state", "--all"]), "");
-    assert_eq!((refused.code, &*refused.out), (Some(0), ""));
-    scratch.fill();
-    scratch.run(&["run"]);
-    let log = read(&scratch.home.join("pefleet.log"));
-    assert!(log.contains("is not in the list of your queues"), "{log}");
-    for (words, all) in [
-        (&["inbox"][..], "inbox --everywhere"),
-        (&["state", "--all"], "state --everywhere"),
-    ] {
-        let said = scratch.run(words);
-        assert!(said.out.contains("trial"), "{}", said.out);
-        for other in OF_OTHERS {
-            assert!(!said.out.contains(other), "{other:?} is in\n{}", said.out);
-        }
-        let hint = format!("To see all: PEFLEET_HOME=DIR/scratch-home pefleet {all}\n");
-        assert!(said.err.ends_with(&hint), "{}", said.err);
-        assert_eq!(said.err.lines().count(), 1, "{}", said.err);
-    }
-    let mut pty = Pty::new();
-    let mut command = scratch.command(&["top", "--all"]);
-    pty.give_to(&mut command);
-    let mut top = Started(command.spawn().unwrap());
-    let screen = pty.wait_until_it_shows("trial");
-    assert!(!screen.contains("[tab]"), "{screen}");
-    pty.keys.write_all(b"q").unwrap();
-    assert!(top.wait().unwrap().success());
-
-    assert!(!scratch.trace.exists(), "the pefleet.conf of infra has run");
-    assert_eq!(scratch.list(), before);
-}
-
-#[test]
-fn a_scratch_home_shows_all_queues_when_asked() {
-    let scratch = Scratch::new();
-    scratch.fill();
-    let shown = scratch.run(&["inbox", "--everywhere"]);
-    for what in OF_OTHERS.iter().chain(&["trial"]) {
-        assert!(shown.out.contains(what), "no {what:?} in\n{}", shown.out);
-    }
-    assert_eq!(shown.err, "");
-    assert!(scratch.trace.exists());
-    let state = scratch.run(&["state", "--everywhere"]);
-    assert_eq!((state.out.lines().count(), &*state.err), (3, ""));
-
-    let wrong = outcome(&scratch.scene.0, scratch.command(&["inbox", "--all"]), "");
-    let usage = "pefleet: usage: inbox [--everywhere]\n";
-    assert_eq!((wrong.code, &*wrong.err), (Some(1), usage));
-}
-
-#[test]
-fn a_named_home_in_the_list_is_no_scratch_home() {
-    let scene = Scene::new();
-    let web = scene.queue("web", &["search"]);
-    scene.queue("infra", &["dns"]);
-    scene.note("web");
-    scene.note("infra");
-    std::os::unix::fs::symlink(&web, scene.dir("link")).unwrap();
-    for name in ["web", "link"] {
-        let home = scene.dir(name).join(".pefleet");
-        let mut command = scene.command("elsewhere", &["state", "--all"]);
-        command.env("PEFLEET_HOME", &home);
-        let said = outcome(&scene.0, command, "");
-        assert_eq!((said.out.lines().count(), &*said.err), (2, ""), "{name}");
-    }
-    // Its daemon goes on writing the note.
-    let home = web.join(".pefleet");
-    let mut command = scene.command("web", &["run"]);
-    command.env("PEFLEET_HOME", &home);
-    assert_eq!(outcome(&scene.0, command, "").code, Some(0));
-    let notes: Vec<String> = files(&scene.notes())
-        .iter()
-        .map(|file| read(file))
-        .collect();
-    let named = format!("\"PEFLEET_HOME\":\"{}\"", home.display());
-    assert!(notes.iter().any(|note| note.contains(&named)), "{notes:?}");
-}
-
-/// An agent that looks after a real queue goes by what `card` says.
-#[test]
-fn an_inbox_of_a_scratch_home_counts_only_there() {
-    let scratch = Scratch::new();
-    scratch.fill();
-    let mut pty = Pty::new();
-    let mut command = scratch.command(&["inbox"]);
-    pty.give_to(&mut command);
-    let mut inbox = Started(command.spawn().unwrap());
-    pty.wait_until_it_shows("trial");
-    let card = scratch.scene.dir("card.json");
-    let ask = ["card", "ask", card.to_str().unwrap()];
-    let unseen = "No inbox is open";
-    let real = scratch.scene.run("web", &ask);
-    assert!(real.out.contains(unseen), "{}", real.out);
-    let own = scratch.run(&ask);
-    assert!(!own.out.contains(unseen), "{}", own.out);
-    pty.keys.write_all(b"q").unwrap();
-    assert!(inbox.wait().unwrap().success());
-
-    // The file for that goes with the next card, once it is old.
-    let is_mark = |file: &PathBuf| file.to_string_lossy().contains("/.open-");
-    let marks = || {
-        let all = files(&scratch.scene.dir("state-home/pefleet/cards"));
-        all.into_iter().filter(is_mark).collect::<Vec<_>>()
-    };
-    scratch.scene.run("web", &ask);
-    let [mark] = &marks()[..] else {
-        panic!("{:?}", marks())
-    };
-    let old = std::time::SystemTime::now() - Duration::from_secs(31 * 86400);
-    fs::File::options()
-        .append(true)
-        .open(mark)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    scratch.scene.run("web", &ask);
-    assert_eq!(marks(), [""; 0].map(PathBuf::from));
 }

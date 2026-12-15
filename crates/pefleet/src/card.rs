@@ -155,7 +155,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let count = all.iter().filter(|card| place.has(card)).count();
     drop(locked);
     let are = if count == 1 { "card is" } else { "cards are" };
-    let unseen = match cards.is_one_open(place.home.as_deref()) {
+    let unseen = match cards.is_one_open() {
         true => "",
         false => ". No inbox is open, so say it in the chat as well.",
     };
