@@ -668,8 +668,10 @@ remembers the reason in `kept`.
 The removal of the worktree is left to git and never forced, for `clean` as well. If there are
 uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. What the
 [setup has left](#preparation-is-left-to-a-command) would stop git too. If there is nothing else, and all of it is
-unchanged, pefleet undoes it right before: it deletes the new files and restores those that git tracks. Then
-git still has the last word about what somebody writes at that moment. Some
+unchanged, pefleet puts these files aside right before, into an ignored directory of the worktree, looks at them once
+more there, and restores those that git tracks. So git still has the last word about what somebody writes at that
+moment, and if it refuses, the files go back. A `.gitignore` is never put aside, because git would then show what it
+hides, and refuse when the place of the worker is closed already. The same goes for `.gitattributes`. Some
 things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
 told not to show. All this is asked before anything is changed, because the worker's place in the terminal

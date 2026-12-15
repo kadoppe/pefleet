@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::git::{Listed, Repo};
 use super::include::{self, Include};
-use super::leftovers::{self, Marks};
+use super::leftovers::{self, Aside, Marks};
 use super::program::{End, Program, Run};
 use super::{
     Fact, Foresight, Inspection, Landed, Level, Look, Made, Obstacle, Predecessor, Prepared, Probe,
@@ -262,10 +262,14 @@ impl Worktrees {
             self.change(repo, &["worktree", "unlock", &path], None)?;
         }
         let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
-        let cleared = self.clear(place, left);
+        let mut aside = Aside::default();
+        let cleared = self.clear(place, left, &mut aside);
         let removed = cleared.and_then(|()| self.change(repo, &remove, None));
+        if let Err(Failed::Refused(_)) = &removed {
+            aside.put_back(&self.repo(place));
+        }
         match &removed {
-            // It looks before it begins, so nothing is missing that anybody has made.
+            // It looks before it begins, so nothing is missing.
             Err(Failed::Refused(_)) if was_whole => {
                 let _ = fs::remove_file(&mark);
             }
@@ -277,31 +281,27 @@ impl Worktrees {
         removed
     }
 
-    /// Undo what the setup has left, so that git has no reason to refuse. With `--force`, it would not look any more, and
-    /// something could be lost that somebody writes at this moment. If there is anything else, all of it stays.
-    fn clear(&self, place: &Path, left: &Marks) -> Result<(), Failed> {
+    /// Put aside what the setup has left, so that git has no reason to refuse. With `--force`, it would not look any more,
+    /// and something could be lost that somebody writes at this moment. If there is anything else, all of it stays.
+    fn clear(&self, place: &Path, left: &Marks, aside: &mut Aside) -> Result<(), Failed> {
         if left.is_empty() {
             return Ok(());
         }
-        let found = leftovers::only(&self.repo(place), left).map_err(Failed::Refused)?;
+        let repo = self.repo(place);
+        let found = leftovers::only(&repo, left).map_err(Failed::Refused)?;
         let found = found.unwrap_or_default();
+        if found.is_empty() {
+            return Ok(());
+        }
         let tracked = found.iter().filter(|file| file.is_tracked);
-        let tracked: Vec<&str> = tracked.map(|file| &*file.path).collect();
-        if !tracked.is_empty() {
-            let restore = ["checkout-index", "--force", "--"];
-            self.change(place, &[&restore, &tracked[..]].concat(), None)?;
+        let tracked: Vec<String> = tracked.map(|file| file.path.clone()).collect();
+        aside.take(&repo, found, left).map_err(Failed::Refused)?;
+        if tracked.is_empty() {
+            return Ok(());
         }
-        for file in found.iter().filter(|file| !file.is_tracked) {
-            let path = place.join(&file.path);
-            match fs::remove_file(&path) {
-                Err(error) if error.kind() != ErrorKind::NotFound => {
-                    let path = path.display();
-                    return Err(Failed::Refused(format!("cannot delete {path}: {error}")));
-                }
-                _ => {}
-            }
-        }
-        Ok(())
+        let mut restore = vec!["checkout-index", "--"];
+        restore.extend(tracked.iter().map(String::as_str));
+        self.change(place, &restore, None)
     }
 
     /// Where new worktrees of a repository go.
@@ -1311,7 +1311,7 @@ impl Workspace for Worktrees {
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
-    /// files. Those that the setup has left are undone before that. What it does not mind is looked for first: commits that only a detached HEAD holds, changes that git
+    /// files. Those that the setup has left are put aside before that. What it does not mind is looked for first: commits that only a detached HEAD holds, changes that git
     /// was told not to show, and other worktrees in an ignored directory of this one.
     ///
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have

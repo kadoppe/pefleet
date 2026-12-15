@@ -1241,13 +1241,17 @@ fn left_by(f: &Fixture, wt: &Path, earlier: &Marks, setup: impl FnOnce()) -> Mar
 fn what_the_setup_has_left_does_not_keep_a_worktree_until_somebody_changes_it() {
     let f = fixture();
     commit(&f.repo, "gone.txt");
+    commit_text(&f.repo, ".gitattributes", "*.sh text\n");
     let wt = f.root.join("a");
     let skill = wt.join("skills/one/a \"b\" ü.md");
     type Change = fn(&Path);
-    let changes: [(&str, Change); 9] = [
+    let changes: [(&str, Change); 10] = [
         ("", |_| {}),
         ("another file", |wt| write(&wt.join("skills/one/mine"), "")),
         ("another text", |wt| write(&wt.join("run.sh"), "mine")),
+        ("other line ends", |wt| {
+            write(&wt.join("run.sh"), "true\r\n")
+        }),
         ("a tracked file", |wt| write(&wt.join("README.txt"), "mine")),
         ("another link", |wt| {
             fs::remove_file(wt.join("link")).unwrap();
@@ -1273,7 +1277,7 @@ fn what_the_setup_has_left_does_not_keep_a_worktree_until_somebody_changes_it() 
         f.prepare(&f.spec("a")).0.unwrap();
         let left = left_by(&f, &wt, &Marks::new(), || {
             write(&skill, "a skill");
-            write(&wt.join("run.sh"), "true");
+            write(&wt.join("run.sh"), "true\n");
             write(&wt.join("README.txt"), "from the setup");
             fs::remove_file(wt.join("gone.txt")).unwrap();
             symlink("README.txt", wt.join("link")).unwrap();
@@ -1328,18 +1332,79 @@ fn too_many_files_of_a_setup_are_not_remembered() {
     assert_eq!(error, "501 files are too many");
 }
 
-/// git has the last word, so what somebody writes at the last moment is not lost.
+/// git has the last word, so what somebody writes at the last moment is not lost, and the rest is as it was.
 #[test]
-fn a_file_that_comes_while_a_worktree_goes_keeps_it() {
-    let mut f = fixture();
+fn what_somebody_writes_while_a_worktree_goes_keeps_it() {
+    for (moment, file) in [
+        ("worktree remove", "draft"),
+        ("worktree remove", "skill"),
+        ("checkout-index", "skill"),
+        ("checkout-index", "README.txt"),
+    ] {
+        let mut f = fixture();
+        f.prepare(&f.spec("a")).0.unwrap();
+        let wt = f.root.join("a");
+        let left = left_by(&f, &wt, &Marks::new(), || {
+            for name in ["skill", "more/skill", "README.txt"] {
+                write(&wt.join(name), "from the setup");
+            }
+        });
+        let write = format!("echo mine > '{}'", wt.join(file).display());
+        f.worktrees.git = busy_git(&f, moment, &write);
+        let what = format!("{file} during {moment}");
+        assert!(f.worktrees.remove(&f.repo, &wt, &left).is_err(), "{what}");
+        assert_eq!(read(&wt.join(file)), "mine\n", "{what}");
+        for name in ["skill", "more/skill", "README.txt"] {
+            if name != file {
+                assert_eq!(read(&wt.join(name)), "from the setup", "{what}: {name}");
+            }
+        }
+    }
+}
+
+/// Without them, git would show what they hide, and refuse after the place of the worker is closed.
+#[test]
+fn rules_for_git_that_the_setup_has_left_keep_a_worktree() {
+    let f = fixture();
     f.prepare(&f.spec("a")).0.unwrap();
     let wt = f.root.join("a");
-    let left = left_by(&f, &wt, &Marks::new(), || write(&wt.join("skill"), ""));
-    let draft = format!("echo mine > '{}'", wt.join("draft").display());
-    f.worktrees.git = busy_git(&f, "worktree remove", &draft);
-    let error = f.worktrees.remove(&f.repo, &wt, &left).unwrap_err();
-    assert!(error.contains("uncommitted or untracked"), "{error}");
-    assert_eq!(read(&wt.join("draft")), "mine\n");
+    let left = left_by(&f, &wt, &Marks::new(), || {
+        write(&wt.join(".gitignore"), "/notes/\n");
+        write(&wt.join("skill"), "");
+    });
+    write(&wt.join("notes/mine"), "");
+    let removable = f.worktrees.removable(&f.repo, &wt, &left);
+    assert!(removable.is_err());
+    assert!(wt.join("skill").exists());
+}
+
+#[test]
+fn a_directory_that_the_setup_has_made_a_link_does_not_keep_a_worktree() {
+    let f = fixture();
+    commit(&f.repo, "vendor/lib.txt");
+    f.prepare(&f.spec("a")).0.unwrap();
+    let (wt, outside) = (f.root.join("a"), f.t.join("outside"));
+    write(&outside.join("lib.txt"), "theirs");
+    let left = left_by(&f, &wt, &Marks::new(), || {
+        fs::remove_dir_all(wt.join("vendor")).unwrap();
+        symlink(&outside, wt.join("vendor")).unwrap();
+    });
+    f.worktrees.remove(&f.repo, &wt, &left).unwrap();
+    assert!(!wt.exists());
+    assert_eq!(read(&outside.join("lib.txt")), "theirs");
+}
+
+/// For git, a carriage return at the end of a line does not belong to the name.
+#[test]
+fn a_name_that_git_reads_as_another_one_is_not_remembered() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let left = left_by(&f, &wt, &Marks::new(), || {
+        write(&wt.join("x"), "");
+        write(&wt.join("x\r"), "");
+    });
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["x"]);
 }
 
 // --- Is it merged? ---
