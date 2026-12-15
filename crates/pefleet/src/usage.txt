@@ -44,7 +44,7 @@ Usage: pefleet <command> [arguments]
                            gate, parked, watched or waiting to be merged keep it waiting
   run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
-  continue <id> [text]     resume a parked goal at the step where it stopped
+  continue <id> [text]     resume a parked goal at the step where it stopped, or one at a usage limit before its end
   approve <id> [--tell TEXT]
                            approve the gate a goal is waiting at and move on (not during an errand). The worker gets
                            the text with its next step. Refused if no step for a worker follows

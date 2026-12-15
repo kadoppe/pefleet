@@ -57,6 +57,7 @@ These can still change. They get the promise once they have proved themselves.
 - [Questions of programs](EXTENSIONS.md#asking-a-person): `card` with `--to`, `--with` and `--state`, what they print, the key `yes` of a card, and the variable `PEFLEET_PROGRAM`, also its name
 - [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, what pefleet makes of it, the key `next_move` in `gates` and of a goal in `state`, and the event `next` of `wait`. Also when a gate [opens after the merge](OPERATING.md#gates-that-open-after-the-merge). Only the names of the settings `PEFLEET_FOLLOW` and `PEFLEET_FOLLOW_APPROVES` stay
 - [Merging what you have allowed](OPERATING.md#merging-what-you-have-allowed): `github/mergeable` and `github/merge`, what they print, when they say yes, `PEFLEET_MERGE_ALLOWED`, the files `before-merge.md` and `after-merge.md`, and the settings that begin with `PEFLEET_GITHUB_MERGE`, also their names
+- [Usage limits](OPERATING.md#when-the-agents-have-reached-their-usage-limit): the key `usage_limit` of `state` and of a goal in it, and the kind `usage_limit` in `waits_for`
 - The JSON of `insights`, `issues`, `opened` and `times --tokens`
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain
 - The setting [`PEFLEET_GITHUB_RETRY_SECS`](EXTENSIONS.md#shipped-watchers), also its name

@@ -1025,6 +1025,27 @@ The format of these records is not promised either. Without them, or if anything
 request, the normal rule applies. There is one exception: some versions write a prompt after the
 request that it belongs to, but with an earlier time.
 
+### A usage limit is not a stall
+
+A worker whose model refuses to answer because a limit is used up is idle and silent, too. In one night, four goals
+met a weekly limit. Each got a nudge, met the limit again and was parked, and each free slot went to the next goal,
+which did the same.
+
+**That a limit holds is not stored by itself.** It follows from the goals whose workers have met it and have had no
+answer since. So it ends when the first of them gets one, also if that is days before the time that the agent named,
+which has happened. And if the last of these goals is parked, reset or removed, nothing is left behind that would hold
+up the others: the next start is the try.
+
+**The goal stays `running` and keeps its slot.** Nothing else could use it, because a new worker would meet the same
+limit. Its request is in the session, so a short message is enough to go on.
+
+**A round does not start others in the moment in which it lets the first ones go on.** Until one has an answer, nobody
+knows whether the limit is over, so goals that try count as goals at the limit.
+
+**What the driver reports is a fact: the model has answered, or it has not, until when.** The format of the record stays
+in the driver, and so do the names of the limits. The kernel does not know which of them are for one model only. It
+takes goals with the same program and arguments for one kind.
+
 ### A dialog is not a stall
 
 A worker that stopped at an approval or a settings dialog writes nothing to the transcript either.
