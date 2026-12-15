@@ -468,10 +468,19 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
         for name in ["\nwiki/a · ", "\nshop/a · "] {
             assert!(shown.contains(name), "no {name:?} in\n{shown}");
         }
-        for view in ["inbox", "top --all"] {
+        // A second queue in one of them, and a path that is not the shortest
+        let home = top.join("shop/.pefleet");
+        fs::create_dir_all(&home).unwrap();
+        fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        s.run("run");
+        s.set("PEFLEET_HOME", "wiki/../shop/.local/pefleet");
+        for (view, second) in [("inbox", "shop/.local/a"), ("top --all", "shop/.loc…/a")] {
             let (mut pty, mut view) = s.view(view);
             let screen = pty.wait_until_it_shows("shop/a");
-            assert!(screen.contains("wiki/a"), "{screen}");
+            for name in ["wiki/a", second] {
+                assert!(screen.contains(name), "no {name:?} in\n{screen}");
+            }
             assert!(!screen.contains("pefleet/a"), "{screen}");
             assert!(screen.contains("NEEDS YOU"), "{screen}");
             assert!(!screen.contains("THE OTHERS"), "{screen}");

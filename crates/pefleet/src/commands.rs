@@ -257,13 +257,17 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     let mut eyes = Vec::new();
     let is_own = own.is_some();
     for (settings, n) in own.into_iter().chain(others).zip(0..) {
-        let (name, home) = (
-            settings.project_name().into(),
-            settings.home.to_string_lossy().into(),
-        );
+        let name = settings.project_name().into();
+        // As `inbox` has it, because the path tells queues of the same name apart
+        let home = queues::home_of(&settings).unwrap_or_else(|_| settings.home.clone());
+        let home = home.to_string_lossy().into_owned();
         let mut watcher = state::Watcher::new(settings, texts);
+        let resolved = home.clone();
         let look = move |span| match watcher.look(span) {
-            found if is_own && n == 0 || state::is_alive(&found) => found,
+            mut found if is_own && n == 0 || state::is_alive(&found) => {
+                found["queue"]["home"] = resolved.as_str().into();
+                found
+            }
             _ => Value::Null,
         };
         eyes.push(top::Eye {
