@@ -1,5 +1,5 @@
  pefleet inbox   4 need you, 2 first        23:41
- api: no daemon is running
+ ! api: no daemon is running
  HOLDS UP OTHERS
 ▌web/search                  3 wait  gate      2h
  api/import                  1 waits parked   14m
@@ -13,7 +13,7 @@
 
  j/k choose   enter read   d diff   q quit
  pefleet inbox   4 need you, 2 first        23:41
- api: no daemon is running
+ ! api: no daemon is running
  Let search include tags?
  web/search · at await-review for 2h00 · by the
  session "web"

@@ -531,6 +531,9 @@ pub trait Handover {
 
     /// The command with which a person does the same as `rename`, to undo what pefleet has done.
     fn undo(&self, target: &str, name: Option<&str>) -> String;
+
+    /// The command with which a person ends the agent in this pane. pefleet never does that itself.
+    fn end(&self, pane: &str) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -835,6 +838,8 @@ pub struct Work {
     pub since: i64,
     /// The worktree, if there still is one
     pub worktree: Option<PathBuf>,
+    /// A commit that somebody else has found to be merged, where the tool itself may not see it
+    pub merged: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -843,6 +848,11 @@ pub enum Landed {
     /// Not merged, or in a way that cannot be proved. Never because something did not answer, or because the branch
     /// went away meanwhile
     NotYet {
+        into: String,
+    },
+    /// The tool cannot prove it, but the branch is at the commit of `merged`, and its worktree has nothing else. That is
+    /// enough to remove the worktree, and not to delete the branch.
+    Said {
         into: String,
     },
     /// The branch does not exist any more.

@@ -1,6 +1,7 @@
 //! Asking the follower who has the next move at the gates. The program in `PEFLEET_FOLLOW` knows one service and is
 //! asked about all goals at once. What its answer means for the queue is up to the kernel, in `decide/follow.rs`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -54,16 +55,35 @@ impl Engine {
         let gone = gone.filter_map(|answer| queue.goal(&answer.goal));
         let gone = gone.filter(|goal| facts::presence(&self.settings, goal) == Presence::Gone);
         let gone: Vec<String> = gone.map(|goal| goal.id().to_string()).collect();
+        let tips = self.tips_of_merged(&queue, &goals);
         let settled = self.ask(None, &|_| Event::Followed {
             asked: asked.to_vec(),
+            name: self.settings.follow.clone(),
             goals: goals.clone(),
             gone: gone.clone(),
+            tips: tips.clone(),
             broken: broken.clone(),
         })?;
         match settled {
             Some(settled) => self.follow(settled),
             None => Ok(queue),
         }
+    }
+
+    /// Where the branches are now of the goals of which everything is merged, if that can open a gate. Asked after the
+    /// follower has answered, so that a commit from before its answer does not go unnoticed. Without an answer of git,
+    /// the goal is left out.
+    fn tips_of_merged(&self, queue: &Queue, goals: &[Move]) -> BTreeMap<String, String> {
+        if !self.settings.kernel.follow_approves {
+            return BTreeMap::new();
+        }
+        let merged = goals.iter().filter(|it| it.next == Some(Next::Over));
+        let merged = merged.filter_map(|answer| queue.goal(&answer.goal));
+        let tips = merged.filter_map(|goal| {
+            let tip = facts::hear_branch_tip(&self.settings, goal).ok()?;
+            Some((goal.id().to_string(), tip))
+        });
+        tips.collect()
     }
 
     /// The answer, or why the follower is broken. `None` if it cannot tell now.

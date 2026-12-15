@@ -82,6 +82,8 @@ pub struct Wishes {
     pub still: bool,
     /// Only with characters that every terminal has
     pub ascii: bool,
+    /// In the colors that the person has chosen for the terminal
+    pub scheme: bool,
 }
 
 /// Shows the person what has changed in a directory between two commits, such as `main...branch`, while the terminal is
@@ -157,7 +159,10 @@ fn show(
     show_diff: ShowDiff,
 ) -> Result<End, String> {
     let env = |name: &str| std::env::var(name).ok();
-    let depth = Depth::of(env);
+    let mut depth = Depth::of(env);
+    if wishes.scheme {
+        depth = depth.in_scheme();
+    }
     // Over SSH, each byte has a longer way.
     let pace = match env("SSH_CONNECTION") {
         Some(_) => Duration::from_millis(250),
@@ -190,6 +195,7 @@ fn show(
             still,
             span,
             tint: depth == Depth::Full,
+            shades: depth != Depth::Scheme,
             turns: &seen.turns,
             many,
             local,

@@ -7,6 +7,7 @@ use crate::json::{get, items, truthy, unique};
 use crate::queue::{Goal, Queue, Step};
 use crate::rules::{dependency, strings};
 use crate::status::{Status, Time};
+use serde_json::Value;
 use std::path::Path;
 
 /// What cleaning up has to do next for a goal
@@ -154,6 +155,20 @@ impl Goal {
             && self.get("done_at").as_i64() == Some(at)
             && self.int("started_at") < at
             && self.int("marked_by_human_at") < at
+    }
+
+    /// The commit of its branch that a follower has found to be merged, if that has opened a gate since the last
+    /// `reset`. git may not be able to prove it, as after a squash.
+    pub fn merged_commit(&self) -> Option<&str> {
+        let approvals = items(self.get("approvals")).iter();
+        let follower = |approval: &&Value| {
+            By::of(get(approval, "via").as_str().unwrap_or_default()) == By::Follower
+        };
+        let last = approvals.rev().find(follower)?;
+        let is_new = get(last, "at")
+            .as_i64()
+            .is_some_and(|at| at > self.begun_at());
+        get(last, "commit").as_str().filter(|_| is_new)
     }
 
     /// Was a step that the goal got to allowed to push? Then the work may be merged elsewhere, in a way that the

@@ -164,7 +164,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Finish { goal }
         }),
         "reset" => mark(engine, command, rest, "usage: reset <id>", |goal| {
-            Event::Reset { goal }
+            let commit = tip_if_known(engine, &goal);
+            Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
         "change" => change::run(engine, rest),
@@ -192,7 +193,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]";
+    const USAGE: &str =
+        "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
     let mut wishes = top::Wishes::default();
@@ -200,6 +202,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         match option {
             "--still" => wishes.still = true,
             "--ascii" => wishes.ascii = true,
+            "--terminal-colors" => wishes.scheme = true,
             "--all" => all = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
@@ -1109,9 +1112,18 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
             to: to.filter(|to| !to.is_empty()).map(String::from),
             by: by_cli(),
             stop: None,
-            commit: String::new(),
+            commit: tip_if_known(engine, id),
         },
     )
+}
+
+/// Where the branch of a goal is, or nothing. These commands also have to work if git or the goal is broken.
+fn tip_if_known(engine: &Engine, id: &str) -> String {
+    let queue = engine.store.read().ok();
+    let goal = queue.as_ref().and_then(|queue| queue.goal(id));
+    goal.map_or(String::new(), |goal| {
+        facts::branch_tip(&engine.settings, goal)
+    })
 }
 
 fn mark(
@@ -1231,7 +1243,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
 /// Delete the files of a goal that is not in the queue any more. False if there is nothing to delete.
 fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     // Nobody can add a goal with this ID meanwhile.
-    let lock = engine.store.lock()?;
+    let lock = engine.lock()?;
     let gone = lock.read()?.goal(id).is_none();
     if !gone || files::left_behind(&engine.settings, id).is_none() {
         return Ok(false);
@@ -1478,21 +1490,39 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     if agent.is_null() || !goal.get("workspace").is_null() {
         return None;
     }
-    // Without an answer it may be there, and then the person has to know this.
-    if facts::presence(settings, goal) == Presence::Gone {
+    let presence = facts::presence(settings, goal);
+    if presence == Presence::Gone {
         return None;
     }
     let name = agent_name(goal.id());
-    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let undo = terminal.handover()?.undo(&name, old.as_deref());
+    let handover = terminal.handover()?;
+    let how = tidy::taken_over(goal);
+    let found = match presence {
+        Presence::Alive { .. } => handover.find(&name).ok().and_then(|agent| agent.pane),
+        _ => None,
+    };
+    let Some(pane) = found else {
+        // It may be there, and then the person has to know this.
+        return Some(format!(
+            "The agent {name} was {how}, so pefleet does not end it. {} does not say whether it still runs. If it does and nobody needs it, close its pane",
+            handover.title()
+        ));
+    };
+    // A person can have moved it. But the agent of another queue can have this name by now, and nobody must end that one.
+    if get(agent, "pane") != pane.as_str() {
+        return Some(format!(
+            "This goal was {how}. An agent called {name} is in the pane {pane} now, where it was not then. It can be the same one or that of another queue, so look at it before you close its pane or rename it"
+        ));
+    }
+    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
     let what = match old {
         Some(_) => "To give it its old name back",
         None => "To take its name away",
     };
-    let how = format!("{what}: {undo}");
+    let (end, undo) = (handover.end(&pane), handover.undo(&name, old.as_deref()));
     Some(format!(
-        "The agent {name} was taken over, so it keeps running. {how}"
+        "The agent {name} was {how}, so it keeps running\n  To end it if nobody needs it: {end}\n  {what}: {undo}"
     ))
 }
 

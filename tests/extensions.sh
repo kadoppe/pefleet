@@ -1166,6 +1166,9 @@ test_land_without_a_person_asks_about_new_lines() {
   for APPROVED_BY in person verdict ""; do GOAL_STATUS=running; git branch -qf before main; trunk; answers 0; landed; git reset -q --hard before; done
   APPROVED_BY=conditions; GOAL_STATUS=park; trunk; answers 0; landed
 }
+test_land_after_a_follower_asks_about_new_lines_too() {
+  resolved_as 'printf "1\n2\n3\ntrunk and goal\n" > both.txt'; APPROVED_BY=follower; stays 20 "what both sides did: both.txt."
+}
 test_land_without_a_person_asks_about_what_the_trunk_would_lose() {
   resolved_as 'printf "1\n2\n3\ngoal\n" > both.txt'; stays 20 "both sides did: both.txt."
 }

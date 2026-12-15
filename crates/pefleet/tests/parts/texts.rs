@@ -142,6 +142,11 @@ fn followed() -> Value {
     let mut fixing = said(json!("worker"), "checks fail on #19", url(19), 600, 60);
     fixing["errand"] = errand;
     fixing["token"] = json!("0a1b");
+    let mut merged = said(json!("over"), "#21 is merged", url(21), 7_230, 60);
+    merged["errand"] = fixing["errand"].clone();
+    merged["token"] = json!("0a1c");
+    let mut held = said(json!("over"), "#22 is merged", url(22), 7_230, 60);
+    held["next_move"]["held"] = json!("a person wants to decide");
     let pushes = json!({"steps": [{"name": "work", "prompt": "x"}, {"name": "review", "type": "gate"},
         {"name": "land", "prompt": "x", "push": true}]});
     json!([
@@ -177,7 +182,9 @@ fn followed() -> Value {
             json!({}),
             said(json!("over"), "all 3 are merged", Value::Null, 7_230, 60)
         ),
+        gate("held", note.clone(), held),
         gate("fixing", json!({"watch": ["github/ci"]}), fixing),
+        gate("merged", json!({"watch": ["github/ci"]}), merged),
         gate("asked", note.clone(), json!({})),
         gate(
             "nothing",
@@ -263,7 +270,7 @@ fn what_people_see_of_a_queue() {
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         let new = match title {
             "goals without their workers" => "PEFLEET_ERRAND_NEW_WORKER=1\n",
-            "gates with a follower" => "PEFLEET_FOLLOW=follow/x\n",
+            "gates with a follower" => "PEFLEET_FOLLOW=follow/x\nPEFLEET_FOLLOW_APPROVES=1\n",
             _ => "",
         };
         write(
@@ -1417,8 +1424,8 @@ fn how_an_agent_gets_its_old_name_back() {
     let mut moved = goal("moved", json!({"name": "old"}));
     moved["workspace"] = "w1".into();
     let goals = json!([
-        goal("named", json!({"name": "old"})),
-        goal("unnamed", json!({"name": null})),
+        goal("named", json!({"name": "old", "pane": "block:named"})),
+        goal("unnamed", json!({"name": null, "pane": "block:unnamed"})),
         goal("gone", json!({"name": "old"})),
         moved
     ]);

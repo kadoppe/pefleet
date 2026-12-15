@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
 use super::{Act, Look, Mode, Reader, Say, draw, entries, in_words, queue_names};
 use crate::screen::{Grid, Key};
@@ -259,7 +260,15 @@ fn doubts_about_a_card_stand_above_its_text() {
         text.find(what)
             .unwrap_or_else(|| panic!("no {what} in\n{text}"))
     };
-    assert!(at("The work has changed since this was written.") < at("ABOUT"));
+    assert!(at("! The work has changed since this was written.") < at("ABOUT"));
+    // Yellow is hard to read on white, so only the mark has it.
+    let grid = view.draw();
+    let shown = grid.text();
+    let mut lines = shown.lines().zip(0..);
+    let (line, y) = lines.find(|(line, _)| line.contains("! The work")).unwrap();
+    let x = line[..line.find("! The work").unwrap()].chars().count();
+    let ink = |x: usize| grid.cell(x, y).unwrap().fg;
+    assert_eq!((ink(x), ink(x + 2)), (AMBER, INK));
     view.entries(0)[0]["fit"] = Value::Null;
     assert!(
         view.text()
@@ -298,7 +307,7 @@ fn as_text_it_has_everything_and_steers_no_terminal() {
     card["more"] = json!([format!("https://example.com/{}", "a".repeat(200))]);
     let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
     assert!(
-        text.starts_with("4 need you, 2 first\napi: no daemon is running\n"),
+        text.starts_with("4 need you, 2 first\n! api: no daemon is running\n"),
         "{text}"
     );
     for what in [
@@ -342,7 +351,7 @@ fn a_queue_that_cannot_be_read_comes_first_and_nobody_says_that_nothing_is_there
     assert!(view.text().contains("Nothing needs you."));
     view.objects[1]["queue"]["problem"] = "no answer yet".into();
     let text = view.text();
-    assert!(text.contains("\n api: no answer yet"), "{text}");
+    assert!(text.contains("\n ! api: no answer yet"), "{text}");
     assert!(text.contains("not all is known"), "{text}");
     assert!(!text.to_lowercase().contains("nothing needs you"), "{text}");
 }

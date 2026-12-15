@@ -847,10 +847,31 @@
           "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
           "status": "done", "done_at": 50, "started_at": 40,
           "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "cli"}]
+        },
+        {
+          "id": "l",
+          "prompt": "do l",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "follow/x", "via": "follower"}]
         }
       ]
     },
-    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false, "i": false, "j": false, "k": true}
+    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false, "i": false, "j": false, "k": true, "l": false}
+  },
+  {
+    "name": "what a follower has found to be merged counts until a reset, also if a person has approved a later gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "x", "status": "done", "approvals": [{"gate": "one", "at": 50, "source": "f", "via": "follower", "commit": "c1"}]},
+        {"id": "b", "prompt": "x", "status": "done", "approvals": [{"gate": "one", "at": 50, "source": "f", "via": "follower", "commit": "c1"}, {"gate": "two", "at": 60, "source": "human", "via": "cli"}]},
+        {"id": "c", "prompt": "x", "status": "done", "reset_at": 50, "approvals": [{"gate": "one", "at": 50, "source": "f", "via": "follower", "commit": "c1"}]},
+        {"id": "d", "prompt": "x", "status": "done", "approvals": [{"gate": "one", "at": 50, "source": "follower", "via": "conditions", "commit": "c1"}]},
+        {"id": "e", "prompt": "x", "status": "done"}
+      ]
+    },
+    "merged_commit": {"a": "c1", "b": "c1", "c": null, "d": null, "e": null}
   },
   {
     "name": "a goal may have pushed if a step that it got to was allowed to",
@@ -934,7 +955,7 @@
             {"gate": "three", "at": 50, "source": "human", "via": "cli"}
           ]
         },
-        {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "gate/x", "via": "conditions"}]},
+        {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "follow/x", "via": "follower"}]},
         {"id": "c", "prompt": "do c", "status": "done", "approvals": null}
       ],
       "opened": [

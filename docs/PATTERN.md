@@ -631,8 +631,11 @@ place to look. For a parked goal, the working tree itself is what there is to ex
 
 A merge shows that somebody has looked, or has left the decision to a pipeline that lands the work. So
 a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
-only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
-enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
+only proof that git can give. A squash or a rebase makes other commits, and that their patch looks the same is not
+enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. Or a follower
+has found exactly that commit to be merged, and its gate has opened for this reason. The service that merged it
+knows, so nothing is left to look at in the worktree. The branch stays then, because it may be the only place with
+these commits, and a wrong answer must not cost any work. An
 empty branch is in every target, and so is one that has only caught up with it. Its result may be only on
 the screen, so it counts only if the approval of a person was the end of the goal. Conditions do not see a screen. Whatever cannot be proved stays, and `list` says why.
 
@@ -1453,8 +1456,8 @@ an instruction to agents. The two conditions that come with pefleet go no furthe
 have passed" and "users have to do nothing" are not among them, because both are the word of the worker.
 
 - **Only the gate switches it on.** The person who adds the goal and the settings can only switch it off. Whoever reads
-  the pipeline sees which gates can open, and no setting can open a gate whose author wanted a person there. The most
-  careful one wins.
+  the pipeline sees which gates have conditions, and no setting can add one to a gate whose author wanted a person there.
+  The most careful one wins. [After a merge](#who-has-the-next-move), it is different: then somebody has decided already.
 - **One commit is approved.** The conditions are asked about the commit of the arrival. If the branch, the
   worktree or the list of conditions is another one after that, a person decides.
 - **They are asked once.** After a no, the person has been told and may be reading. A gate that then opened under
@@ -1571,6 +1574,9 @@ has to name the commit that they have read, and the command does not offer it to
 only say where the branch was when the card was written, and not that somebody has looked at that.
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
+
+The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
+checks whether it has followed: a card in another language still says more than none.
 
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
@@ -1724,8 +1730,19 @@ one service, reports facts in five words, and judges nothing about pefleet. The 
 answer at a stop is silent, because the gate itself was just announced, and so that switching this on for thirty goals
 sends nothing. After that, each piece of news is told once, and only if the move is that of the person. A conflict is
 the move of the worker, unless no watcher would send it there or the worker is gone, because otherwise it would stay
-for days without a word in just the goals that this is for. `needs_person` of `state` does not change: only a person
-can open the gate in any case.
+for days without a word in just the goals that this is for. `needs_person` of `state` does not change: the
+person can open the gate in any case.
+
+Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
+whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,
+unlike conditions, because goals keep the steps that they came with, and those that wait now are the ones that it is
+for. It is off at first, because the goal goes on without anybody here having said so. The merge speaks for one
+commit, and for one gate: a second gate after it is about something else, such as what came of the merge. And it does
+not speak for a step that may push, so the follower is never asked before such a step. A warning from
+before does not count, unlike for conditions, and neither does a rejection that has led to another commit: rejecting is
+how a person answers a review, and the merge came after it. If the commit is still the same, the person may have asked
+something after the merge, and the answer is only on the screen. So the goal remembers with which commit it went back.
+It approves the gate and does not end the goal, because somebody who puts steps after a gate wants them to run.
 
 ### Who merges
 

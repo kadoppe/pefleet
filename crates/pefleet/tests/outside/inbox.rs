@@ -141,6 +141,12 @@ fn the_view_shows_a_question_once_it_is_there() {
         let (mut view, mut inbox) = s.view("inbox");
         let screen = view.wait_until_it_shows("which format counts?");
         assert!(screen.contains("1 needs you"), "{screen}");
+        // In the colors of the terminal, and on its background
+        let sent = view.text();
+        assert!(sent.contains("\x1b[0;1;32m"), "{sent:?}");
+        for own in ["38;2;", "48;2;", "38;5;", "48;5;"] {
+            assert!(!sent.contains(own), "{own} in {sent:?}");
+        }
         write_card(s, TITLE);
         s.run("card release card.json --from 'the notes'");
         let screen = view.wait_until_it_shows("release new");
@@ -418,5 +424,17 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         assert_eq!(answer["fit"], "over", "{answer}");
         s.run("card --close --goal search --say 'It was only a question.'");
         view.wait_until_it_shows(" DONE");
+    });
+}
+
+#[test]
+fn the_agent_hears_in_which_language_the_person_reads() {
+    play_on_one_terminal(|s| {
+        let unset = s.run("card --language");
+        assert!(unset.contains("the language of the person"), "{unset}");
+        s.set("PEFLEET_CARD_LANGUAGE", "Brazilian\nPortuguese ");
+        let set = s.run("card --language");
+        assert_eq!(set, "Write cards in Brazilian Portuguese.\n");
+        assert!(s.refused("card --language card.json").contains("usage: "));
     });
 }

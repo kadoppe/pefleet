@@ -255,6 +255,7 @@ The text is a **card**, which the agent that looks after the queue writes [with 
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
 - **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now.
+- **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
 - If its output goes to a program or a file, it prints everything once and ends.
 
 #### Answering
@@ -280,7 +281,7 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 
 **At a gate, only a text goes to the agent.** Say yes or no in the chat, or with `pefleet approve` and `pefleet reject`.
 
-**What becomes of it.** The entry moves to ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so in another color: the session is probably gone. When the agent has done what you wanted, the entry is under DONE for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
+**What becomes of it.** The entry moves to ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under DONE for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
 
 **Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards, as it can also run `pefleet approve`.
 
@@ -314,6 +315,7 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
+- **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`.
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
@@ -345,7 +347,7 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 
 ### Who has the next move
 
-A goal that waits at a gate for days often waits for somebody else: a reviewer, CI, or only the merge. With a **follower**, pefleet asks a program who has the next move at each gate, also if the worker of the goal is gone. pefleet comes with `follow/github`, which reads the pull requests that [`github/pr`](EXTENSIONS.md#shipped-watchers) has noted in `prs.json`. It only reads, and approves nothing. Switch it on in `pefleet.conf`:
+A goal that waits at a gate for days often waits for somebody else: a reviewer, CI, or only the merge. With a **follower**, pefleet asks a program who has the next move at each gate, also if the worker of the goal is gone. pefleet comes with `follow/github`, which reads the pull requests that [`github/pr`](EXTENSIONS.md#shipped-watchers) has noted in `prs.json`. It only reads, and no gate opens because of it unless you [allow that](#gates-that-open-after-the-merge). Switch it on in `pefleet.conf`:
 
 ```bash
 PEFLEET_FOLLOW=follow/github
@@ -364,10 +366,10 @@ import  gate    3/3 await-review  -      its worker  waiting for review for 3h12
 
 | WAITING-ON | Means |
 |---|---|
-| `you` | You have to do something other than the merge. Also when everything is merged (`over`), and then the note says how to approve |
+| `you` | You have to do something other than the merge. Also when everything is merged (`over`), and then the note says how to approve, and why the gate has not [opened by itself](#gates-that-open-after-the-merge) if it could have |
 | `the merge` | Only the merge is missing |
 | `others` | Somebody else, or a machine such as CI. The note of the gate is left out, because it says what you have to review |
-| `its worker` | Something is broken that the worker can repair, or it is on an errand. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
+| `its worker` | Something is broken that the worker can repair, or it is on an errand. If everything is merged all the same, the note says so. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
 | `?` | The follower has not answered yet about this stop |
 
 The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates).
@@ -396,9 +398,33 @@ It prints one object, with an entry for each goal that it can judge now:
 | `text` | Why, in one line. pefleet takes out control characters and keeps 200 characters. Agents read it through `wait`, so put no text of others in it, such as a title or a comment |
 | `url` | Where that is to be done, or `null` |
 | `news` | A name for each thing that is new in it. The same thing has the same name each time |
-| `commit` | With `over`, the commit of the goal's branch that was found to be merged. Otherwise `null` |
+| `commit` | With `over`, the commit of the goal's branch that was found to be merged. Otherwise `null`. With `PEFLEET_FOLLOW_APPROVES=1`, this opens the gate, so name it only if that commit is really merged |
 
 A goal that it leaves out keeps what was known. Exit code `0` means that this is the answer, and `30` that it cannot tell now. Anything else, an answer in another form, or a word that pefleet does not know means that it is broken. [`pefleet-needs:`](EXTENSIONS.md#lines-about-the-extension-itself) counts as for every extension. All of this can [still change](STABILITY.md#not-yet).
+
+### Gates that open after the merge
+
+Once everything is merged, a goal at its last gate only waits for your `approve`. To leave that to pefleet, add this to `pefleet.conf` and restart the daemon:
+
+```bash
+PEFLEET_FOLLOW=follow/github
+PEFLEET_FOLLOW_APPROVES=1
+```
+
+When the follower says `over`, the gate then opens by itself, and the goal goes on as after `approve`. In `quick-pr` and `full-pr` it is done. This is also so for goals that were merged before you switched it on: their gates open with the next answer of the follower. A project cannot set it for you.
+
+The branch of the goal has to be at the commit that was merged. With a newer commit, or if git does not answer, the gate stays shut. So it does if:
+
+- the worker is on an errand, which can still change the result. The next answer after the errand counts.
+- a later step of the goal may push. The follower is not asked about such a gate, so approve it yourself.
+- you have used `ask-person` for this goal, or `PEFLEET_APPROVE_IF=0` for all.
+- the goal has come [back to the gate](PIPELINES.md#back-to-the-gate) because a later step needs you.
+- the goal has passed another gate since its last step that may push, whoever opened that. One merge opens one gate, and a second gate asks about something else, such as what came of the merge.
+- you have rejected or reset the goal, and the work has not changed since. Then the answer of the worker may be only on the screen.
+
+`list` says why a gate stays shut, except before a step that may push, and while git does not answer. A rejection that has led to new commits does not matter here, and neither does a warning of a check: whoever merged the work has decided about it.
+
+You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. Once the goal is done, the next round [cleans up](WORKTREES.md#cleaning-up) after it, also after a squash or a rebase: the worktree goes with the files that git ignores, and the place of the worker is closed. The branch stays then, because git cannot prove the merge.
 
 ### Merging what you have allowed
 

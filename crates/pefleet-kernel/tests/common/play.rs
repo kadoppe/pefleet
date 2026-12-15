@@ -5,6 +5,7 @@ use super::{NOW, Rng, gated_queue, landing_queue, pending_queue};
 use pefleet_kernel::event::{Asked, CheckResult, Spot, Stop};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 pub struct Player {
@@ -15,6 +16,8 @@ pub struct Player {
     todo: Vec<(Effect, Stamp)>,
     /// The answers of conditions that run, still without what they say
     asking: Vec<Event>,
+    /// What the follower was asked
+    following: Vec<Vec<follow::Asked>>,
     /// Answers that were given, to give them once more later
     old: Vec<Event>,
     tokens: u32,
@@ -36,10 +39,13 @@ pub struct Turn {
 impl Player {
     pub fn new(seed: u64) -> Player {
         // Some are about gates, because the others seldom get that far.
-        match seed % 3 {
+        let mut player = match seed % 3 {
             0 => Player::with(gated_queue, seed, true),
             _ => Player::with(pending_queue, seed, false),
-        }
+        };
+        player.config.follows = player.rng.chance(60);
+        player.config.follow_approves = player.rng.chance(80);
+        player
     }
 
     /// With goals that compete for the resources of their last steps
@@ -69,6 +75,7 @@ impl Player {
             now: NOW,
             todo,
             asking: Vec::new(),
+            following: Vec::new(),
             old: Vec::new(),
             tokens: 0,
             places,
@@ -137,6 +144,9 @@ impl Player {
                     self.asking.push(self.unanswered(goal, names));
                     continue;
                 }
+                if let Effect::AskFollower { goals } = effect {
+                    self.following.push(goals.clone());
+                }
                 if let Some(stamp) = goal_of(effect).and_then(|id| self.queue.stamp(id)) {
                     self.todo.push((effect.clone(), stamp));
                 }
@@ -162,6 +172,7 @@ impl Player {
     fn event(&mut self) -> Event {
         loop {
             let event = match self.rng.below(100) {
+                0..5 if self.config.follows => self.follower(),
                 0..45 => self.answer(),
                 45..80 => self.round(),
                 80..93 if self.calm && self.rng.chance(60) => self.conditions(),
@@ -195,6 +206,45 @@ impl Player {
             head: "c0ffee".into(),
             uncommitted: Some(0),
         }
+    }
+
+    /// Ask the follower, or let it answer. Often everything is merged, but git does not always say so too.
+    fn follower(&mut self) -> Option<Event> {
+        if self.following.is_empty() {
+            return Some(Event::Follow {});
+        }
+        let at = self.rng.below(self.following.len());
+        let asked = self.following.swap_remove(at);
+        let (mut goals, mut tips) = (Vec::new(), BTreeMap::new());
+        for follow::Asked { goal, .. } in &asked {
+            let commit = self.commit();
+            let next = match self.rng.below(5) {
+                0 => None,
+                1 => Some(follow::Next::Merge),
+                _ => Some(follow::Next::Over),
+            };
+            match self.rng.below(10) {
+                0 => {}
+                1 => drop(tips.insert(goal.clone(), "more".into())),
+                _ => drop(tips.insert(goal.clone(), commit.clone())),
+            }
+            goals.push(follow::Move {
+                goal: goal.clone(),
+                next,
+                text: "t".into(),
+                url: None,
+                news: vec!["n".into()],
+                commit: self.rng.chance(95).then_some(commit),
+            });
+        }
+        Some(Event::Followed {
+            asked,
+            name: "follow/x".into(),
+            goals,
+            gone: Vec::new(),
+            tips,
+            broken: None,
+        })
     }
 
     /// Answer conditions, not always well
@@ -785,7 +835,10 @@ impl Player {
                     goal: id,
                     seen: Some(goal.stamp()),
                 },
-                1 => Event::Reset { goal: id },
+                1 => Event::Reset {
+                    goal: id,
+                    commit: String::new(),
+                },
                 2 => self.adopt(),
                 _ => Event::Clean {
                     goal: id,
@@ -795,7 +848,10 @@ impl Player {
             _ if self.calm && self.rng.chance(90) => return None,
             _ => match self.rng.below(8) {
                 0 => Event::Finish { goal: id },
-                1 => Event::Reset { goal: id },
+                1 => Event::Reset {
+                    goal: id,
+                    commit: String::new(),
+                },
                 2 => Event::Remove {
                     goal: id,
                     seen: Some(goal.stamp()),

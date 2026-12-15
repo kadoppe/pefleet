@@ -115,8 +115,15 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     let settled = event.and_then(|mut event| {
         let queue = engine.read()?;
         match &mut event {
-            // A rejection needs it only for the comparison.
-            Event::Reject { stop, .. } if !names_commit(stop.as_ref()) => {}
+            // Without a comparison, a rejection does not wait for git.
+            Event::Reject {
+                goal, stop, commit, ..
+            } if !names_commit(stop.as_ref()) => {
+                let goal = queue.goal(goal);
+                *commit = goal.map_or(String::new(), |goal| {
+                    facts::branch_tip(&engine.settings, goal)
+                });
+            }
             Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } => {
                 if let Some(goal) = queue.goal(goal) {
                     *commit = facts::hear_branch_tip(&engine.settings, goal).map_err(|why| {

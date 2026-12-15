@@ -135,6 +135,12 @@ fn candidates(branches: &Branches, remotes: &[String], work: &Work, target: &str
     names
 }
 
+/// Is what a worktree has checked out in this commit? If the work was divided into several branches, the worktree can be
+/// on the last one, which has other commits and the same files. `None` if git does not say.
+fn has_no_more(repo: &Repo, commit: &str, head: &str) -> Option<bool> {
+    Some(repo.contains(commit, head)? || repo.same_files(commit, head)?)
+}
+
 /// See [`super::Workspace::landed`].
 pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String> {
     let mut answers = look(repo, works)?;
@@ -278,6 +284,23 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, Stri
                     in_use: users.in_use(&work.branch),
                 }));
                 break;
+            }
+        }
+        let merged = work.merged.as_ref() == Some(&own.commit);
+        if merged && matches!(answer, Ok(Landed::NotYet { .. })) {
+            let users = match &mut users {
+                Some(users) => users,
+                none => none.insert(Users::ask(repo)?),
+            };
+            let head = users.head_of(work.worktree.as_ref());
+            match head.map_or(Some(true), |head| has_no_more(repo, &own.commit, head)) {
+                Some(true) => {
+                    answer = Ok(Landed::Said {
+                        into: target.into(),
+                    })
+                }
+                Some(false) => {}
+                None => answer = unclear("what its worktree has checked out is merged"),
             }
         }
         answers.push(answer);

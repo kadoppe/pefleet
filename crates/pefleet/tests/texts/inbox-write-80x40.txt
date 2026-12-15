@@ -1,5 +1,5 @@
  pefleet inbox   4 need you, 2 first                                      23:41
- api: no daemon is running
+ ! api: no daemon is running
  HOLDS UP OTHERS
  web/search                                                3 wait  gate      2h
  api/import                                                1 waits parked   14m

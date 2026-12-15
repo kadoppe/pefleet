@@ -108,7 +108,7 @@ fn it_refuses_what_it_cannot_show() {
     for (words, why) in [
         (
             &["top", "a"][..],
-            "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]",
+            "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]",
         ),
         (&["top"], "no queue at DIR/home/queue.json"),
         (&["top", "--from"], "without a value: --from"),
@@ -224,6 +224,22 @@ fn without_colors_none_is_sent() {
     assert_eq!(colors(&[]), (true, true));
     assert_eq!(colors(&[("NO_COLOR", "1")]), (false, false));
     assert_eq!(colors(&[("TERM", "linux")]), (false, false));
+}
+
+#[test]
+fn the_colors_can_be_those_of_the_terminal() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    let mut pty = Pty::new();
+    let mut top = pty.start(&stage, &["--from", &file, "--terminal-colors"]);
+    pty.wait_until_it_shows("QUEUE");
+    pty.keys.write_all(b"q").unwrap();
+    assert!(top.wait().unwrap().success());
+    let text = pty.text();
+    assert!(text.contains("\x1b[0;35m"), "{text:?}");
+    for own in ["38;2;", "48;2;", "38;5;", "48;5;"] {
+        assert!(!text.contains(own), "{own} in {text:?}");
+    }
 }
 
 #[test]

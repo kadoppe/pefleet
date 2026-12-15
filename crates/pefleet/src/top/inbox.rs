@@ -201,13 +201,26 @@ impl Pages {
         }
     }
 
+    /// What the person must not miss. Only the mark has a color, because yellow is hard to read on white.
+    fn warn(&mut self, x: usize, text: &str) {
+        let first = self.rows.len();
+        self.put(x + 2, text, Style::bold(INK));
+        if let Some(row) = self.rows.get_mut(first) {
+            row.insert(0, piece(x, "!", Style::bold(AMBER)));
+        }
+    }
+
     fn part(&mut self, title: &str, text: &str, style: impl Into<Style>) {
         if text.trim().is_empty() {
             return;
         }
+        self.heading(title);
+        self.put(2, text, style);
+    }
+
+    fn heading(&mut self, title: &str) {
         self.rows.push(Vec::new());
         self.put(0, title, Style::bold(GREEN));
-        self.put(2, text, style);
     }
 }
 
@@ -249,19 +262,19 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
         };
         if !doubt.is_empty() {
             pages.rows.push(Vec::new());
-            pages.put(0, doubt, Style::bold(AMBER));
+            pages.warn(0, doubt);
         }
     }
     if value["moved_on"] == true {
         pages.rows.push(Vec::new());
-        pages.put(0, "The goal has moved on.", Style::bold(AMBER));
+        pages.warn(0, "The goal has moved on.");
     }
     if let Some(goal) = card["worker"].as_str() {
         let worker = entry.other(goal);
         let text =
             format!("Written by the worker of {worker}, not by whoever looks after the queue.");
         pages.rows.push(Vec::new());
-        pages.put(0, &text, Style::bold(AMBER));
+        pages.warn(0, &text);
     }
     if value["answered"].is_object() {
         put_answer(&mut pages, entry, now, reading);
@@ -278,7 +291,8 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
         pages.part("DECIDE", what_to_do(entry), INK);
         if value["can_have_card"] == true {
             let nobody = "No card. Nobody has written what this is about or looked at it for you.";
-            pages.part("RECOMMENDED", nobody, Style::bold(AMBER));
+            pages.heading("RECOMMENDED");
+            pages.warn(2, nobody);
         }
     }
     let waiting = words(value, "holds_up").into_iter();
@@ -334,11 +348,10 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
         _ if given.is_object() => (format!("{at} ago."), false),
         _ => (String::new(), false),
     };
-    let style = match is_bad {
-        true => Style::bold(AMBER),
-        false => MID.into(),
-    };
-    pages.put(2, &state, style);
+    match is_bad {
+        true => pages.warn(2, &state),
+        false => pages.put(2, &state, MID),
+    }
     let is_own = match reading {
         Reading::Open(own) => own.contains(given),
         // There is nothing to compare it with.
@@ -347,7 +360,7 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     if !is_own && given.is_object() {
         let via = text_of(given, "via");
         let text = format!("Answered in another inbox ({via}). Not here.");
-        pages.put(2, &text, Style::bold(AMBER));
+        pages.warn(2, &text);
     }
     pages.part("WHAT CAME OF IT", text_of(answered, "report"), INK);
 }
@@ -375,10 +388,10 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
         Reading::Open(_) if entry.value["keys"].is_object() => return,
         _ => format!("Answer {chat}"),
     };
-    pages.put(0, &text, MID);
+    pages.put(0, &text, INK);
     if matches!(reading, Reading::Locked) {
         let why = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
-        pages.put(0, why, MID);
+        pages.put(0, why, INK);
     }
 }
 
@@ -781,7 +794,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
     match &reader.mode {
         Mode::Look => {
             if let Some(note) = note {
-                say(note, Style::bold(AMBER), 2);
+                say(note, Style::bold(INK), 2);
             }
         }
         Mode::Ask(held, answer) => {
@@ -810,12 +823,12 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
         }
         Mode::Write(held, field) => {
             let title = format!("To the agent, about \"{}\"", held.entry().title());
-            let (title, color) = match note {
-                Some(note) => (note, AMBER),
-                None if field.is_full() => ("4000 characters at most", AMBER),
-                None => (&*title, INK),
+            let title = match note {
+                Some(note) => format!("! {note}"),
+                None if field.is_full() => "! 4000 characters at most".into(),
+                None => title,
             };
-            say(&cut(title, width - 2), Style::bold(color), 1);
+            say(&cut(&title, width - 2), Style::bold(INK), 1);
             let (rows, (x, y)) = field.rows(width - 4);
             let most = LINES.min((height / 2).saturating_sub(1)).max(1);
             let first = y.saturating_sub(most / 2);
@@ -872,7 +885,8 @@ fn picture(
         let all: Vec<&str> = problems.iter().map(|(text, _)| text.as_str()).collect();
         let is_bad = problems.iter().any(|(_, is_bad)| *is_bad);
         let color = if is_bad { RED } else { AMBER };
-        grid.put(1, 1, &cut(&all.join("   "), width - 2), color);
+        grid.put(1, 1, "!", Style::bold(color));
+        grid.put(3, 1, &cut(&all.join("   "), width - 4), INK);
         y = 2;
     }
     let prompt = prompt(reader, look.size);
@@ -1070,7 +1084,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
     for (line, y) in lines.iter().skip(first).zip(place.y..place.y + room) {
         match line {
             Line::Blank => {}
-            Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(MID))),
+            Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(INK))),
             Line::Entry(at) => {
                 put_entry(grid, &entries[*at], (place.x, y), place.width, now, reader)
             }
@@ -1083,7 +1097,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
             (above, 0) => format!("{above} more above"),
             (above, below) => format!("{above} more above, {below} below"),
         };
-        grid.put(place.x + 1, place.y + room, &text, AMBER);
+        grid.put(place.x + 1, place.y + room, &text, MID);
     }
 }
 
@@ -1113,7 +1127,7 @@ fn put_entry(
     let mut room = kind - 1;
     if !waiting.is_empty() {
         room -= columns(&waiting).max(7) + 1;
-        grid.put(room + 1, y, &waiting, AMBER);
+        grid.put(room + 1, y, &waiting, Style::bold(INK));
     }
     let mark = if reader.is_new(entry) { " new" } else { "" };
     let name = cut(&entry.name, room.saturating_sub(x + 1 + columns(mark)));
@@ -1190,7 +1204,7 @@ fn show(
     answering: Option<Answering>,
 ) -> Result<End, String> {
     let env = |name: &str| std::env::var(name).ok();
-    let mut screen = Screen::open(INPUT, OUTPUT, Depth::of(env))?;
+    let mut screen = Screen::open(INPUT, OUTPUT, Depth::of(env).in_scheme())?;
     let signs = super::signs(&mut screen, false, env);
     let mut reader = Reader {
         can_answer: answering.is_some(),
@@ -1308,14 +1322,17 @@ fn in_words(objects: &[&Value], now: i64) -> String {
     let entries = entries(objects, &names);
     let problems = problems(objects, &names, now);
     let mut lines = vec![how_many(&entries, &problems)];
-    lines.extend(problems.into_iter().map(|(text, _)| text));
+    lines.extend(problems.into_iter().map(|(text, _)| format!("! {text}")));
     for entry in &entries {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.
         for row in pages(entry, usize::MAX, now, Reading::Printed) {
-            let pieces = row.iter();
-            let line = pieces.map(|piece| " ".repeat(piece.x) + &piece.text);
-            lines.push(line.collect());
+            let mut line = String::new();
+            for piece in row {
+                line += &" ".repeat(piece.x.saturating_sub(columns(&line)));
+                line += &piece.text;
+            }
+            lines.push(line);
         }
     }
     let lines = lines.iter().map(|line| harmless(line).collect::<String>());

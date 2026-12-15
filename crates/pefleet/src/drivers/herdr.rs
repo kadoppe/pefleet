@@ -586,6 +586,10 @@ impl Handover for Herdr {
     fn undo(&self, target: &str, name: Option<&str>) -> String {
         format!("herdr {}", rename_words(target, name).join(" "))
     }
+
+    fn end(&self, pane: &str) -> String {
+        format!("herdr pane close {pane}")
+    }
 }
 
 #[cfg(test)]

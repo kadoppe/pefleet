@@ -55,6 +55,15 @@ fn said(message: &str) -> String {
     first_line(message).trim().chars().take(300).collect()
 }
 
+/// What all conditions say, for the record
+fn all_said(answers: &[CheckResult]) -> String {
+    let all = answers.iter().map(|answer| match said(&answer.message) {
+        words if words.is_empty() => answer.name.clone(),
+        words => format!("{}: {words}", answer.name),
+    });
+    all.collect::<Vec<_>>().join("; ")
+}
+
 impl Work<'_> {
     /// A goal has come to a gate. If the gate has conditions, the next round asks them before a person hears of it.
     pub(super) fn arrive_at_gate(&mut self, id: &str) {
@@ -155,7 +164,8 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// The only way in which a gate opens without a person and without a verdict
+    /// One of the two ways in which a gate opens without a person and without a verdict. The other one is an answer of
+    /// the follower.
     pub fn conditions_answered(&mut self, answered: &Answered) -> Done {
         let id = answered.id;
         let goal = self.queue.goal(id).ok_or_else(|| stale(id))?.clone();
@@ -176,7 +186,10 @@ impl Work<'_> {
         }
         match self.objection(&goal, answered, &commit, &head) {
             Some(objection) => self.leave_to_person(id, objection),
-            None => self.open(&goal, &commit, answered.answers),
+            None => {
+                let by = Origin::conditions(&goal.approve_if());
+                self.open(&goal, &commit, &by, &all_said(answered.answers));
+            }
         }
         Ok(())
     }
@@ -226,25 +239,18 @@ impl Work<'_> {
         }
     }
 
-    fn open(&mut self, goal: &Goal, commit: &str, answers: &[CheckResult]) {
+    /// Open a gate without a person and without a verdict. `commit` is what the answer was about, and where the branch
+    /// is. `said` is why, for the record.
+    pub(super) fn open(&mut self, goal: &Goal, commit: &str, by: &Origin, said: &str) {
         let (id, label) = (goal.id(), goal.step_label());
-        let all: Vec<String> = answers
-            .iter()
-            .map(|answer| match said(&answer.message) {
-                words if words.is_empty() => answer.name.clone(),
-                words => format!("{}: {words}", answer.name),
-            })
-            .collect();
-        let all = all.join("; ");
-        let by = Origin::conditions(&goal.approve_if());
-        let more = json!({"commit": commit, "base": goal.get("base_commit"), "said": all});
+        let more = json!({"commit": commit, "base": goal.get("base_commit"), "said": said});
         let now = self.now;
-        self.queue.approve(id, self.config, now, &by, &more);
+        self.queue.approve(id, self.config, now, by, &more);
         // This commit and no later one. Whoever takes the work further can see what came after it.
         self.update(id, |g| g.mark_reached(commit, now));
         let short: String = commit.chars().take(7).collect();
         self.log(format!(
-            "OPEN {id}: {label} without a person at {short} ({all})"
+            "OPEN {id}: {label} without a person at {short} ({said})"
         ));
         match self.goal(id).status() {
             // The same round goes on with it.

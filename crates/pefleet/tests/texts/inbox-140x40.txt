@@ -1,5 +1,5 @@
  pefleet inbox   4 need you, 2 first                                                                                                  23:41
- api: no daemon is running
+ ! api: no daemon is running
                                              │
  HOLDS UP OTHERS                             │ Let search include tags?
 ▌web/search             3 wait  gate      2h │ web/search · at await-review for 2h00 · by the session "web"

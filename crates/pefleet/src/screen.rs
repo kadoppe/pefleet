@@ -318,6 +318,8 @@ pub enum Depth {
     Full,
     /// The nearest of the 256
     Indexed,
+    /// In the scheme that the person has chosen for the terminal. It has no shades, see [`Shade`].
+    Scheme,
     /// Not at all: what is dark is dim, and dark on bright is reversed.
     Plain,
 }
@@ -332,6 +334,14 @@ impl Depth {
         match variable("COLORTERM").as_deref() {
             Some("truecolor" | "24bit") => Depth::Full,
             _ => Depth::Indexed,
+        }
+    }
+
+    /// The same in the scheme of the terminal. Who wants no colors still gets none.
+    pub fn in_scheme(self) -> Depth {
+        match self {
+            Depth::Plain => Depth::Plain,
+            _ => Depth::Scheme,
         }
     }
 
@@ -354,6 +364,14 @@ impl Depth {
             let (a, b) = (attributes(a), attributes(b));
             return a.reverse == b.reverse && (ch == ' ' || a == b);
         }
+        if self == Depth::Scheme {
+            let (a, b) = (in_scheme(a), in_scheme(b));
+            return if ch == ' ' {
+                a.behind() == b.behind()
+            } else {
+                a == b
+            };
+        }
         self.same_color(a.1, b.1) && (ch == ' ' || (self.same_color(a.0, b.0) && a.2 == b.2))
     }
 
@@ -364,6 +382,9 @@ impl Depth {
             let codes = [(bold, ";1"), (dim, ";2"), (reverse, ";7")];
             let codes = codes.iter().filter(|(on, _)| *on).map(|(_, code)| *code);
             return format!("\x1b[0{}m", codes.collect::<String>());
+        }
+        if self == Depth::Scheme {
+            return in_scheme(ink).say();
         }
         let (fg, bg, bold) = ink;
         let same = before.map_or((false, false, false), |before| {
@@ -401,6 +422,119 @@ fn attributes((fg, bg, bold): Ink) -> Attributes {
     let reverse = behind > 60 && behind > front;
     let dim = !bold && !reverse && front < 110;
     Attributes { bold, dim, reverse }
+}
+
+/// What a color is in the scheme of the terminal
+#[derive(Clone, Copy, PartialEq)]
+enum Hue {
+    /// The background of the terminal, whatever it is
+    Ground,
+    /// The color of its text
+    Text,
+    /// One of its palette, by its number
+    Palette(u8),
+}
+
+/// A palette has no shades. All that is left of them is that what is dark is faint.
+#[derive(Clone, Copy, PartialEq)]
+struct Shade {
+    hue: Hue,
+    faint: bool,
+}
+
+/// By its hue and saturation, as in HSV. The quiet colors of text are greens without much saturation, so they become
+/// the color of text. So does the gray of an area, which is not faint, because it can be behind another color. Of the
+/// palette, only `1` to `6` are used: in some schemes, one of the others is the background.
+fn shade(color: Color) -> Shade {
+    let [r, g, b] = color.map(f64::from);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let range = most - least;
+    let saturation = if most > 0.0 { range / most } else { 0.0 };
+    // In degrees
+    let hue = if range == 0.0 {
+        0.0
+    } else if most == r {
+        (60.0 * (g - b) / range).rem_euclid(360.0)
+    } else if most == g {
+        60.0 * (b - r) / range + 120.0
+    } else {
+        60.0 * (r - g) / range + 240.0
+    };
+    let (hue, faint) = match hue {
+        _ if most < 30.0 => (Hue::Ground, false),
+        _ if saturation < 0.4 && most < 100.0 => (Hue::Text, false),
+        _ if saturation < 0.48 => (Hue::Text, most < 200.0),
+        100.0..160.0 if saturation < 0.76 => (Hue::Text, most < 200.0),
+        13.0..100.0 => (Hue::Palette(3), most < 135.0),
+        100.0..160.0 => (Hue::Palette(2), most < 135.0),
+        160.0..198.0 => (Hue::Palette(6), most < 135.0),
+        198.0..280.0 => (Hue::Palette(4), most < 135.0),
+        280.0..347.0 => (Hue::Palette(5), most < 135.0),
+        _ => (Hue::Palette(1), most < 135.0),
+    };
+    Shade { hue, faint }
+}
+
+/// An [`Ink`] in the scheme of the terminal
+#[derive(PartialEq)]
+struct Codes {
+    bold: bool,
+    faint: bool,
+    /// What is behind the character has the color `fg` then, and the character `bg`.
+    reverse: bool,
+    /// Numbers of the palette. Without one, it is the usual color of the terminal.
+    fg: Option<u8>,
+    bg: Option<u8>,
+}
+
+fn in_scheme((fg, bg, bold): Ink) -> Codes {
+    let (front, behind) = (shade(fg), shade(bg));
+    let number = |hue| match hue {
+        Hue::Palette(number) => Some(number),
+        _ => None,
+    };
+    let (front_number, behind_number) = (number(front.hue), number(behind.hue));
+    let (reverse, fg, bg) = match (front.hue, behind.hue) {
+        (_, Hue::Ground) => (false, front_number, None),
+        // No code says "the background of the terminal" for a character, so the two change places.
+        (Hue::Ground, _) => (true, behind_number, None),
+        (_, Hue::Text) => (true, None, front_number),
+        _ => (false, front_number, behind_number),
+    };
+    // Many terminals cannot show both, and that something is over or old counts more.
+    let faint = front.faint && behind.hue == Hue::Ground;
+    Codes {
+        bold: bold && !faint,
+        faint,
+        reverse,
+        fg,
+        bg,
+    }
+}
+
+impl Codes {
+    /// What can be seen of a blank
+    fn behind(&self) -> (bool, Option<u8>) {
+        (self.reverse, if self.reverse { self.fg } else { self.bg })
+    }
+
+    fn say(&self) -> String {
+        let mut out = String::from("\x1b[0");
+        let attributes = [(self.bold, ";1"), (self.faint, ";2"), (self.reverse, ";7")];
+        out.extend(
+            attributes
+                .iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, code)| *code),
+        );
+        for (number, first) in [(self.fg, 30), (self.bg, 40)] {
+            if let Some(number) = number {
+                let _ = write!(out, ";{}", first + number);
+            }
+        }
+        out.push('m');
+        out
+    }
 }
 
 /// The nearest of the 240 colors that are the same everywhere. The first 16 are up to the person.
@@ -1073,6 +1207,51 @@ mod tests {
         other.put(0, 0, "a", Style::bold([3, 8, 5]).on([214, 255, 230]));
         let one = changes(Some(&grid), &other, Depth::Plain);
         assert_eq!(one, "\x1b[1;1H\x1b[0;1;7ma");
+    }
+
+    #[test]
+    fn in_the_scheme_the_terminal_says_what_the_colors_are() {
+        const GROUND: Color = [3, 8, 5];
+        const INK: Color = [214, 255, 230];
+        const GREEN: Color = [53, 255, 138];
+        let mut grid = Grid::new(9, 1, GROUND);
+        let blue = [127, 168, 255];
+        for (x, text, style) in [
+            (0, "a", INK.into()),
+            (1, "b", Style::bold(GREEN)),
+            // Faint wins over bold.
+            (2, "c", Style::bold([20, 91, 83])),
+            (3, "d ", Style::bold(GROUND).on(GREEN)),
+            (5, "e", Style::bold(GROUND).on(INK)),
+            // Two colors in one cell
+            (6, "f", Style::from(GREEN).on(blue)),
+            (7, "g", Style::from(GREEN).on(INK)),
+        ] {
+            grid.put(x, 0, text, style);
+        }
+        let all = changes(None, &grid, Depth::Scheme);
+        let expected = "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0ma\x1b[0;1;32mb\x1b[0;2;36mc\x1b[0;1;7;32md \x1b[0;1;7me\x1b[0;32;44mf\x1b[0;7;42mg\x1b[0m ";
+        assert_eq!(all, expected);
+
+        let change = |x: usize, style: Style| {
+            let mut other = grid.clone();
+            other.put(x, 0, " ", style);
+            changes(Some(&grid), &other, Depth::Scheme)
+        };
+        // Of a blank, only what is behind it can be seen.
+        assert_eq!(change(8, GREEN.into()), "");
+        assert_eq!(
+            change(8, Style::from(GROUND).on(GREEN)),
+            "\x1b[1;9H\x1b[0;7;32m "
+        );
+        assert_eq!(change(4, Style::from(GROUND).on(GREEN)), "");
+        assert_eq!(
+            change(4, Style::from(GROUND).on(INK)),
+            "\x1b[1;5H\x1b[0;7m "
+        );
+
+        assert_eq!(Depth::Full.in_scheme(), Depth::Scheme);
+        assert_eq!(Depth::Plain.in_scheme(), Depth::Plain);
     }
 
     #[test]

@@ -2,10 +2,22 @@
 
 use super::Work;
 use crate::effect::Effect;
+use crate::event::Origin;
 use crate::follow::{Asked, Move, Next, clean};
 use crate::json::{self, get};
 use crate::queue::Goal;
 use serde_json::json;
+use std::collections::BTreeMap;
+
+/// The whole answer of the follower, with what the caller has found out after it
+pub(super) struct Followed<'a> {
+    pub asked: &'a [Asked],
+    pub name: &'a str,
+    pub goals: &'a [Move],
+    pub gone: &'a [String],
+    pub tips: &'a BTreeMap<String, String>,
+    pub broken: Option<&'a str>,
+}
 
 impl Work<'_> {
     /// Ask the follower if that is due. The time is written first, so that of two processes only one asks.
@@ -31,15 +43,9 @@ impl Work<'_> {
 
     /// Take the whole answer of the follower. An entry counts only if its goal is still at the stop that it was asked
     /// about. The others are skipped.
-    pub fn followed(
-        &mut self,
-        asked: &[Asked],
-        goals: &[Move],
-        gone: &[String],
-        broken: Option<&str>,
-    ) {
+    pub fn followed(&mut self, said: &Followed) {
         let (_, was_broken) = self.queue.follow_record();
-        if let Some(why) = broken {
+        if let Some(why) = said.broken {
             let why = clean(why);
             if was_broken.is_none() {
                 self.log(format!("WARN the follower is broken: {why}"));
@@ -52,8 +58,9 @@ impl Work<'_> {
             self.log("INFO the follower answers again".into());
             self.set_broken(None);
         }
-        for answer in goals {
-            let Some(since) = asked
+        for answer in said.goals {
+            let Some(since) = said
+                .asked
                 .iter()
                 .find(|a| a.goal == answer.goal)
                 .map(|a| &a.since)
@@ -65,8 +72,22 @@ impl Work<'_> {
             if !self.queue.goal(&answer.goal).is_some_and(at_stop) {
                 continue;
             }
-            let gone = gone.contains(&answer.goal);
-            self.take_move(answer, gone);
+            let mut held = None;
+            // Its worker may still change the result during an errand. The next answer after that counts.
+            let settled = !self.goal(&answer.goal).has_errand();
+            if self.config.follow_approves && answer.next == Some(Next::Over) && settled {
+                // git has not answered, so nobody can tell now. The next look decides.
+                let Some(tip) = said.tips.get(&answer.goal) else {
+                    continue;
+                };
+                held = self.why_held(self.goal(&answer.goal), answer.commit.as_deref(), tip);
+                if held.is_none() {
+                    self.open_merged(answer, said.name, tip);
+                    continue;
+                }
+            }
+            let gone = said.gone.contains(&answer.goal);
+            self.take_move(answer, gone, held.as_deref());
         }
     }
 
@@ -84,8 +105,48 @@ impl Work<'_> {
         self.queue.set_top("follow", Some(record.into()));
     }
 
-    /// The answer about one goal that is still at its stop
-    fn take_move(&mut self, answer: &Move, gone: bool) {
+    /// Why a gate stays closed although everything is merged. `commit` is what was found to be merged, and `tip` where
+    /// the branch is. A warning of a check does not count here, unlike for conditions: whoever has merged the work has
+    /// decided about it. Nor does a rejection, if the work has changed after it.
+    fn why_held(&self, goal: &Goal, commit: Option<&str>, tip: &str) -> Option<String> {
+        if goal.asks_person() {
+            return Some("a person wants to decide".into());
+        }
+        if !self.config.approve_if {
+            return Some("the settings leave every gate to a person".into());
+        }
+        // A later step has failed. It would fail again after each answer.
+        if goal.look_again().is_some() {
+            return Some("it has come back to this gate".into());
+        }
+        let Some(commit) = commit.filter(|commit| !commit.is_empty()) else {
+            return Some("the follower does not name the commit that was merged".into());
+        };
+        if commit != tip {
+            return Some("its branch is not at the commit that was merged".into());
+        }
+        // The person wanted something else. If that did not need a commit, the answer may be only on the screen.
+        if goal.turned_down() == Some(commit) {
+            return Some("the work has not changed since it was rejected or reset".into());
+        }
+        // One merge answers one gate, whoever has opened that. The next one is about something else, such as what came
+        // of the merge.
+        let gate = goal.gate_since_push()?;
+        Some(format!(
+            "a merge opens only one gate, and the goal has passed {gate} since its last step that may push"
+        ))
+    }
+
+    /// Everything is merged, and nothing speaks against going on.
+    fn open_merged(&mut self, answer: &Move, name: &str, commit: &str) {
+        let goal = self.goal(&answer.goal).clone();
+        let by = Origin::follower(name);
+        let said = format!("{}: {}", by.source, clean(&answer.text));
+        self.open(&goal, commit, &by, &said);
+    }
+
+    /// The answer about one goal that is still at its stop. `held` is why its gate has not opened, if it could have.
+    fn take_move(&mut self, answer: &Move, gone: bool, held: Option<&str>) {
         let (id, now) = (answer.goal.as_str(), self.now);
         let goal = self.goal(id);
         let (next, text) = self.whose_move(goal, answer.next, &clean(&answer.text), gone);
@@ -114,10 +175,13 @@ impl Work<'_> {
             told.extend(new.into_iter().cloned());
         }
         let url = answer.url.as_deref().map(clean);
-        let record = json!({
+        let mut record = json!({
             "next": word, "text": text, "url": url, "commit": answer.commit, "since": since, "at": now,
             "told": told, "gate_since": goal.get("gate_since"),
         });
+        if let Some(held) = held {
+            record["held"] = held.into();
+        }
         self.update(id, |g| g.set("next_move", record.clone()));
         let with_url = match &url {
             Some(url) => format!("{text} {url}"),

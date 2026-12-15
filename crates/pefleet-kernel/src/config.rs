@@ -36,6 +36,8 @@ pub struct Config {
     pub goal_state: String,
     /// Is a follower named, which says who has the next move at a gate?
     pub follows: bool,
+    /// Does a gate open by itself once the follower says that nothing more will happen there?
+    pub follow_approves: bool,
 }
 
 impl Default for Config {
@@ -61,6 +63,7 @@ impl Default for Config {
             min_free: 5_000_000_000,
             goal_state: String::new(),
             follows: false,
+            follow_approves: false,
         }
     }
 }

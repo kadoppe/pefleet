@@ -41,6 +41,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
+    ("PEFLEET_CARD_LANGUAGE", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_MIN_FREE_GB", "5"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -76,6 +77,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_TRACKER", ""),
     ("PEFLEET_TRACKER_PEOPLE", ""),
     ("PEFLEET_FOLLOW", ""),
+    ("PEFLEET_FOLLOW_APPROVES", "0"),
     (PROJECT, "1"),
 ];
 
@@ -615,6 +617,7 @@ impl Settings {
                 min_free: read.count::<u64>("PEFLEET_MIN_FREE_GB")?.saturating_mul(GB),
                 goal_state: files::goal_state_pattern(&home),
                 follows: !read.text("PEFLEET_FOLLOW").is_empty(),
+                follow_approves: read.on("PEFLEET_FOLLOW_APPROVES"),
             },
             base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
@@ -701,6 +704,11 @@ impl Settings {
             return format!("pefleet: {}", self.project_name);
         }
         name
+    }
+
+    /// The language in which the person wants to read cards, in their own words. Empty if they have not said it
+    pub fn card_language(&self) -> String {
+        Values(&self.values).text("PEFLEET_CARD_LANGUAGE")
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a

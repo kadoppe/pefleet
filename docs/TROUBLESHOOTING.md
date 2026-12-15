@@ -134,7 +134,7 @@ Workers stand still while the machine is asleep. So that time does not count for
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
-- Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`. So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
+- Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`, unless a [follower has opened their gate](OPERATING.md#gates-that-open-after-the-merge). So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
 - If the terminal of a merged goal does not answer, nothing of the goal is removed, because its worker may still be at work in the worktree. The next rounds try again, and `run` goes on until then. `clean` refuses too. If that terminal never comes back, `pefleet rm ID` takes the goal out of the queue, and the worktree and the branch stay.
 - If you reset a goal while its worktree is being deleted, and it starts again before that has ended, its worker can lose the directory. Wait until `clean` is done.
 - Cleaning up closes the place of an idle worker also if a command that it has started in the background still runs there.

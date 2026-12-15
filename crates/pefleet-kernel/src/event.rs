@@ -9,6 +9,7 @@ use crate::status::{Time, Token};
 use crate::usage::Answers;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// An event with `seen` answers a question that took time. `seen` is the stamp of the goal from when it was
 /// asked. If the goal has moved on, the answer is refused as stale.
@@ -35,12 +36,19 @@ pub enum Event {
     /// about.
     Followed {
         asked: Vec<follow::Asked>,
+        /// The follower, for the record of a gate that it opens
+        #[serde(default)]
+        name: String,
         /// The answer, one entry for each goal that it could judge
         #[serde(default)]
         goals: Vec<Move>,
         /// The goals whose worker the terminal says is gone, of those for which the answer is `worker`
         #[serde(default)]
         gone: Vec<String>,
+        /// With `follow_approves`: where the branch of each goal is for which the answer is `over`, looked up after the
+        /// answer. Empty if there is no branch. A goal is missing if git does not say.
+        #[serde(default)]
+        tips: BTreeMap<String, String>,
         /// Why the follower is broken. Then there is no answer.
         #[serde(default)]
         broken: Option<String>,
@@ -221,7 +229,7 @@ pub enum Event {
         by: Origin,
         #[serde(default)]
         stop: Option<Stop>,
-        /// The commit of the branch now, or nothing. Only a `stop` with a commit needs it.
+        /// The commit of the branch now, or nothing. A `stop` with a commit needs it.
         #[serde(default)]
         commit: String,
     },
@@ -251,6 +259,9 @@ pub enum Event {
     },
     Reset {
         goal: String,
+        /// The commit of the branch now, or nothing
+        #[serde(default)]
+        commit: String,
     },
     /// Put a goal first in line, or no longer. Only a command of a person leads to this. It is about no state of the
     /// goal, so it has no stamp, and it makes no answer stale that is under way.
@@ -596,7 +607,7 @@ pub struct CheckResult {
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub source: String,
-    /// `cli`, `verdict:FILE`, or `conditions`
+    /// `cli`, `verdict:FILE`, `conditions`, or `follower`
     pub via: String,
 }
 
@@ -608,6 +619,8 @@ pub enum By<'a> {
     Verdict(&'a str),
     /// The conditions of the gate
     Conditions,
+    /// The follower, which has found that everything is merged
+    Follower,
 }
 
 impl Event {
@@ -666,12 +679,22 @@ impl Origin {
         }
     }
 
+    /// `name` is the program that has said so.
+    pub(crate) fn follower(name: &str) -> Origin {
+        let source = if name.is_empty() { FOLLOWER } else { name };
+        Origin {
+            source: source.into(),
+            via: FOLLOWER.into(),
+        }
+    }
+
     pub fn kind(&self) -> By<'_> {
         By::of(&self.via)
     }
 }
 
 const CONDITIONS: &str = "conditions";
+const FOLLOWER: &str = "follower";
 
 impl By<'_> {
     /// `via` of an [`Origin`], or of a record that was made from one. `source` does not count, because the file of a
@@ -680,8 +703,14 @@ impl By<'_> {
         match via.strip_prefix("verdict:") {
             Some(file) => By::Verdict(file),
             None if via == CONDITIONS => By::Conditions,
+            None if via == FOLLOWER => By::Follower,
             None => By::Person,
         }
+    }
+
+    /// Has the gate opened by itself, without a person and without a verdict?
+    pub(crate) fn is_nobody(self) -> bool {
+        matches!(self, By::Conditions | By::Follower)
     }
 }
 

@@ -35,7 +35,7 @@ pefleet reject search - < review.txt
 
 ## Gates that open by themselves
 
-A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this.
+A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this. There is a second way, which needs nothing in the gate: one that opens [after the merge](OPERATING.md#gates-that-open-after-the-merge) of the pull requests. Switching off and looking back, as described below, is the same for both.
 
 **First, what can go wrong.** Nobody reads what passes such a gate, and with `trunk/land` after it, the work is on your branch when you wake up.
 
@@ -141,7 +141,7 @@ $ pefleet opened --since 12h
 
 It also has goals that you have removed or reset since. Without `--since`, it shows all, and `--since` also takes `2d` or a local time such as `"2026-12-13 22:00"`. The command in the last line shows the work of the goal, and also what came in if the worker merged the trunk before the gate.
 
-`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions), `said`, `commit`, `base` and `repo`. The last four can be `null`.
+`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions, or that of the follower), `said`, `commit`, `base` and `repo`. The last four can be `null`.
 
 If conditions did not agree, the notification, the log and `list` say why.
 

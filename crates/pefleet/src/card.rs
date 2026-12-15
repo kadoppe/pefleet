@@ -17,7 +17,7 @@ use crate::options::{Done, Options, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::stop;
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --take NAME [--again] | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT]";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --take NAME [--again] | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -30,6 +30,7 @@ struct Wish<'a> {
     report: Option<&'a str>,
     take: bool,
     again: bool,
+    language: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
 }
@@ -46,6 +47,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--say" => wish.report = Some(options.value_of(word)?),
             "--take" => wish.take = options.flag(word)?,
             "--again" => wish.again = options.flag(word)?,
+            "--language" => wish.language = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
             _ => wish.words.push(word),
@@ -56,6 +58,13 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let wish = wish(words)?;
+    if wish.language {
+        if words.len() > 1 {
+            return told(USAGE);
+        }
+        say(&language(&engine.settings.card_language()));
+        return Ok(());
+    }
     let cards = Cards::of(engine.settings.given.as_ref())?;
     let is_old = wish.close != wish.take;
     let is_new = !wish.close && !wish.take;
@@ -180,6 +189,18 @@ fn need_no_answer(engine: &Engine, card: &Card) -> Done {
             card.name,
             take_command(engine, card)
         )),
+    }
+}
+
+/// For the agent that writes a card. Nobody can check whether it does so.
+fn language(wanted: &str) -> String {
+    let wanted: String = harmless(wanted).collect();
+    match wanted.trim() {
+        "" => {
+            "Write cards in the language of the person. PEFLEET_CARD_LANGUAGE can name another one."
+                .into()
+        }
+        wanted => format!("Write cards in {wanted}."),
     }
 }
 
