@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 838 500" width="838" height="500" role="img">
+  <title>You ask once, and are asked only when there is something to decide</title>
+  <!--
+    Written by hand, and shown at the top of the README. What the attributes and the first rules describe is the still
+    picture, which is the end of the story. The animations only hide what has not happened yet.
+
+    Every animation takes 20 seconds and begins at once, so 5 % are one second:
+       0.3 s  the person asks                 8.8 s  the tests of dark mode fail
+       2.2 s  three goals begin              12.5 s  all are ready, the second question
+       4.9 s  the question about the design  14.3 s  yes, and one after the other gets into main
+       7.5 s  yes                            15.5 s  the end, which stands until 19.6 s
+
+    Orange is only for what needs the person. Below 500 px, the goals are larger, and the chat shows one message at a time.
+  -->
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 14px; fill: #e8efec }
+    .dim { fill: #8b9d97 }
+    .name { font-size: 17px; font-weight: 600 }
+    .cell text { text-anchor: middle }
+    .empty { fill: #22302b }
+    .work { fill: #26745a }
+    .bad { fill: #9a3f4a }
+    .you { fill: #ff7a1a; opacity: .5 }
+    .says { font-size: 20px; font-weight: 600; text-anchor: middle }
+    .past { opacity: 0 }
+
+    @media (max-width: 500px) {
+      .wide, .later { opacity: 0 }
+      .mine { transform: translate(404px, 14px) scale(1.55) }
+      .yes { transform: translate(714px, 14px) scale(1.55) }
+      .theirs { transform: translate(28px, 14px) scale(1.55) }
+      #search { transform: translate(28px, 144px) scale(1.62) }
+      #dark { transform: translate(28px, 246px) scale(1.62) }
+      #docs { transform: translate(28px, 348px) scale(1.62) }
+      .says { font-size: 27px; transform: translateY(8px) }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      #story *, #story { animation: 20s infinite }
+      #story { animation-name: loop }
+      @keyframes loop { 0%, 98% { opacity: 1 } 99.8%, 100% { opacity: 0 } }
+
+      #b1 { animation-name: b1 } @keyframes b1 { 0%, 1.5% { opacity: 0 } 3.5%, 100% { opacity: 1 } }
+      #b2 { animation-name: b2 } @keyframes b2 { 0%, 24.5% { opacity: 0 } 26.5%, 100% { opacity: 1 } }
+      #b3 { animation-name: b3 } @keyframes b3 { 0%, 37.5% { opacity: 0 } 39%, 100% { opacity: 1 } }
+      #b4 { animation-name: b4 } @keyframes b4 { 0%, 62.5% { opacity: 0 } 64.5%, 100% { opacity: 1 } }
+      #b5 { animation-name: b5 } @keyframes b5 { 0%, 71.5% { opacity: 0 } 73%, 100% { opacity: 1 } }
+      #b6 { animation-name: b6 } @keyframes b6 { 0%, 77.5% { opacity: 0 } 79.5%, 100% { opacity: 1 } }
+
+      #s1 { animation-name: s1 } @keyframes s1 { 0%, 1.5% { opacity: 0 } 3.5%, 11% { opacity: 1 } 12%, 100% { opacity: 0 } }
+      #s2 { animation-name: s2 } @keyframes s2 { 0%, 12% { opacity: 0 } 13.5%, 23.5% { opacity: 1 } 24.5%, 100% { opacity: 0 } }
+      #s3 { animation-name: s3 } @keyframes s3 { 0%, 24.5% { opacity: 0 } 26%, 43% { opacity: 1 } 44%, 100% { opacity: 0 } }
+      #s4 { animation-name: s4 } @keyframes s4 { 0%, 44% { opacity: 0 } 45.5%, 61.5% { opacity: 1 } 62.5%, 100% { opacity: 0 } }
+      #s5 { animation-name: s5 } @keyframes s5 { 0%, 62.5% { opacity: 0 } 64%, 76.5% { opacity: 1 } 77.5%, 100% { opacity: 0 } }
+      #s6 { animation-name: s6 } @keyframes s6 { 0%, 77.5% { opacity: 0 } 79%, 100% { opacity: 1 } }
+
+      #goals { animation-name: goals } @keyframes goals { 0%, 11% { opacity: 0 } 13%, 100% { opacity: 1 } }
+
+      /* How far a step is. Never two goals at their tests, because the shipped pipelines take turns there. */
+      .work, .bad { animation-timing-function: linear !important }
+      #design { animation-name: design } @keyframes design { 0%, 12.5% { transform: scaleX(0) } 24%, 100% { transform: scaleX(1) } }
+      #code { animation-name: code } @keyframes code { 0%, 38% { transform: scaleX(0) } 55.5%, 100% { transform: scaleX(1) } }
+      #tests { animation-name: tests } @keyframes tests { 0%, 55.5% { transform: scaleX(0) } 61%, 100% { transform: scaleX(1) } }
+      #code2 { animation-name: code2 } @keyframes code2 { 0%, 12.5% { transform: scaleX(0) } 35%, 100% { transform: scaleX(1) } }
+      #tests2 { animation-name: tests2 } @keyframes tests2 { 0%, 35% { transform: scaleX(0) } 44%, 100% { transform: scaleX(1) } }
+      #repair { animation-name: repair } @keyframes repair { 0%, 45.5% { transform: scaleX(0) } 51%, 100% { transform: scaleX(1) } }
+      #again { animation-name: again } @keyframes again { 0%, 51% { transform: scaleX(0) } 55.5%, 100% { transform: scaleX(1) } }
+      #write { animation-name: write } @keyframes write { 0%, 12.5% { transform: scaleX(0) } 57%, 100% { transform: scaleX(1) } }
+
+      /* Nobody sees beforehand that the tests will fail. */
+      #failed, #more { animation-name: failed } @keyframes failed { 0%, 44% { opacity: 0 } 45%, 100% { opacity: 1 } }
+      #untold { animation-name: untold } @keyframes untold { 0%, 44% { opacity: 1 } 45%, 100% { opacity: 0 } }
+
+      /* The two moments that need the person */
+      #ask { animation-name: ask } @keyframes ask { 0%, 24% { opacity: 0 } 25.5%, 37.5% { opacity: 1 } 39%, 100% { opacity: .5 } }
+      #asks { animation-name: asks } @keyframes asks { 0%, 24.7% { fill: #e8efec } 24.8%, 38.2% { fill: #1a0d02 } 38.3%, 100% { fill: #e8efec } }
+      .gate { animation-name: gate !important } @keyframes gate { 0%, 62% { opacity: 0 } 63.5%, 71.5% { opacity: 1 } 73%, 100% { opacity: .5 } }
+      #in1 { animation-name: in1 } @keyframes in1 { 0%, 73% { opacity: 0 } 74%, 100% { opacity: 1 } }
+      #in2 { animation-name: in2 } @keyframes in2 { 0%, 74.5% { opacity: 0 } 75.5%, 100% { opacity: 1 } }
+      #in3 { animation-name: in3 } @keyframes in3 { 0%, 76% { opacity: 0 } 77%, 100% { opacity: 1 } }
+    }
+
+    @media (prefers-reduced-motion: no-preference) and (max-width: 500px) {
+      #b1 { animation-name: n1 } @keyframes n1 { 0%, 1.5% { opacity: 0 } 3.5%, 23.5% { opacity: 1 } 24.5%, 100% { opacity: 0 } }
+      #b2 { animation-name: n2 } @keyframes n2 { 0%, 24.5% { opacity: 0 } 26%, 36.5% { opacity: 1 } 37.5%, 100% { opacity: 0 } }
+      #b3 { animation-name: n3 } @keyframes n3 { 0%, 37.5% { opacity: 0 } 39%, 61.5% { opacity: 1 } 62.5%, 100% { opacity: 0 } }
+      #b4 { animation-name: n4 } @keyframes n4 { 0%, 62.5% { opacity: 0 } 64%, 70.5% { opacity: 1 } 71.5%, 100% { opacity: 0 } }
+      #b5 { animation-name: n5 } @keyframes n5 { 0%, 71.5% { opacity: 0 } 73%, 76.5% { opacity: 1 } 77.5%, 100% { opacity: 0 } }
+    }
+  </style>
+  <defs>
+    <clipPath id="box"><rect width="101" height="34" rx="7"/></clipPath>
+  </defs>
+
+  <rect x=".5" y=".5" width="837" height="499" rx="14" fill="#0b1210" stroke="#2a3a34"/>
+  <g class="wide">
+    <rect x="18" y="18" width="294" height="418" rx="10" fill="#121b18"/>
+    <text class="dim" x="34" y="45">your chat</text>
+  </g>
+
+  <g id="story">
+    <g id="b1" class="mine" transform="translate(36 60)">
+      <rect width="262" height="77" rx="10" fill="#25443a"/>
+      <text x="13" y="24">Add search, fix dark mode,</text>
+      <text x="13" y="44">update the docs. Show me the</text>
+      <text x="13" y="64">design of search first.</text>
+    </g>
+    <g id="b2" class="theirs later" transform="translate(32 145)">
+      <rect width="232" height="77" rx="10" fill="#1f2d28"/>
+      <text x="13" y="24">The design of search is</text>
+      <text x="13" y="44">ready: one index, no new</text>
+      <text x="13" y="64">service. Go on?</text>
+    </g>
+    <g id="b3" class="yes later" transform="translate(236 230)">
+      <rect width="62" height="37" rx="10" fill="#25443a"/>
+      <text x="13" y="24">Yes.</text>
+    </g>
+    <g id="b4" class="theirs later" transform="translate(32 275)">
+      <rect width="232" height="57" rx="10" fill="#1f2d28"/>
+      <text x="13" y="24">All three are ready.</text>
+      <text x="13" y="44">May they go into main?</text>
+    </g>
+    <g id="b5" class="yes later" transform="translate(236 340)">
+      <rect width="62" height="37" rx="10" fill="#25443a"/>
+      <text x="13" y="24">Yes.</text>
+    </g>
+    <g id="b6" class="theirs later" transform="translate(32 385)">
+      <rect width="232" height="37" rx="10" fill="#1f2d28"/>
+      <text x="13" y="24">All three are in main now.</text>
+    </g>
+
+    <g id="goals">
+      <g id="search" transform="translate(336 60)">
+        <text class="name" y="14">search</text>
+        <text class="dim" x="470" y="14" text-anchor="middle">main</text>
+        <path d="M0 41H458" stroke="#22302b" stroke-width="2"/>
+        <g class="cell" transform="translate(0 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="design" class="work" width="101" height="34"/>
+          <text x="50.5" y="22">design</text>
+        </g>
+        <g class="cell" transform="translate(108 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="ask" class="you" width="101" height="34"/>
+          <text id="asks" x="50.5" y="22">you decide</text>
+        </g>
+        <g class="cell" transform="translate(216 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="code" class="work" width="101" height="34"/>
+          <text x="50.5" y="22">code</text>
+        </g>
+        <g class="cell" transform="translate(324 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="tests" class="work" width="101" height="34"/>
+          <text x="50.5" y="22">tests</text>
+        </g>
+        <rect class="empty" x="437" y="24" width="9" height="34" rx="4"/><rect class="you gate" x="437" y="24" width="9" height="34" rx="4"/>
+        <circle cx="470" cy="41" r="11" fill="#0b1210" stroke="#33453e" stroke-width="2"/>
+        <g id="in1"><circle cx="470" cy="41" r="12" fill="#35c98a"/><path d="M465 41l4 4 7-8" fill="none" stroke="#0b1210" stroke-width="2.5"/></g>
+      </g>
+
+      <g id="dark" transform="translate(336 192)">
+        <text class="name" y="14">dark mode</text>
+        <text class="dim" x="470" y="14" text-anchor="middle">main</text>
+        <path d="M0 41H458" stroke="#22302b" stroke-width="2"/>
+        <g class="cell" transform="translate(0 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="code2" class="work" width="101" height="34"/>
+          <text x="50.5" y="22">code</text>
+        </g>
+        <g class="cell" transform="translate(108 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="tests2" class="work" width="101" height="34"/>
+          <text id="untold" class="past" x="50.5" y="22">tests</text>
+          <g id="failed"><rect class="bad" width="101" height="34"/><text x="50.5" y="22">tests failed</text></g>
+        </g>
+        <g id="more">
+          <g class="cell" transform="translate(216 24)" clip-path="url(#box)">
+            <rect class="empty" width="101" height="34"/><rect id="repair" class="work" width="101" height="34"/>
+            <text x="50.5" y="22">repair</text>
+          </g>
+          <g class="cell" transform="translate(324 24)" clip-path="url(#box)">
+            <rect class="empty" width="101" height="34"/><rect id="again" class="work" width="101" height="34"/>
+            <text x="50.5" y="22">tests</text>
+          </g>
+        </g>
+        <rect class="empty" x="437" y="24" width="9" height="34" rx="4"/><rect class="you gate" x="437" y="24" width="9" height="34" rx="4"/>
+        <circle cx="470" cy="41" r="11" fill="#0b1210" stroke="#33453e" stroke-width="2"/>
+        <g id="in2"><circle cx="470" cy="41" r="12" fill="#35c98a"/><path d="M465 41l4 4 7-8" fill="none" stroke="#0b1210" stroke-width="2.5"/></g>
+      </g>
+
+      <g id="docs" transform="translate(336 324)">
+        <text class="name" y="14">docs</text>
+        <text class="dim" x="470" y="14" text-anchor="middle">main</text>
+        <path d="M0 41H458" stroke="#22302b" stroke-width="2"/>
+        <g class="cell" transform="translate(0 24)" clip-path="url(#box)">
+          <rect class="empty" width="101" height="34"/><rect id="write" class="work" width="101" height="34"/>
+          <text x="50.5" y="22">write</text>
+        </g>
+        <rect class="empty" x="437" y="24" width="9" height="34" rx="4"/><rect class="you gate" x="437" y="24" width="9" height="34" rx="4"/>
+        <circle cx="470" cy="41" r="11" fill="#0b1210" stroke="#33453e" stroke-width="2"/>
+        <g id="in3"><circle cx="470" cy="41" r="12" fill="#35c98a"/><path d="M465 41l4 4 7-8" fill="none" stroke="#0b1210" stroke-width="2.5"/></g>
+      </g>
+    </g>
+
+    <text id="s1" class="says past" x="419" y="475">You say what you want, once.</text>
+    <text id="s2" class="says past" x="419" y="475">Three goals go on side by side.</text>
+    <text id="s3" class="says past" x="419" y="475">You are asked when there is something to decide.</text>
+    <text id="s4" class="says past" x="419" y="475">A failed test goes back to the agent, not to you.</text>
+    <text id="s5" class="says past" x="419" y="475">Then you decide what goes into main.</text>
+    <text id="s6" class="says" x="419" y="475">You asked once and decided twice. That was all.</text>
+  </g>
+</svg>

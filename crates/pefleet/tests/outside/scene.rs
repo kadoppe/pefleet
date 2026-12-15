@@ -23,7 +23,7 @@ use crate::common::{
 };
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
-const TERMINALS: [&str; 4] = ["herdr", "rex", "tmux", "orca"];
+const TERMINALS: &[&str] = &["herdr", "rex", "tmux", "orca"];
 
 const TICK_SECS: &str = "PEFLEET_TICK_SECS";
 
@@ -32,7 +32,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 /// Play a story on every terminal, on each with a queue of its own.
 pub fn play(story: impl Fn(&mut Scene) + Sync) {
-    play_on(&TERMINALS, &under_test(), &story);
+    play_on(TERMINALS, &under_test(), &story);
 }
 
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.

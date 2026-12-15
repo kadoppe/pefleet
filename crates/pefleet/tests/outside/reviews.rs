@@ -1,0 +1,368 @@
+//! The example in `examples/review-pr/`, which reviews a pull request of somebody else. Its files are used as they are,
+//! and GitHub is `tests/fake-gh`.
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::common::{read, root, run_git, write};
+use crate::scene::{Scene, play_on_one_terminal};
+
+const URL: &str = "https://github.invalid/ada/app/pull/1";
+
+/// Thirty lines of their own, in which some are different
+fn lines(changes: &[(usize, &str)]) -> String {
+    let line = |n| match changes.iter().find(|(at, _)| *at == n) {
+        Some((_, text)) => (*text).to_string(),
+        None => format!("{n}\n"),
+    };
+    (1..=30).map(line).collect()
+}
+
+/// A repository with the example, and the goal `pr-1` whose worker has got the pull request
+fn reviewing(s: &mut Scene) {
+    s.repository();
+    let repo = s.dir();
+    write(&repo.join("long.txt"), &lines(&[]));
+    write(&repo.join("old name.txt"), &lines(&[]));
+    write(&repo.join("gone.txt"), "a\nb\n");
+    s.git("add .");
+    s.git("commit -q -m ours");
+    // Their branch: line 10 is another one, which looks like a header in a diff, and 20 is gone.
+    s.git("checkout -q -b theirs");
+    write(
+        &repo.join("long.txt"),
+        &lines(&[(10, "++ b/README.txt\n"), (20, "")]),
+    );
+    s.git("mv 'old name.txt' 'né w.txt'");
+    write(&repo.join("né w.txt"), &lines(&[(1, "one\n")]));
+    write(&repo.join("a\\\"\\t.txt"), "odd\n");
+    write(&repo.join("new.txt"), "$(touch ran)\n2\n");
+    s.git("rm -q gone.txt");
+    s.git("add .");
+    s.git("commit -q -m theirs");
+    let upstream = s.stage.dir.join("ada/app.git");
+    fs::create_dir_all(&upstream).unwrap();
+    run_git(&upstream, &["init", "-q", "--bare"]);
+    s.git(&format!("remote add origin '{}'", upstream.display()));
+    s.git("push -q origin main theirs:refs/pull/1/head");
+    newest(s, s.tip("theirs").trim());
+    s.git("checkout -q main");
+    s.git("branch -q -D theirs");
+
+    let bin = s.stage.dir.join("gh-bin");
+    fs::create_dir(&bin).unwrap();
+    symlink(root().join("tests/fake-gh"), bin.join("gh")).unwrap();
+    let copy = r#"cp -R "$1/examples/review-pr/." "$2""#;
+    let home = s.home();
+    let words = [root(), home].map(|path| path.display().to_string());
+    s.run_script(copy, &[&words[0], &words[1]]);
+
+    s.run(&format!("add pr-1 'Review {URL}' --pipeline review-pr"));
+    s.behave("pr-1", "working");
+    s.run("tick");
+    let said = with_gh(s, "pr-1", "theirs/get", &[URL]);
+    assert!(
+        said.contains("# Their title\n\nTheir text\nends with 0"),
+        "{said}"
+    );
+}
+
+/// The newest commit of the pull request at GitHub
+fn newest(s: &Scene, commit: &str) {
+    let pull = json!([{"url": URL, "title": "Their title", "body": "Their text", "state": "OPEN",
+        "baseRefName": "main", "headRefOid": commit}]);
+    write(&s.stage.stub.join("gh.json"), &pull.to_string());
+}
+
+/// Run a program of the example in the worktree of a goal, or where a person calls pefleet if that is empty.
+#[track_caller]
+fn with_gh(s: &Scene, goal: &str, program: &str, words: &[&str]) -> String {
+    let dir = match goal {
+        "" => s.dir(),
+        goal => s.worktree(goal),
+    };
+    let text = format!(
+        "export PATH='{}':\"$PATH\" PEFLEET_GOAL_STATE='{}'; cd '{}' && '{}' \"$@\" 2>&1; echo \"ends with $?\"",
+        s.stage.dir.join("gh-bin").display(),
+        s.goal_dir("pr-1").display(),
+        dir.display(),
+        s.home().join("extensions").join(program).display(),
+    );
+    s.run_script(&text, words)
+}
+
+fn file(s: &Scene) -> PathBuf {
+    s.goal_dir("pr-1").join("comments.json")
+}
+
+/// A review of what the worktree has, with one comment for a line and one for several
+fn review(s: &Scene) -> Value {
+    let commit = run_git(&s.worktree("pr-1"), &["rev-parse", "worktree/theirs"]);
+    json!({"commit_id": commit.trim(), "body": "Almost there. `$(touch ran)` has to go first.", "comments": [
+        {"path": "long.txt", "line": 10, "side": "RIGHT", "body": "Must change: \"++\" is $(touch ran) no number."},
+        {"path": "long.txt", "start_line": 19, "start_side": "LEFT", "line": 20, "side": "LEFT",
+         "body": "Suggestion: keep 20."},
+    ]})
+}
+
+/// What went to GitHub to create a review
+fn sent(s: &Scene) -> Vec<Value> {
+    let log = read(&s.stage.stub.join("gh-input.log"));
+    log.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_comments_have_to_be_what_github_takes_before_a_person_sees_them() {
+    play_on_one_terminal(|s| {
+        reviewing(s);
+        let good = review(s);
+        let check = |review: &Value| {
+            write(&file(s), &review.to_string());
+            with_gh(s, "pr-1", "theirs/comments", &[])
+        };
+        assert_eq!(check(&good), "ends with 0\n");
+        let nothing_to_say =
+            json!({"commit_id": good["commit_id"], "body": "Good.", "comments": []});
+        assert_eq!(check(&nothing_to_say), "ends with 0\n");
+
+        // Places: (path, side, first line, last line) and whether the diff shows them
+        for (path, side, start, line, shown) in [
+            ("long.txt", "RIGHT", 7, 13, true),
+            ("long.txt", "RIGHT", 6, 13, false),
+            ("long.txt", "RIGHT", 14, 14, false),
+            ("long.txt", "RIGHT", 13, 17, false),
+            ("long.txt", "RIGHT", 22, 22, true),
+            ("long.txt", "RIGHT", 23, 23, false),
+            ("long.txt", "LEFT", 23, 23, true),
+            ("né w.txt", "RIGHT", 1, 4, true),
+            ("né w.txt", "LEFT", 1, 1, true),
+            ("old name.txt", "LEFT", 1, 1, false),
+            ("new.txt", "RIGHT", 2, 2, true),
+            ("new.txt", "LEFT", 1, 1, false),
+            ("gone.txt", "LEFT", 2, 2, true),
+            ("a\\\"\\t.txt", "RIGHT", 1, 1, true),
+            ("README.txt", "RIGHT", 1, 1, false),
+        ] {
+            let mut one = good.clone();
+            let mut comment =
+                json!({"path": path, "line": line, "side": side, "body": "Should change: x"});
+            if start < line {
+                comment["start_line"] = json!(start);
+                comment["start_side"] = json!(side);
+            }
+            one["comments"][1] = comment;
+            let said = check(&one);
+            let place = format!("{path} {side} {start}-{line}: {said}");
+            assert_eq!(said.ends_with("ends with 0\n"), shown, "{place}");
+            if !shown {
+                assert!(
+                    said.contains("Comment 2, counted from 1, is not about lines"),
+                    "{place}"
+                );
+                assert!(!said.contains(path), "{place}");
+            }
+        }
+
+        // What GitHub does not take or must not get, and what the author could not use
+        let wrong: [(&str, Value, &str); 11] = [
+            ("/event", json!("APPROVE"), "only have the keys commit_id"),
+            ("/commit_id", json!("main"), "commit_id is not"),
+            ("/body", json!(" \n"), "a summary that the author can read"),
+            ("/comments", json!({}), "has to be an array"),
+            (
+                "/comments/0/event",
+                json!("APPROVE"),
+                "Comment 1, counted from 1, may only have the keys",
+            ),
+            ("/comments/0/line", json!("10"), "a line that is a number"),
+            ("/comments/0/side", json!("BOTH"), "LEFT or RIGHT"),
+            (
+                "/comments/0/start_line",
+                json!(9),
+                "a start_side that is the same",
+            ),
+            (
+                "/comments/1/start_line",
+                json!(20),
+                "a start_line before its line",
+            ),
+            (
+                "/comments/0/body",
+                json!("This must change: x"),
+                "begins with one of these",
+            ),
+            (
+                "/comments/0/body",
+                json!("Must change: "),
+                "goes on after it",
+            ),
+        ];
+        for (place, value, why) in wrong {
+            let mut one = good.clone();
+            let (parent, key) = place.rsplit_once('/').unwrap();
+            one.pointer_mut(parent).unwrap()[key] = value;
+            let said = check(&one);
+            assert!(said.contains(why), "{place}: {said}");
+            assert!(said.ends_with("ends with 10\n"), "{place}: {said}");
+        }
+        for text in ["", "[]", "{", "{} {}"] {
+            write(&file(s), text);
+            let said = with_gh(s, "pr-1", "theirs/comments", &[]);
+            assert!(said.contains("one JSON object"), "{text:?}: {said}");
+            assert!(said.ends_with("ends with 10\n"), "{text:?}: {said}");
+        }
+
+        // In the goal, the worker repairs it before anybody is asked.
+        write(&s.goal_dir("pr-1").join("review.md"), "ours\n");
+        let mut one = good.clone();
+        one["comments"][0]["line"] = json!(29);
+        write(&file(s), &one.to_string());
+        s.behave("pr-1", "working");
+        s.finish("pr-1");
+        s.run("tick");
+        assert_eq!(s.status("pr-1"), "running");
+        let request = s.last_request("pr-1");
+        assert!(
+            request.contains("Comment 1, counted from 1, is not"),
+            "{request}"
+        );
+        write(&file(s), &good.to_string());
+        s.finish("pr-1");
+        s.run("tick");
+        assert_eq!(s.status("pr-1"), "gate");
+    });
+}
+
+#[test]
+fn a_review_is_sent_as_a_pending_one_and_nothing_else() {
+    play_on_one_terminal(|s| {
+        reviewing(s);
+        let good = review(s);
+        write(&file(s), &good.to_string());
+        write(&s.goal_dir("pr-1").join("review.md"), "ours\n");
+        let send = |words: &[&str]| with_gh(s, "", "theirs/send", words);
+        let refused = |words: &[&str], why: &str| {
+            let before = sent(s);
+            let said = send(words);
+            assert!(said.contains(why), "{said}");
+            assert!(said.contains("Nothing was sent."), "{said}");
+            assert!(said.ends_with("ends with 1\n"), "{said}");
+            assert_eq!(sent(s), before);
+        };
+        refused(&["pr-1"], "pr-1 is not at a gate");
+        s.finish("pr-1");
+        s.run("tick");
+        assert_eq!(s.status("pr-1"), "gate");
+
+        // Somebody has changed the file since the check.
+        let mut approving = good.clone();
+        approving["event"] = json!("APPROVE");
+        write(&file(s), &approving.to_string());
+        refused(&["pr-1"], "only have the keys");
+        write(&file(s), &good.to_string());
+
+        s.github_is_down();
+        refused(&["pr-1"], "which commit is the newest one");
+        s.github_is_back();
+        let silent = s.stage.stub.join("gh-silent");
+        write(&silent, "api --hostname github.invalid --paginate");
+        refused(&["pr-1"], "which reviews there are");
+        fs::remove_file(silent).unwrap();
+
+        // The pending one is the last of three, on the second page. It stays.
+        let reviews = s.stage.stub.join("gh-reviews.json");
+        let there = r#"[{"state": "APPROVED"}, {"state": "COMMENTED"}, {"state": "PENDING"}]"#;
+        write(&reviews, there);
+        refused(
+            &["pr-1"],
+            "You have a pending review on this pull request already",
+        );
+        assert_eq!(read(&reviews), there);
+        write(&reviews, r#"[{"state": "APPROVED"}]"#);
+
+        // The address is from the agent.
+        let place = run_git(
+            &s.worktree("pr-1"),
+            &["rev-parse", "--git-path", "theirs-url"],
+        );
+        let place = s.worktree("pr-1").join(place.trim());
+        for other in [
+            "https://github.invalid/ada/../app/pull/1",
+            "-X",
+            "https://h/a/b/pull/1?x=$(id)",
+        ] {
+            write(&place, other);
+            refused(&["pr-1"], "The goal has another address");
+        }
+        write(&place, URL);
+
+        // New commits since the review
+        let reviewed = good["commit_id"].as_str().unwrap();
+        newest(s, &"c".repeat(40));
+        refused(&["pr-1"], "no longer the newest one");
+        assert!(sent(s).is_empty());
+
+        // GitHub refuses.
+        newest(s, reviewed);
+        let refuses = s.stage.stub.join("gh-refuses");
+        write(&refuses, "");
+        // Even if somebody has taken the check away, no other key gets there.
+        let check = s.home().join("extensions/theirs/comments");
+        let shipped = read(&check);
+        write(&check, "#!/bin/sh\n");
+        approving["comments"][0]["event"] = json!("APPROVE");
+        write(&file(s), &approving.to_string());
+        let said = send(&["pr-1"]);
+        assert!(said.contains("refused by fake-gh"), "{said}");
+        write(&check, &shipped);
+        write(&file(s), &good.to_string());
+        assert!(
+            said.contains("before you try again.\nends with 1\n"),
+            "{said}"
+        );
+        fs::remove_file(refuses).unwrap();
+
+        // It has taken it, but as something else.
+        let answer = s.stage.stub.join("gh-answer");
+        write(&answer, r#"{"state": "COMMENTED"}"#);
+        let said = send(&["pr-1"]);
+        assert!(said.contains("DOES NOT SAY THAT IT IS PENDING"), "{said}");
+        assert!(said.ends_with("ends with 1\n"), "{said}");
+        fs::remove_file(answer).unwrap();
+
+        newest(s, &"c".repeat(40));
+        let said = send(&["pr-1", "--anyway"]);
+        assert!(
+            said.contains(&format!("The pull request: {URL}\n")),
+            "{said}"
+        );
+        assert!(said.contains("no longer the newest one"), "{said}");
+        assert!(said.ends_with("ends with 0\n"), "{said}");
+        // As it was written, with the same keys and no other ones
+        assert_eq!(sent(s), [good.clone(), good.clone(), good.clone()]);
+        let calls = read(&s.stage.stub.join("gh-calls.log"));
+        let writing = calls.lines().filter(|call| call.contains("--method"));
+        let expected =
+            "api --hostname github.invalid --method POST repos/ada/app/pulls/1/reviews --input -";
+        assert!(
+            writing.clone().all(|call| call.trim() == expected),
+            "{calls}"
+        );
+        assert_eq!(writing.count(), 3);
+
+        // A second start finds the first one.
+        newest(s, reviewed);
+        refused(
+            &["pr-1"],
+            "You have a pending review on this pull request already",
+        );
+        for place in [s.dir(), s.worktree("pr-1")] {
+            assert!(!place.join("ran").exists(), "a text of theirs has run");
+        }
+    });
+}

@@ -43,7 +43,7 @@ If you want to be asked each time, have the settings of your agent ask for `pefl
 
 ### Skills for Claude Code
 
-This repository has a plugin for Claude Code with four skills. They tell the agent you talk to how to work with pefleet:
+This repository has a plugin for Claude Code with five skills. They tell the agent you talk to how to work with pefleet:
 
 | Skill | You say, for example | What the agent does |
 |---|---|---|
@@ -51,17 +51,59 @@ This repository has a plugin for Claude Code with four skills. They tell the age
 | `/pefleet:learn` | "Show me pefleet with a small goal" | Takes one small goal from adding it to your approval or rejection, explains each step, and cleans up. Nothing is pushed |
 | `/pefleet:add-goals` | "Let pefleet add full-text search, and fix the two open bugs in the import" | Looks whether the work fits earlier decisions and is still needed, cuts it into goals, shows them to you, and adds them |
 | `/pefleet:operate` | "Take over the queue. What do you need from me?" | Finds out how the goals are doing, waits for events, looks at results at gates, deals with parked goals, and reports |
+| `/pefleet:give-feedback` | "What could pefleet do better? Draft some issues" | Looks at the records of the queue and at what you have typed in your sessions, and drafts issues for pefleet without private details. See [Feedback about pefleet](#feedback-about-pefleet) |
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
 ```
 
-Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. `setup` and `learn` need pefleet 0.7.0 or later, the other two 0.5.0.
+Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. `setup` and `learn` need pefleet 0.7.0 or later, the others 0.5.0. `give-feedback` also needs jq, and sees more with 0.8.0.
 
 - The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
 - **No skill gives workers more permissions** unless you ask for that. `setup` and `learn` tell you what a worker may do on your machine before the first one starts.
 - **Approving stays your decision,** unless you tell the agent what it may approve. But it deals with parked goals by itself where no decision of yours is needed: it answers a worker from the text of the goal, lets it go on, sends it back to repair a mistake, or accepts a step that was finished late. It also sends back a design that only plans too much checking. It tells you about all of this. These are instructions to an agent and no lock: what it can do is up to your settings for Claude Code.
 - **Updates:** auto-update is off by default for marketplaces that are not from Anthropic. To turn it on, run `/plugin` in Claude Code, go to the **Marketplaces** tab, select `pefleet` and turn auto-update on. Claude Code then updates the plugin after a session starts, and loads the new version at the next start at the latest. To update by hand, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart Claude Code. The skills come from the branch `main` of this repository and not from a release, so updating pefleet itself does not update them.
+
+### Feedback about pefleet
+
+`/pefleet:give-feedback` looks for what pefleet could do better, and drafts issues for this project. **Nothing is filed before you have seen the exact text and said yes to it.** Each draft says how often the problem was seen. What your version can do already, or what an issue says, is not drafted. "Nothing today" is a usual answer.
+
+- **What it reads:** `insights`, `times`, `list`, the log and the queue, and from all your sessions of Claude Code in this repository and its worktrees what you have typed, and calls of pefleet that failed. Sessions of workers are left out, and so are those that you started in a subdirectory. With [`PEFLEET_TRANSCRIPT=0`](REFERENCE.md#settings), it leaves out the sessions.
+- **Where that goes:** it stays on your machine, except that the agent sends what it reads to its model, as always. A script replaces what looks like a secret in the sessions before that. It does not know every form, and the log and the queue are read as they are.
+- **What is public:** only a text to which you have said yes. It should have no names, paths, links or quotes. The agent looks for them with a script and by reading, and neither can know every name of a customer. **So read it as if your customer did.** It is published under your account.
+- **What it remembers:** what was seen, drafted, filed and declined is in `~/.local/state/pefleet/feedback`, or below `$XDG_STATE_HOME`. It is the same place for all your repositories, so that nothing is drafted twice. Delete the directory to forget everything.
+- **If the agent comes to it by itself,** Claude Code asks you before it uses this skill, unless your settings allow that. If you type its name, it reads without asking, and says first what.
+- **Without the GitHub CLI,** you get the text and the link to the form.
+
+**Once a day:** it has to run on this machine, because the queue and the sessions are here. A scheduled agent in the cloud has neither. First run the skill once by hand, which also creates the directory for the notes. Then choose:
+
+| | A local scheduled task of the Claude desktop app | `claude -p` from launchd, systemd or cron |
+|---|---|---|
+| What to set up | The repository as its folder, and `/pefleet:give-feedback` as its prompt | The command below |
+| What has to run | The app, and the machine | The machine. Claude Code has to be logged in for such a job too |
+| If nobody is there | The question waits in the session of the task | It leaves drafts, and files nothing |
+
+```bash
+cd /path/to/repository && claude -p "/pefleet:give-feedback unattended" \
+  --permission-mode dontAsk --no-session-persistence \
+  --allowedTools "Bash(pefleet help)" "Bash(pefleet check)" "Bash(pefleet --version)" \
+    "Bash(pefleet doctor)" "Bash(pefleet list)" "Bash(pefleet times)" "Bash(pefleet insights *)" \
+    "Bash(printenv PEFLEET_TRANSCRIPT)" "Bash(printenv PEFLEET_TRANSCRIPT_ROOT)" \
+    "Bash(printenv XDG_STATE_HOME)" "Edit(~/.local/state/pefleet/feedback/**)" \
+    "Bash(gh issue list -R github.com/kadoppe/pefleet --state all --limit 1000 --json number,title,state)" \
+    "Bash(gh issue view * -R github.com/kadoppe/pefleet)" \
+  --add-dir ~/.local/state/pefleet/feedback \
+  --disallowedTools "Bash(gh issue create *)" "Bash(gh issue new *)" "Bash(gh issue comment *)" \
+    "Bash(gh issue edit *)" "Bash(gh api *)"
+```
+
+- **`unattended` tells the agent that nobody answers,** and `dontAsk` refuses whatever would need an answer, such as filing an issue. But what your own settings allow stays allowed, for example with a rule such as `Bash(gh *)`. `--disallowedTools` goes before that for the usual commands that publish something. It cannot name every way.
+- Run the command by hand first, and look at what it prints. A job can have another `PATH`, and may not find your login.
+- The next time you call the skill yourself, it shows the waiting drafts first, and says if a run could not read something. There is no notification.
+- A day that was missed is not lost, because each run begins where the last one ended, up to 7 days back.
+- With `XDG_STATE_HOME`, put its path in place of `~/.local/state`, also in the rule. A rule needs `//` before an absolute path, as in `Edit(//data/state/pefleet/feedback/**)`.
+- Use one job for each repository. If `pefleet check` names a directory for the state that is not in the directory where the job starts, add it with `--add-dir`.
+- Each run uses tokens, also if it finds nothing.
 
 ## Changing a goal in the queue
 

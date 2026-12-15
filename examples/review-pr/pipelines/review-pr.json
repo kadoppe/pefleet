@@ -1,0 +1,5 @@
+[
+  { "name": "review", "prompt_file": "review-pr.md", "checks": ["theirs/unchanged", "theirs/comments"],
+    "done_when": { "artifacts": ["{{state}}/review.md", "{{state}}/comments.json"] } },
+  { "name": "pick", "type": "gate", "note": "read {{state}}/review.md and comments.json, and send what you want of it. Approving only ends the goal" }
+]

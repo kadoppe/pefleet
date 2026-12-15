@@ -32,7 +32,7 @@ use crate::flock::flock;
 /// The first version with the hook `Interrupt`. Nothing would tell that this one is missing.
 const OLDEST: [u32; 3] = [2, 1, 335];
 
-const HOOKS: [&str; 7] = [
+const HOOKS: &[&str] = &[
     "SessionStart",
     "UserPromptSubmit",
     // A hook of the user can make the agent go on after `Stop`, without a new request.
@@ -230,7 +230,9 @@ impl Reports {
             "args": ["worker-event", launch.events_file().to_string_lossy()],
             "timeout": 5,
         });
-        let hooks = HOOKS.map(|event| (event.to_string(), json!([{"hooks": [hook]}])));
+        let hooks = HOOKS
+            .iter()
+            .map(|&event| (event.to_string(), json!([{"hooks": [hook]}])));
         let settings = json!({"hooks": Map::from_iter(hooks)});
         let path = |path: &OsStr| path.to_string_lossy().into_owned();
         let about = json!({

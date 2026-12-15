@@ -912,6 +912,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Watcher: ",
                 "# A condition for a gate: ",
                 "# Tracker: ",
+                "# Follower: ",
             ];
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));

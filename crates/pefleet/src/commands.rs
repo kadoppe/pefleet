@@ -53,7 +53,7 @@ const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 const WAIT_USAGE: &str = "usage: wait [--json] [--timeout-min N]";
 
 /// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
-const ALONE: [&str; 11] = [
+const ALONE: &[&str] = &[
     "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
 ];
 

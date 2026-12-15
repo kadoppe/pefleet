@@ -19,6 +19,7 @@ mod landing;
 mod orca;
 mod promised;
 mod real_run;
+mod reviews;
 mod top;
 mod update;
 mod worktrees;

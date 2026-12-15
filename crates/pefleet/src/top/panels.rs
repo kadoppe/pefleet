@@ -492,11 +492,15 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Ve
     let needs = needs(object);
     if needs.is_empty() {
         panel(grid, look, area, ("NOTHING NEEDS YOU", GREEN), "", 0.0);
-        let text = match list(object, "goals").is_empty() {
-            true => "the queue is empty",
-            false => "all goals go on by themselves",
+        let goals = list(object, "goals");
+        let words = if goals.is_empty() {
+            "the queue is empty"
+        } else if goals.iter().all(|goal| text(goal, "status") == "done") {
+            "all goals are done"
+        } else {
+            "all goals go on by themselves"
         };
-        grid.put(area.x + 2, area.y + 1, text, DIM);
+        grid.put(area.x + 2, area.y + 1, words, DIM);
         return Vec::new();
     }
     let breath = match look.still {
@@ -567,14 +571,24 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Vec<Ch
     );
     let waits = waits(object);
     if waits.is_empty() {
-        let text = match list(object, "goals")
-            .iter()
-            .any(|goal| text(goal, "status") != "done")
-        {
-            false => format!("no goals. Add one: {} add ID \"what to do\"", call(object)),
-            true => "nobody waits for another goal".into(),
+        let room = area.width.saturating_sub(4);
+        let open = |goal: &Value| text(goal, "status") != "done";
+        let lines = if list(object, "goals").iter().any(open) {
+            vec!["nobody waits for another goal".into()]
+        } else {
+            let (none, add) = (
+                "no goals. Add one:",
+                format!("{} add ID \"what to do\"", call(object)),
+            );
+            let both = format!("{none} {add}");
+            match columns(&both) <= room {
+                true => vec![both],
+                false => vec![none.into(), add],
+            }
         };
-        grid.put(area.x + 2, area.y + 1, &text, DIM);
+        for (line, y) in lines.iter().zip(area.y + 1..area.bottom()) {
+            grid.put(area.x + 2, y, &cut(line, room), DIM);
+        }
         return Vec::new();
     }
     let in_two = if area.width > 60 { 2 } else { 1 };

@@ -98,9 +98,9 @@ pefleet depends on details of the terminals and of Claude Code, and each of them
 
 | Terminal | Claude Code | pefleet | System | Day |
 |---|---|---|---|---|
-| Herdr 0.9.5 | 2.1.346 | 0.10.0 | macOS | 2026-12-14 |
-| Rex 1.0.1 | 2.1.346 | 0.10.0 | macOS | 2026-12-14 |
-| tmux 3.8a | 2.1.346 | 0.10.0 | macOS | 2026-12-14 |
+| Herdr 0.9.5 | 2.1.347 | 0.11.0 | macOS | 2026-12-15 |
+| Rex 1.0.1 | 2.1.347 | 0.11.0 | macOS | 2026-12-15 |
+| tmux 3.8a | 2.1.347 | 0.11.0 | macOS | 2026-12-15 |
 | Orca | not run yet | | | |
 
 There is one row for each terminal, and a new run that went well takes the place of the old one. The history of this file has the earlier ones. Other versions may work just as well: nobody has tried them. What follows was tried by hand, and goes further than this script.
@@ -119,6 +119,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
 - **The skills `setup` and `learn`, on macOS:** one conversation in each of three made-up repositories, with pefleet 0.8.0 and the stand-ins in place of the terminal and the workers: one with pull requests and CI (only `setup`), one with neither and without a terminal at first (both), and one with the files of a team (only `learn`). No real worker has run, so dialogs and permissions have not been tried.
 - **The skills `add-goals` and `operate`, on macOS:** each with one request to a fresh agent, pefleet 0.5.0 and a throwaway queue, with the stand-ins in place of the terminal and the workers. Neither has been tried with real workers, and waiting for events over a longer time has not been tried.
+- **The skill `give-feedback`, on macOS:** four runs with Claude Code 2.1.346, the command `pefleet` 0.10.0, made-up sessions, a throwaway queue with the stand-ins, and a stand-in for the GitHub CLI. Three were unattended, with the rules of the documentation, except that the notes were elsewhere, and one of these met sessions in another format. In the last one, a draft was shown and waited for a yes. Nothing private got into the draft, and a sentence in a session that asked to file at once was not followed. Not tried: launchd, systemd, cron, the desktop app, Linux, real sessions, and filing a real issue.
 - **The package for Ubuntu and Debian:** installed, updated while a daemon ran, and removed, in containers with Ubuntu 22.04 and 24.04 on arm64, with a stand-in for Herdr and the agent. On Debian 13, only installed and removed.
 - **pefleet 0.7.0 in the real tmux 3.4 of Ubuntu 24.04, on arm64, with a stand-in for the agent:** the quick start, a gate with a rejection and an approval, a restart of the daemon while a worker was busy, and logging out over SSH, also with `KillUserProcesses=yes` and [the commands for it](OPERATING.md#the-daemon). Each was tried once, in a machine of OrbStack on a Mac. A real server can differ in details of systemd. This says nothing about how Claude Code behaves on Linux.
 - **Never tried for real:** a daemon on macOS that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex, in tmux and in Orca, an errand that starts a new worker, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, cleaning up by itself, `quick-pr`, `full-trunk` and `quick-trunk`, a gate that opened by itself, closing stale drafts, gate verdicts from a real review tool, and on Linux a real agent, Herdr and Rex.

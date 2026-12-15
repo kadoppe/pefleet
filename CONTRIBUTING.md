@@ -107,7 +107,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **Nothing that breaks what people use in scripts.** [docs/STABILITY.md](docs/STABILITY.md) says what may not change. The files in `crates/pefleet/tests/promised/` stand for these people: **one that was in a release is never edited.** A version before a release, such as `1.2.3-rc.1`, does not count. Something new that is promised gets a new one, whose name begins like that of another file of its kind, such as `check-` or `names-`. `cargo test` tries all of them, and `packaging/promised.sh` compares them with the newest release. CI runs both.
-- **A look at the skills** in `claude-plugin/skills/`, if you change a command or a key. They also use some that are not promised: `list`, `next`, `issues`, `allow`, and `base_commit` and the text of a goal in `queue.json`.
+- **A look at the skills** in `claude-plugin/skills/`, if you change a command or a key. They also use some that are not promised: `list`, `next`, `issues`, `allow`, `times`, `insights --json`, `base_commit`, `feedback` and the text of a goal in `queue.json`, the IDs in `history.jsonl`, and the words at the beginning of a line of the log. `give-feedback` reads the sessions of Claude Code with a script of its own, so a change of their format concerns that too.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
@@ -246,7 +246,7 @@ crates/pefleet/              the program around them. Its tests/parts/ has tests
 spec/                        the rules as data, for any implementation
 extensions/                  checks, watchers and conditions for gates that come with pefleet
 pipelines/, prompts/         pipelines and their requests
-claude-plugin/               the skills for Claude Code
+claude-plugin/               the skills for Claude Code. One of them has scripts, with their tests in tests/parts/feedback.rs
 .claude-plugin/              makes this repository a place to install them from
 docs/PATTERN.md              the design and its reasons
 docs/STABILITY.md            what people can rely on until 2.0
@@ -261,6 +261,7 @@ examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
 examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
+examples/review-pr/          the files for reviewing a pull request of somebody else, as docs/EXAMPLES.md describes it
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side

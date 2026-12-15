@@ -99,7 +99,7 @@ pub fn finish(engine: &Engine, result: Chain<Queue>) -> Result<Option<Queue>, Fa
 }
 
 /// The options that add up when they are given more than once
-const REPEATABLE: [&str; 6] = [
+const REPEATABLE: &[&str] = &[
     "--after",
     "--not-after",
     "--resources",
