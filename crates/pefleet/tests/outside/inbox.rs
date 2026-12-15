@@ -542,6 +542,29 @@ fn a_terminal_that_an_agent_has_opened_takes_no_answers() {
             s.refused("card --take release")
                 .contains("nobody has answered")
         );
+
+        // The same at a gate, with or without a card
+        s.run("card --close release");
+        goal_at_gate(s);
+        let (_daemon, tip) = (waiting_daemon(s), s.tip("pefleet/search"));
+        for _ in 0..2 {
+            view.wait_until_it_shows(&tip[..7]);
+            view.wait_until_it_shows("was opened by an agent");
+            send(&mut view, "y");
+            send_later(&mut view, "\r");
+            send(&mut view, "nno");
+            send_later(&mut view, "\r");
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(verdicts(s), [""; 0]);
+            assert_eq!(s.step("search"), "2/3 look");
+            assert!(!s.log().contains("VERDICT"), "{}", s.log());
+            write_card(s, TITLE);
+            s.run(&format!(
+                "card --goal search --commit {} card.json",
+                tip.trim()
+            ));
+            view.wait_until_it_shows("May this go onto main?");
+        }
     });
 }
 
@@ -556,9 +579,8 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         s.before_git("pefleet/search", 2, "sleep 3");
         let (mut view, _inbox) = s.view("inbox");
         let screen = view.wait_until_it_shows("a write");
-        assert!(!screen.contains("  y yes"), "{screen}");
         assert!(
-            screen.contains("Or say yes or no in the chat of"),
+            screen.contains("Answer here, or in the chat of"),
             "{screen}"
         );
         // Wait for what git says. An answer must not bring the doubt back, not even for one picture.
@@ -873,5 +895,307 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
             pty.keys.write_all(b"q").unwrap();
             assert_eq!(view.ends(), Some(0));
         }
+    });
+}
+
+/// A daemon that stays at a gate
+fn waiting_daemon(s: &mut Scene) -> Daemon {
+    s.set("PEFLEET_WAIT_HUMAN", "1");
+    let daemon = s.daemon();
+    s.wait_until("run waits", || s.log().contains("RUN waiting"));
+    daemon
+}
+
+/// The verdicts that a round has still to apply
+fn verdicts(s: &Scene) -> Vec<String> {
+    let files = std::fs::read_dir(s.home().join("verdicts"));
+    let names = files.into_iter().flatten();
+    let names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.contains("inbox-")).collect()
+}
+
+/// Say yes to the goal in view, once there is a question with this in it.
+fn say_yes(view: &mut Pty, question: &str) {
+    view.wait_until_it_shows("y yes");
+    send(view, "y");
+    view.wait_until_it_shows(question);
+    send_later(view, "\r");
+}
+
+#[test]
+fn a_yes_opens_the_gate_and_a_no_sends_the_work_back_with_the_text() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        let question = format!(
+            "Nobody has looked at search for you. Approve it at {}? Next: again.",
+            &tip[..7]
+        );
+        say_yes(&mut view, &question);
+        // The file is moved after the goal.
+        let applied = || {
+            std::fs::read_dir(s.home().join("verdicts/applied"))
+                .ok()?
+                .next()
+        };
+        s.wait_until("the yes is applied", || applied().is_some());
+        assert_eq!(s.step("search"), "3/3 again");
+        assert!(
+            s.log()
+                .contains("VERDICT search: approved gate look (by inbox, inbox-search-")
+        );
+        let file = applied().unwrap().unwrap();
+        let verdict = std::fs::read_to_string(file.path()).unwrap();
+        let verdict: Value = serde_json::from_str(&verdict).unwrap();
+        assert_eq!(verdict["commit"], tip, "{verdict}");
+
+        view.wait_until_it_shows("at again for");
+        s.behave("search", "working");
+        send(&mut view, "n");
+        view.wait_until_it_shows("Send search back to impl. What has to change?");
+        send_later(&mut view, "Ｆａｓｔｅｒ, please");
+        send_later(&mut view, "\r");
+        s.wait_until("the work goes back", || s.step("search") == "1/3 impl");
+        s.wait_until("the worker hears why", || {
+            s.last_request("search").contains("Ｆａｓｔｅｒ, please")
+        });
+        view.wait_until_it_shows("Nothing needs you.");
+    });
+}
+
+#[test]
+fn a_yes_is_only_for_the_work_that_was_shown() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "done_when": {"artifacts": ["{{state}}/design.md"]}},
+            {"name": "look", "type": "gate"},
+        ]));
+        s.run("add search A --steps-file steps.json");
+        let design = s.goal_dir("search").join("design.md");
+        write(&design, "one");
+        s.behave("search", "commit:work.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/2 look");
+        let _daemon = waiting_daemon(s);
+        // What was shown is not looked up again for 30 seconds, so each of these is news for the view.
+        type Change<'a> = &'a dyn Fn(&Scene);
+        let commit: Change = &|s| {
+            s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        };
+        let other_design: Change = &|_| write(&design, "two");
+        for change in [commit, other_design] {
+            let (mut view, _inbox) = s.view("inbox");
+            view.wait_until_it_shows("y yes");
+            change(s);
+            say_yes(&mut view, "Then it is done.");
+            view.wait_until_it_shows("The work has changed since you have seen it.");
+            assert_eq!(verdicts(s), [""; 0]);
+            assert_eq!(s.step("search"), "2/2 look");
+        }
+        assert!(!s.log().contains("VERDICT"), "{}", s.log());
+        // Somebody who looks now sees what is there now.
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(&mut view, "Then it is done.");
+        s.wait_until("the end", || s.status("search") == "done");
+    });
+}
+
+#[test]
+fn a_card_that_was_not_read_gets_no_yes() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        let _daemon = waiting_daemon(s);
+        // The view is stopped, so that it still has what was there before when it reads the enter.
+        let (mut view, mut inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        send(&mut view, "y");
+        view.wait_until_it_shows("Nobody has looked at search");
+        thread::sleep(Duration::from_millis(500));
+        inbox.signal(libc::SIGSTOP);
+        write_card(s, TITLE);
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        send(&mut view, "\r");
+        inbox.signal(libc::SIGCONT);
+        view.wait_until_it_shows("The card has changed. Read it, and answer again.");
+        assert_eq!(s.step("search"), "2/3 look");
+
+        // A card about other work says nothing about this one.
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("The work has changed since this was written.");
+        send(&mut view, "y");
+        view.wait_until_it_shows("Ask for a new card, or read the work");
+        send_later(&mut view, "\r");
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(s.step("search"), "2/3 look");
+        assert!(!s.log().contains("VERDICT"), "{}", s.log());
+    });
+}
+
+#[test]
+fn without_a_daemon_nothing_is_answered_at_a_gate() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        drop(daemon);
+        say_yes(&mut view, "Next: again.");
+        view.wait_until_it_shows("No daemon is running, so nothing was answered. Start one: ");
+        send(&mut view, "n");
+        view.wait_until_it_shows("What has to change?");
+        send_later(&mut view, "this");
+        send_later(&mut view, "\r");
+        let screen = view.wait_until_it_shows("! No daemon is running, so nothing was answered.");
+        assert!(screen.contains("\u{2502} this"), "the text stays: {screen}");
+        assert_eq!(verdicts(s), [""; 0]);
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/3 look");
+    });
+}
+
+#[test]
+fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        write_card(s, TITLE);
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        let mut daemon = waiting_daemon(s);
+        // It is there, but makes no round.
+        daemon.signal(libc::SIGSTOP);
+        let (mut view, mut inbox) = s.view("inbox");
+        // A text for the agent is another answer, and stays when this one goes.
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Why?");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        let question = format!("Approve search at {}? Next: again.", &tip[..7]);
+        say_yes(&mut view, &question);
+        let screen = view.wait_until_it_shows("The next round applies it.");
+        assert!(screen.contains("ANSWERED"), "{screen}");
+        assert!(!screen.contains("Not here"), "{screen}");
+        assert!(!screen.contains("y yes"), "{screen}");
+        assert_eq!(verdicts(s).len(), 1);
+        send(&mut view, "u");
+        view.wait_until_it_shows("Taken back.");
+        assert_eq!(verdicts(s), [""; 0]);
+        let screen = view.wait_until_it_shows("Not read yet.");
+        assert!(screen.contains("Why?"), "{screen}");
+        daemon.signal(libc::SIGCONT);
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(s.step("search"), "2/3 look");
+        assert!(!s.home().join("verdicts/ignored").exists());
+
+        // Somebody commits after the yes.
+        daemon.signal(libc::SIGSTOP);
+        say_yes(&mut view, &question);
+        view.wait_until_it_shows("The next round applies it.");
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        daemon.signal(libc::SIGCONT);
+        let screen = view.wait_until_it_shows("THIS ANSWER DID NOT COUNT");
+        assert!(
+            screen.contains("the work of search has changed"),
+            "{screen}"
+        );
+        assert_eq!(s.step("search"), "2/3 look");
+
+        // Whoever is too late hears so. The view has not looked again in between.
+        send(&mut view, "n");
+        view.wait_until_it_shows("What has to change?");
+        send_later(&mut view, "this");
+        daemon.signal(libc::SIGSTOP);
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("no: this");
+        inbox.signal(libc::SIGSTOP);
+        std::fs::remove_file(s.home().join("verdicts").join(&verdicts(s)[0])).unwrap();
+        send(&mut view, "u");
+        inbox.signal(libc::SIGCONT);
+        view.wait_until_it_shows("Too late: pefleet has it already.");
+        daemon.signal(libc::SIGCONT);
+    });
+}
+
+#[test]
+fn a_yes_that_waits_for_an_errand_is_not_for_the_design_that_comes_out_of_it() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        // The yes comes while the watcher looks.
+        let (started, go) = (s.dir().join("started"), s.dir().join("go"));
+        s.extension(
+            "ci",
+            &format!(
+                "touch '{}'; until [ -e '{}' ]; do sleep 0.1; done; printf 'ci:1\\nFix it\\n'; exit 10",
+                started.display(),
+                go.display()
+            ),
+        );
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "done_when": {"artifacts": ["{{state}}/design.md"]}},
+            {"name": "look", "type": "gate", "watch": ["ci"]},
+        ]));
+        s.run("add search A --steps-file steps.json");
+        let design = s.goal_dir("search").join("design.md");
+        write(&design, "one");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let _daemon = s.daemon();
+        s.wait_until("the watcher looks", || started.exists());
+        s.behave("search", "working");
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(&mut view, "Then it is done.");
+        view.wait_until_it_shows("The next round applies it.");
+        write(&go, "");
+        s.wait_until("the errand", || {
+            s.goal("search")["errand"]["sent_at"].is_number()
+        });
+        // Nobody else has to do anything, but this can still be taken back.
+        thread::sleep(Duration::from_millis(1500));
+        let screen = view.wait_until_it_shows("The next round applies it.");
+        assert!(screen.contains("u take back"), "{screen}");
+        write(&design, "two");
+        s.extension("ci", "exit 0");
+        s.finish("search");
+        s.wait_until("the yes is refused", || {
+            s.log().contains("VERDICT ignored: inbox-search-")
+        });
+        assert_eq!(s.step("search"), "2/2 look");
+        view.wait_until_it_shows("such as a design, has changed since");
+    });
+}
+
+#[test]
+fn a_gate_that_waits_for_others_is_listed_while_it_has_an_answer_and_hidden_if_that_did_not_count()
+{
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        let is_hidden = |s: &Scene| {
+            let shown = s.run("inbox");
+            shown.contains("\nNot yours at the moment:\na · others: ")
+        };
+        assert!(is_hidden(s));
+        let since = s.goal("a")["gate_since"].as_i64().unwrap();
+        // As `y` after `h` writes it
+        let yes = json!({"goal": "a", "gate": "review", "since": since, "source": "inbox",
+            "verdict": "approve", "commit": "0".repeat(40)});
+        let name = format!("verdicts/inbox-a-{since}.json");
+        fs::create_dir_all(s.home().join("verdicts")).unwrap();
+        write(&s.home().join(name), &yes.to_string());
+        let shown = s.run("inbox");
+        assert!(!shown.contains("Not yours"), "{shown}");
+        assert!(shown.contains("a · answered · "), "{shown}");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/2 review");
+        assert!(s.log().contains("VERDICT ignored: inbox-a-"), "{}", s.log());
+        assert!(is_hidden(s), "{}", s.run("inbox"));
     });
 }

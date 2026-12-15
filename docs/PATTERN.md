@@ -1622,6 +1622,19 @@ does not carry it out: a question can be about anything, and only the one who ha
 yes. Nothing is typed into the chat of the agent either, because pefleet cannot see whether something else has the
 keys there.
 
+A yes or no at a gate is the exception. What follows from it is known, so it goes to pefleet, as a verdict like one
+from outside, and no agent decides in between. It works when no session runs, such as in the night. The view does not
+change the queue itself, because it is open for days and can be older than the pefleet that writes the queue by now.
+The form of a verdict is promised.
+
+Such a yes lands work, and a key is quicker than a thought. So the view remembers what it has shown: the stop, the
+card, the commit, and the files that the last step had to write. All of that is looked up again when the person
+confirms, and any difference is a refusal with its reason. The commit and a fingerprint of the files go into the
+verdict, so the round compares them once more. That matters because a watcher can send the worker on an errand after
+the yes, which waits until the errand has ended. Without a daemon nobody can answer, because the file would lie there
+until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
+compares only the stop, since more work does not make it wrong.
+
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
 the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the
