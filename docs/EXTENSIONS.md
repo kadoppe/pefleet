@@ -255,8 +255,9 @@ Checks and watchers get these variables, and every `PEFLEET_*` setting, includin
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
 | `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand. At a gate, so for a watcher or a [condition](GATES.md#conditions-of-your-own), the step is the gate, but the time is still that of the last work step, or empty if there was none. It is not the `since` that a [verdict](GATES.md#gate-verdicts-from-other-tools) needs: take that from `pefleet gates` |
 | `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one that was approved. Empty for the first step |
-| `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools), `conditions`, or `follower` for a gate that opened [after the merge](OPERATING.md#gates-that-open-after-the-merge). Empty before the first one |
+| `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) and for a yes of the person in [`inbox`](OPERATING.md#yes-and-no-at-a-gate), `conditions`, or `follower` for a gate that opened [after the merge](OPERATING.md#gates-that-open-after-the-merge). Empty before the first one |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |
+| `PEFLEET_PROGRAM` | The path of the pefleet that runs this. Call this one, because another version can be in the `PATH`. Trackers and followers get it too |
 
 ### Lines about the extension itself
 
@@ -336,6 +337,58 @@ While the worker is on an errand:
 - `rm` is refused, and `clean` keeps the goal.
 
 A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so.
+
+### Asking a person
+
+An extension can ask you something in [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) and act on your answer itself. All of this [can still change](STABILITY.md#not-yet).
+
+```bash
+#!/usr/bin/env bash
+# Watcher: asks before it deletes the preview of a goal.
+# pefleet-needs: jq pefleet>=0.14
+# pefleet-changes: asks a person, and deletes the preview
+name=preview-$(cksum <<<"$PEFLEET_GOAL_ID $PEFLEET_GOAL_BASE" | cut -d' ' -f1)  # of its own for each goal
+waits() { echo "A question about the preview waits in pefleet inbox."; exit 20; }
+state=$("$PEFLEET_PROGRAM" card --state "$name" | jq -er .state) || exit 1
+case $PEFLEET_GOAL_STATUS/$state in
+  done/none | done/open) ;;  # the question has ended with the goal
+  */none)
+    jq -n '{title: "Delete the preview?", about: "It shows the last commit of the goal, and costs money.",
+      decide: "May I delete it?", recommend: "Yes. It was last opened a week ago.",
+      unsure: "Somebody may have kept the address.", options: ["Delete it", "Keep it"], yes: 1}' |
+      "$PEFLEET_PROGRAM" card "$name" --to team/preview --with "$PEFLEET_GOAL_ID" - || exit 1
+    waits ;;
+  */open) waits ;;
+  */answered | */taken)
+    answer=$("$PEFLEET_PROGRAM" card --take "$name" --to team/preview) || exit 30  # taken back a moment ago
+    case $(jq -r '"\(.fit) \(.option)"' <<<"$answer") in
+      "now 1") ./delete-preview >&2 || exit 1; did="Deleted it." ;;
+      "now 2") did="Kept it." ;;
+      null*) exit 30 ;;  # the queue cannot be read at the moment
+      *) did="Did nothing. I understand only the options, and only until the goal is done." ;;
+    esac
+    "$PEFLEET_PROGRAM" card --close "$name" --say "$did" || exit 30 ;;  # there is a later answer
+esac
+```
+
+- **`card NAME --to PROGRAM FILE`** asks. The [texts](OPERATING.md#writing-a-card) are those of every card. `PROGRAM` is the name of the extension. `pefleet wait` says nothing about the answer, and no agent gets it by accident. This is no protection: every program of your user can pass the same name.
+- **`--with ID`** lets the question end with a goal: when the goal is done or no longer in the queue, nobody is asked any more. An answer that nobody has read stays. Only the ID counts, so a later goal with the same ID is the same one here.
+- **`NAME` belongs to the whole queue,** so a watcher needs another one for each goal, as above. Otherwise it reads the answer about another goal. While a question is open, the same name with another program or goal is refused.
+- **`card --state NAME`** prints `state`, `with`, `asked_at`, `answered_at` and `taken_at` as JSON, and never what the answer says. It changes nothing.
+
+| `state` | Meaning |
+|---|---|
+| `none` | There is no such question |
+| `open` | Nobody has answered. This can stay so for a while after the goal is done, although `inbox` does not show the question any more |
+| `answered` | There is an answer that the program has not read |
+| `taken` | The program has read it |
+| `closed` | The question was closed in the last 30 days. After that, it is `none`. If you must never ask twice, keep a note in `PEFLEET_GOAL_STATE` |
+
+- **`card --take NAME --to PROGRAM`** prints [the answer](OPERATING.md#reading-an-answer), and from then on the person cannot take it back. The program gets it again each time, because what it has to do can fail or have to wait. So doing it twice must do no harm. `taken_at` says when it has read the answer before. If `fit` is `over`, the goal has ended meanwhile.
+- **The person can still write a text after that,** such as "stop". It is the last answer then, and `state` is `answered` again. Look once more right before something that cannot be undone, and expect a text where you have offered options.
+- **You have to tell the person that there is a question.** Asking and closing print nothing and send no notification, because what an extension prints is its answer. End with `20` and a fixed sentence, as above. pefleet passes it on once.
+- The answer of an agent is judged by that agent. This one is not, so `decide` has to say exactly what your program does.
+- `pefleet extension run` needs `--for-real` because of the line `pefleet-changes`, and then really asks. Without `--goal`, the goal is made up, and `--with` is refused.
 
 ### If the worker is gone
 

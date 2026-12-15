@@ -7,14 +7,16 @@
 //! by then, and the goal is not at that stop any more. So the rules refuse it the second time.
 
 use std::cmp::Reverse;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 
 use pefleet_kernel::event::Stop;
 use pefleet_kernel::json::Map;
-use pefleet_kernel::{Event, Kind, Origin, Refusal, decide};
-use serde_json::{Deserializer, Value};
+use pefleet_kernel::{Event, Kind, Origin, Queue, Refusal, Time, decide};
+use serde_json::{Deserializer, Value, json};
 
 use crate::chain::{Chain, Halt, contain};
 use crate::engine::{Engine, local_time, now};
@@ -135,6 +137,16 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             }
             _ => {}
         }
+        // Whatever else is against it goes first.
+        if has_other_files(engine, &queue, &event, &claimed)
+            && decide(&queue, &event, &engine.settings.kernel, now()).is_ok()
+        {
+            let text =
+                "a file that the last step had to write, such as a design, has changed since"
+                    .into();
+            let kind = Kind::No;
+            return Err(Halt::Refused(Refusal { kind, text }));
+        }
         Ok(engine.settle(&event, &mut |_| Ok(()))?)
     });
     match settled {
@@ -152,6 +164,22 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         }
     }
     Ok(())
+}
+
+/// Is this a yes from `inbox` that was given for other files than those that are there now? They need not be on the branch,
+/// so the commit says nothing about them. An errand can have changed them since, for example.
+fn has_other_files(engine: &Engine, queue: &Queue, event: &Event, file: &Path) -> bool {
+    let Event::Approve { goal, .. } = event else {
+        return false;
+    };
+    let verdict: Option<Value> = fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let seen = verdict.as_ref().and_then(|verdict| verdict[FILES].as_str());
+    let (Some(seen), Some(goal)) = (seen, queue.goal(goal)) else {
+        return false;
+    };
+    facts::artifacts(&engine.settings, goal) != seen
 }
 
 /// Is this an approval for the current stop of a goal whose worker is on an errand? It has to wait, because the
@@ -263,4 +291,165 @@ fn names_commit(stop: Option<&Stop>) -> bool {
 fn is_full(commit: &str) -> bool {
     let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
     matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
+}
+
+// --- What the person answers in `inbox` ---------------------------------------------
+
+/// The key with the fingerprint of the files that the person has seen. Only `inbox` writes it, and it is not promised.
+const FILES: &str = "inbox_files";
+
+/// What the person says yes to: the commit, if the goal has a branch, and the fingerprint of the files of its last step
+pub struct Seen<'a> {
+    pub commit: Option<&'a str>,
+    pub files: &'a str,
+}
+
+/// The stop of a goal at a gate that an answer in `inbox` is for
+#[derive(Clone, Copy)]
+pub struct At<'a> {
+    pub goal: &'a str,
+    pub gate: &'a str,
+    pub since: Time,
+}
+
+impl At<'_> {
+    /// There is one file for each stop, so nobody can say yes and no to the same one. An ID has no dot or slash in it.
+    fn file(&self) -> String {
+        format!("inbox-{}-{}.json", self.goal, self.since)
+    }
+}
+
+/// A yes or no from `inbox`, as its file says it
+#[derive(Debug, PartialEq)]
+pub struct Own {
+    pub approves: bool,
+    pub feedback: String,
+    /// When it was written. The file keeps this time wherever it goes.
+    pub at: Time,
+}
+
+/// What has become of it
+#[derive(Debug, PartialEq)]
+pub enum Fate {
+    /// A round has still to come.
+    Waiting,
+    /// A process has it at this moment.
+    Taken,
+    /// It did not count, for this reason.
+    Ignored(String),
+}
+
+/// The names of the files at one moment. The directory of a queue that is in use for long has many.
+pub struct Files<'a> {
+    dir: &'a Path,
+    waiting: Vec<String>,
+    ignored: Vec<String>,
+}
+
+impl Files<'_> {
+    pub fn of(dir: &Path) -> Files<'_> {
+        Files {
+            dir,
+            waiting: names_in(dir).collect(),
+            ignored: names_in(&dir.join("ignored")).collect(),
+        }
+    }
+
+    /// The answer for this stop that has still to be applied
+    pub fn waiting(&self, at: At) -> Option<(Own, Fate)> {
+        let name = at.file();
+        if self.waiting.contains(&name)
+            && let Some(own) = own(&self.dir.join(&name))
+        {
+            return Some((own, Fate::Waiting));
+        }
+        let is_claim = |file: &&String| claimed_by(file).is_some_and(|(_, of)| of == name);
+        let claim = self.waiting.iter().find(is_claim)?;
+        Some((own(&self.dir.join(claim))?, Fate::Taken))
+    }
+
+    /// The latest answer for this stop that did not count
+    pub fn ignored(&self, at: At) -> Option<(Own, Fate)> {
+        let name = at.file();
+        // Before the name is the time, such as 20261215-140210, as `move_to` writes it.
+        let is_it = |file: &&String| {
+            let (time, of) = file.split_at_checked(16).unwrap_or_default();
+            of == name && time.ends_with('-')
+        };
+        let files = self.ignored.iter().filter(is_it);
+        let files = files.map(|file| self.dir.join("ignored").join(file));
+        let found = files.filter_map(|file| Some((own(&file)?, file)));
+        let (own, file) = found.max_by_key(|(own, _)| own.at)?;
+        let why = fs::read_to_string(format!("{}.reason", file.display()));
+        Some((own, Fate::Ignored(why.unwrap_or_default().trim().into())))
+    }
+}
+
+fn own(file: &Path) -> Option<Own> {
+    let at = fs::metadata(file).ok()?.mtime();
+    let verdict: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    Some(Own {
+        approves: verdict["verdict"] == "approve",
+        feedback: verdict["feedback"].as_str().unwrap_or_default().into(),
+        at,
+    })
+}
+
+/// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err` a no with what has to change. The caller has made sure that nobody else answers in `inbox` at this moment.
+pub fn put(dir: &Path, at: At, answer: Result<Seen, &str>) -> Result<Own, String> {
+    if Files::of(dir).waiting(at).is_some() {
+        return Err("It has an answer already.".into());
+    }
+    let mut verdict =
+        json!({"goal": at.goal, "gate": at.gate, "since": at.since, "source": "inbox"});
+    match answer {
+        Ok(seen) => {
+            verdict["verdict"] = "approve".into();
+            verdict[FILES] = seen.files.into();
+            if let Some(commit) = seen.commit {
+                verdict["commit"] = commit.into();
+            }
+        }
+        Err(feedback) => {
+            verdict["verdict"] = "reject".into();
+            verdict["feedback"] = feedback.into();
+        }
+    }
+    let file = dir.join(at.file());
+    // No round looks at a name like this.
+    let new = dir.join(format!(".new.{}.{}", process::id(), at.file()));
+    let write = || {
+        fs::create_dir_all(dir)?;
+        let mut options = OpenOptions::new();
+        let options = options.create(true).write(true).truncate(true).mode(0o600);
+        options
+            .open(&new)?
+            .write_all(format!("{verdict}\n").as_bytes())?;
+        // From before the last step, because a round can take the file at once.
+        let written = own(&new).ok_or(ErrorKind::InvalidData)?;
+        fs::rename(&new, &file)?;
+        Ok(written)
+    };
+    write().map_err(|error: std::io::Error| {
+        let _ = fs::remove_file(&new);
+        format!("cannot write {}: {error}", file.display())
+    })
+}
+
+/// Take back the answer for this stop, if it is still the one from this time. A round claims the file with a rename, so
+/// only one of the two can have it. The caller has made sure of the same as for [`put`].
+pub fn take_back(dir: &Path, at: At, given_at: Time) -> Result<(), String> {
+    const LATE: &str = "Too late: pefleet has it already.";
+    match Files::of(dir).waiting(at) {
+        Some((own, Fate::Waiting)) if own.at == given_at => {}
+        Some((_, Fate::Waiting)) => {
+            return Err("There is another answer now. Look at that first.".into());
+        }
+        _ => return Err(LATE.into()),
+    }
+    let file = dir.join(at.file());
+    fs::remove_file(&file).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => LATE.into(),
+        _ => format!("cannot remove {}: {error}", file.display()),
+    })
 }
