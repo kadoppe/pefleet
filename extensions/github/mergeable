@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# May a pull request of the goal be merged now, at which commit, and if not, why? It only reads from GitHub.
+# pefleet-needs: jq gh
+#
+# A person or their agent calls it: pefleet extension run github/mergeable --goal ID. github/merge asks it too.
+#   0    yes, or everything is merged. If yes, the first line is "may-merge: ", the number, "@" and the full commit.
+#        This is the permission that github/merge needs. Reasons to hesitate are below the second line.
+#   20   no, and a person has to do something first
+#   30   not yet, or nobody can tell now
+# With --json, the answer with code 0 is an object: key, url, id, number, commit, method and text, or key (null) and
+# text if everything is merged. Agents read all of this, so no title, description or comment is in it.
+#
+#   PEFLEET_GITHUB_MERGE_BOTS        names of bots whose approval is enough, with blanks between them
+#   PEFLEET_GITHUB_MERGE_METHOD      merge, squash or rebase. Empty: the only one that the repository allows
+#   PEFLEET_GITHUB_MERGE_UNCHECKED   1: a pull request without any checks may be merged
+#   PEFLEET_GITHUB_RETRY_SECS        GitHub computes the answer only when it is asked. Seconds until the next try
+set -uo pipefail
+: "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_RETRY_SECS:=2}"
+: "${PEFLEET_GITHUB_MERGE_BOTS:=}" "${PEFLEET_GITHUB_MERGE_METHOD:=}" "${PEFLEET_GITHUB_MERGE_UNCHECKED:=0}"
+# git would fetch a commit that is missing in a partial clone. And refs/replace can give a commit other parents.
+export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+broken() { echo "$*" >&2; exit 1; }
+person() { printf '%s\n' "$*"; exit 20; }
+later() { printf '%s\n' "$*"; exit 30; }
+case "${1:-}" in ""|--json) ;; *) broken "usage: github/mergeable [--json]" ;; esac
+case "$PEFLEET_GITHUB_MERGE_METHOD" in ""|merge|squash|rebase) ;; *) broken "PEFLEET_GITHUB_MERGE_METHOD has to be merge, squash, rebase or empty" ;; esac
+[ -n "${PEFLEET_GOAL_REPO:-}" ] && [ -n "${PEFLEET_GOAL_BRANCH:-}" ] || person "only a goal with a branch of its own has something to merge"
+# With a guessed one, the answer could be wrong without an error.
+[ -n "${PEFLEET_GOAL_TARGET:-}" ] || person "the goal has no branch to merge into"
+err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
+
+question=$(jq -n -c '{goals: [{goal: env.PEFLEET_GOAL_ID, gate: env.PEFLEET_STEP, since: 0, branch: env.PEFLEET_GOAL_BRANCH,
+  target: env.PEFLEET_GOAL_TARGET, repo: env.PEFLEET_GOAL_REPO, worktree: env.PEFLEET_GOAL_WORKTREE, state: env.PEFLEET_GOAL_STATE}]}') || exit 1
+# Ask the follower first. It knows which pull requests belong to the goal, and which one is next. Set url to that one,
+# or computing if GitHub is not ready. Every other answer is the end.
+ask_follower() {
+  local said next text before="$PEFLEET_GOAL_STATE/before-merge.md"
+  said=$("$PEFLEET_DIR/extensions/follow/github" look <<<"$question" 2>"$err")
+  case $? in 0) ;; 30) later "$(tail -1 "$err")" ;; *) broken "follow/github is broken: $(tail -1 "$err")" ;; esac
+  next=$(jq -r 'if (.goals | length) == 0 then "unknown" else .goals[0].next // "nothing" end' <<<"$said") || exit 1
+  if [ "$next" = over ]; then
+    if [ "${json:-}" ]; then echo '{"key":null,"text":"everything is merged"}'; else echo "everything is merged"; fi
+    exit 0
+  fi
+  if [ -e "$before" ]; then
+    grep -q '[^[:space:]]' "$before"
+    case $? in
+      0) person "before-merge.md in the directory of the goal says what a person has to do first. Remove it when that is done" ;;
+      1) ;;
+      *) broken "cannot read before-merge.md in the directory of the goal" ;;
+    esac
+  fi
+  if [ "$next" = unknown ]; then
+    text=$(sed -n 's/^[^ ]*: left out, /cannot tell now, /p' "$err" | tail -1)
+    case "$text" in *"GitHub is still computing"*) computing="$text"; return ;; esac
+    later "${text:-cannot tell now}"
+  fi
+  text=$(jq -r '.goals[0].text' <<<"$said") && url=$(jq -r '.goals[0].url // ""' <<<"$said") || exit 1
+  case "$next" in
+    merge) [ -n "$url" ] || broken "follow/github names no pull request" ;;
+    nothing) person "there is nothing to merge, because the goal has no prs.json" ;;
+    you) person "$text" ;;
+    worker|others) later "$text" ;;
+    *) broken "follow/github has an unknown answer: $next" ;;
+  esac
+}
+
+# No name of a team: GitHub refuses the whole query if the login may not read it.
+# shellcheck disable=SC2016
+query='query mergeable($url: URI!) { resource(url: $url) { ... on PullRequest {
+  id number state isDraft headRefName headRefOid baseRefName reviewDecision mergeable mergeStateStatus viewerDidAuthor isMergeQueueEnabled
+  baseRepository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
+  reviewRequests(first: 20) { totalCount nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } } } }
+  latestOpinionatedReviews(first: 100, writersOnly: true) { totalCount nodes { state submittedAt author { __typename login } commit { oid } } }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } } } }'
+# An older GitHub Enterprise does not know this field, and would refuse the whole query above.
+# shellcheck disable=SC2016
+stack_query='query stack($url: URI!) { resource(url: $url) { ... on PullRequest { stack { __typename } } } }'
+# gh can print hints to stderr when all is well, so that stays out of the JSON. It also fails if only a part of the
+# answer is missing, so what it has printed decides.
+graphql() { local host=${url#*://}; "$PEFLEET_GH" api graphql --hostname "${host%%/*}" -f query="$1" -f url="$url" 2>"$err"; }
+unanswered() { later "cannot ask GitHub: $(grep . "$err" | tail -1 | grep . || echo "unexpected answer about $url")"; }
+# Set pr to what GitHub says about the pull request at url, or computing if it is not ready
+ask_github() {
+  local said
+  said=$(graphql "$query")
+  # Only the name of a reviewer may be missing, because the login may not be allowed to read it.
+  pr=$(jq -s -c '(if length == 1 then .[0] else error("no answer") end)
+    | if all(.errors[]?; (.path | type) == "array" and any(.path[]; . == "requestedReviewer")) then .data.resource else error("errors") end
+    | def flag: type == "boolean"; def word: type == "string" and . != "";
+      if (.number | type) == "number" and all(.id, .state, .headRefName, .baseRefName, .mergeStateStatus; word)
+        and (.headRefOid | type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
+        and all(.isDraft, .viewerDidAuthor, .isMergeQueueEnabled; flag)
+        and all(.baseRepository | .mergeCommitAllowed, .squashMergeAllowed, .rebaseMergeAllowed; flag)
+        and (.mergeable | IN("MERGEABLE", "CONFLICTING", "UNKNOWN"))
+        and (.reviewDecision | IN(null, "APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED"))
+        and (.reviewRequests.totalCount | type) == "number" and (.reviewRequests.nodes | type) == "array"
+        and (.latestOpinionatedReviews.totalCount | type) == "number" and (.latestOpinionatedReviews.nodes | type) == "array"
+        and all(.latestOpinionatedReviews.nodes[]; (.state | word) and (.submittedAt | word))
+        and (.commits.nodes | type == "array" and length == 1) and (.commits.nodes[0].commit.oid | word)
+      then . else error("not as expected") end' <<<"$said" 2>/dev/null) || unanswered
+  [ "$(jq -r '.mergeable == "UNKNOWN" or .mergeStateStatus == "UNKNOWN"' <<<"$pr")" = false ] \
+    || { computing="GitHub is still computing whether $url can be merged"; return; }
+  said=$(graphql "$stack_query")
+  stacked=$(jq -s -r '(if length == 1 then .[0] else error("no answer") end)
+    | if (.errors | type) == "array" and .errors != [] and all(.errors[]; .extensions.code == "undefinedField" and .extensions.fieldName == "stack") then false
+      elif .errors != null or (.data.resource | type) != "object" or (.data.resource | has("stack") | not) then error("not as expected")
+      else .data.resource.stack != null end' <<<"$said" 2>/dev/null) || unanswered
+}
+
+json="${1:-}"; url=""; pr=""; stacked=""
+for try in 1 2 3 4 5; do
+  # pefleet ends this after PEFLEET_EXTENSION_TIMEOUT_SECS, and github/merge still has to merge within them.
+  [ "$try" -eq 1 ] || { [ "$SECONDS" -lt 25 ] || break; sleep "$PEFLEET_GITHUB_RETRY_SECS"; }
+  computing=""; ask_follower
+  [ -z "$computing" ] || continue
+  ask_github
+  [ -n "$computing" ] || break
+done
+[ -z "$computing" ] || later "$computing"
+
+# Does the pull request have everything that its branch has here? A commit that is not here proves nothing.
+branch=$(jq -r .headRefName <<<"$pr") && head=$(jq -r .headRefOid <<<"$pr") || exit 1
+if ! tip=$(git -C "$PEFLEET_GOAL_REPO" rev-parse -q --verify "refs/heads/$branch^{commit}"); then here=gone
+elif [ "$tip" = "$head" ]; then here=all
+elif ! git -C "$PEFLEET_GOAL_REPO" cat-file -e "$head^{commit}" 2>/dev/null; then here=unknown
+else
+  git -C "$PEFLEET_GOAL_REPO" merge-base --is-ancestor "$tip" "$head"
+  case $? in 0) here=all ;; 1) here=ahead ;; *) broken "git cannot compare $branch with its pull request" ;; esac
+fi
+
+# The first condition that fits decides, as in docs/OPERATING.md. Without one, it may be merged.
+verdict=$(jq -c --arg here "$here" --argjson stacked "$stacked" --arg target "$PEFLEET_GOAL_TARGET" --arg bots "$PEFLEET_GITHUB_MERGE_BOTS" \
+  --arg method "$PEFLEET_GITHUB_MERGE_METHOD" --arg unchecked "$PEFLEET_GITHUB_MERGE_UNCHECKED" '
+  def listed: if length < 2 then .[0] // "" else "\(.[:-1] | join(", ")) and \(.[-1])" end;
+  # The login may not be allowed to read all the names, and a team has none here.
+  def who($total): if $total == 1 then .[0] // "a team"
+    elif length == 0 then "\($total) reviewers"
+    elif length == $total then listed
+    else "\(.[0]) and \($total - 1) others" end;
+  def bot: ascii_downcase | sub("\\[bot\\]$"; "");
+  def person($text): {code: 20, $text}; def later($text): {code: 30, $text};
+  "#\(.number)" as $n | .headRefName as $branch
+  | [.reviewRequests.nodes[]?.requestedReviewer.login // empty] as $asked | .reviewRequests.totalCount as $total
+  | .latestOpinionatedReviews.nodes as $said
+  | [$said[] | select(.state == "CHANGES_REQUESTED") | .author.login // "somebody"] as $wants
+  | [$bots | splits("\\s+") | select(. != "") | bot] as $named
+  | [$said[] | select(.state == "APPROVED" and .author.login != null)] as $yes
+  | [$yes[] | select(.author.__typename == "User" or (.author.__typename == "Bot" and (.author.login | bot | IN($named[]))))] as $count
+  | [$yes[] | select(.author.__typename == "Bot") | .author.login] as $robots
+  | .commits.nodes[0].commit as $last | $last.statusCheckRollup.state as $checks
+  | [.baseRepository | (if .mergeCommitAllowed then "merge" else empty end), (if .squashMergeAllowed then "squash" else empty end),
+      (if .rebaseMergeAllowed then "rebase" else empty end)] as $ways
+  | (if $method != "" then $method else $ways[0] end) as $way
+  # These were different a moment ago, when the follower looked.
+  | if .state != "OPEN" or .isDraft or .baseRefName != $target or $last.oid != .headRefOid then later("\($n) is changing at this moment. Ask again")
+    elif .viewerDidAuthor | not then person("\($n) is not yours")
+    elif $here == "gone" then person("\($branch) is not here any more, so nobody can tell whether \($n) has all of it")
+    elif $here == "unknown" then person("\($n) has commits that are not here. Fetch them, and ask again")
+    elif $here == "ahead" then person("\($n) lacks commits of \($branch)")
+    elif .isMergeQueueEnabled then person("\($n) goes through a merge queue. Add it there yourself")
+    elif $stacked then person("\($n) is in a stack on GitHub, which would rewrite the branches above it")
+    elif $total != 0 then person("\($n): \($asked | who($total)) \(if $total == 1 then "was asked and has" else "were asked and have" end) not answered")
+    elif .latestOpinionatedReviews.totalCount > ($said | length) then person("\($n) has too many reviews to read them all. Merge it yourself")
+    elif $wants != [] then person("\($n): \($wants | listed) \(if ($wants | length) == 1 then "wants" else "want" end) changes")
+    elif .reviewDecision | IN("APPROVED", null) | not then person("\($n) is not approved")
+    elif $count == [] and $robots != [] then person("\($n): only \($robots | listed) \(if ($robots | length) == 1 then "has" else "have" end) approved, and PEFLEET_GITHUB_MERGE_BOTS does not name \(if ($robots | length) == 1 then "it" else "them" end)")
+    elif $count == [] then person("nobody has approved \($n)")
+    elif $checks | IN("PENDING", "EXPECTED") then later("checks run on \($n)")
+    elif $checks != null and $checks != "SUCCESS" then person("a check failed on \($n)")
+    elif $checks == null and $unchecked != "1" then person("\($n) has no checks")
+    elif .mergeStateStatus | IN("CLEAN", "HAS_HOOKS") | not then person("GitHub does not let \($n) be merged (\(.mergeStateStatus | ascii_downcase | gsub("[^a-z_]"; "")))")
+    elif $ways == [] then person("\(.baseRefName) allows no way to merge that is known here")
+    elif $method != "" and ($method | IN($ways[]) | not) then person("\(.baseRefName) does not allow \($method), which PEFLEET_GITHUB_MERGE_METHOD names, but \($ways | listed)")
+    elif $method == "" and ($ways | length) > 1 then person("\(.baseRefName) allows \($ways | listed). Choose with PEFLEET_GITHUB_MERGE_METHOD")
+    else {code: 0, id, number, commit: .headRefOid, method: ($way | ascii_upcase),
+      text: "\($n) can be merged into \(.baseRefName) (\($way)). Approved by \($count | map(.author.login) | listed). \(if $checks == null then "It has no checks." else "All checks passed." end)",
+      # The last approval, unless somebody has approved just this commit
+      approval: (.headRefOid as $head | if any($count[]; .commit.oid == $head) then null
+        else $count | max_by(.submittedAt) | {login: .author.login, commit: (.commit.oid // "")} end)} end' <<<"$pr") || exit 1
+code=$(jq -r .code <<<"$verdict") && text=$(jq -r .text <<<"$verdict") || exit 1
+case "$code" in 0) ;; 20) person "$text" ;; 30) later "$text" ;; *) exit 1 ;; esac
+
+if [ "$(jq -r '.approval == null' <<<"$verdict")" != true ]; then
+  login=$(jq -r .approval.login <<<"$verdict") && commit=$(jq -r .approval.commit <<<"$verdict") || exit 1
+  since=$(git -C "$PEFLEET_GOAL_REPO" rev-list --count "$commit..$head" -- 2>/dev/null) && [ -n "$commit" ] || since=unknown
+  case "$since" in
+    unknown) since="An unknown number of commits came after the approval of $login." ;;
+    0) since="$login has approved another commit, which has more than this one." ;;
+    1) since="1 commit came after the approval of $login." ;;
+    *) since="$since commits came after the approval of $login." ;;
+  esac
+  text="$text
+$since"
+fi
+text="$text
+$url"
+if [ -n "$json" ]; then
+  jq -c --arg url "$url" --arg text "$text" '{key: "\(.number)@\(.commit)", url: $url, id, number, commit, method, text: $text}' <<<"$verdict" || exit 1
+else
+  key=$(jq -r '"\(.number)@\(.commit)"' <<<"$verdict") || exit 1
+  printf 'may-merge: %s\n%s\n' "$key" "$text"
+fi
