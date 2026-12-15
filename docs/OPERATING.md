@@ -201,7 +201,7 @@ It waits for a person at 2/3 await-review
   - Whenever you start the daemon again, use the second command in place of `pefleet start`. An agent that looks after the queue has to do the same, so tell it.
   - `systemd-run` does not say whether the daemon stays up. If `pefleet list` says that none is running, `journalctl --user -u <unit>` has the reason. `systemd-run` has printed the name of the unit.
   - `KillMode=process` keeps the workers. The tmux server in which they run can belong to the same unit as the daemon, and without this setting systemd ends it together with the daemon, also at `pefleet stop`. A server that `pefleet start` has started before goes at your next logout, so change over when no worker is busy. A unit file of your own needs the setting too.
-  - A unit does not get the environment of your shell. So its `PATH` lacks `~/.local/bin`, where the installer of Claude Code puts `claude`. Put what the daemon needs into `pefleet.conf`, such as `export PATH="$HOME/.local/bin:$PATH"`. If you use `PEFLEET_HOME`, pass it on with `--setenv=PEFLEET_HOME`.
+  - A unit does not get the environment of your shell. So its `PATH` lacks `~/.local/bin`, where the installer of Claude Code puts `claude`. Put what the daemon needs into `pefleet.conf`, such as `export PATH="$HOME/.local/bin:$PATH"`. If you use `PEFLEET_HOME`, pass it on with `--setenv=PEFLEET_HOME`. A new queue then is [not in the list of your queues](REPORTS.md#several-queues) by itself.
 
 ### When little disk space is left
 

@@ -574,6 +574,21 @@ fn a_named_home_in_the_list_is_no_scratch_home() {
     assert!(notes.iter().any(|note| note.contains(&named)), "{notes:?}");
 }
 
+/// Cards can be there although no queue is in the list.
+#[test]
+fn an_inbox_of_a_scratch_home_says_that_it_hides_cards() {
+    let scratch = Scratch::new();
+    fs::remove_dir_all(scratch.scene.notes()).unwrap();
+    scratch.fill();
+    let said = scratch.run(&["inbox"]);
+    assert!(!said.out.contains("When to release?"), "{}", said.out);
+    assert!(said.err.contains("inbox --everywhere"), "{}", said.err);
+    // No view of queues hides anything then.
+    assert_eq!(scratch.run(&["state", "--all"]).err, "");
+    fs::remove_dir_all(scratch.scene.dir("state-home")).unwrap();
+    assert_eq!(scratch.run(&["inbox"]).err, "");
+}
+
 /// An agent that looks after a real queue goes by what `card` says.
 #[test]
 fn an_inbox_of_a_scratch_home_counts_only_there() {

@@ -254,7 +254,7 @@ fn ended(view: Result<top::End, String>) -> Done {
 
 /// One for each queue, that of this place first. All that can ask or say something happens before there is a view.
 fn eyes_for_all(engine: Engine, texts: bool, everywhere: bool) -> Result<Vec<top::Eye>, Failure> {
-    let (others, only_own) = other_queues(&engine, everywhere, "top --everywhere");
+    let (others, only_own) = other_queues(&engine, everywhere, "top --everywhere", None);
     if only_own {
         need_queue(&engine)?;
     }
@@ -303,13 +303,14 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let git = engine.settings.git();
     let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
     // All that can ask or say something happens before there is a view.
-    let (others, only_own) = other_queues(&engine, everywhere, "inbox --everywhere");
+    let own_home = queues::home_of(&engine.settings);
+    let own_home = own_home.unwrap_or_else(|_| engine.settings.home.clone());
+    let own_home = own_home.to_string_lossy().into_owned();
     // Cards are in one place for all queues, so they would show what the list of queues does not.
-    let only = only_own.then(|| {
-        let home = queues::home_of(&engine.settings);
-        let home = home.unwrap_or_else(|_| engine.settings.home.clone());
-        home.to_string_lossy().into_owned()
-    });
+    let hidden = cards()?;
+    let hidden = || inbox::has_others(&hidden, &own_home);
+    let (others, only_own) = other_queues(&engine, everywhere, "inbox --everywhere", Some(&hidden));
+    let only = only_own.then_some(own_home.clone());
     let own = need_queue(&engine).is_ok().then_some(engine.settings);
     let (mut eyes, mut homes) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
@@ -856,7 +857,7 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         return problem.map_or(Ok(()), told);
     }
     let own = need_queue(engine).is_ok().then_some(&engine.settings);
-    let (others, _) = other_queues(engine, everywhere, "state --everywhere");
+    let (others, _) = other_queues(engine, everywhere, "state --everywhere", None);
     // In one piece, so that whoever reads it from a file finds all queues or the old file.
     let mut lines = Vec::new();
     for (settings, is_own) in own
@@ -905,11 +906,16 @@ fn state_of(settings: &Settings, ask: &state::Ask) -> (Value, Option<String>) {
 }
 
 /// The queues of this user that a daemon has noted, without the one of this place. From a scratch home there are none,
-/// unless the person wants them `everywhere`. The second value is true then, and the person hears that `to_see_all` shows
-/// them.
-fn other_queues(engine: &Engine, everywhere: bool, to_see_all: &str) -> (Vec<Settings>, bool) {
+/// unless the person wants them `everywhere`. The second value is true then. If that leaves out a queue, or
+/// `hides_more` says that it leaves out something else, the person hears that `to_see_all` shows it.
+fn other_queues(
+    engine: &Engine,
+    everywhere: bool,
+    to_see_all: &str,
+    hides_more: Option<&dyn Fn() -> bool>,
+) -> (Vec<Settings>, bool) {
     if !everywhere && queues::is_scratch(&engine.settings) {
-        if queues::is_any_noted(&engine.settings) {
+        if queues::is_any_noted(&engine.settings) || hides_more.is_some_and(|hides| hides()) {
             let command = engine.settings.command(to_see_all);
             complain(&format!(
                 "pefleet: PEFLEET_HOME names a queue that is not in the list of your queues, so only this one is shown. To see all: {command}"
