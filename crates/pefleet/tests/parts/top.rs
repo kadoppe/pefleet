@@ -117,14 +117,6 @@ fn it_refuses_what_it_cannot_show() {
             "use either --all or --from",
         ),
         (
-            &["top", "--everywhere", "--from", &file],
-            "use either --all or --from",
-        ),
-        (
-            &["top", "--everywhere"],
-            "prints the same as JSON: PEFLEET_HOME=DIR/home pefleet state --everywhere",
-        ),
-        (
             &["top", "--from", "DIR/none.json"],
             "cannot read DIR/none.json",
         ),

@@ -340,14 +340,6 @@ fn over(card: &Card, at: Time) -> Value {
     entry
 }
 
-/// Is there anything to show that does not belong to this home?
-pub fn has_others(cards: &Cards, home: &str) -> bool {
-    let others = others(cards, &[home.into()], None);
-    others["entries"]
-        .as_array()
-        .is_some_and(|all| !all.is_empty())
-}
-
 /// The cards that belong to none of the queues with these homes: those of directories without a queue, and of queues that
 /// this view does not know. With `only`, those of that home and no others, for a view that shows nothing else.
 pub fn others(cards: &Cards, homes: &[String], only: Option<&str>) -> Value {
