@@ -3,10 +3,11 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::card_times::Record;
 use pefleet_kernel::compare::compare;
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::insights::{Period, find};
@@ -297,7 +298,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     // All that can ask or say something happens before there is a view.
     let others = other_queues(&engine);
     let own = need_queue(&engine).is_ok().then_some(engine.settings);
-    let (mut eyes, mut homes) = (Vec::new(), Vec::new());
+    let (mut eyes, mut queues_here) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
         // So that a signal also ends what is asked about another queue
         settings.stop = Some(stop::listen());
@@ -311,7 +312,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 continue;
             }
         };
-        homes.push(home.clone());
+        let settings = Arc::new(settings);
+        queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
         let mut watcher = inbox::Watcher::new(settings, home.clone(), cards()?);
         eyes.push(top::Eye {
@@ -321,13 +323,17 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         });
     }
     let all = cards()?;
+    let homes: Vec<String> = queues_here.iter().map(|(home, _)| home.clone()).collect();
     eyes.push(top::Eye {
         name: String::new(),
         home: String::new(),
         look: Box::new(move |_| inbox::others(&all, &homes)),
     });
     if top::has_terminal() {
-        let cards = cards()?;
+        let places = answer::Places {
+            cards: cards()?,
+            queues: queues_here,
+        };
         let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
         let via = format!("inbox {terminal} (pid {})", std::process::id());
         let give = |entry: &Value, say: top::inbox::Say| {
@@ -335,11 +341,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             let say = match say {
                 Say::Yes => answer::Say::Yes,
                 Say::No => answer::Say::No,
+                Say::Reject(text) => answer::Say::Reject(text),
                 Say::Option(number) => answer::Say::Option(number),
                 Say::Text(text) => answer::Say::Text(text),
                 Say::Back => answer::Say::Back,
             };
-            answer::give(&cards, entry, say, &via)
+            answer::give(&places, entry, say, &via)
         };
         let edit = |entry: &Value, text: &str| {
             let set = |name| std::env::var(name).ok().filter(|editor| !editor.is_empty());
@@ -350,7 +357,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             give: &give,
             edit: &edit,
         });
-        let _open = answering.and_then(|_| cards.hold_open());
+        let _open = answering.and_then(|_| places.cards.hold_open());
         return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
     }
     say(top::inbox::text(eyes)?.trim_end());
@@ -937,7 +944,11 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     };
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0)?;
-    let look = |period| find(&past, &queue, &settings.kernel, period, now);
+    // After the queue too, for the same reason
+    let cards = card_record(engine, now);
+    let cards = cards.inspect_err(|why| complain(&format!("pefleet: {why}")));
+    let cards = cards.ok();
+    let look = |period| find(&past, &queue, cards.as_ref(), &settings.kernel, period, now);
     let path = history::path(&settings.home);
     let text = match earlier {
         Some(earlier) => {
@@ -957,6 +968,14 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     };
     say(text.trim_end_matches('\n'));
     Ok(())
+}
+
+/// The cards about this queue, for looking back
+fn card_record(engine: &Engine, now: pefleet_kernel::Time) -> Result<Record, String> {
+    let settings = &engine.settings;
+    let home = queues::home_of(settings);
+    let home = home.map_err(|error| format!("cannot find {}: {error}", settings.home.display()))?;
+    cards::Cards::of(settings.given.as_ref())?.record(&home, now)
 }
 
 /// The period to compare `later` with. The two may touch, but not overlap, or the same time would be on both sides.

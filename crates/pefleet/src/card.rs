@@ -3,13 +3,15 @@
 
 use std::io::Write;
 
-use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, is_name};
+use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, from_lines, is_name, is_program};
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
-use pefleet_kernel::{Goal, Queue};
+use pefleet_kernel::{Goal, Queue, Status};
 use serde_json::{Value, json};
 
-use crate::cards::{Cards, Locked, Place, id};
+use crate::card_check::{self, Checked};
+use crate::cards::{Cards, Locked, Place, id, reads_itself};
 use crate::drivers::Harness;
 use crate::engine::{Engine, Failure, complain, now, say};
 use crate::facts;
@@ -17,7 +19,7 @@ use crate::options::{Done, Options, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::stop;
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --take NAME [--again] | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --language";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -30,6 +32,13 @@ struct Wish<'a> {
     report: Option<&'a str>,
     take: bool,
     again: bool,
+    /// Without the checker
+    as_is: bool,
+    state: bool,
+    /// The program that reads the answer
+    to: Option<&'a str>,
+    /// The goal with which a question ends
+    with: Option<&'a str>,
     language: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
@@ -47,6 +56,10 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--say" => wish.report = Some(options.value_of(word)?),
             "--take" => wish.take = options.flag(word)?,
             "--again" => wish.again = options.flag(word)?,
+            "--as-is" => wish.as_is = options.flag(word)?,
+            "--state" => wish.state = options.flag(word)?,
+            "--to" => wish.to = Some(options.value_of(word)?),
+            "--with" => wish.with = Some(options.value_of(word)?),
             "--language" => wish.language = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
@@ -66,8 +79,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return Ok(());
     }
     let cards = Cards::of(engine.settings.given.as_ref())?;
-    let is_old = wish.close != wish.take;
-    let is_new = !wish.close && !wish.take;
+    let about_old = [wish.close, wish.take, wish.state];
+    let about_old = about_old.iter().filter(|is_so| **is_so).count();
+    let (is_old, is_new) = (about_old == 1, about_old == 0);
     let (name, file) = match (wish.goal, &wish.words[..]) {
         (Some(goal), []) if is_old => (goal, None),
         (None, [name]) if is_old => (*name, None),
@@ -77,7 +91,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     };
     if (wish.report.is_some() && !wish.close)
         || (wish.again && !wish.take)
-        || (wish.from.is_some() && is_old)
+        || ((wish.from.is_some() || wish.as_is) && is_old)
+        || (wish.to.is_some() && (wish.goal.is_some() || wish.close || wish.state || wish.again))
+        || (wish.with.is_some() && (wish.to.is_none() || is_old))
+        || (wish.state && words.len() > 2)
     {
         return told(USAGE);
     }
@@ -86,13 +103,22 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             "malformed name: {name}. It begins with a small letter, has only small letters, digits and -, and at most 29 characters"
         ));
     }
-    if wish.goal.is_some() {
+    if let Some(to) = wish.to.filter(|to| !is_program(to)) {
+        let to: String = harmless(to).collect();
+        return told(format!(
+            "malformed name of a program: {to}. It is like that of an extension: letters, digits, _ . / and -, and at most 60 characters"
+        ));
+    }
+    if wish.goal.is_some() || wish.with.is_some() {
         need_queue(engine)?;
     }
     if wish.commit.is_some() && (is_old || wish.goal.is_none()) {
         return told("--commit says what you have read of a goal, so it needs --goal and a text");
     }
     let place = Place::of(&engine.settings)?;
+    if wish.state {
+        return state(&cards, &place, name);
+    }
     let Some(file) = file else {
         engine.settings.stop.get_or_insert_with(stop::listen);
         return match wish.take {
@@ -104,8 +130,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
     // git is asked, which does not get the signals for pefleet.
     engine.settings.stop.get_or_insert_with(stop::listen);
-    let written = serde_json::from_str::<Value>(&written);
-    let written = written.map_err(|error| format!("the card is not JSON: {error}"))?;
+    let written = match from_lines(&written) {
+        Some(read) => read?,
+        None => serde_json::from_str::<Value>(&written).map_err(|error| {
+            format!("the card is not JSON, and does not begin with a line such as \"title: ...\": {error}")
+        })?,
+    };
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
     let about = match wish.goal {
         Some(goal) => about_goal(engine, goal, wish.commit)?,
@@ -114,17 +144,34 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     if let Some(stop) = &about.stop {
         text.may_stand_at(stop)?;
     }
+    if let Some(goal) = wish.with {
+        need_open_goal(engine, goal)?;
+    }
+    // This can take long, so it comes before the lock, and after everything that is refused at once. Nobody is there to
+    // write the text of a program anew, so that one is not checked.
+    let is_checked = !wish.as_is && wish.to.is_none() && !engine.settings.card_check().is_empty();
+    let seen = cards.same(&place.card(name, wish.goal.is_some(), 0));
+    let unchecked = match is_checked {
+        true => unchecked(engine, &text)?,
+        false => None,
+    };
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let me = engine.asker();
+    let is_ahead = about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+    let worker = me.as_deref().and_then(|me| worker(engine, me));
+    // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
+    let worker = worker.or_else(|| wish.goal.filter(|_| is_ahead).map(String::from));
     let mut card = Card {
         from: from.unwrap_or(&place.called).into(),
         text,
         stop: about.stop,
         commit: about.commit,
         files: about.files,
-        worker: me.as_deref().and_then(|me| worker(engine, me)),
+        worker,
         by: me,
+        to: wish.to.map(String::from),
+        with: wish.with.map(String::from),
         ..place.card(name, wish.goal.is_some(), now())
     };
 
@@ -132,37 +179,94 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
     if place.is_over(&card, queue.as_ref()) {
-        return told(format!("{name} has moved on in the meantime"));
+        let goal = card.about().unwrap_or(name);
+        return told(format!("{goal} has moved on in the meantime"));
     }
-    let before = locked.same(&card);
+    let mut before = locked.same(&card);
+    // An answer that nobody has read is refused below.
+    let is_answered = before
+        .as_ref()
+        .is_some_and(|before| before.waiting_answer().is_some());
+    if is_checked && before != seen && !is_answered {
+        // Another session was faster. This text would undo what it has done.
+        return told(format!(
+            "the card {name} has changed while its new text was checked, so nothing was stored. See what is open with `pefleet inbox`, and then try again if this is still needed"
+        ));
+    }
+    if let Some(other) =
+        before.take_if(|before| (&before.to, &before.with) != (&card.to, &card.with))
+    {
+        need_no_use(engine, &place, &other, queue.as_ref())?;
+        locked.close(&other, None, now())?;
+    }
     // After an answer, the same name is for another question.
     let is_first = before
         .as_ref()
         .is_none_or(|before| !before.answers.is_empty());
     if let Some(before) = before {
+        // The answer is not for the worker, and it would use it up.
+        if is_ahead && before.waiting_answer().is_some() {
+            return told(format!(
+                "the person has answered the last card of {name}, and that is for whoever looks after the queue. Leave it alone, and go on without a card"
+            ));
+        }
         need_no_answer(engine, &before)?;
         if !before.answers.is_empty() {
             // What was answered is over, and this is another question, perhaps with the same words.
             locked.close(&before, None, now())?;
-        } else if before.stop == card.stop {
+        } else if before.stop == card.stop || is_at_stop_of(&before, queue.as_ref()) {
             // With a better text, a question does not look new. At another stop, it is another one.
             card.asked_at = before.asked_at;
         }
     }
     locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
     locked.write(&card)?;
+    if card.to.is_some() {
+        // What an extension prints is its answer, and the title can be from anybody. It also knows best when it is done
+        // asking, so it tells the person itself.
+        return Ok(());
+    }
     let all = cards.all();
     let count = all.iter().filter(|card| place.has(card)).count();
     drop(locked);
-    let are = if count == 1 { "card is" } else { "cards are" };
-    let unseen = match cards.is_one_open() {
-        true => "",
-        false => ". No inbox is open, so say it in the chat as well.",
+    if let Some(why) = unchecked {
+        complain(&format!(
+            "the card is stored, but its text was not checked: {why}. Go on, and do not stop or ask because of this. If you talk to the person, mention it once"
+        ));
+    }
+    if let Some(gate) = card.stop.as_ref().filter(|_| is_ahead) {
+        let gate: String = harmless(gate.gate.as_deref().unwrap_or_default()).collect();
+        say(&format!(
+            "card \"{}\" is ready for the gate {gate}",
+            title(&card)
+        ));
+        return Ok(());
+    }
+    let goal = queue.as_ref().and_then(|queue| queue.goal(name));
+    let goal = goal.filter(|_| card.goal.is_some());
+    // An agent would wait for an answer to what nobody sees.
+    let whom = match goal.and_then(|goal| goal.waits_elsewhere(&engine.settings.kernel, now())) {
+        None => None,
+        Some(Turn::Worker) => Some("its worker"),
+        Some(_) => Some("others"),
     };
+    let mut more = Vec::new();
+    if !cards.is_one_open() {
+        more.push("No inbox is open, so say it in the chat as well.".to_string());
+    }
+    if let Some(whom) = whom {
+        more.push(format!(
+            "The inbox hides it while the goal waits for {whom}. If the person has to decide something now, ask with a card about no goal."
+        ));
+    }
+    let more = more.into_iter().map(|more| format!(" {more}"));
+    let more: String = more.collect();
+    let are = if count == 1 { "card is" } else { "cards are" };
+    let end = if more.is_empty() { "" } else { "." };
     say(&format!(
-        "card \"{}\" ({count} {are} open {}){unseen}",
+        "card \"{}\" ({count} {are} open {}){end}{more}",
         title(&card),
-        place.in_words()
+        place.in_words(),
     ));
     // The daemon has told about a goal when it stopped.
     if is_first && card.goal.is_none() {
@@ -172,12 +276,60 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     Ok(())
 }
 
+/// Refuse a text in which the person's checker finds something. If nobody can tell, this says why.
+fn unchecked(engine: &Engine, text: &Text) -> Result<Option<String>, Failure> {
+    match card_check::check(&engine.settings, text)? {
+        Checked::Fine => Ok(None),
+        Checked::Unknown(why) => Ok(Some(why)),
+        // Not every author has read the skill, so this says all that they need.
+        Checked::Findings(findings) => Err(Failure::Lines(format!(
+            "the card was not stored. {findings}\nChange the texts, and run the same command again. If a finding is wrong, or if the text would become less exact, for example in a command or a name, add --as-is. Then the card is stored without this check"
+        ))),
+    }
+}
+
+/// Is the goal still where this card is about? A worker writes one before its goal gets there, so the stops can differ.
+fn is_at_stop_of(card: &Card, queue: Option<&Queue>) -> bool {
+    let goal = queue.and_then(|queue| queue.goal(card.goal.as_deref()?));
+    goal.is_some() && card.fit(goal, None, None) != Fit::Over
+}
+
 /// The command that reads the answer of a card
 fn take_command(engine: &Engine, card: &Card) -> String {
     let goal = if card.goal.is_some() { "--goal " } else { "" };
+    let to = card.to.as_deref().map(|to| format!(" --to {to}"));
+    let to: String = harmless(&to.unwrap_or_default()).collect();
     engine
         .settings
-        .command(&format!("card --take {goal}{}", card.name))
+        .command(&format!("card --take {goal}{}{to}", card.name))
+}
+
+/// A card for somebody else, or with another goal, must not lose its place to another one, unless nobody can need it any more.
+fn need_no_use(engine: &Engine, place: &Place, card: &Card, queue: Option<&Queue>) -> Done {
+    if place.is_over(card, queue) && card.waiting_answer().is_none() {
+        return Ok(());
+    }
+    let whose = card.to.as_deref().map(|to| format!(" for {to}"));
+    let with = card.with.as_deref().map(|goal| format!(" with {goal}"));
+    let whose = whose.unwrap_or_default() + &with.unwrap_or_default();
+    let whose: String = harmless(&whose).collect();
+    let (name, close) = (&card.name, format!("card --close {}", card.name));
+    told(format!(
+        "{name} is the name of another card{whose} already. Take another name, or close that one first: {}",
+        engine.settings.command(&close)
+    ))
+}
+
+/// A question that ends with a goal needs one that has not ended.
+fn need_open_goal(engine: &Engine, id: &str) -> Done {
+    let queue = engine.store.read()?;
+    match queue.goal(id).map(Goal::status) {
+        None => told(format!("no such goal: {id}")),
+        Some(Status::Done { .. }) => told(format!(
+            "{id} is done, so a card with it would be over at once"
+        )),
+        Some(_) => Ok(()),
+    }
 }
 
 /// An answer that nobody has read must not go away with its card.
@@ -217,14 +369,57 @@ fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str)
     need_no_answer(engine, &card)?;
     locked.close(&card, report, now())?;
     locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
-    say(&format!("closed \"{}\"", title(&card)));
+    // The output of an extension is its answer, as when it asks.
+    if card.to.is_none() {
+        say(&format!("closed \"{}\"", title(&card)));
+    }
+    Ok(())
+}
+
+/// Say how a question is, without what the person has answered. This changes nothing, so anybody can look.
+fn state(cards: &Cards, place: &Place, name: &str) -> Done {
+    let wanted = place.card(name, false, 0);
+    let (card, is_open) = match cards.look(&wanted)? {
+        Some(card) => (Some(card), true),
+        None => (cards.last_closed(&wanted)?, false),
+    };
+    let last = card.as_ref().and_then(|card| card.answers.last());
+    let state = match (&card, last) {
+        (None, _) => "none",
+        (Some(_), _) if !is_open => "closed",
+        (_, None) => "open",
+        (_, Some(last)) if last.taken_at.is_none() => "answered",
+        _ => "taken",
+    };
+    let shown = json!({
+        "state": state, "with": card.as_ref().and_then(|card| card.with.as_deref()), "asked_at": card.as_ref().map(|card| card.asked_at),
+        "answered_at": last.map(|last| last.at), "taken_at": last.and_then(|last| last.taken_at),
+    });
+    say(&shown.to_string());
     Ok(())
 }
 
 /// Print the last answer. From then on, it is used: the person cannot take it back any more, and no other session gets it
-/// by accident.
+/// by accident. A program gets its answer again, because what it wanted to do can have to wait.
 fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) -> Done {
-    let found = place.find(cards, name, wish.goal.is_some())?;
+    let found = match wish.to {
+        None => place.find(cards, name, wish.goal.is_some())?,
+        // Not one of a place that is gone: a program would act on what was said about another queue.
+        Some(_) => {
+            let card = cards.look(&place.card(name, false, 0))?;
+            card.ok_or_else(|| place.nothing(cards, name, false))?
+        }
+    };
+    match (found.to.as_deref(), wish.to) {
+        (to, wanted) if to == wanted => {}
+        (Some(to), _) => return told(reads_itself(to, name)),
+        (None, wanted) => {
+            return told(format!(
+                "{name} is not for {}, but for whoever looks after the queue",
+                wanted.unwrap_or_default()
+            ));
+        }
+    }
     // git can take long, so this comes before the lock. If it does not answer, nobody has read anything.
     let fit = fit(engine, place, &found)?;
     let me = engine.asker();
@@ -243,7 +438,8 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         ));
     }
     let is_mine = me.is_some() && last.taken_by == me;
-    if let Some(at) = last.taken_at.filter(|_| !is_mine && !wish.again) {
+    let is_for_one = !is_mine && !wish.again && wish.to.is_none();
+    if let Some(at) = last.taken_at.filter(|_| is_for_one) {
         let who = match last.taken_by {
             Some(_) => "another session",
             None => "somebody without a session",
@@ -255,21 +451,25 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
     }
     let answer = last.clone();
     let is_new = last.taken_at.is_none();
-    (last.taken_at, last.taken_by) = (Some(now()), me.clone());
+    // Of a program, the first time stays. Otherwise an answer that it never gets done with would look new for ever.
+    let is_first = is_new || (wish.to.is_none() && !is_mine);
+    if is_first {
+        (last.taken_at, last.taken_by) = (Some(now()), me.clone());
+    }
     let text = &card.text;
     let shown = json!({
-        "name": card.name, "goal": card.goal, "answer": answer.answer, "option": answer.option,
+        "name": card.name, "goal": card.goal, "with": card.with, "answer": answer.answer, "option": answer.option,
         "text": answer.text, "own": me.is_some() && card.by == me, "worker": card.worker,
         "at": answer.at, "taken_at": answer.taken_at, "via": answer.via, "fit": fit,
         "card": {"title": text.title, "about": text.about, "decide": text.decide,
-            "recommend": text.recommend, "unsure": text.unsure, "options": text.options},
+            "recommend": text.recommend, "unsure": text.unsure, "options": text.options, "yes": text.yes},
     });
     // In this order: if this ends in between, the answer is printed again, and not lost.
     let mut out = std::io::stdout();
     writeln!(out, "{shown:#}")
         .and_then(|()| out.flush())
         .map_err(|error| format!("cannot print the answer, so it still waits: {error}"))?;
-    if is_new || !is_mine {
+    if is_first {
         locked.write(&card).map_err(|error| {
             format!(
                 "{error}. So the answer above still counts as unread, and somebody else can get it or the person can take it back. Do not act on it, and try again"
@@ -286,15 +486,16 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
 
 /// Is the card still about its goal? `None` if nobody can tell from here.
 fn fit(engine: &Engine, place: &Place, card: &Card) -> Result<Option<Fit>, Failure> {
-    if card.goal.is_none() {
+    let Some(about) = card.about() else {
         return Ok(Some(Fit::Now));
-    }
+    };
     let Some(queue) = queue(engine).filter(|_| place.has(card)) else {
         return Ok(None);
     };
-    let goal = queue.goal(&card.name);
-    if card.fit(goal, None, None) == Fit::Over {
-        return Ok(Some(Fit::Over));
+    let goal = queue.goal(about);
+    let fit = card.fit(goal, None, None);
+    if fit == Fit::Over || card.goal.is_none() {
+        return Ok(Some(fit));
     }
     let Some(goal) = goal else {
         return Ok(None);
@@ -350,9 +551,9 @@ fn about_goal(engine: &Engine, id: &str, read: Option<&str>) -> Result<About, Fa
     let Some(goal) = queue.goal(id) else {
         return told(format!("no such goal: {id}"));
     };
-    let Some(stop) = Stop::of(goal) else {
+    let Some(stop) = Stop::of(goal).or_else(|| Stop::ahead(goal)) else {
         return told(format!(
-            "{id} is {}, so there is nothing to decide about it now. A card is about a goal that is at a gate or parked. For a question of your own: pefleet card NAME FILE",
+            "{id} is {}, so there is nothing to decide about it now. A card is about a goal that is at a gate or parked, or whose worker is at the step before a gate. For a question of your own: pefleet card NAME FILE",
             text(goal.get("status"))
         ));
     };

@@ -41,10 +41,26 @@ fn names(ids: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn arguments_of_the_goal_come_last() {
-    let spec = claude(Path::new("/")).launch(Some(" --model  opus"));
+    let spec = claude(Path::new("/")).launch(Some(" --model  opus"), &[]);
     let args = ["--verbose", "--model", "opus"].map(String::from).into();
     let kind = "claude".into();
     assert_eq!(spec, LaunchSpec { kind, args });
+}
+
+#[test]
+fn a_worker_may_run_the_commands_of_pefleet_and_only_claude_code_is_told_so() {
+    let mut agent = claude(Path::new("/"));
+    let allowed = ["pefleet card".to_string()];
+    let spec = agent.launch(Some("--allowedTools Edit"), &allowed);
+    let args = [
+        "--verbose",
+        "--allowedTools",
+        "Edit",
+        "--allowedTools=Bash(pefleet card:*)",
+    ];
+    assert_eq!(spec.args, args);
+    agent.kind = "other".into();
+    assert_eq!(agent.launch(None, &allowed).args, ["--verbose"]);
 }
 
 #[test]

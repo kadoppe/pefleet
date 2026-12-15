@@ -127,6 +127,10 @@ pub fn wait_for_cards(
     for name in names {
         // A question can have the name of a goal.
         let question = place.find(&cards, name, false);
+        let question = question.and_then(|card| match &card.to {
+            Some(to) => Err(cards::reads_itself(to, name)),
+            None => Ok(card),
+        });
         match (question, place.find(&cards, name, true)) {
             (Err(why), Err(_)) => return Err(Failure::Told(why)),
             (question, goal) => open.extend(question.into_iter().chain(goal)),
@@ -158,7 +162,11 @@ pub fn wait_for_cards(
 }
 
 /// That there is an answer, and how to read it. What it says is not here, so that nobody acts on this line.
+/// `None` also if a program reads it itself.
 fn answered(engine: &Engine, card: &Card) -> Option<Event> {
+    if card.to.is_some() {
+        return None;
+    }
     let at = card.waiting_answer()?.at;
     let goal = card.goal.as_deref();
     let name = &card.name;
@@ -263,7 +271,7 @@ impl Position {
     ) -> Vec<Event> {
         let now = now();
         let mut open = cards.all();
-        open.retain(|card| place.has(card));
+        open.retain(|card| place.has(card) && card.to.is_none());
         let mut told = BTreeMap::new();
         let mut events = Vec::new();
         for card in &open {
@@ -276,10 +284,12 @@ impl Position {
             // That others know it already tells the author nothing.
             let own_key = format!("{key} author");
             let is_mine = me.is_some() && card.by.as_deref() == me;
+            // A worker that has written the card for its gate has declared completion since, and waits for nothing.
+            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some());
             let before = |key: &String| self.answers.get(key).copied();
             let is_due = match before(if is_mine { &own_key } else { &key }) {
                 Some(before) => passed(before, TELL_AGAIN),
-                None => is_mine || passed(answer.at, FOR_AUTHOR),
+                None => is_mine || is_left || passed(answer.at, FOR_AUTHOR),
             };
             if is_due {
                 events.extend(answered(engine, card));

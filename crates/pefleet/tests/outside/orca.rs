@@ -224,3 +224,19 @@ fn doctor_says_what_orca_lacks() {
         assert!(said.contains("- Orca is not running\n"), "{said}");
     });
 }
+
+/// The permission for `pefleet card` has the path in it, and no goal needs that permission to start.
+#[test]
+fn a_home_that_orca_cannot_pass_on_stops_no_goal() {
+    play_only_on("orca", |s| {
+        s.repository();
+        let home = s.stage.dir.join("my$queue");
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        s.run("init");
+        s.run("add a 'Do it'");
+        s.behave("a", "working");
+        s.run("tick");
+        let list = s.run("list");
+        assert!(list.contains("running"), "{list}");
+    });
+}
