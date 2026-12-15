@@ -20,7 +20,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Card;
-use pefleet_kernel::text::{AT_DIALOG, fmt_secs, one_line};
+use pefleet_kernel::text::{AT_DIALOG, QUICK_DECISION, fmt_secs, one_line};
 use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
@@ -31,6 +31,8 @@ use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, second
 const POSITION: &str = "wait.json";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.";
+/// What an entry says about a goal that somebody has taken over at such a gate
+const ADOPTED_QUICK: &str = " (gate, quick decision)";
 const PAUSE: Duration = Duration::from_secs(1);
 /// So many rounds without a daemon are more than a restart, but at most this long
 const ROUNDS_GONE: u32 = 3;
@@ -382,6 +384,8 @@ struct Event {
     goal: Option<String>,
     at: Time,
     text: String,
+    /// Does the goal wait at a gate that its pipeline calls a quick decision?
+    quick: bool,
 }
 
 impl Event {
@@ -391,6 +395,7 @@ impl Event {
             goal: goal.map(String::from),
             at,
             text: text.into(),
+            quick: false,
         }
     }
 
@@ -427,7 +432,7 @@ impl Event {
             // Who has the next move at a gate, if it is that of a person. Not yet promised
             "NEXT" => "next",
             // A person has taken it over in this state.
-            "ADOPT" if adopted(" (gate)") => "gate",
+            "ADOPT" if adopted(" (gate)") || adopted(ADOPTED_QUICK) => "gate",
             "ADOPT" if adopted(" (park)") => "park",
             "MARK" if text.starts_with("set to done ") => "done",
             "WATCH" => "watch",
@@ -437,13 +442,23 @@ impl Event {
             _ => return None,
         };
         let goal = goal.filter(|goal| !goal.is_empty());
-        Some(Event::new(event, goal, at, text))
+        let waits_for = text.strip_prefix("waiting for ");
+        let quick = match kind {
+            "GATE" => waits_for.is_some_and(|what| what.starts_with(QUICK_DECISION)),
+            "ADOPT" => adopted(ADOPTED_QUICK),
+            _ => false,
+        };
+        Some(Event {
+            quick,
+            ..Event::new(event, goal, at, text)
+        })
     }
 
     /// What outside programs get. docs/OPERATING.md says what the keys mean, and docs/STABILITY.md promises
     /// that this stays so.
     fn json(&self) -> Value {
-        json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text})
+        json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text,
+            "quick_decision": self.quick})
     }
 
     fn line(&self) -> String {
@@ -476,7 +491,7 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
         .map_err(|error| format!("cannot print what is new: {error}"))
 }
 
-/// The goals that wait for a person now, as if they had just begun to
+/// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first.
 fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     let event = |goal: &Goal| {
         let (what, since) = goal.for_person()?;
@@ -492,7 +507,8 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
             ForPerson::Dialog => ("dialog", AT_DIALOG.into()),
             // Also during an errand, for the same reason
             ForPerson::Gate => {
-                let text = format!("waiting for a person at {}", goal.step_label());
+                let what = goal.gate_waits_for();
+                let text = format!("waiting for {what} at {}", goal.step_label());
                 ("gate", text)
             }
             ForPerson::Park | ForPerson::Ready => {
@@ -501,9 +517,14 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
             }
         };
         let at = since.filter(|at| *at > 0).unwrap_or(now);
-        Some(Event::new(event, Some(goal.id()), at, text))
+        Some(Event {
+            quick: what == ForPerson::Gate && goal.needs_quick_decision(),
+            ..Event::new(event, Some(goal.id()), at, text)
+        })
     };
-    queue.goals().iter().filter_map(event).collect()
+    let mut events: Vec<Event> = queue.goals().iter().filter_map(event).collect();
+    events.sort_by_key(|event| !event.quick);
+    events
 }
 
 /// The same for what keeps goals from starting until a person makes room
@@ -520,7 +541,8 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     let waiting = waiting.iter().map(|event| {
         let goal = event.goal.as_deref().unwrap_or_default();
         let since = fmt_secs((now - event.at).max(0));
-        format!("{goal} ({} for {since})", event.event)
+        let quick = if event.quick { ", quick decision" } else { "" };
+        format!("{goal} ({} for {since}{quick})", event.event)
     });
     let waiting: Vec<String> = waiting.collect();
     let waiting = if waiting.is_empty() {
@@ -628,6 +650,27 @@ mod tests {
         ] {
             let line = format!("2026-12-13 20:27:29 {entry}\n");
             assert_eq!(found(&line), [], "{entry}");
+        }
+    }
+
+    #[test]
+    fn the_log_says_which_gates_need_a_quick_decision() {
+        for (entry, quick) in [
+            ("GATE a: waiting for a quick decision at 2/2 look", true),
+            (
+                "GATE a: waiting for a person at 2/2 look (a quick decision)",
+                false,
+            ),
+            (
+                "ADOPT a: at 2/3 look (gate, quick decision), branch x",
+                true,
+            ),
+            ("ADOPT a: at 2/3 look (gate), branch x", false),
+            ("PARK a: waiting for a quick decision at 2/2 look", false),
+        ] {
+            let event = Event::of(5, entry).unwrap();
+            assert_eq!(event.quick, quick, "{entry}");
+            assert_eq!(event.event == "gate", !entry.starts_with("PARK"), "{entry}");
         }
     }
 

@@ -217,7 +217,7 @@ With less than 5 GB free, no new goal starts, and you are notified once. Goals u
 
 ## When a goal waits for a person
 
-You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone).
+You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone). At a gate that its pipeline has marked, the title says that it needs a [quick decision](PIPELINES.md#quick-decisions), and `list` names these goals below its table.
 
 **On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and pefleet needs it there for workers in Rex and tmux. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
 
@@ -249,14 +249,19 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
+With a [follower](#who-has-the-next-move), a gate is in the list only if the next move is yours. One that waits for others, for CI or for its worker is hidden, with or without a card, and the first line counts it: `4 need you · hidden: 25 wait for others, 3 for workers`. `h` shows what is hidden, and hides it again. Without a follower, nobody can say whose move it is, so every gate is listed.
+
 - **On a wide terminal,** from 100 columns on, the list is beside the text. On a narrower one, it is above. Below 60 columns or 16 lines, there is only the list, and enter opens the text. At least 40 columns and 8 lines are needed.
-- **The order:** first what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. Within both groups, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
-- **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), and `q` leaves.
+- **The order:** first [quick decisions](PIPELINES.md#quick-decisions), because each takes only a minute. Then, under NEEDS YOU FIRST, what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. The rest is under NEEDS YOU. Within each group, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
+- **The names:** with several queues, the name of the project comes before that of the goal, as in `web/search`. Where there is no room for it, the list has `…/search`, and the text of the entry the whole name. [Several queues](REPORTS.md#several-queues) says where the name comes from.
+- **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), `h` what is hidden, and `q` leaves.
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
+- **A gate is listed all the same** as long as the follower has not answered about it, and if pefleet itself has something for you: a watcher asks for you, its errand has not helped, or you have to [look again](PIPELINES.md#back-to-the-gate). So is one that waits for its worker if the worker has got no errand for three times `PEFLEET_WATCH_SECS` (15 minutes), for example because it is at a dialog, or because no watcher of the gate sees a problem. NEXT MOVE in the text has what the follower has said. If that changes while you look, the goal leaves the list, and the last lines say so. It is `new` when it comes back.
+- **If the follower is broken,** or has said nothing for more than three times `PEFLEET_WATCH_SECS`, what it has said last still counts, and a line with `!` at the top says so. Look with `h` then.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
 - **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
-- If its output goes to a program or a file, it prints everything once and ends.
+- If its output goes to a program or a file, it prints everything once and ends. What is hidden has a line each at the end.
 
 #### Answering
 
@@ -281,7 +286,7 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 
 **At a gate, only a text goes to the agent.** Say yes or no in the chat, or with `pefleet approve` and `pefleet reject`.
 
-**What becomes of it.** The entry moves to ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under DONE for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
+**What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
 
 **Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards, as it can also run `pefleet approve`.
 
@@ -330,8 +335,8 @@ CARD
 - **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. A second one is for the same command with `PEFLEET_HOME=` before it, which the request uses if you have set that variable, or if the goal works in another repository than that of the queue.
 - **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
-- **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`.
-- `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so.
+- **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
+- `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 
@@ -387,7 +392,7 @@ import  gate    3/3 await-review  -      its worker  waiting for review for 3h12
 | `its worker` | Something is broken that the worker can repair, or it is on an errand. If everything is merged all the same, the note says so. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
 | `?` | The follower has not answered yet about this stop |
 
-The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates).
+The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates). [`inbox`](#everything-that-needs-you-in-one-place) hides the goals that wait for others or for their worker.
 
 **You are notified** once for each piece of news, and only if the move is yours, the merge or `over`: a review that wants changes, a draft, a pull request that can be merged, one that was closed. The same review again is no news, a second one is. The log has a line with `NEXT`, and [`wait`](#letting-an-agent-look-after-the-queue) the event `next`. The first answer at a stop is silent, because the gate itself was announced already. So switching this on sends nothing for the goals that wait already. During an errand, nobody is told. If the follower is broken, you are told once, until it answers again. If it cannot tell now, for example because GitHub does not answer, nobody is told, and what was known stays.
 
@@ -534,7 +539,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 For other programs, `wait --json` prints one JSON object per line and event:
 
 ```json
-{"at":1797170530,"event":"gate","goal":"search","text":"waiting for a person at 2/3 design-review"}
+{"at":1797170530,"event":"gate","goal":"search","quick_decision":false,"text":"waiting for a person at 2/3 design-review"}
 ```
 
 | Key | Meaning |
@@ -543,6 +548,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `goal` | The ID of the goal, or `null` if it is not about one |
 | `at` | When it happened, in seconds since 1970. The log has local time, so `wait` needs the same time zone as the daemon |
 | `text` | Details for people. The wording can change. Can be empty |
+| `quick_decision` | `true` for the event `gate` if the goal waits for a [quick decision](PIPELINES.md#quick-decisions), otherwise `false` |
 
 | Event | Meaning |
 |---|---|
@@ -564,4 +570,4 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `no_daemon` | No daemon is running |
 | `timeout` | Nothing happened within the limit. It always comes alone |
 
-These keys and events [keep their meaning](STABILITY.md), except for `opened`, `next`, `answer` and `closed`, which can still change. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+These keys and events [keep their meaning](STABILITY.md), except for the key `quick_decision` and the events `opened`, `next`, `answer` and `closed`, which can still change. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.

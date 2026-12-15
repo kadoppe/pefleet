@@ -623,6 +623,14 @@ changes". The minimal implementation records it when a setup leaves new changes 
 ignore. It does not stop the goal, because some of these changes, such as an updated lock file, may
 well belong in a commit.
 
+Nobody would miss the new files among them, so those do not keep the worktree when the goal is over. But only the setup
+knows which ones they are, and the worker can change them. So right after the setup, the goal remembers
+each of them with a mark of its content, kind and permission. The list is a part of the record of the setup, and goes with
+it when the worktree is made anew. Whatever was there before the setup is somebody's work, also if the setup
+has changed it. That would include the files of a first run that failed, so they are remembered after a failure too, and
+the next run takes over those that are still the same. Without a list, because the setup was cut off or has left
+too many files, everything counts as work, and the worktree stays.
+
 The setup runs with the permissions of the orchestrator. The permission settings of the agent do not
 apply. Only someone who can write the settings or the queue can specify it. It cannot be set through
 the directory that receives verdicts from outside.
@@ -665,7 +673,14 @@ If a worktree cannot be removed, a person hears of it once, and not in every rou
 remembers the reason in `kept`.
 
 The removal of the worktree is left to git and never forced, for `clean` as well. If there are
-uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
+uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. What the
+[setup has left](#preparation-is-left-to-a-command) would stop git too. If there is nothing else, and all of it is
+unchanged, pefleet puts these files aside right before, into a directory of the worktree, and looks at them once
+more there. Only then does git ignore that directory, so that a pefleet that is killed before leaves nothing behind that git would
+delete without a word. So git still has the last word about what somebody writes at that
+moment, and if it refuses, the files go back. A changed file that git tracks is not put aside, because it may belong in a
+commit, and nobody could take it back without replacing something. Nor is a `.gitignore`, because git would then show what it
+hides, and refuse when the place of the worker is closed already. The same goes for `.gitattributes`. Some
 things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
 told not to show. All this is asked before anything is changed, because the worker's place in the terminal
@@ -1617,6 +1632,21 @@ write too. A password or a signature in between would be in their reach as well.
 view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
+
+### Gates that take a minute
+
+A person who is asked for twenty things begins with the one that is first, and the short ones among them wait as long
+as the reviews. So what takes a minute comes before everything else, also before what holds up other goals: whatever
+is behind it loses little.
+
+The pipeline says which gates these are. pefleet cannot find out: the last gate of a pipeline can be a look at a
+trial or the review of a pull request, and a small change is not always a small decision. A wrong guess would put
+reviews first, and nobody could correct it. Whoever wrote the gate knows what it asks for. An agent could say it in
+a card, but the notification comes before any card, and goals without a card are the ones that get forgotten.
+
+The mark only changes what people see. No rule about the queue reads it, so a wrong one costs attention and nothing
+else. If a check sends a goal back to its gate for another look, the mark does not count, because
+somebody has to find out what has changed.
 
 ### The daemon while goals wait for a person
 

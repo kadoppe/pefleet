@@ -1688,6 +1688,48 @@
     ]
   },
   {
+    "name": "the time at gates for quick decisions is a part of that at gates. A line of an older pefleet does not say it, and an errand does not count. Of a goal that the history does not know, the queue says it",
+    "steps": [
+      {"name": "work"},
+      {"name": "decide", "type": "gate", "quick_decision": true}
+    ],
+    "lines": [
+      [0, "a", "arrive", "decide", "gate", {"quick_decision": true}],
+      [0, "b", "arrive", "decide", "gate"],
+      [100, "a", "errand", "decide", "errand"],
+      [150, "a", "return", "decide", "gate", {"quick_decision": true}],
+      [400, "b", "done", "decide", null],
+      [500, "a", "done", "decide", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "as_of": 1000,
+        "goals": [{"id": "c", "prompt": "x", "status": "gate", "step": 1, "gate_since": 900}],
+        "expect": {
+          "person": {
+            "gate_secs": 950,
+            "quick_secs": 550,
+            "quick_goals": 2,
+            "waits": [
+              {"goal": "a", "secs": 450, "quick_decision": true, "still": false},
+              {"goal": "b", "secs": 400, "quick_decision": false, "still": false},
+              {"goal": "c", "secs": 100, "quick_decision": true, "still": true}
+            ]
+          }
+        }
+      }
+    ],
+    "compares": [
+      {
+        "before": [0, 450],
+        "after": [450, 600],
+        "has": [{"what": "at_quick_gates", "unit": "secs_per_done", "before": 400, "after": 50}]
+      }
+    ]
+  },
+  {
     "name": "where a person was waited for, the longest first: all visits of a goal to a gate count together, without its errands. Whether it is still there is about now, also if it came back after the period",
     "steps": [
       {"name": "work"},

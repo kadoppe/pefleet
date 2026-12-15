@@ -110,6 +110,10 @@ struct View {
     #[serde(default)]
     for_person: BTreeMap<String, Value>,
     #[serde(default)]
+    turn: BTreeMap<String, Value>,
+    #[serde(default)]
+    waits_elsewhere: BTreeMap<String, Value>,
+    #[serde(default)]
     gate_note: BTreeMap<String, Value>,
     #[serde(default)]
     waits: BTreeMap<String, Value>,
@@ -313,6 +317,14 @@ fn wrong_views(case: &View) -> Vec<String> {
     for (id, expected) in &case.for_person {
         let answer = json!(goal(id).for_person());
         answers.push((format!("for_person of {id}"), expected.clone(), answer));
+    }
+    for (id, expected) in &case.turn {
+        let answer = json!(goal(id).turn(&case.config));
+        answers.push((format!("turn of {id}"), expected.clone(), answer));
+    }
+    for (id, expected) in &case.waits_elsewhere {
+        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
+        answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
         let answer = json!(goal(id).gate_note(&case.config));

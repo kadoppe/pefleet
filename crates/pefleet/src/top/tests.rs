@@ -4,7 +4,7 @@ use std::{mem, ptr, thread};
 
 use serde_json::{Value, json};
 
-use super::all::{merged, turns};
+use super::all::{merged, turns, whole_names};
 use super::choice::{Choice, Part, Person, Picture};
 use super::full::{
     self, AMBER, BG, BLUE, CYAN, DIM, EMBER, GRAY, GREEN, INK, LINE, Look, MID, PINK, RED, SPANS,
@@ -870,6 +870,23 @@ fn queues_of_the_same_name_are_told_apart() {
     let other = named("customer-data", "/work/data/.pefleet");
     let whole = ["customer-dashboard", "customer-data"];
     assert_eq!(names(&[&long, &other]), whole);
+    // Two in one project, also if that is called like the directory of the queue
+    let usual = named("pefleet", "/work/pefleet/.pefleet");
+    let local = named("pefleet", "/work/pefleet/.local/pefleet");
+    assert_eq!(
+        whole_names(&[&local, &usual]),
+        ["pefleet/.local", "pefleet"]
+    );
+    let copy = named("pefleet", "/copies/pefleet/.local/pefleet");
+    assert_eq!(
+        whole_names(&[&local, &copy]),
+        ["work/pefleet", "copies/pefleet"]
+    );
+    // One that is kept outside of its project
+    let kept = named("app", "/notes/x");
+    assert_eq!(whole_names(&[one, &kept]), ["one/app", "app"]);
+    let other = named("app", "/notes/y");
+    assert_eq!(whole_names(&[&kept, &other]), ["app/x", "app/y"]);
     // A home beside the one that is in a directory of its name
     let beside = named("app", "/work/one/app");
     let all = names(&[one, &beside]);
@@ -1523,5 +1540,47 @@ fn a_letter_for_a_step_cannot_steer_the_terminal() {
             ..look(&object)
         };
         assert!(!picture(&object, &plain).text().contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn quick_decisions_come_first_among_what_needs_a_person() {
+    let order = |object: &Value| {
+        let needs = super::panels::needs(object);
+        let goals = needs.iter().filter_map(|need| need.goal);
+        let names = goals.map(|goal| goal["goal"].as_str().unwrap().to_string());
+        names.collect::<Vec<_>>()
+    };
+    let mut object = object();
+    let before = order(&object);
+    let last = before.last().unwrap().clone();
+    assert!(before.len() > 1);
+    let goals = object["goals"].as_array_mut().unwrap();
+    let goal = goals.iter_mut().find(|goal| goal["goal"] == *last).unwrap();
+    goal["needs_person"]["quick_decision"] = json!(true);
+    assert_eq!(order(&object)[0], last);
+    assert_eq!(order(&object)[1..], before[..before.len() - 1]);
+    find(&draw(&object), " quick ");
+    find(&small(&object), "quick");
+}
+
+#[test]
+fn a_quick_decision_that_holds_up_others_stays_inside_of_the_panel() {
+    let mut object = object();
+    let goals = (0..12).map(|n| {
+        let name = format!("search-results-tags-{n:02}");
+        json!({"goal": name, "status": "gate", "step": "decide", "steps": [], "holds_up": ["a", "b", "c"],
+            "needs_person": {"why": "gate", "since": 1797165000, "text": "", "gate": "decide", "commit": null,
+                "quick_decision": true}})
+    });
+    object["goals"] = goals.collect();
+    for (width, has_room) in [(110, false), (140, true)] {
+        let grid = picture(&object, &sized(&object, (width, 38)));
+        let text = grid.text();
+        let (_, y) = find(&grid, " quick ");
+        assert_eq!(grid.cell(width - 1, y).unwrap().ch, '│', "{text}");
+        let line = text.lines().nth(y).unwrap();
+        assert_eq!(line.contains("holds up 3"), has_room, "{text}");
+        assert_eq!(line.contains("hold"), has_room, "{text}");
     }
 }

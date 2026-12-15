@@ -4,7 +4,8 @@
 //! The person can answer here. What an answer does is up to the caller: this only knows which keys an entry offers, asks
 //! once more, and has a place to write a few lines. The keys are those of vim where one fits.
 //!
-//! Each queue is an object with `entries`. What is in them comes from the caller, also what goes first.
+//! Each queue is an object with `entries`. What is in them comes from the caller, also what goes first. Its last ranks are
+//! for what waits for somebody else. The view only counts that until the person wants to see it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::all::{in_queue, names};
+use super::all::{in_queue, whole_names};
 use super::field::{Field, Typed};
 use super::full::{AMBER, BG, DIM, GREEN, INK, MID, RED, ago};
 use super::object::{diff, list, number, text as text_of, words};
@@ -30,6 +31,8 @@ const BOTH: (usize, usize) = (60, 16);
 /// The most columns of the list beside the text, and of the text. Longer lines are hard to read.
 const LIST: usize = 46;
 const TEXT: usize = 90;
+/// The fewest columns that the name of a goal keeps behind that of its queue
+const LEAST_OF_NAME: usize = 4;
 /// After how many seconds without a look the view says how old a queue is
 const OLD: i64 = 60;
 /// After how many seconds the view says that nobody has read an answer
@@ -41,6 +44,9 @@ const GUARD: Duration = Duration::from_millis(300);
 const PIECE: u64 = 50;
 /// The most lines of a text that can be seen while somebody writes it
 const LINES: usize = 6;
+/// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
+const FOR_OTHERS: i64 = 5;
+const FOR_WORKER: i64 = 6;
 
 /// What the person has answered
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,10 +102,16 @@ impl Entry<'_> {
 
     /// One word for the list
     fn kind(&self) -> &str {
-        match self.why() {
-            "park" => "parked",
-            why => why,
+        match (self.rank, self.why()) {
+            (FOR_OTHERS, _) => "others",
+            (FOR_WORKER, _) => "worker",
+            (_, "park") => "parked",
+            (_, why) => why,
         }
+    }
+
+    fn waits_elsewhere(&self) -> bool {
+        self.rank >= FOR_OTHERS
     }
 
     fn title(&self) -> &str {
@@ -115,6 +127,17 @@ impl Entry<'_> {
         words(&self.value["keys"], "options")
     }
 
+    /// The name for the list, in this many columns. That of the queue is there as a whole or not at all, because half of
+    /// one says nothing. The text of the entry always has it.
+    fn label(&self, room: usize) -> String {
+        let own = text_of(self.value, "name");
+        let queue = self.name.strip_suffix(own).unwrap_or_default();
+        if queue.is_empty() || columns(queue) + columns(own).min(LEAST_OF_NAME) <= room {
+            return cut(&self.name, room);
+        }
+        cut(&format!("…/{own}"), room)
+    }
+
     fn other(&self, goal: &str) -> String {
         match self.queue {
             Some(queue) => in_queue(queue, goal),
@@ -124,7 +147,7 @@ impl Entry<'_> {
 }
 
 /// Those of all queues, in the order in which the person should look at them. Among equal ones, the oldest is first. What
-/// was answered comes after that, the latest first.
+/// was answered comes after that, the latest first, and at the end what waits for somebody else.
 fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>> {
     let mut all = Vec::new();
     let mut names = names.iter();
@@ -165,7 +188,7 @@ fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>> {
     }
     let place = |entry: &Entry| {
         let since = entry.since;
-        let since = if entry.rank > 2 {
+        let since = if (3..FOR_OTHERS).contains(&entry.rank) {
             since.map(|at| -at)
         } else {
             since
@@ -176,13 +199,28 @@ fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>> {
     all
 }
 
+/// All entries, divided into what is in the list and what is only counted
+struct Entries<'a> {
+    shown: Vec<Entry<'a>>,
+    hidden: Vec<Entry<'a>>,
+}
+
+impl Entries<'_> {
+    /// How many wait for others, and how many for their worker, whether or not they are shown
+    fn elsewhere(&self) -> (usize, usize) {
+        let all = || self.shown.iter().chain(&self.hidden);
+        let of_rank = |rank| all().filter(|entry| entry.rank == rank).count();
+        (of_rank(FOR_OTHERS), of_rank(FOR_WORKER))
+    }
+}
+
 /// The names of the queues, in the order of the objects. Other objects have none.
 fn queue_names(objects: &[&Value]) -> Vec<String> {
     let queues = objects.iter().copied();
     let queues: Vec<&Value> = queues
         .filter(|object| object["queue"].is_object())
         .collect();
-    names(&queues)
+    whole_names(&queues)
 }
 
 // --- What an entry says -----------------------------------------------------------
@@ -279,6 +317,7 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
     if value["answered"].is_object() {
         put_answer(&mut pages, entry, now, reading);
     }
+    pages.part("NEXT MOVE", &next_move(value, now), INK);
     if card.is_object() {
         pages.part("ABOUT", text_of(card, "about"), INK);
         pages.part("DECIDE", text_of(card, "decide"), INK);
@@ -287,7 +326,7 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
         pages.part("CHOOSE", &options.join("\n"), INK);
         pages.part("RECOMMENDED", text_of(card, "recommend"), INK);
         pages.part("NOT SURE", text_of(card, "unsure"), INK);
-    } else {
+    } else if !entry.waits_elsewhere() {
         pages.part("DECIDE", what_to_do(entry), INK);
         if value["can_have_card"] == true {
             let nobody = "No card. Nobody has written what this is about or looked at it for you.";
@@ -311,6 +350,16 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
         pages.part("HOW", how.trim(), INK);
     }
     pages.rows
+}
+
+/// What is known about who has the next move, since when, and where. Empty if nobody has said it
+fn next_move(value: &Value, now: i64) -> String {
+    let next = &value["next"];
+    let mut text = text_of(next, "text").to_string();
+    if let Some(since) = number(next, "since") {
+        text += &format!(", for {}", ago(now - since));
+    }
+    format!("{text}\n{}", text_of(next, "url"))
 }
 
 /// What the person has answered, and what has become of it
@@ -417,7 +466,13 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         _ if entry.value["closed_at"].is_i64() => "done".into(),
         _ if entry.rank == 3 => "answered".into(),
         "card" => lasts("open"),
-        "gate" => lasts(&format!("at {}", text_of(needs, "gate"))),
+        "gate" => {
+            let quick = match needs["quick_decision"] == true {
+                true => ", a quick decision",
+                false => "",
+            };
+            lasts(&format!("at {}", text_of(needs, "gate"))) + quick
+        }
         "park" => lasts("parked"),
         "ready" => format!("{}, meets its conditions by now", lasts("parked")),
         "dialog" => lasts("at a dialog"),
@@ -439,16 +494,20 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
 /// What is wrong with the queues, as far as that keeps something away from the person
 fn problems(objects: &[&Value], names: &[String], now: i64) -> Vec<(String, bool)> {
     let queues = objects.iter().filter(|object| object["queue"].is_object());
-    let problems = queues.zip(names).filter_map(|(object, name)| {
+    let problems = queues.zip(names).flat_map(|(object, name)| {
         let age = now - number(object, "as_of").unwrap_or(now);
-        match object["queue"]["problem"].as_str() {
+        let problem = match object["queue"]["problem"].as_str() {
             Some(why) => Some((format!("{name}: {why}"), true)),
             None if age > OLD => Some((format!("{name}: as it was {} ago", ago(age)), false)),
             None if object["no_daemon"] == true => {
                 Some((format!("{name}: no daemon is running"), false))
             }
             None => None,
-        }
+        };
+        // Why what is hidden could need the person all the same
+        let doubt = object["follower"].as_str();
+        let doubt = doubt.map(|why| (format!("{name}: {why}"), false));
+        problem.into_iter().chain(doubt)
     });
     let mut problems: Vec<_> = problems.collect();
     // There is not room for all of them, and behind these are goals that nobody sees.
@@ -456,17 +515,56 @@ fn problems(objects: &[&Value], names: &[String], now: i64) -> Vec<(String, bool
     problems
 }
 
-fn how_many(entries: &[Entry], problems: &[(String, bool)]) -> String {
-    let first = entries.iter().filter(|entry| entry.rank == 1).count();
+/// How many need the person, and how many wait for somebody else. With less than `room` columns, it says less.
+fn how_many(
+    entries: &Entries,
+    problems: &[(String, bool)],
+    shows_all: bool,
+    room: usize,
+) -> String {
+    let need = how_many_need(&entries.shown, problems);
+    let (others, workers) = entries.elsewhere();
+    let all = others + workers;
+    if all == 0 {
+        return need;
+    }
+    let wait = |count| if count == 1 { "waits" } else { "wait" };
+    let worker = if workers == 1 { "a worker" } else { "workers" };
+    let why = match (others, workers) {
+        (_, 0) => format!("{others} {} for others", wait(others)),
+        (0, _) => format!("{workers} {} for {worker}", wait(workers)),
+        _ => format!(
+            "{others} {} for others, {workers} for {worker}",
+            wait(others)
+        ),
+    };
+    let word = if shows_all { "not yours" } else { "hidden" };
+    let short = need.split(',').next().unwrap_or_default();
+    let forms = [
+        format!("{need} · {word}: {why}"),
+        format!("{short} · {word}: {why}"),
+        format!("{short} · {all} {word}"),
+        format!("{short} +{all}"),
+    ];
+    let mut forms = forms.into_iter();
+    let fits = forms.find(|form| columns(form) <= room);
+    fits.unwrap_or_else(|| format!("{all} {word}"))
+}
+
+fn how_many_need(entries: &[Entry], problems: &[(String, bool)]) -> String {
+    let of_rank = |rank| entries.iter().filter(|entry| entry.rank == rank).count();
     // What was answered does not need the person any more.
     let all = entries.iter().filter(|entry| entry.rank <= 2).count();
-    match (all, first) {
-        (0, _) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
-        (0, _) => "nothing needs you".into(),
-        (1, 0) => "1 needs you".into(),
-        (all, 0) => format!("{all} need you"),
-        (1, _) => "1 needs you, and goes first".into(),
-        (all, first) => format!("{all} need you, {first} first"),
+    match (all, of_rank(0), of_rank(1)) {
+        (0, ..) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
+        (0, ..) => "nothing needs you".into(),
+        (1, 0, 0) => "1 needs you".into(),
+        (1, 0, _) => "1 needs you, and goes first".into(),
+        (1, ..) => "1 needs you, a quick decision".into(),
+        (all, 0, 0) => format!("{all} need you"),
+        (all, 0, first) => format!("{all} need you, {first} first"),
+        (all, quick, 0) => format!("{all} need you, {quick} quick"),
+        (all, quick, first) => format!("{all} need you, {quick} quick, {first} first"),
     }
 }
 
@@ -521,6 +619,8 @@ enum Mode {
 enum Act {
     Nothing,
     Leave,
+    /// The list is another one now.
+    Again,
     Diff,
     Edit,
     /// Send what was asked or written. With `true`, take back the last answer instead.
@@ -545,6 +645,10 @@ struct Reader {
     seen: Option<BTreeSet<String>>,
     /// False in a terminal that an agent has opened
     can_answer: bool,
+    /// Is also in the list what waits for somebody else?
+    shows_all: bool,
+    /// What the person has just answered, or taken back an answer to. It stays until they go elsewhere.
+    kept: Option<String>,
     mode: Mode,
     /// What the person has to hear, until the next key
     note: Option<String>,
@@ -555,12 +659,33 @@ struct Reader {
 }
 
 impl Reader {
+    /// What waits for somebody else is not in the list, unless the person wants to see it or is writing about it.
+    fn divide<'a>(&self, all: Vec<Entry<'a>>) -> Entries<'a> {
+        let held = match &self.mode {
+            Mode::Look => None,
+            Mode::Ask(held, _) | Mode::Write(held, _) => Some(&held.key),
+        };
+        let is_shown = |entry: &Entry| {
+            !entry.waits_elsewhere()
+                || self.shows_all
+                || [held, self.kept.as_ref()].contains(&Some(&entry.key))
+        };
+        let (shown, hidden) = all.into_iter().partition(is_shown);
+        Entries { shown, hidden }
+    }
+
     /// Take up what is there now. A new entry changes nothing of what the person is reading. Only if the chosen one is
     /// gone, the one in its place follows, but not while they write about it.
-    fn settle(&mut self, entries: &[Entry]) {
+    fn settle(&mut self, all: &Entries) {
+        let entries = &all.shown[..];
         // What is there at the start is not new.
-        let all = || entries.iter().map(Entry::news).collect();
-        let seen = self.seen.get_or_insert_with(all);
+        let at_start = || entries.iter().map(Entry::news).collect();
+        let seen = self.seen.get_or_insert_with(at_start);
+        // What waits for somebody else is new once it comes back to the person.
+        let elsewhere = entries.iter().chain(&all.hidden);
+        for entry in elsewhere.filter(|entry| entry.waits_elsewhere()) {
+            seen.remove(&entry.news());
+        }
         let here = |key: &String| entries.iter().position(|entry| entry.key == *key);
         let found = self.chosen.as_ref().and_then(here);
         match (&mut self.mode, found) {
@@ -586,17 +711,28 @@ impl Reader {
             Some(at) => self.at = at,
             None if matches!(self.mode, Mode::Write(..)) => return,
             None => {
+                let is_chosen = |entry: &&Entry| self.chosen.as_ref() == Some(&entry.key);
+                if let Some(entry) = all.hidden.iter().find(is_chosen) {
+                    let whom = match entry.rank {
+                        FOR_WORKER => "its worker",
+                        _ => "others",
+                    };
+                    let text = format!("{} waits for {whom} now. h shows it.", entry.name);
+                    self.note.get_or_insert(text);
+                }
                 self.at = self.at.min(entries.len().saturating_sub(1));
                 self.chosen = entries.get(self.at).map(|entry| entry.key.clone());
                 (self.top, self.open) = (0, false);
             }
         }
-        seen.extend(entries.get(self.at).map(Entry::news));
+        let chosen = entries.get(self.at);
+        let chosen = chosen.filter(|entry| !entry.waits_elsewhere());
+        seen.extend(chosen.map(Entry::news));
     }
 
     fn is_new(&self, entry: &Entry) -> bool {
         let seen = self.seen.as_ref();
-        seen.is_some_and(|seen| !seen.contains(&entry.news()))
+        !entry.waits_elsewhere() && seen.is_some_and(|seen| !seen.contains(&entry.news()))
     }
 
     fn reading(&self) -> Reading<'_> {
@@ -607,7 +743,7 @@ impl Reader {
     }
 
     /// With `may_send`, enter sends a text. Otherwise it is a new line in it.
-    fn press(&mut self, key: Key, entries: &[Entry], may_send: bool) -> Act {
+    fn press(&mut self, key: Key, entries: &Entries, may_send: bool) -> Act {
         // The last picture can be of other entries, or of none if the terminal was too small.
         self.settle(entries);
         if matches!(self.mode, Mode::Look) {
@@ -650,7 +786,8 @@ impl Reader {
     }
 
     /// A key while nobody asks or writes anything
-    fn look(&mut self, key: Key, entries: &[Entry]) -> Act {
+    fn look(&mut self, key: Key, all: &Entries) -> Act {
+        let entries = &all.shown[..];
         let last = entries.len().saturating_sub(1);
         let to = match key {
             Key::Up | Key::Char('k') => self.at.saturating_sub(1),
@@ -661,8 +798,9 @@ impl Reader {
         };
         if to != self.at {
             self.chosen = Some(entries[to].key.clone());
+            self.kept = None;
             self.top = 0;
-            self.settle(entries);
+            self.settle(all);
         }
         let half = (self.page / 2).max(1);
         match key {
@@ -675,6 +813,16 @@ impl Reader {
             Key::Char('\u{15}') => self.top = self.top.saturating_sub(half),
             Key::Enter | Key::NewLine => self.open = !entries.is_empty(),
             Key::Escape => self.open = false,
+            Key::Char('h') if all.elsewhere() != (0, 0) => {
+                self.shows_all = !self.shows_all;
+                self.kept = None;
+                // The person hides it, so nobody has to say that it is gone.
+                let chosen = entries.get(self.at);
+                if !self.shows_all && chosen.is_some_and(Entry::waits_elsewhere) {
+                    self.chosen = None;
+                }
+                return Act::Again;
+            }
             Key::Char(ch) if ch.is_ascii() => {
                 let chosen = entries.get(self.at);
                 let chosen = chosen.filter(|_| self.can_answer && self.reads);
@@ -728,6 +876,12 @@ impl Reader {
                 give(&held.value, Say::Text(text.trim()))
             }
         };
+        if result.is_ok() {
+            self.kept = match &self.mode {
+                Mode::Ask(held, _) | Mode::Write(held, _) => Some(held.key.clone()),
+                Mode::Look => self.chosen.clone(),
+            };
+        }
         match result {
             Err(why) => {
                 self.note = Some(why);
@@ -859,7 +1013,7 @@ fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
         too_small(look.size)
     } else {
         let names = queue_names(objects);
-        let entries = entries(objects, &names);
+        let entries = reader.divide(entries(objects, &names));
         reader.settle(&entries);
         picture(&entries, &problems(objects, &names, look.now), look, reader)
     };
@@ -867,18 +1021,15 @@ fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
     grid
 }
 
-fn picture(
-    entries: &[Entry],
-    problems: &[(String, bool)],
-    look: &Look,
-    reader: &mut Reader,
-) -> Grid {
+fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut Reader) -> Grid {
     let (width, height) = look.size;
+    let entries = &all.shown[..];
     let mut grid = Grid::new(width, height, BG);
     let x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
     let room = width - columns(look.clock) - 1;
     grid.put(room, 0, look.clock, Style::bold(INK));
-    let count = cut(&how_many(entries, problems), room.saturating_sub(x + 1));
+    let left = room.saturating_sub(x + 1);
+    let count = cut(&how_many(all, problems, reader.shows_all, left), left);
     grid.put(x, 0, &count, if entries.is_empty() { MID } else { INK });
     let mut y = 1;
     if !problems.is_empty() {
@@ -954,11 +1105,17 @@ fn picture(
     if let Some(place) = text {
         lines = put_text(&mut grid, entries, place, look.now, reader);
         if entries.is_empty() {
-            let text = match problems.iter().any(|(_, is_bad)| *is_bad) {
+            let mut text = match problems.iter().any(|(_, is_bad)| *is_bad) {
                 true => "Not every queue can be read, so something may need you all the same.",
                 false => "Nothing needs you.",
-            };
-            for (line, y) in flow(text, place.width).iter().zip(place.y..height - 1) {
+            }
+            .to_string();
+            match all.hidden.len() {
+                0 => {}
+                1 => text += "\nh shows 1 that waits for somebody else.",
+                many => text += &format!("\nh shows {many} that wait for somebody else."),
+            }
+            for (line, y) in flow(&text, place.width).iter().zip(place.y..height - 1) {
                 grid.put(place.x, y, line, MID);
             }
         }
@@ -974,7 +1131,7 @@ fn picture(
         grid.cursor = Some((x, body.y + body.height + line));
     }
     let help = match &reader.mode {
-        Mode::Look => help(entries, reader, both, lines.is_some()),
+        Mode::Look => help(all, reader, both, lines.is_some()),
         Mode::Ask(..) => vec![(0, ("enter", "send")), (0, ("esc", "cancel"))],
         Mode::Write(..) => vec![
             (0, ("enter", "send")),
@@ -993,8 +1150,8 @@ fn picture(
 /// A key and what it does, with how easily one can do without reading that. 0 is always there.
 type Help = (u8, (&'static str, &'static str));
 
-fn help(entries: &[Entry], reader: &Reader, both: bool, is_cut: bool) -> Vec<Help> {
-    let chosen = entries.get(reader.at);
+fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Help> {
+    let chosen = entries.shown.get(reader.at);
     let is_list = !both && !reader.open;
     let is_alone = !both && reader.open;
     let mut help: Vec<Help> = Vec::new();
@@ -1015,6 +1172,9 @@ fn help(entries: &[Entry], reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
     help.extend((reader.top > 0 && !is_list).then_some((6, ("b", "up"))));
     let has_diff = chosen.is_some_and(|entry| diff(entry.value).is_some());
     help.extend(has_diff.then_some((5, small::DIFF)));
+    let what = if reader.shows_all { "hide" } else { "hidden" };
+    let has_hidden = entries.elsewhere() != (0, 0);
+    help.extend(has_hidden.then_some((1, ("h", what))));
     help.push((0, ("q", "quit")));
     help
 }
@@ -1055,10 +1215,13 @@ fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
                 lines.push(Line::Blank);
             }
             lines.push(Line::Title(match entry.rank {
-                1 => "HOLDS UP OTHERS",
-                3 => "ANSWERED",
-                4 => "DONE",
-                _ => "THE OTHERS",
+                0 => "QUICK DECISIONS",
+                1 => "NEEDS YOU FIRST",
+                3 => "YOU HAVE ANSWERED",
+                4 => "CLOSED WITH A REPORT",
+                FOR_OTHERS => "WAIT FOR OTHERS",
+                FOR_WORKER => "WAIT FOR THEIR WORKER",
+                _ => "NEEDS YOU",
             }));
             rank = Some(entry.rank);
         }
@@ -1130,7 +1293,7 @@ fn put_entry(
         grid.put(room + 1, y, &waiting, Style::bold(INK));
     }
     let mark = if reader.is_new(entry) { " new" } else { "" };
-    let name = cut(&entry.name, room.saturating_sub(x + 1 + columns(mark)));
+    let name = entry.label(room.saturating_sub(x + 1 + columns(mark)));
     let style = if is_chosen {
         Style::bold(INK)
     } else {
@@ -1256,7 +1419,7 @@ fn show(
             keys.retain(|key| *key == Key::Char('\u{3}'));
         }
         let names = queue_names(&objects);
-        let entries = entries(&objects, &names);
+        let entries = reader.divide(entries(&objects, &names));
         // A person presses enter alone. Together with something else, it is from a paste.
         let may_send = keys.len() == 1 && !is_early;
         for key in keys {
@@ -1264,8 +1427,10 @@ fn show(
             match reader.press(key, &entries, may_send) {
                 Act::Nothing => {}
                 Act::Leave => return Ok(End::Left),
+                // The other keys were typed for the list before.
+                Act::Again => break,
                 Act::Diff => {
-                    let chosen = entries.get(reader.at);
+                    let chosen = entries.shown.get(reader.at);
                     if let Some((dir, between)) = chosen.and_then(|entry| diff(entry.value)) {
                         let lent = screen.lend(|| show_diff(Path::new(dir), between));
                         if lent.is_err() {
@@ -1277,7 +1442,7 @@ fn show(
                 }
                 Act::Give(back) => {
                     if let Some(answering) = answering {
-                        reader.give(&entries, back, answering.give);
+                        reader.give(&entries.shown, back, answering.give);
                     }
                     // After a refusal, an enter that was already on its way must not send.
                     seen_since = None;
@@ -1319,11 +1484,11 @@ pub fn text(eyes: Vec<Eye>) -> Result<String, String> {
 
 fn in_words(objects: &[&Value], now: i64) -> String {
     let names = queue_names(objects);
-    let entries = entries(objects, &names);
+    let entries = Reader::default().divide(entries(objects, &names));
     let problems = problems(objects, &names, now);
-    let mut lines = vec![how_many(&entries, &problems)];
+    let mut lines = vec![how_many(&entries, &problems, false, usize::MAX)];
     lines.extend(problems.into_iter().map(|(text, _)| format!("! {text}")));
-    for entry in &entries {
+    for entry in &entries.shown {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.
         for row in pages(entry, usize::MAX, now, Reading::Printed) {
@@ -1334,6 +1499,26 @@ fn in_words(objects: &[&Value], now: i64) -> String {
             }
             lines.push(line);
         }
+    }
+    // There is no key here that shows them.
+    if !entries.hidden.is_empty() {
+        lines.extend([
+            String::new(),
+            "-".repeat(40),
+            "Not yours at the moment:".into(),
+        ]);
+    }
+    for entry in &entries.hidden {
+        let mut line = entry.name.clone();
+        if !entry.title().is_empty() {
+            line += &format!(" \"{}\"", entry.title());
+        }
+        let next = &entry.value["next"];
+        line += &format!(" · {}: {}", entry.kind(), text_of(next, "text"));
+        if let Some(url) = next["url"].as_str() {
+            line += &format!(" · {url}");
+        }
+        lines.push(line);
     }
     let lines = lines.iter().map(|line| harmless(line).collect::<String>());
     lines.map(|line| line + "\n").collect()

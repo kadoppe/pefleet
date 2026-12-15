@@ -73,6 +73,7 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     lines.push(slots(found));
     lines.extend(not_started(found));
     lines.push(person(found));
+    lines.extend(quick(found));
     lines.extend(longest(found));
     lines.extend(again(found));
     let (not_now, to_try): (Vec<&Suggestion>, Vec<&Suggestion>) = found
@@ -259,6 +260,18 @@ fn person(found: &Insights) -> String {
     line
 }
 
+/// The part of the time at gates that a person could have ended in a minute
+fn quick(found: &Insights) -> Option<String> {
+    let person = &found.person;
+    (person.quick_secs > 0).then(|| {
+        format!(
+            "        {} of the time at gates was for quick decisions ({})",
+            fmt_secs(person.quick_secs),
+            plural(person.quick_goals, "goal")
+        )
+    })
+}
+
 /// Where a person was waited for longest
 fn longest(found: &Insights) -> Vec<String> {
     let waits = found.person.waits.iter().take(LONGEST);
@@ -269,7 +282,11 @@ fn longest(found: &Insights) -> Vec<String> {
                 _ => "at the gate",
             };
             let still = if wait.still { ", still there" } else { "" };
-            let place = format!("{} {place} {}{still}", wait.goal, wait.step);
+            let quick = match wait.quick_decision {
+                true => ", a quick decision",
+                false => "",
+            };
+            let place = format!("{} {place} {}{quick}{still}", wait.goal, wait.step);
             vec![fmt_secs(wait.secs), place]
         })
         .collect();
@@ -474,6 +491,7 @@ fn label(number: &What) -> (usize, String) {
         What::ReadyEnd => (3, "ready to start at the end"),
         What::WaitedToStart => (3, "waited to start, per goal done"),
         What::AtGates => (3, "at gates, per goal done"),
+        What::AtQuickGates => (3, "for quick decisions, per goal done"),
         What::Parked => (3, "parked, per goal done"),
         What::HeldByParked => (3, "held up by parked goals, per goal done"),
         What::Alone => (3, "nobody worked while goals were there"),

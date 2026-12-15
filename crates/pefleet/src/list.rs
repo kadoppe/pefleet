@@ -2,17 +2,19 @@
 
 use std::collections::BTreeMap;
 
-use pefleet_kernel::follow::{Next, NextMove};
+use pefleet_kernel::follow::{self, Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
-use pefleet_kernel::text::{fmt_secs, waiting_for};
+use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, waiting_for};
 use pefleet_kernel::waits::in_words;
-use pefleet_kernel::{Goal, Queue, Status, Time};
+use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 
 use crate::drivers::Presence;
 use crate::facts;
 use crate::settings::Settings;
 use crate::tidy;
 
+/// How many goals the line about quick decisions names
+const NAMED: usize = 5;
 const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 
 /// How long a worker has been silent
@@ -139,7 +141,13 @@ fn note(
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
             let lead = turn.and_then(|turn| turn.lead.clone());
-            let mut note = lead.clone().unwrap_or_else(|| "waiting for review".into());
+            let what = match goal.needs_quick_decision() {
+                true => QUICK_DECISION,
+                false => "review",
+            };
+            let mut note = lead
+                .clone()
+                .unwrap_or_else(|| format!("waiting for {what}"));
             // Here and not under QUIET, which is the silence of a worker, also during an errand
             if let Some(since) = since.filter(|_| lead.is_none()) {
                 note += &format!(" for {}", fmt_secs(now.saturating_sub(since).max(0)));
@@ -219,37 +227,33 @@ struct Turn {
 
 /// `None` without a follower, and for a goal that is not at a gate whose conditions have answered
 fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
-    let at_gate = matches!(goal.status(), Status::Gate { .. }) && !goal.asks_conditions();
-    if settings.follow.is_empty() || !at_gate {
-        return None;
-    }
-    let simply = |who| {
-        Some(Turn {
-            who,
-            lead: None,
-            gate_note: true,
-            old: None,
-        })
+    let turn = goal.turn(&settings.kernel)?;
+    let who = match turn {
+        follow::Turn::Person => "you",
+        follow::Turn::Merge => "the merge",
+        follow::Turn::Others => "others",
+        follow::Turn::Worker => "its worker",
+        follow::Turn::Unknown => "?",
     };
     if goal.has_errand() {
         // What was merged stays so. Any other move can be another one after the errand.
         let known = goal.next_move(&settings.kernel);
         let merged = known.filter(|known| known.next == Some(Next::Over));
         return Some(Turn {
-            who: "its worker",
+            who,
             lead: merged.map(|known| lead(&known, now)),
             gate_note: true,
             old: None,
         });
     }
-    if !goal.is_followed() {
-        return simply("you");
-    }
-    let Some(known) = goal.next_move(&settings.kernel) else {
-        return simply("?");
-    };
-    let Some(next) = known.next else {
-        return simply("you");
+    let known = goal.next_move(&settings.kernel);
+    let Some((next, known)) = known.and_then(|known| Some((known.next?, known))) else {
+        return Some(Turn {
+            who,
+            lead: None,
+            gate_note: true,
+            old: None,
+        });
     };
     let mut lead = lead(&known, now);
     if next == Next::Over {
@@ -262,16 +266,10 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
     let age = now - known.at;
     let old =
         (age > 3 * settings.kernel.watch_secs).then(|| format!("as of {} ago", fmt_secs(age)));
-    let (who, gate_note) = match next {
-        Next::You | Next::Over => ("you", true),
-        Next::Others => ("others", false),
-        Next::Merge => ("the merge", false),
-        Next::Worker => ("its worker", true),
-    };
     Some(Turn {
         who,
         lead: Some(lead),
-        gate_note,
+        gate_note: !matches!(next, Next::Others | Next::Merge),
         old,
     })
 }
@@ -324,6 +322,37 @@ pub fn sums(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
         };
     }
     (!line.is_empty()).then_some(line)
+}
+
+/// One line with the goals that a person can decide about in a minute. They can be far down in the table, which has the
+/// order of the queue. `None` if there are none
+pub fn quick(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
+    let mut goals: Vec<(Option<Time>, &str)> = Vec::new();
+    for goal in queue.goals() {
+        let Some((ForPerson::Gate, since)) = goal.for_person() else {
+            continue;
+        };
+        // Without a follower, or before its first answer, nobody else can have the next move.
+        let is_yours =
+            turn(settings, goal, now).is_none_or(|turn| ["you", "?"].contains(&turn.who));
+        if goal.needs_quick_decision() && !goal.has_errand() && is_yours {
+            goals.push((since, goal.id()));
+        }
+    }
+    goals.sort_by_key(|(since, _)| *since);
+    let names = goals.iter().take(NAMED).map(|(_, id)| *id);
+    let names = names.collect::<Vec<_>>().join(", ");
+    let more = match goals.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    match goals.len() {
+        0 => None,
+        1 => Some(format!("1 goal waits for {QUICK_DECISION}: {names}")),
+        count => Some(format!(
+            "{count} goals wait for {QUICK_DECISION}: {names}{more}"
+        )),
+    }
 }
 
 /// A worker that asks something. Its goal is not parked yet.

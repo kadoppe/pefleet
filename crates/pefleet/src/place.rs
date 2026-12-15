@@ -425,6 +425,19 @@ impl Place {
 
     /// What a person calls the project of this queue. It is the same from everywhere in a repository.
     pub fn project(&self) -> String {
+        self.name_by(above_state)
+    }
+
+    /// What the session is called in which a person looks after this queue. Only `.pefleet` stands for its project here,
+    /// because a second queue of that project needs a session of its own.
+    pub fn session(&self) -> String {
+        self.name_by(|home| match home.parent() {
+            Some(above) if home.ends_with(STATE) => above,
+            _ => home,
+        })
+    }
+
+    fn name_by(&self, above: fn(&Path) -> &Path) -> String {
         if self.main {
             return project_in(&self.cwd);
         }
@@ -433,10 +446,7 @@ impl Place {
             // It may be a link to such a directory.
             home = fs::canonicalize(&home).unwrap_or(home);
         }
-        match home.parent() {
-            Some(above) if home.ends_with(STATE) => project_in(above),
-            _ => project_in(&home),
-        }
+        project_in(above(&home))
     }
 
     /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
@@ -624,6 +634,19 @@ fn first_on<'a>(
 fn itself(path: &Path) -> Option<(u64, u64)> {
     let about = fs::symlink_metadata(path).ok()?;
     Some((about.dev(), about.ino()))
+}
+
+/// The directory that a home belongs to, going by its path: that above `.pefleet`, above another hidden directory, or
+/// above one with a `pefleet` in it, such as `.local/pefleet`. Any other home has a name of its own.
+fn above_state(home: &Path) -> &Path {
+    let is_hidden = |dir: &Path| {
+        let name = dir.file_name().unwrap_or_default();
+        name.to_string_lossy().starts_with('.')
+    };
+    let outer = home.parent().filter(|_| home.ends_with("pefleet"));
+    let state = outer.filter(|outer| is_hidden(outer)).unwrap_or(home);
+    let above = state.parent().filter(|_| is_hidden(state));
+    above.unwrap_or(home)
 }
 
 /// The name of a directory, whichever links lead there

@@ -29,6 +29,7 @@ use crate::extension::{self, Job};
 use crate::facts::{self, Handle};
 use crate::files;
 use crate::request::Requests;
+use crate::setup;
 
 /// Why a chain ends before its last effect
 #[derive(Debug)]
@@ -648,9 +649,10 @@ impl Engine {
             why,
         };
         let worktrees = self.settings.worktrees();
+        let left = setup::left_behind(goal);
         let held = held.map_err(|error| format!("cannot lock its removal: {error}"));
         let removable = held.as_ref().map_err(String::clone);
-        let removable = removable.and_then(|_| worktrees.removable(repo, worktree));
+        let removable = removable.and_then(|_| worktrees.removable(repo, worktree, &left));
         let removed = removable.and_then(|()| {
             // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
             match workspace {
@@ -666,7 +668,7 @@ impl Engine {
                     self.answer(queue, id, &|_| not_removed(None))?;
                     return Err(overtaken(id));
                 }
-                worktrees.remove(repo, worktree)
+                worktrees.remove(repo, worktree, &left)
             }
             kept => kept,
         };
