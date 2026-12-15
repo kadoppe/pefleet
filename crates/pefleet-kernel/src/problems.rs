@@ -410,7 +410,8 @@ pub fn branch_clashes(queue: &Value, prefix: &str) -> Vec<String> {
         .map(|group| {
             let ids: Vec<String> = group.iter().map(|(_, g)| text(get(g, "id"))).collect();
             let branch = text(&group[0].0[1]);
-            format!("several goals use the branch {branch}: {}", ids.join(", "))
+            let line = format!("several goals use the branch {branch}: {}", ids.join(", "));
+            visible(&line)
         })
         .collect()
 }

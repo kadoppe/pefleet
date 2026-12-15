@@ -318,13 +318,14 @@ fn a_queue_without_open_goals_says_so_inside_of_its_panels() {
     };
     let grid = narrow(&done);
     find(&grid, "all goals are done");
-    let (x, y) = find(&grid, "no goals. Add one:");
+    assert!(!grid.text().contains("no goals"), "{}", grid.text());
+    let (x, y) = find(&grid, "nothing open. Add a goal:");
     assert_eq!(find(&grid, "pefleet add ID \"what to do\""), (x, y + 1));
 
     // However long the command is, the edge stays.
     done["queue"]["call"] = json!("/somewhere/far/away/in/a/long/directory/bin/pefleet");
     let grid = narrow(&done);
-    let (_, y) = find(&grid, "no goals. Add one:");
+    let (_, y) = find(&grid, "nothing open. Add a goal:");
     for line in [y, y + 1] {
         assert_eq!(grid.cell(109, line).unwrap().ch, '│', "{}", grid.text());
     }
@@ -968,6 +969,15 @@ fn the_small_view_says_what_is_missing() {
     let first = grid.text().lines().next().unwrap().to_string();
     assert!(first.starts_with(" pefleet   no goals. Add one: pefleet add ID \"what to do\""));
     assert!(!grid.text().contains("NEEDS YOU"));
+
+    // There are goals, they are only done.
+    let mut done = empty.clone();
+    done["goals"] = json!([{"id": "a", "status": "done"}]);
+    let first = small(&done).text().lines().next().unwrap().to_string();
+    assert!(
+        first.starts_with(" pefleet   nothing open. Add a goal: pefleet add ID"),
+        "{first}"
+    );
 
     let mut broken = empty.clone();
     broken["queue"]["problem"] = json!("it ends in the middle");

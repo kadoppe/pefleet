@@ -307,6 +307,22 @@
     "branch_clashes": ["several goals use the branch mine: f, g", "several goals use the branch pefleet/a: a, b, c"]
   },
   {
+    "name": "a branch and IDs with control characters are clashes that are safe to print",
+    "queue": {
+      "goals": [
+        {"id": "a\u001b[2J", "cwd": "/r", "branch": "x\u001b]0;evil\u0007\ny"},
+        {"id": "b\r", "cwd": "/r", "branch": "x\u001b]0;evil\u0007\ny"}
+      ]
+    },
+    "problems": [
+      "malformed ID: a\\u{1b}[2J",
+      "malformed ID: b\\r",
+      "a\\u{1b}[2J: malformed branch: x\\u{1b}]0;evil\\u{7}\\ny",
+      "b\\r: malformed branch: x\\u{1b}]0;evil\\u{7}\\ny"
+    ],
+    "branch_clashes": ["several goals use the branch x\\u{1b}]0;evil\\u{7}\\ny: a\\u{1b}[2J, b\\r"]
+  },
+  {
     "name": "an ID that is not a string",
     "queue": {
       "goals": [{"id": "a"}, {"id": 5}]

@@ -598,8 +598,9 @@ fn head(grid: &mut Grid, view: &View) {
     let (object, look) = (view.parts.object, view.look);
     let mut x = grid.put(1, 0, "pefleet", Style::bold(GREEN)) + 3;
     let mut facts: Vec<(String, String, Style)> = Vec::new();
-    let open = list(object, "goals").iter();
-    let open = open.filter(|goal| text(goal, "status") != "done").count();
+    let goals = list(object, "goals");
+    let open = goals.iter().filter(|goal| text(goal, "status") != "done");
+    let open = open.count();
     if let Some(queues) = object["queues"].as_array() {
         for queue in queues {
             let (value, color) = heads::how(queue);
@@ -614,7 +615,11 @@ fn head(grid: &mut Grid, view: &View) {
     } else if !object["queue"]["problem"].is_null() {
         facts.push(("NO QUEUE".into(), String::new(), Style::bold(RED)));
     } else if open == 0 {
-        let add = format!("no goals. Add one: {} add ID \"what to do\"", call(object));
+        let none = match goals.is_empty() {
+            true => "no goals. Add one:",
+            false => "nothing open. Add a goal:",
+        };
+        let add = format!("{none} {} add ID \"what to do\"", call(object));
         facts.push((add, String::new(), MID.into()));
     } else if object["daemon"].is_null() {
         facts.push(("NO DAEMON".into(), String::new(), Style::bold(RED)));

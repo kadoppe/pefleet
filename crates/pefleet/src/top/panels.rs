@@ -573,13 +573,15 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Vec<Ch
     if waits.is_empty() {
         let room = area.width.saturating_sub(4);
         let open = |goal: &Value| text(goal, "status") != "done";
-        let lines = if list(object, "goals").iter().any(open) {
+        let goals = list(object, "goals");
+        let lines = if goals.iter().any(open) {
             vec!["nobody waits for another goal".into()]
         } else {
-            let (none, add) = (
-                "no goals. Add one:",
-                format!("{} add ID \"what to do\"", call(object)),
-            );
+            let none = match goals.is_empty() {
+                true => "no goals. Add one:",
+                false => "nothing open. Add a goal:",
+            };
+            let add = format!("{} add ID \"what to do\"", call(object));
             let both = format!("{none} {add}");
             match columns(&both) <= room {
                 true => vec![both],
