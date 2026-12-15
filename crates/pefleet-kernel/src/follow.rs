@@ -55,6 +55,19 @@ impl Next {
     }
 }
 
+/// Who has the next move at a gate, as far as anybody can tell
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turn {
+    Person,
+    /// Only the merge is missing.
+    Merge,
+    Others,
+    Worker,
+    /// The follower has not answered yet about this stop.
+    Unknown,
+}
+
 /// What the follower says about one goal
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +153,42 @@ impl Goal {
             at: int(get(record, "at")),
             held: text("held").filter(|_| config.follow_approves),
         })
+    }
+
+    /// Who has the next move. `None` without a follower, and for a goal that is not at a gate whose conditions have
+    /// answered
+    pub fn turn(&self, config: &Config) -> Option<Turn> {
+        let at_gate = matches!(self.status(), Status::Gate { .. }) && !self.asks_conditions();
+        if !config.follows || !at_gate {
+            return None;
+        }
+        if self.has_errand() {
+            return Some(Turn::Worker);
+        }
+        if !self.is_followed() {
+            return Some(Turn::Person);
+        }
+        let Some(known) = self.next_move(config) else {
+            return Some(Turn::Unknown);
+        };
+        Some(match known.next {
+            None | Some(Next::You | Next::Over) => Turn::Person,
+            Some(Next::Merge) => Turn::Merge,
+            Some(Next::Others) => Turn::Others,
+            Some(Next::Worker) => Turn::Worker,
+        })
+    }
+
+    /// Who else has the next move at the gate, `Others` or `Worker`. `None` if that is not sure, and also if pefleet
+    /// itself has something for a person, which the follower does not know: a watcher has asked for them, its errand has
+    /// not helped, or a later step wants somebody to look again. An errand goes before these.
+    pub fn waits_elsewhere(&self, config: &Config) -> Option<Turn> {
+        let turn = self.turn(config)?;
+        let watching = self.get("watching").as_object();
+        let mut found = watching.into_iter().flat_map(|found| found.values());
+        let has_note = found.any(|about| !get(about, "note").is_null());
+        let needs_person = !self.has_errand() && (has_note || self.look_again().is_some());
+        (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
     }
 
     /// The news that a person has heard of at this stop

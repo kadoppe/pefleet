@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
 use crate::common::write;
+use crate::follow::{at_gate, at_gate_watched_by, says};
 use crate::scene::{Daemon, Scene, play_on_one_terminal};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
@@ -436,5 +437,172 @@ fn the_agent_hears_in_which_language_the_person_reads() {
         let set = s.run("card --language");
         assert_eq!(set, "Write cards in Brazilian Portuguese.\n");
         assert!(s.refused("card --language card.json").contains("usage: "));
+    });
+}
+
+/// What `inbox` says of somebody else's gates, at the end
+fn hidden_lines(shown: &str) -> &str {
+    let found = shown.split_once("\nNot yours at the moment:\n");
+    found.unwrap_or_else(|| panic!("{shown}")).1
+}
+
+const PULL: &str = "https://h.invalid/o/r/pull/12";
+
+#[test]
+fn a_gate_that_waits_for_others_is_hidden_and_counted_also_with_a_card() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        // Without a follower, every gate is for the person, with a card or without.
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        assert!(s.run("inbox").starts_with("1 needs you\n"));
+        write_card(s, TITLE);
+        let tip = s.tip("pefleet/a").trim().to_string();
+        let card = format!("card --goal a --commit {tip} card.json");
+        assert!(!s.run(&card).contains("hides it"));
+        assert!(s.run("inbox").starts_with("1 needs you\n"));
+
+        // As long as the follower has said nothing, nobody knows better.
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        assert!(s.run("inbox").starts_with("1 needs you\n"));
+        s.run("tick");
+        let shown = s.run("inbox");
+        let first = "nothing needs you · hidden: 1 waits for others\n";
+        assert!(shown.starts_with(first), "{shown}");
+        assert_eq!(
+            hidden_lines(&shown),
+            format!("a \"{TITLE}\" · others: #12 waits for a review by bob · {PULL}\n")
+        );
+        let said = s.run(&card);
+        let why = "The inbox hides it while the goal waits for others.";
+        assert!(said.contains(why), "{said}");
+
+        // A question is always for the person.
+        assert!(!s.run("card release card.json").contains("hides it"));
+        let shown = s.run("inbox");
+        let first = "1 needs you · hidden: 1 waits for others\n";
+        assert!(shown.starts_with(first), "{shown}");
+
+        // The answer stays, and the list says that it may be wrong.
+        write(&s.home().join("says"), "no JSON");
+        s.run("tick");
+        let shown = s.run("inbox");
+        assert!(shown.starts_with(first), "{shown}");
+        assert!(shown.contains("the follower is broken: "), "{shown}");
+    });
+}
+
+#[test]
+fn a_gate_with_a_move_of_the_person_is_listed_and_says_what_it_is() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        for (next, text) in [
+            ("others", "#12 waits for a review by bob"),
+            ("you", "alice wants changes on #12"),
+            ("merge", "#12 can be merged"),
+            ("over", "#12 is merged"),
+        ] {
+            says(s, next, text, &[]);
+            s.run("tick");
+            let shown = s.run("inbox");
+            let is_listed = shown.starts_with("1 needs you\n");
+            assert_eq!(is_listed, next != "others", "{shown}");
+            if is_listed {
+                assert!(
+                    shown.contains(&format!("\nNEXT MOVE\n  {text}, for ")),
+                    "{shown}"
+                );
+                assert!(shown.contains(&format!("\n  {PULL}\n")), "{shown}");
+                assert!(shown.contains("pefleet approve a\n"), "{shown}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_gate_that_waits_for_its_worker_is_hidden_until_a_watcher_asks_for_the_person() {
+    play_on_one_terminal(|s| {
+        s.extension("w/ci", "exit 0");
+        at_gate_watched_by(s, &["w/ci"]);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "worker", "#12 conflicts with its base", &[]);
+        s.run("tick");
+        let first = "nothing needs you · hidden: 1 waits for a worker\n";
+        let shown = s.run("inbox");
+        assert!(shown.starts_with(first), "{shown}");
+        assert_eq!(
+            hidden_lines(&shown),
+            format!("a · worker: #12 conflicts with its base · {PULL}\n")
+        );
+
+        // The follower goes on saying that it is up to the worker, but the watcher knows more.
+        s.extension("w/ci", "echo 'the login has expired'; exit 20");
+        s.run("tick");
+        let shown = s.run("inbox");
+        assert!(shown.starts_with("1 needs you\n"), "{shown}");
+        assert!(shown.contains("w/ci: the login has expired"), "{shown}");
+
+        s.extension("w/ci", "printf 'ci:1\\nThe build fails\\n'; exit 10");
+        s.behave("a", "working");
+        s.run("tick");
+        assert!(s.run("list").contains("working on an errand"));
+        let shown = s.run("inbox");
+        assert!(shown.starts_with(first), "{shown}");
+        assert_eq!(
+            hidden_lines(&shown),
+            "a · worker: Its worker is on an errand.\n"
+        );
+        // Only the person can answer a dialog.
+        s.edit("a", "dialog_since", Value::from(5));
+        let shown = s.run("inbox");
+        assert!(
+            shown.starts_with("1 needs you, and goes first\n"),
+            "{shown}"
+        );
+        assert!(shown.contains("Answer it there."), "{shown}");
+    });
+}
+
+#[test]
+fn with_a_follower_parked_goals_and_dialogs_are_listed_as_before() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("add parked B");
+        s.edit("parked", "status", Value::from("park"));
+        s.edit("parked", "parked_at", Value::from(5));
+        s.edit("parked", "park_reason", Value::from("which format counts?"));
+        s.run("add asks C");
+        s.behave("asks", "blocked");
+        s.run("tick");
+        s.run("tick");
+        let shown = s.run("inbox");
+        let first = "2 need you, 1 first · hidden: 1 waits for others\n";
+        assert!(shown.starts_with(first), "{shown}");
+        assert!(shown.contains("which format counts?"), "{shown}");
+        assert!(shown.contains("Answer it there."), "{shown}");
+    });
+}
+
+#[test]
+fn one_key_shows_what_is_hidden_and_hides_it_again() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        let (mut view, mut inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("h shows 1 that waits for somebody else.");
+        let first = "nothing needs you · hidden: 1 waits for others";
+        assert!(screen.contains(first), "{screen}");
+        send(&mut view, "h");
+        let screen = view.wait_until_it_shows("WAIT FOR OTHERS");
+        assert!(screen.contains("#12 waits for a review by bob"), "{screen}");
+        send(&mut view, "h");
+        view.wait_until_it_shows("h shows 1 that");
+        send(&mut view, "q");
+        assert_eq!(inbox.ends(), Some(0));
     });
 }

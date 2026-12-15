@@ -125,6 +125,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - A later answer goes before an earlier one. If it says stop, stop.
 - Then do it, and close the card with `--say` and what came of it: `pefleet card --close NAME --say "Pushed v0.13.0."`. If it did not work, or the person has to do something, write a new card that says so.
 - **If your own permissions refuse it, do not look for another way.** Write a card that says what was refused, and which sentence the person can type in your chat.
+- If `card` says that the inbox hides the goal, its gate waits for others or for its worker, and the person does not see the card. If they have to decide something now, write it as a question of your own, with a name.
 - If `card` says that no inbox is open, put the whole report into the chat too. Otherwise one line with the title is enough.
 - When you take over, `pefleet inbox` also prints what was answered. If another session has read an answer and not closed the card, find out first whether it has been done. Only then `--take --again`.
 - A session that does not look after the queue waits for the answer to its own question with `pefleet wait --card NAME` in the background.

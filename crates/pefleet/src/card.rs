@@ -4,6 +4,7 @@
 use std::io::Write;
 
 use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, is_name};
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue};
@@ -154,15 +155,31 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let all = cards.all();
     let count = all.iter().filter(|card| place.has(card)).count();
     drop(locked);
-    let are = if count == 1 { "card is" } else { "cards are" };
-    let unseen = match cards.is_one_open() {
-        true => "",
-        false => ". No inbox is open, so say it in the chat as well.",
+    let goal = queue.as_ref().and_then(|queue| queue.goal(name));
+    let goal = goal.filter(|_| card.goal.is_some());
+    // An agent would wait for an answer to what nobody sees.
+    let whom = match goal.and_then(|goal| goal.waits_elsewhere(&engine.settings.kernel)) {
+        None => None,
+        Some(Turn::Worker) => Some("its worker"),
+        Some(_) => Some("others"),
     };
+    let mut more = Vec::new();
+    if !cards.is_one_open() {
+        more.push("No inbox is open, so say it in the chat as well.".to_string());
+    }
+    if let Some(whom) = whom {
+        more.push(format!(
+            "The inbox hides it while the goal waits for {whom}. If the person has to decide something now, ask with a card about no goal."
+        ));
+    }
+    let more = more.into_iter().map(|more| format!(" {more}"));
+    let more: String = more.collect();
+    let are = if count == 1 { "card is" } else { "cards are" };
+    let end = if more.is_empty() { "" } else { "." };
     say(&format!(
-        "card \"{}\" ({count} {are} open {}){unseen}",
+        "card \"{}\" ({count} {are} open {}){end}{more}",
         title(&card),
-        place.in_words()
+        place.in_words(),
     ));
     // The daemon has told about a goal when it stopped.
     if is_first && card.goal.is_none() {
