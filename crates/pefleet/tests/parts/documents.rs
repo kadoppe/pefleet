@@ -213,7 +213,7 @@ fn the_skills_begin_in_the_same_way() {
         sections.entry(section).or_default().push(skill);
     }
     let count: usize = sections.values().map(Vec::len).sum();
-    assert!(count >= 4, "only {count} skills found");
+    assert!(count >= 5, "only {count} skills found");
     let groups: Vec<_> = sections.values().collect();
     assert!(groups.len() == 1, "not the same in all skills: {groups:?}");
 }
@@ -229,6 +229,64 @@ fn the_skills_say_the_same_about_what_a_worker_may_do() {
             .unwrap_or_else(|| panic!("{name} does not say it"))
     });
     assert_eq!(said[0], said[1]);
+}
+
+/// An issue from the skill has to look like one from the form.
+#[test]
+fn the_skill_for_feedback_has_the_questions_of_the_forms() {
+    let skill = read(&root().join("claude-plugin/skills/give-feedback/SKILL.md"));
+    for form in ["bug", "idea"] {
+        let path = format!(".github/ISSUE_TEMPLATE/{form}.yml");
+        let labels = between(&read(&root().join(&path)), "      label: ", '\n');
+        assert!(labels.len() >= 2, "only {labels:?} in {path}");
+        for label in labels {
+            assert!(
+                skill.contains(&format!("\"{label}\"")),
+                "not in the skill: {label}, from {path}"
+            );
+        }
+    }
+}
+
+/// A run that nobody watches may call only what the documentation lists. So it has to list what the skill calls, in the
+/// same form, and nothing else.
+#[test]
+fn what_a_daily_run_may_call_is_what_the_skill_calls() {
+    let skill = read(&root().join("claude-plugin/skills/give-feedback/SKILL.md"));
+    let page = read(&root().join("docs/OPERATING.md"));
+    let (_, page) = page.split_once("--allowedTools ").unwrap();
+    let (allowed, refused) = page.split_once("--disallowedTools ").unwrap();
+    for command in ["gh issue create", "gh issue new", "gh api"] {
+        let rule = format!("\"Bash({command} *)\"");
+        assert!(refused.contains(&rule), "{command} is not refused");
+    }
+    let rules = between(allowed, "\"Bash(", ')');
+    // Does a command begin, go on and end as the rule says?
+    let fits = |rule: &str, command: &str| {
+        let (begin, end) = rule.split_once('*').unwrap_or((rule, ""));
+        let rest = command.strip_prefix(begin);
+        rest.is_some_and(|rest| rest.ends_with(end) && (rule.contains('*') || rest.is_empty()))
+    };
+    let (_, own) = skill.split_once("\n## For this skill\n").unwrap();
+    // The one with "@me" is for after filing, when somebody is there.
+    let begins = ["pefleet ", "printenv ", "gh issue list ", "gh issue view "];
+    let is_call =
+        |code: &&str| begins.iter().any(|begin| code.starts_with(begin)) && !code.contains("@me");
+    let called: Vec<_> = own.split('`').filter(is_call).collect();
+    for command in &called {
+        let fitting = rules.iter().any(|rule| fits(rule, command));
+        assert!(fitting, "no rule for {command}");
+    }
+    // These are in "Before you begin", which all skills have.
+    let before = ["pefleet help", "pefleet check", "pefleet --version"];
+    for rule in &rules {
+        let mut used = before.iter().chain(&called);
+        assert!(
+            used.any(|command| fits(rule, command)),
+            "the skill does not call {rule}"
+        );
+    }
+    assert!(allowed.contains("\"Edit(~/.local/state/pefleet/feedback/**)\""));
 }
 
 /// The table in the README is the only list of the pages.
@@ -263,4 +321,34 @@ fn the_settings_of_the_shipped_extensions_are_on_a_page() {
     assert!(names.len() > 5, "only {names:?} found");
     let missing: Vec<_> = names.iter().filter(|name| !docs.contains(*name)).collect();
     assert!(missing.is_empty(), "on no page in docs/: {missing:?}");
+}
+
+/// GitHub shows the drawing as an image, where no script runs and nothing is fetched. A name without its keyframes would
+/// leave a part of the story standing from the beginning, and an animation with another length would drift away.
+#[test]
+fn the_drawing_in_the_readme_stands_alone() {
+    let drawing = read(&root().join("docs/story.svg"));
+    let rest = drawing.replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
+    for outside in [
+        "<script",
+        "<foreignObject",
+        "//",
+        "data:",
+        "@import",
+        "@font-face",
+    ] {
+        assert!(!rest.contains(outside), "{outside} in docs/story.svg");
+    }
+    let (still, moving) = drawing
+        .split_once("@media (prefers-reduced-motion: no-preference)")
+        .expect("nothing is said about people who want less motion");
+    assert!(!still.contains("animation:") && !still.contains("animation-name:"));
+    assert_eq!(moving.matches("animation: ").count(), 1);
+    assert!(!moving.contains("animation-duration") && !moving.contains("animation-delay"));
+    let names = between(moving, "animation-name: ", ' ');
+    assert!(!names.is_empty());
+    for name in names {
+        let frames = format!("@keyframes {name} {{");
+        assert_eq!(moving.matches(&frames).count(), 1, "{frames}");
+    }
 }
