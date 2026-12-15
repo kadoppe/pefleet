@@ -1546,3 +1546,24 @@ fn quick_decisions_come_first_among_what_needs_a_person() {
     find(&draw(&object), " quick ");
     find(&small(&object), "quick");
 }
+
+#[test]
+fn a_quick_decision_that_holds_up_others_stays_inside_of_the_panel() {
+    let mut object = object();
+    let goals = (0..12).map(|n| {
+        let name = format!("search-results-tags-{n:02}");
+        json!({"goal": name, "status": "gate", "step": "decide", "steps": [], "holds_up": ["a", "b", "c"],
+            "needs_person": {"why": "gate", "since": 1797165000, "text": "", "gate": "decide", "commit": null,
+                "quick_decision": true}})
+    });
+    object["goals"] = goals.collect();
+    for (width, has_room) in [(110, false), (140, true)] {
+        let grid = picture(&object, &sized(&object, (width, 38)));
+        let text = grid.text();
+        let (_, y) = find(&grid, " quick ");
+        assert_eq!(grid.cell(width - 1, y).unwrap().ch, '│', "{text}");
+        let line = text.lines().nth(y).unwrap();
+        assert_eq!(line.contains("holds up 3"), has_room, "{text}");
+        assert_eq!(line.contains("hold"), has_room, "{text}");
+    }
+}

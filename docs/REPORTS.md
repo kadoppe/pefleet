@@ -94,9 +94,9 @@ NOT NOW
 - **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. A goal at a gate with `hold` counts as having no resources, so what waits for it is in `other` too. `--json` has all of them.
 - **SLOTS** says what the workers were used for, and not what others waited for. The step with the most work is often not the one that holds things up.
 - **READY** is about goals that had not started although those that they come `after` were done. Their waiting counts while all slots were taken, added up over the goals, also if a resource was missing as well. The history does not know their names, and if you add a goal or change its `after`, that counts only from the next move of any goal on. So the time is not exact. The line is missing if no such goal waited while all slots were taken, and none was left at the end.
-- **PERSON** names the three places where a goal waited for a person longest, below the sums. Only the time in the period counts, and if the goal came to the same gate again, that is added. `still there` means that it waits there now, whenever the period ended. A goal on an errand does not wait for a person in that time.
+- **PERSON** names the three places where a goal waited for a person longest, below the sums. Only the time in the period counts, and if the goal came to the same gate again, that is added. Only a quick decision and a later look at the same gate are two entries. `still there` means that it waits there now, whenever the period ended. A goal on an errand does not wait for a person in that time.
 - **PERSON** also says for how long nobody worked while goals were at gates or parked, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
-- **PERSON** has one more line if goals waited for [quick decisions](PIPELINES.md#quick-decisions). That time is a part of the time at gates. What an older pefleet has recorded counts as time at other gates.
+- **PERSON** has one more line if goals waited for [quick decisions](PIPELINES.md#quick-decisions). That time is a part of the time at gates. If an older pefleet has recorded the arrival, the time counts as that at other gates once the goal has left the gate.
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
 
 **These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and the first two go away once no goal needs them any more:
@@ -195,7 +195,7 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
  "limits":[{"at":1797161280,"limit":4}],"done":[{"goal":"search","at":1797161913,"last_step":"land"}],
  "waiting":[{"before":"land","kind":"resource","name":"suite","used_by":"suite","holder":"working","slots_full":true,"secs":1797,"goals":["tags"]}],
  "in_line":{"start":1,"end":3},"slots":{"full_secs":5259,"ready_secs":3120},"not_started":{"waited_secs":4860,"end":2},
- "person":{"gate_secs":4736,"parked_secs":2949,"alone_secs":0,"waits":[{"goal":"search","step":"impl","state":"parked","secs":2899,"still":false}]},
+ "person":{"gate_secs":4736,"quick_secs":0,"quick_goals":0,"parked_secs":2949,"alone_secs":0,"waits":[{"goal":"search","step":"impl","state":"parked","quick_decision":false,"secs":2899,"still":false}]},
  "steps":[{"step":"suite","ended":10,"working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
  "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
 ```

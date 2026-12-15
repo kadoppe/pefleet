@@ -156,7 +156,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```
 
    ```json
-   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
+   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
    [What these keys mean](#the-keys-of-gates) is below.
@@ -233,7 +233,7 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `since` | When the goal came to this gate, in seconds since 1970 |
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
-| `quick_decision` | `true` if the goal waits for a [quick decision](PIPELINES.md#quick-decisions) |
+| `quick_decision` | `true` if the gate needs only a [quick decision](PIPELINES.md#quick-decisions). As with any gate, `errand`, `conditions` and `next_move` say whether it is up to you at the moment |
 | `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
 | `branch`, `worktree` | Where the work is. `worktree` is `null` if the goal has none, and `branch` if none is known |
 | `commit` | Where the goal arrived, or where an errand that succeeded has left it. `null` if that is not known |
@@ -241,6 +241,6 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `conditions`, `ask_person`, `look` | See below |
 | `next_move` | Who has the next move, if a [follower](OPERATING.md#who-has-the-next-move) has said it: `next`, `text`, `url`, `since` and `at`. `null` without one, before its first answer, and if there is nothing to follow |
 
-All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from`, `conditions`, `ask_person`, `look` and `next_move`, which can still change.
+All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from`, `conditions`, `ask_person`, `look`, `next_move` and `quick_decision`, which can still change.
 
 `conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.

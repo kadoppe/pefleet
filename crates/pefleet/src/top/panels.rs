@@ -545,8 +545,10 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Ve
         if need.quick {
             x = grid.put(x, y, " quick ", block(GREEN)) + 1;
         }
-        if need.holds_up > 0 {
-            x = grid.put(x, y, &format!(" holds up {} ", need.holds_up), block(AMBER)) + 1;
+        let holds_up = format!(" holds up {} ", need.holds_up);
+        // Beside a long name, there is not always room for both blocks. This one is also in the view of the goal.
+        if need.holds_up > 0 && x + columns(&holds_up) <= end {
+            x = grid.put(x, y, &holds_up, block(AMBER)) + 1;
         }
         let (x, y) = if lines == 1 {
             (x, y)
