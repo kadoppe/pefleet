@@ -127,12 +127,12 @@ fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
     let how = settings.harness().skills_update()?;
     let before = before.unwrap_or("an older version");
     let mut text = format!(
-        "pefleet is {OURS} now, and was {before} at the last call. Its skills are updated separately, so those in this session may be older. Ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
+        "pefleet is {OURS} now, and was {before} at the last call. If this session uses its skills, they may be older, because they are updated separately. Then ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
     );
     if daemon::running(&settings.home).is_some() {
         let (stop, start) = (settings.command("stop"), settings.command("start"));
         text += &format!(
-            ". The daemon goes on with the version that it was started with. To change that: {stop}, then {start}"
+            ". If the daemon that runs was started before the update, it goes on with the old version until: {stop}, then {start}"
         );
     }
     Some(Event::new("updated", None, now(), text))

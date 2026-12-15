@@ -1,5 +1,6 @@
 //! Whether the skills for agents know what pefleet can do. An agent does not use what no skill names. So each command,
-//! option, event of `wait` and setting is named in a skill, or in [`OMITTED`] with the reason why not.
+//! option, event of `wait` and setting is named in a skill, or in [`OMITTED`] with the reason why not. Of the settings,
+//! these are the ones in the table of docs/REFERENCE.md, and not those that a shipped extension reads.
 //!
 //! This reads files and runs nothing. It cannot see whether a skill says the right thing, or whether `wait` has an event
 //! that its table in docs/OPERATING.md lacks. A review has to look for that.
@@ -34,6 +35,11 @@ const OMITTED: &[Omitted] = &[
         Kind::Command,
         &["top"],
         "a view for the eyes of a person. An agent has `list` and `gates`",
+    ),
+    (
+        Kind::Command,
+        &["state"],
+        "for programs that show the queue. An agent has `list` and `gates`",
     ),
     (
         Kind::Command,
@@ -84,7 +90,7 @@ const OMITTED: &[Omitted] = &[
             "add --branch",
             "add --agent-args",
         ],
-        "the pipeline and the settings say it for most goals, and `pefleet help` explains them",
+        "the pipeline and the settings say it for most goals",
     ),
     (
         Kind::Option,
@@ -104,9 +110,6 @@ const OMITTED: &[Omitted] = &[
             "opened --json",
             "times --json",
             "wait --json",
-            "state --span",
-            "state --work",
-            "state --all",
         ],
         "for programs",
     ),
@@ -155,7 +158,7 @@ const OMITTED: &[Omitted] = &[
             "PEFLEET_COMMAND_WAIT",
             "PEFLEET_TRANSCRIPT_TAIL",
         ],
-        "a limit with a default that fits. `setup` proposes one only for a reason that it has found",
+        "a limit or a switch with a default that fits. `setup` proposes one only for a reason that it has found",
     ),
     (
         Kind::Setting,
@@ -331,7 +334,7 @@ fn has(code: &str, name: &str) -> bool {
     })
 }
 
-/// Does it call this command, with or without `pefleet` before it?
+/// Does it begin with this command, or have it after `pefleet`?
 fn calls(code: &str, command: &str) -> bool {
     let begins = |rest: &str| {
         let after = rest.strip_prefix(command);
@@ -347,7 +350,11 @@ fn is_named(kind: Kind, name: &str, skills: &[String]) -> bool {
             .any(|skill| code(skill).iter().any(|line| fits(line)))
     };
     match kind {
-        Kind::Command => any(&|line| line.iter().any(|code| calls(code, name))),
+        // With `pefleet` before it at least once, because `state` and `done` are also keys and events
+        Kind::Command => any(&|line| {
+            line.iter()
+                .any(|code| has(code, &format!("pefleet {name}")))
+        }),
         // Beside its command, because many commands have a `--json`
         Kind::Option => {
             let (command, option) = name.rsplit_once(' ').unwrap();
@@ -460,7 +467,7 @@ fn a_gap_and_an_entry_that_is_out_of_date_are_found() {
     let skill = "\
 # A skill
 
-Run `pefleet list --json`. `clean` is for later, `reset ID` too, and done is a word.
+Run `pefleet list --json`. `pefleet clean` is for later, `pefleet reset ID` too, and done is a word.
 
 ## Wait without polling
 
@@ -472,7 +479,7 @@ Run `pefleet list --json`. `clean` is for later, `reset ID` too, and done is a w
 PEFLEET_A_B=1 pefleet extension new x
 ```
 
-`done ID` ends it. `PEFLEET_C` is a setting.
+`pefleet done ID` ends it. `PEFLEET_C` is a setting.
 ";
     let found = |skill: &str, omitted: &[Omitted]| {
         let problems = problems(&names, &[skill.into()], omitted);
@@ -503,7 +510,7 @@ PEFLEET_A_B=1 pefleet extension new x
 
     // A command, and an event that is only named elsewhere
     let less = skill
-        .replace("`clean` is", "clean is")
+        .replace("`pefleet clean` is", "`clean` is")
         .replace("- `done`, ", "- ");
     assert_eq!(
         found(&less, omitted),

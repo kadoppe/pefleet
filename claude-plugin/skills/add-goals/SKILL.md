@@ -26,7 +26,7 @@ A worker gets only the text that you write. It does not know this conversation, 
 ## 2. Check the facts
 
 - Is it still needed? Look at the code, the recent commits, and the open branches and pull requests, also those of other people. If it is about a bug, is the bug still there?
-- Has somebody begun it already? `pefleet adopt` takes over work on a branch at a later step, so that no worker begins anew. "Taking over existing work" in the documentation.
+- Has somebody begun it already? `pefleet adopt` takes over work on a branch at a later step, so that no worker begins anew. Ask first whose work it is, and whether an agent or another tool still drives it, which has to stop before. "Taking over existing work" in the documentation.
 - Is everything that it builds on committed? A goal starts from a commit and does not see uncommitted changes. "Starting point" in the documentation says from which one.
 - Keep what you found. It goes into the brief as a fact, so that the worker does not have to find it again. Mark what you only assume.
 
