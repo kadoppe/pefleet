@@ -22,8 +22,8 @@
 #                    its argument. It plays what the agent does before it goes on as in behavior/<name>
 #   open/<workspace> a workspace that was made and not closed, as it is in workspace list. Those of workers are w1, w2 and so
 #                    on. worktree open makes one for the repository itself, r1 and so on, unless one is open there, and that stays
-#   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   closed.log       the places of workers that were really closed, one per line. The stand-ins for the other terminals write it too
+#   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
 #   no-tab-rename    if this file exists, tab rename fails

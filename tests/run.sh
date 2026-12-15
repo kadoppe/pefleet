@@ -3049,7 +3049,8 @@ herdr_test_clean_of_an_adopted_goal_leaves_its_terminal() {
   with_agent; quiet adopt final --worktree "$OLD" --agent searcher; quiet p approve x; eq "done" "$(status x)"
   touch "$OLD/junk"; ng quiet p clean x; ok test -d "$OLD"; rm "$OLD/junk"
   has "$(p clean x 2>/dev/null)" "herdr agent rename pf-x searcher"
-  ng test -e "$OLD"; ok quiet git rev-parse --verify refs/heads/feature/x; eq 0 "$(closed)"; ok test -e "$STUB/agents/pf-x"
+  ng test -e "$OLD"; ok quiet git rev-parse --verify refs/heads/feature/x; ok test -e "$STUB/agents/pf-x"
+  eq 0 "$(calls '^workspace close')" "nobody even asks"
   has "$(p rm x)" "herdr agent rename pf-x searcher"
 }
 

@@ -197,7 +197,7 @@ fn a_place_that_somebody_uses_is_not_closed() {
         s.refused("clean b");
         is_whole(s, "a");
         is_whole(s, "b");
-        assert_eq!(s.closed(), 0);
+        assert_eq!(s.asked_to_close(), 0);
     });
 }
 
