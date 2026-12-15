@@ -1,21 +1,25 @@
-//! `card`: write down what a person has to decide, so that it stays until they have. It changes nothing in the queue.
+//! `card`: write down what a person has to decide, so that it stays until they have, read what they have answered, and say
+//! what came of it. It changes nothing in the queue.
 
-use std::path::Path;
+use std::io::Write;
 
 use pefleet_kernel::cards::{Card, Fit, Stop, Text, is_name};
 use pefleet_kernel::json::text;
+use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::cards::{Cards, Locked, place_is_gone};
-use crate::engine::{Engine, Failure, now, say};
+use crate::cards::{Cards, Locked, Place, id};
+use crate::drivers::Harness;
+use crate::engine::{Engine, Failure, complain, now, say};
 use crate::facts;
 use crate::options::{Done, Options, need_queue, read_text, told};
-use crate::queues;
 use crate::screen::harmless;
 use crate::stop;
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --close NAME | card --close --goal ID";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --take NAME [--again] | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT]";
+/// The most characters of a report. It is for a glance.
+const REPORT: usize = 500;
 
 #[derive(Default)]
 struct Wish<'a> {
@@ -23,6 +27,9 @@ struct Wish<'a> {
     commit: Option<&'a str>,
     from: Option<&'a str>,
     close: bool,
+    report: Option<&'a str>,
+    take: bool,
+    again: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
 }
@@ -36,6 +43,9 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--commit" => wish.commit = Some(options.value_of(word)?),
             "--from" => wish.from = Some(options.value_of(word)?),
             "--close" => wish.close = options.flag(word)?,
+            "--say" => wish.report = Some(options.value_of(word)?),
+            "--take" => wish.take = options.flag(word)?,
+            "--again" => wish.again = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
             _ => wish.words.push(word),
@@ -47,13 +57,21 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let wish = wish(words)?;
     let cards = Cards::of(engine.settings.given.as_ref())?;
+    let is_old = wish.close != wish.take;
+    let is_new = !wish.close && !wish.take;
     let (name, file) = match (wish.goal, &wish.words[..]) {
-        (Some(goal), []) if wish.close => (goal, None),
-        (None, [name]) if wish.close => (*name, None),
-        (Some(goal), [file]) if !wish.close && !file.is_empty() => (goal, Some(*file)),
-        (None, [name, file]) if !wish.close && !file.is_empty() => (*name, Some(*file)),
+        (Some(goal), []) if is_old => (goal, None),
+        (None, [name]) if is_old => (*name, None),
+        (Some(goal), [file]) if is_new && !file.is_empty() => (goal, Some(*file)),
+        (None, [name, file]) if is_new && !file.is_empty() => (*name, Some(*file)),
         _ => return told(USAGE),
     };
+    if (wish.report.is_some() && !wish.close)
+        || (wish.again && !wish.take)
+        || (wish.from.is_some() && is_old)
+    {
+        return told(USAGE);
+    }
     if !is_name(name) {
         return told(format!(
             "malformed name: {name}. It begins with a small letter, has only small letters, digits and -, and at most 29 characters"
@@ -62,13 +80,16 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     if wish.goal.is_some() {
         need_queue(engine)?;
     }
-    if wish.commit.is_some() && (wish.close || wish.goal.is_none()) {
+    if wish.commit.is_some() && (is_old || wish.goal.is_none()) {
         return told("--commit says what you have read of a goal, so it needs --goal and a text");
     }
-    let place = Place::of(engine)?;
+    let place = Place::of(&engine.settings)?;
     let Some(file) = file else {
         engine.settings.stop.get_or_insert_with(stop::listen);
-        return close(engine, &cards, &place, &wish, name);
+        return match wish.take {
+            true => take(engine, &cards, &place, &wish, name),
+            false => close(engine, &cards, &place, &wish, name),
+        };
     };
     let written = read_text(&engine.settings, file, "card")?;
     // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
@@ -81,16 +102,21 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         Some(goal) => about_goal(engine, goal, wish.commit)?,
         None => About::default(),
     };
+    if let Some(stop) = &about.stop {
+        text.may_stand_at(stop)?;
+    }
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
+    let me = engine.asker();
     let mut card = Card {
         from: from.unwrap_or(&place.called).into(),
         text,
         stop: about.stop,
         commit: about.commit,
         files: about.files,
-        by: engine.asker(),
-        ..place.card(name, wish.goal.is_some())
+        worker: me.as_deref().and_then(|me| worker(engine, me)),
+        by: me,
+        ..place.card(name, wish.goal.is_some(), now())
     };
 
     let locked = lock(engine, &cards)?;
@@ -99,51 +125,162 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     if place.is_over(&card, queue.as_ref()) {
         return told(format!("{name} has moved on in the meantime"));
     }
-    // With a better text, a question does not look new. At another stop, it is another one.
-    let before = locked.same(&card).filter(|before| before.stop == card.stop);
+    let before = locked.same(&card);
+    let is_first = before.is_none();
     if let Some(before) = before {
-        card.asked_at = before.asked_at;
+        need_no_answer(engine, &before)?;
+        if !before.answers.is_empty() {
+            // What was answered is over, and this is another question, perhaps with the same words.
+            locked.close(&before, None, now())?;
+        } else if before.stop == card.stop {
+            // With a better text, a question does not look new. At another stop, it is another one.
+            card.asked_at = before.asked_at;
+        }
     }
     locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
     locked.write(&card)?;
     let all = cards.all();
     let count = all.iter().filter(|card| place.has(card)).count();
     drop(locked);
-    let cards = if count == 1 { "card is" } else { "cards are" };
+    let are = if count == 1 { "card is" } else { "cards are" };
+    let unseen = match cards.is_one_open() {
+        true => "",
+        false => ". No inbox is open, so say it in the chat as well.",
+    };
     say(&format!(
-        "card \"{}\" ({count} {cards} open {})",
+        "card \"{}\" ({count} {are} open {}){unseen}",
         title(&card),
         place.in_words()
     ));
+    // The daemon has told about a goal when it stopped.
+    if is_first && card.goal.is_none() {
+        let from: String = harmless(&card.from).collect();
+        engine.notify(&format!("pefleet: a question from {from}"), &title(&card));
+    }
     Ok(())
 }
 
+/// The command that reads the answer of a card
+fn take_command(engine: &Engine, card: &Card) -> String {
+    let goal = if card.goal.is_some() { "--goal " } else { "" };
+    engine
+        .settings
+        .command(&format!("card --take {goal}{}", card.name))
+}
+
+/// An answer that nobody has read must not go away with its card.
+fn need_no_answer(engine: &Engine, card: &Card) -> Done {
+    match card.waiting_answer() {
+        None => Ok(()),
+        Some(_) => told(format!(
+            "{} has been answered. Read that first: {}",
+            card.name,
+            take_command(engine, card)
+        )),
+    }
+}
+
 fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) -> Done {
-    if wish.from.is_some() {
-        return told(USAGE);
+    let report = wish.report.map(str::trim);
+    if report.is_some_and(|report| report.is_empty() || report.chars().count() > REPORT) {
+        return told(format!(
+            "--say is what you have done, in one to three sentences with at most {REPORT} characters"
+        ));
     }
     let locked = lock(engine, cards)?;
     let queue = queue(engine);
-    let same = |other: &Card| other.name == name && other.goal.as_deref() == wish.goal;
-    let others = || cards.all().into_iter().filter(same);
-    // A question can be from before there was a queue here, or from a place to which nobody can go any more.
-    let is_here = |other: &Card| other.dir.is_some() && other.dir == place.here;
-    let card = locked.same(&place.card(name, wish.goal.is_some()));
-    let card = card.or_else(|| others().find(|other| is_here(other) || place_is_gone(other)));
-    let Some(card) = card else {
-        let what = if wish.goal.is_some() { "about " } else { "" };
-        let other = others().next().and_then(|other| other.home.or(other.dir));
-        let other = other.map(|place| format!(". There is one in {place}"));
-        return told(format!(
-            "there is no open card {what}{name} {}{}",
-            place.in_words(),
-            other.unwrap_or_default()
-        ));
-    };
-    locked.close(&card, now())?;
+    let card = place.find(cards, name, wish.goal.is_some())?;
+    need_no_answer(engine, &card)?;
+    locked.close(&card, report, now())?;
     locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
     say(&format!("closed \"{}\"", title(&card)));
     Ok(())
+}
+
+/// Print the last answer. From then on, it is used: the person cannot take it back any more, and no other session gets it
+/// by accident.
+fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) -> Done {
+    let found = place.find(cards, name, wish.goal.is_some())?;
+    // git can take long, so this comes before the lock. If it does not answer, nobody has read anything.
+    let fit = fit(engine, place, &found)?;
+    let me = engine.asker();
+    let locked = lock(engine, cards)?;
+    let card = locked.same(&found).filter(|card| id(card) == id(&found));
+    let Some(mut card) = card else {
+        return told(format!("the card {name} has changed just now. Try again"));
+    };
+    let Some(last) = card.answers.last_mut() else {
+        return told(format!("nobody has answered {name} yet"));
+    };
+    let is_mine = me.is_some() && last.taken_by == me;
+    if let Some(at) = last.taken_at.filter(|_| !is_mine && !wish.again) {
+        let who = match last.taken_by {
+            Some(_) => "another session",
+            None => "somebody without a session",
+        };
+        return told(format!(
+            "the answer to {name} was taken {} ago by {who}. If that one is gone, find out what it has done, and then use --again",
+            fmt_secs((now() - at).max(0))
+        ));
+    }
+    let answer = last.clone();
+    let is_new = last.taken_at.is_none();
+    (last.taken_at, last.taken_by) = (Some(now()), me.clone());
+    let text = &card.text;
+    let shown = json!({
+        "name": card.name, "goal": card.goal, "answer": answer.answer, "option": answer.option,
+        "text": answer.text, "own": me.is_some() && card.by == me, "worker": card.worker,
+        "at": answer.at, "taken_at": answer.taken_at, "via": answer.via, "fit": fit,
+        "card": {"title": text.title, "about": text.about, "decide": text.decide,
+            "recommend": text.recommend, "unsure": text.unsure, "options": text.options},
+    });
+    // In this order: if this ends in between, the answer is printed again, and not lost.
+    let mut out = std::io::stdout();
+    writeln!(out, "{shown:#}")
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("cannot print the answer, so it still waits: {error}"))?;
+    if is_new || !is_mine {
+        locked.write(&card)?;
+    }
+    if let Some(Fit::Changed | Fit::Over) = fit {
+        complain(
+            "The goal or its work is not as it was when the card was written, so the answer is about something else. Ask again before you act",
+        );
+    }
+    Ok(())
+}
+
+/// Is the card still about its goal? `None` if nobody can tell from here.
+fn fit(engine: &Engine, place: &Place, card: &Card) -> Result<Option<Fit>, Failure> {
+    if card.goal.is_none() {
+        return Ok(Some(Fit::Now));
+    }
+    let Some(queue) = queue(engine).filter(|_| place.has(card)) else {
+        return Ok(None);
+    };
+    let goal = queue.goal(&card.name);
+    if card.fit(goal, None, None) == Fit::Over {
+        return Ok(Some(Fit::Over));
+    }
+    let Some(goal) = goal else {
+        return Ok(None);
+    };
+    let tip = facts::hear_branch_tip(&engine.settings, goal)?;
+    let files = facts::artifacts(&engine.settings, goal);
+    Ok(Some(card.fit(Some(goal), Some(&tip), Some(&files))))
+}
+
+/// The goal whose worker has this session. What a worker asks is no question of whoever looks after the queue.
+fn worker(engine: &Engine, me: &str) -> Option<String> {
+    let queue = queue(engine)?;
+    let harness = engine.settings.harness();
+    let is_me = |goal: &&Goal| {
+        let session = facts::session(&harness, goal);
+        let session = session.and_then(|session| harness.asker_of(&session));
+        session.as_deref() == Some(me)
+    };
+    let goal = queue.goals().iter().find(is_me)?;
+    Some(goal.id().into())
 }
 
 /// Whoever was told to end writes nothing any more.
@@ -164,91 +301,6 @@ fn title(card: &Card) -> String {
 /// `None` if there is none here, or if it cannot be read. Then its cards count as open.
 fn queue(engine: &Engine) -> Option<Queue> {
     engine.store.read().ok()
-}
-
-/// Where a card belongs: to the queue that is found from here, or else to this directory
-struct Place {
-    home: Option<String>,
-    dir: Option<String>,
-    /// This directory, whether or not there is a queue
-    here: Option<String>,
-    called: String,
-}
-
-impl Place {
-    fn of(engine: &Engine) -> Result<Place, Failure> {
-        let settings = &engine.settings;
-        let utf8 = |path: &Path| {
-            let text = path.to_str().map(String::from);
-            text.ok_or_else(|| format!("{} is not UTF-8", path.display()))
-        };
-        let here = settings.here.canonicalize();
-        if engine.store.path.is_file() {
-            let home = queues::home_of(settings);
-            let home =
-                home.map_err(|error| format!("cannot find {}: {error}", settings.home.display()))?;
-            return Ok(Place {
-                home: Some(utf8(&home)?),
-                dir: None,
-                here: here.ok().and_then(|here| utf8(&here).ok()),
-                called: settings.project_name().into(),
-            });
-        }
-        let here = here.map_err(|error| format!("cannot find the current directory: {error}"))?;
-        let called = here.file_name().unwrap_or(here.as_os_str());
-        let dir = Some(utf8(&here)?);
-        Ok(Place {
-            home: None,
-            called: called.to_string_lossy().into_owned(),
-            here: dir.clone(),
-            dir,
-        })
-    }
-
-    /// A card of this place without anything in it
-    fn card(&self, name: &str, about_goal: bool) -> Card {
-        let nothing = String::new;
-        Card {
-            name: name.into(),
-            text: Text {
-                title: nothing(),
-                about: nothing(),
-                decide: nothing(),
-                recommend: nothing(),
-                unsure: nothing(),
-                blocks: None,
-                more: Vec::new(),
-            },
-            goal: about_goal.then(|| name.into()),
-            stop: None,
-            commit: None,
-            files: None,
-            home: self.home.clone(),
-            dir: self.dir.clone(),
-            from: nothing(),
-            by: None,
-            asked_at: now(),
-        }
-    }
-
-    fn has(&self, card: &Card) -> bool {
-        card.home == self.home && card.dir == self.dir
-    }
-
-    /// Nobody knows this of another queue without its settings.
-    fn is_over(&self, card: &Card, queue: Option<&Queue>) -> bool {
-        let Some(queue) = queue.filter(|_| self.has(card)) else {
-            return false;
-        };
-        card.fit(queue.goal(&card.name), None, None) == Fit::Over
-    }
-
-    fn in_words(&self) -> &'static str {
-        match self.home {
-            Some(_) => "in this queue",
-            None => "in this directory",
-        }
-    }
 }
 
 /// What pefleet adds to a card about a goal

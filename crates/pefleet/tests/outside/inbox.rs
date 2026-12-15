@@ -58,7 +58,9 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         ));
         assert_eq!(
             said,
-            format!("card \"{TITLE}\" (1 card is open in this queue)\n")
+            format!(
+                "card \"{TITLE}\" (1 card is open in this queue). No inbox is open, so say it in the chat as well.\n"
+            )
         );
         let shown = s.run("inbox");
         assert!(

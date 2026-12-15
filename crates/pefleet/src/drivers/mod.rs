@@ -674,6 +674,11 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    /// The same for the session with this record
+    fn asker_of(&self, _session: &Path) -> Option<String> {
+        None
+    }
+
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
