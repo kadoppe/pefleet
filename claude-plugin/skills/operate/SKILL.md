@@ -127,6 +127,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - **If your own permissions refuse it, do not look for another way.** Write a card that says what was refused, and which sentence the person can type in your chat.
 - If `card` says that no inbox is open, put the whole report into the chat too. Otherwise one line with the title is enough.
 - When you take over, `pefleet inbox` also prints what was answered. If another session has read an answer and not closed the card, find out first whether it has been done. Only then `--take --again`.
+- A card that says that a program acts on the answer is not yours. The program reads it itself, and `--take` is refused. Do not close it either, unless the person wants that.
 - A session that does not look after the queue waits for the answer to its own question with `pefleet wait --card NAME` in the background.
 
 ## A parked goal

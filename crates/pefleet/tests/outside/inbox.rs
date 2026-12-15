@@ -489,3 +489,87 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
         }
     });
 }
+
+/// The way from a watcher to the person and back, without an agent
+#[test]
+fn a_watcher_asks_the_person_and_acts_on_the_answer() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "watch": ["team/preview"]},
+        ]));
+        s.extension(
+            "team/preview",
+            r#"state=$("$PEFLEET_PROGRAM" card --state preview | jq -er .state) || exit 1
+echo "$state" >>"$PEFLEET_GOAL_STATE/states"
+case $state in
+  open) exit 20 ;;
+  none)
+    jq -n '{title: "Delete the preview?", about: "A", decide: "D", recommend: "R", unsure: "U",
+      options: ["Delete it", "Keep it"], yes: 1}' |
+      "$PEFLEET_PROGRAM" card preview --to team/preview --with "$PEFLEET_GOAL_ID" - || exit 1
+    echo "A question waits in pefleet inbox."
+    exit 20 ;;
+  answered)
+    "$PEFLEET_PROGRAM" card --take preview --to team/preview >"$PEFLEET_GOAL_STATE/answer" || exit 1 ;;
+  taken)
+    "$PEFLEET_PROGRAM" card --take preview --to team/preview >"$PEFLEET_GOAL_STATE/again" || exit 1
+    "$PEFLEET_PROGRAM" card --close preview --say "It is deleted." || exit 1 ;;
+esac"#,
+        );
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:one.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        let files = s.goal_dir("a");
+        let file = |name: &str| fs::read_to_string(files.join(name)).unwrap_or_default();
+        while !file("states").contains("none") {
+            s.run("tick");
+        }
+        let (mut view, _inbox) = s.view("inbox");
+        // The goal itself is at its gate, and older.
+        let screen = view.wait_until_it_shows("preview");
+        send(&mut view, if screen.contains("CHOOSE") { "" } else { "j" });
+        view.wait_until_it_shows("y as 1   1-2 pick");
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("Answer 1, \"Delete it\", to");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Nobody reads this: no daemon is running.");
+
+        // Set back, because whoever looks after the queue would not hear of any answer for 2 minutes.
+        let cards = s.stage.dir.join("state-home/pefleet/cards");
+        let cards = fs::read_dir(&cards)
+            .unwrap()
+            .map(|file| file.unwrap().path());
+        let mut cards = cards.filter(|file| file.extension().is_some_and(|end| end == "json"));
+        let path = cards.next().unwrap();
+        let mut card: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let at = card["answers"][0]["at"].as_i64().unwrap();
+        card["answers"][0]["at"] = json!(at - 121);
+        write(&path, &card.to_string());
+        let said = s.run("wait --timeout-min 0");
+        assert!(!said.contains("preview has an answer"), "{said}");
+
+        s.run("tick");
+        s.run("tick");
+        for (name, is_first) in [("answer", true), ("again", false)] {
+            let answer: Value = serde_json::from_str(&file(name)).unwrap();
+            assert_eq!(answer["option"], 1, "{answer}");
+            assert_eq!(answer["taken_at"].is_null(), is_first, "{answer}");
+        }
+        view.wait_until_it_shows("It is deleted.");
+        assert!(
+            s.goal("a")["errands"].is_null(),
+            "the worker has nothing to do"
+        );
+
+        // The program says itself that it has asked, so nobody hears of one question twice.
+        write_card(s, TITLE);
+        let before = s.notices();
+        assert_eq!(s.run("card other card.json --to team/preview"), "");
+        assert_eq!(s.notices(), before);
+    });
+}

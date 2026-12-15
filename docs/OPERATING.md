@@ -254,19 +254,19 @@ The text is a **card**, which the agent that looks after the queue writes [with 
 - **The names:** with several queues, the name of the project comes before that of the goal, as in `web/search`. Where there is no room for it, the list has `…/search`, and the text of the entry the whole name. [Several queues](REPORTS.md#several-queues) says where the name comes from.
 - **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), and `q` leaves.
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
-- **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
+- **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. If it has the name of a goal beside its own, it goes when that goal is done or no longer in the queue. One with an answer stays until an agent has read that.
 - **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
 - If its output goes to a program or a file, it prints everything once and ends.
 
 #### Answering
 
-What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it.
+What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. If a card says that a program such as `github/comments` acts on your answer, that [program](EXTENSIONS.md#asking-a-person) reads it, and no agent looks at it before.
 
 | Key | What it does |
 |---|---|
 | `y`, `n` | Yes or no |
-| `1` to `6` | One of the options, if the card has some. Then there is no yes or no |
+| `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text |
 | `u` | Take the answer back, as long as nobody has read it |
 
@@ -282,7 +282,7 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 
 **At a gate, only a text goes to the agent.** Say yes or no in the chat, or with `pefleet approve` and `pefleet reject`.
 
-**What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
+**What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. A program only looks from time to time, so there it takes at least 15 minutes, and the entry says when to expect it. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
 
 **Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards, as it can also run `pefleet approve`.
 
@@ -313,17 +313,19 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 ```
 
 - All of the keys are required except `more`, which has links and files, and `options`, with 2 to 6 answers to choose from. An option is one line of at most 100 characters. A card about a gate can have none.
+- `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`.
+- **A program that asks** has to say so with `--to`, and can let its question end with a goal. See [Asking a person](EXTENSIONS.md#asking-a-person).
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 
 #### Reading an answer
 
-`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
+`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer. `wait` never says anything about a card for a [program](EXTENSIONS.md#asking-a-person), because that one reads its answer itself.
 
 ```bash
 pefleet card --take release-date
@@ -341,6 +343,7 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 | `at`, `via` | When and where the person has answered |
 | `taken_at` | When this session has read it before, or `null`. Then it may have begun already |
 | `name`, `goal`, `card` | What the question was |
+| `with` | The goal with which the question ends, or `null` |
 
 - **An answer is for one use.** Another session is refused after that. `--again` is for taking over from one that is gone: find out first what it has done.
 - **Then close the card** with `--say` and what came of it, in at most 500 characters.

@@ -1614,6 +1614,18 @@ then on the person cannot take it back. It is printed first and marked after tha
 the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the
 answer, so nobody acts on that line.
 
+A program can ask too, such as a watcher that has found a comment on a pull request. Its card says who reads the
+answer, and then no agent does: the one that looks first would use the answer up, and the program would wait for ever.
+So an answer can start something without an agent that judges it before. For pefleet nothing is different. The kernel
+says what fits a card and whether it is over, and no decision about a goal looks at one. But the text has to be more exact: a
+person who says yes to a program gets what the program does, and not what they meant. The name of the program is there
+against accidents. It is no lock, for the same reason as above.
+
+A program can read its answer again, and for an agent that would be a mistake. An agent that comes second does not know
+what the first one did. A watcher comes again as a matter of course, because its worker was busy or the network was
+down, and it is built to go on where it has stopped. It also has no session by which one could know it. Such a card can
+end with a goal, because nobody is there who would close it when the goal is done.
+
 An answer proves little about who gave it. Workers run as the same user, so whatever the view can write, they can
 write too. A password or a signature in between would be in their reach as well. So no command gives an answer, the
 view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That

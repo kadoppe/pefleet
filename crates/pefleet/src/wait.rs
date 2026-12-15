@@ -129,7 +129,12 @@ pub fn wait_for_cards(
         let question = place.find(&cards, name, false);
         match (question, place.find(&cards, name, true)) {
             (Err(why), Err(_)) => return Err(Failure::Told(why)),
-            (question, goal) => open.extend(question.into_iter().chain(goal)),
+            (question, goal) => {
+                if let Some(to) = question.as_ref().ok().and_then(|card| card.to.as_deref()) {
+                    return Err(Failure::Told(cards::reads_itself(to, name)));
+                }
+                open.extend(question.into_iter().chain(goal));
+            }
         }
     }
     loop {
@@ -158,7 +163,11 @@ pub fn wait_for_cards(
 }
 
 /// That there is an answer, and how to read it. What it says is not here, so that nobody acts on this line.
+/// `None` also if a program reads it itself.
 fn answered(engine: &Engine, card: &Card) -> Option<Event> {
+    if card.to.is_some() {
+        return None;
+    }
     let at = card.waiting_answer()?.at;
     let goal = card.goal.as_deref();
     let name = &card.name;
@@ -263,7 +272,7 @@ impl Position {
     ) -> Vec<Event> {
         let now = now();
         let mut open = cards.all();
-        open.retain(|card| place.has(card));
+        open.retain(|card| place.has(card) && card.to.is_none());
         let mut told = BTreeMap::new();
         let mut events = Vec::new();
         for card in &open {

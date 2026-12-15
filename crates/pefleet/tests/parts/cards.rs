@@ -658,3 +658,269 @@ fn an_answer_of_a_later_version_is_not_lost() {
     scene.says("web", &TAKE);
     assert_eq!(scene.the_card()["answers"][0]["more"], 3);
 }
+
+const FOR: [&str; 5] = ["card", "ask", "--to", "team/thread", "../card.json"];
+const TAKE_FOR: [&str; 5] = ["card", "--take", "ask", "--to", "team/thread"];
+const STATE: [&str; 3] = ["card", "--state", "ask"];
+
+#[test]
+fn a_program_reads_its_answer_as_often_as_it_wants_and_nobody_else_does() {
+    let scene = Scene::new();
+    // What an extension prints is its answer, so this says nothing.
+    assert_eq!(scene.says("web", &FOR), "");
+    let now = common::now();
+    scene.answer("text", "secret", now - 121);
+    let refused = |words: &[&str], why: &str| {
+        let said = scene.run_as("me", "web", words);
+        assert_eq!(said.code, Some(1), "{words:?}: {}", said.out);
+        assert!(said.err.contains(why), "{words:?}: {}", said.err);
+        assert!(!format!("{}{}", said.out, said.err).contains("secret"));
+    };
+    let own = "team/thread reads the answer to ask itself";
+    refused(&TAKE, own);
+    refused(&["card", "--take", "ask", "--again"], own);
+    refused(&["card", "--take", "ask", "--to", "team/other"], own);
+    refused(&["wait", "--card", "ask", "--timeout-min", "0"], own);
+    // The message names the command that works.
+    refused(&FOR, "pefleet card --take ask --to team/thread");
+    assert!(scene.the_card()["answers"][0]["taken_at"].is_null());
+
+    // After 2 minutes, everybody would hear of an answer to another card.
+    let said = scene.says("web", &["wait", "--timeout-min", "0"]);
+    assert!(!said.contains("answer"), "{said}");
+
+    let first = json_of(&scene.run("web", &TAKE_FOR));
+    assert_eq!(
+        (&first["text"], &first["fit"]),
+        (&json!("secret"), &json!("now"))
+    );
+    assert!(first["taken_at"].is_null(), "{first}");
+    let mut answers = scene.the_card()["answers"].clone();
+    assert!(answers[0]["taken_at"].is_i64(), "{answers}");
+    // Two days later, the person is asked again, and the program still gets what there is.
+    answers[0]["taken_at"] = json!(now - 2 * 86400);
+    scene.edit("answers", answers.clone());
+    let again = json_of(&scene.run("web", &TAKE_FOR));
+    assert_eq!(again["taken_at"], now - 2 * 86400);
+    assert_eq!(scene.the_card()["answers"], answers);
+    let shown = scene.says("web", &["inbox"]);
+    assert!(shown.starts_with("2 need you"), "{shown}");
+    // A later answer is news.
+    scene.answer("text", "stop", now);
+    let later = json_of(&scene.run("web", &TAKE_FOR));
+    assert!(
+        later["text"] == "stop" && later["taken_at"].is_null(),
+        "{later}"
+    );
+
+    let close = ["card", "--close", "ask", "--say", "Done."];
+    assert_eq!(scene.says("web", &close), "");
+}
+
+#[test]
+fn a_card_for_somebody_else_keeps_its_name() {
+    let scene = Scene::new();
+    scene.says("web", &ASK);
+    let refused = scene.run("web", &FOR);
+    assert!(
+        refused
+            .err
+            .contains("ask is the name of another card already"),
+        "{}",
+        refused.err
+    );
+    scene.answer("yes", "", 5);
+    let refused = scene.run("web", &TAKE_FOR);
+    assert!(
+        refused.err.contains("ask is not for team/thread"),
+        "{}",
+        refused.err
+    );
+    assert!(scene.the_card()["answers"][0]["taken_at"].is_null());
+    scene.says("web", &TAKE);
+    scene.says("web", &["card", "--close", "ask"]);
+
+    scene.says("web", &FOR);
+    for words in [
+        &ASK[..],
+        &["card", "ask", "--to", "team/other", "../card.json"],
+    ] {
+        let refused = scene.run("web", words);
+        let why = "another card for team/thread already";
+        assert!(refused.err.contains(why), "{}", refused.err);
+    }
+    assert_eq!(scene.the_card()["to"], "team/thread");
+    // A better text of its own
+    scene.card("Better");
+    scene.says("web", &FOR);
+    assert_eq!(scene.the_card()["title"], "Better");
+    assert_eq!(scene.closed().len(), 1);
+}
+
+#[test]
+fn a_question_ends_with_the_goal_that_it_names() {
+    let scene = Scene::new();
+    let ask = [
+        "card",
+        "ask",
+        "--to",
+        "team/thread",
+        "--with",
+        "a",
+        "../card.json",
+    ];
+    let queue = scene.dir("web/.pefleet/queue.json");
+    let open = read(&queue);
+    let done = open.replace("\"status\":\"gate\"", "\"status\":\"done\"");
+    assert_ne!(done, open);
+    let gone = "{\"version\": 1, \"goals\": []}";
+    for over in [&*done, gone] {
+        write(&queue, &open);
+        scene.says("web", &ask);
+        let shown = scene.says("web", &["inbox"]);
+        assert!(shown.contains("\nask \u{b7} a \u{b7} open for"), "{shown}");
+        // Another gate of the goal changes nothing.
+        scene.gate_since("web", 1000);
+        assert!(scene.says("web", &["inbox"]).contains("Old or new?"));
+
+        // Nobody is asked any more, and the next card tidies up.
+        write(&queue, over);
+        let shown = scene.says("web", &["inbox"]);
+        assert!(!shown.contains("Old or new?"), "{shown}");
+        let before = scene.closed().len();
+        scene.says("web", &["card", "other", "../card.json"]);
+        assert_eq!(scene.the_card()["name"], "other");
+        assert_eq!(scene.closed().len(), before + 1);
+        scene.says("web", &["card", "--close", "other"]);
+
+        // What the person has said stays until the program has read it.
+        write(&queue, &open);
+        scene.says("web", &ask);
+        scene.answer("yes", "", common::now());
+        write(&queue, over);
+        scene.says("web", &["card", "other", "../card.json"]);
+        assert_eq!(scene.open().len(), 2);
+        let shown = scene.says("web", &["inbox"]);
+        assert!(shown.contains("The goal a is over."), "{shown}");
+        let said = scene.run("web", &TAKE_FOR);
+        let answer = json_of(&said);
+        assert_eq!(
+            (&answer["fit"], &answer["with"]),
+            (&json!("over"), &json!("a"))
+        );
+        for name in ["ask", "other"] {
+            scene.says("web", &["card", "--close", name]);
+        }
+    }
+    // Nobody knows how the goal is, so the question stays.
+    write(&queue, &open);
+    scene.says("web", &ask);
+    write(&queue, "{");
+    assert!(scene.says("web", &["inbox"]).contains("Old or new?"));
+
+    for (over, why) in [(gone, "no such goal: a"), (&*done, "a is done")] {
+        write(&queue, over);
+        let refused = scene.run("web", &ask);
+        assert!(refused.err.contains(why), "{}", refused.err);
+    }
+}
+
+#[test]
+fn the_state_of_a_question_uses_nothing_up() {
+    let scene = Scene::new();
+    let state = || {
+        let files = || -> Vec<String> {
+            let all = scene.open().into_iter().chain(scene.closed());
+            all.map(|file| read(&file)).collect()
+        };
+        let before = files();
+        let said = scene.says("web", &STATE);
+        assert_eq!(files(), before);
+        assert!(!said.contains("secret"), "{said}");
+        let said: Value = serde_json::from_str(&said.replace("NOW", "1")).unwrap();
+        assert_eq!(said.as_object().unwrap().len(), 4, "{said}");
+        said
+    };
+    let none = json!({"state": "none", "asked_at": null, "answered_at": null, "taken_at": null});
+    assert_eq!(state(), none);
+    // Such a question of a directory that is gone is not this one.
+    scene.says("gone", &FOR);
+    fs::remove_dir(scene.dir("gone")).unwrap();
+    assert_eq!(state(), none);
+    let refused = scene.run("web", &TAKE_FOR);
+    assert!(
+        refused.err.contains("there is no open card ask"),
+        "{}",
+        refused.err
+    );
+    scene.says("web", &["card", "--close", "ask"]);
+
+    scene.says("web", &FOR);
+    let open = state();
+    assert!(
+        open["state"] == "open" && open["asked_at"].is_i64(),
+        "{open}"
+    );
+    scene.answer("text", "secret", 5);
+    let answered = state();
+    assert_eq!(
+        (&answered["state"], &answered["answered_at"]),
+        (&json!("answered"), &json!(5))
+    );
+    scene.says("web", &TAKE_FOR);
+    let taken = state();
+    assert!(
+        taken["state"] == "taken" && taken["taken_at"].is_i64(),
+        "{taken}"
+    );
+    scene.says("web", &["card", "--close", "ask"]);
+    let closed = state();
+    assert_eq!(
+        (&closed["state"], &closed["answered_at"]),
+        (&json!("closed"), &json!(5))
+    );
+    scene.says("web", &FOR);
+    assert_eq!(state()["state"], "open");
+
+    // "none" would make a program ask again.
+    let file = scene.open().remove(0);
+    write(&file, "{");
+    let refused = scene.run("web", &STATE);
+    assert_eq!((refused.code, &*refused.out), (Some(1), ""));
+    assert!(
+        refused.err.contains("cannot read the card"),
+        "{}",
+        refused.err
+    );
+}
+
+#[test]
+fn what_is_for_a_program_goes_only_with_what_makes_sense() {
+    let scene = Scene::new();
+    for words in [
+        &["card", "--goal", "a", "--to", "x", "../card.json"][..],
+        &["card", "ask", "--with", "a", "../card.json"],
+        &["card", "--take", "ask", "--to", "x", "--again"],
+        &["card", "--take", "ask", "--to", "x", "--with", "a"],
+        &["card", "--close", "ask", "--to", "x"],
+        &["card", "--state", "ask", "--take"],
+        &["card", "--state", "ask", "--from", "x"],
+        &["card", "--state", "ask", "../card.json"],
+    ] {
+        let refused = scene.run("web", words);
+        assert!(
+            refused.err.contains("usage: card"),
+            "{words:?}: {}",
+            refused.err
+        );
+    }
+    for name in ["two words", "/bin/x", "a;b", &"x".repeat(61)] {
+        let refused = scene.run("web", &["card", "ask", "--to", name, "../card.json"]);
+        assert!(
+            refused.err.contains("malformed name of a program"),
+            "{}",
+            refused.err
+        );
+    }
+    assert!(scene.open().is_empty());
+}

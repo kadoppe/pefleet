@@ -82,6 +82,9 @@ Usage: pefleet <command> [arguments]
                            read, and is required if the goal has a branch. --from says where to answer
   card <name> [--from TEXT] FILE
                            the same for a question of your own
+  card <name> --to PROGRAM [--with ID] [--from TEXT] FILE | --take <name> --to PROGRAM | --state <name>
+                           for an extension that asks and reads the answer itself, so that no agent does. --with ends
+                           the question with that goal. --state prints whether there is an answer, and uses nothing up
   card --take <name> [--again] | --take --goal ID [--again]
                            for the agent: print what the person has answered in `inbox`, as JSON. Once, or with --again
                            also if another session has had it

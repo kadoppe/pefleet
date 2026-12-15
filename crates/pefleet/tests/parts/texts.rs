@@ -2073,3 +2073,14 @@ fn what_an_extension_learns_about_its_goal() {
     let text = text.replace(&*root().to_string_lossy(), "ROOT");
     expect("environment.txt", &plain(&stage, &text));
 }
+
+/// A tracker and a follower can call pefleet too, and nothing that was set stands in for the real one.
+#[test]
+fn an_extension_without_a_goal_learns_which_pefleet_runs_it() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[("PEFLEET_PROGRAM", "/another/one")]);
+    let all = extension::environment_without_goal(&settings);
+    let last = all.iter().rfind(|(name, _)| name == "PEFLEET_PROGRAM");
+    let value = last.and_then(|(_, value)| value.as_ref());
+    assert_eq!(value.unwrap(), &*settings.executable);
+}
