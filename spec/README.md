@@ -189,6 +189,8 @@ This file is about what follows from `history.jsonl`. Each case has a `name`, th
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
 `index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.
 
+A case can have `cards`, those of the queue as they are at the end, and `cards_since`, if cards that were closed before that time may be missing. A card has a `name`, which is also its goal unless `question` is `true`, and the times `asked` and `closed`. `gate` is the step at which its goal was, and without it the goal was parked. `since` is when it came there. `answers` has `[at, taken_at]` for each answer.
+
 | Key of a look | Meaning |
 |---|---|
 | `from`, `to` | The period |

@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::card_times::Record;
 use pefleet_kernel::compare::compare;
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::insights::{Period, find};
@@ -936,7 +937,11 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     };
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0)?;
-    let look = |period| find(&past, &queue, &settings.kernel, period, now);
+    // After the queue too, for the same reason
+    let cards = card_record(engine, now);
+    let cards = cards.inspect_err(|why| complain(&format!("pefleet: {why}")));
+    let cards = cards.ok();
+    let look = |period| find(&past, &queue, cards.as_ref(), &settings.kernel, period, now);
     let path = history::path(&settings.home);
     let text = match earlier {
         Some(earlier) => {
@@ -956,6 +961,14 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     };
     say(text.trim_end_matches('\n'));
     Ok(())
+}
+
+/// The cards about this queue, for looking back
+fn card_record(engine: &Engine, now: pefleet_kernel::Time) -> Result<Record, String> {
+    let settings = &engine.settings;
+    let home = queues::home_of(settings);
+    let home = home.map_err(|error| format!("cannot find {}: {error}", settings.home.display()))?;
+    cards::Cards::of(settings.given.as_ref())?.record(&home, now)
 }
 
 /// The period to compare `later` with. The two may touch, but not overlap, or the same time would be on both sides.

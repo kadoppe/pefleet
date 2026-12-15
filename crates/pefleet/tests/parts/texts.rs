@@ -720,6 +720,7 @@ fn what_insights_says() {
         "slots",
         "not_started",
         "person",
+        "cards",
         "steps",
         "suggestions",
     ];
@@ -924,6 +925,104 @@ fn what_insights_says_about_few_goals() {
     minute[4] = "2026-12-12 20:01";
     let text = session(&stage, "herdr", &[&period, &minute]);
     expect("insights-few.txt", &text);
+}
+
+/// How long decisions waited: goals at gates with and without a card, and questions. The times are near the present,
+/// because pefleet does not know all cards that are older than a month.
+#[test]
+fn what_insights_says_about_cards() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let begin = now() - 7200;
+    let home = stage.home().canonicalize().unwrap();
+    let line = |at: i64, event: &str, goal: &str, came: Option<i64>| {
+        json!({"at": begin + at, "event": event, "goal": goal, "was": came.map(|_| "look/gate"),
+            "since": came.map(|at| begin + at), "step": "look", "index": 1, "of": 2, "gate": true, "resources": [],
+            "state": if came.is_some() { Value::Null } else { json!("gate") }, "commit": null, "ready": 0})
+    };
+    let lines = [
+        line(0, "arrive", "search", None),
+        line(0, "arrive", "tags", None),
+        line(60, "arrive", "export", None),
+        line(1500, "done", "tags", Some(0)),
+        line(1920, "done", "search", Some(0)),
+        line(3660, "done", "export", Some(60)),
+    ];
+    history::append(&stage.home(), &lines).unwrap();
+    let cards = stage.dir.join("state-home/pefleet/cards");
+    let file = |name: &str,
+                home: &str,
+                gate: Option<i64>,
+                asked: i64,
+                answers: &[[i64; 2]],
+                closed: Option<i64>| {
+        let answers: Vec<Value> = answers
+            .iter()
+            .map(|[at, taken]| json!({"answer": "text", "text": "Secret", "at": begin + at, "via": "", "taken_at": begin + taken}))
+            .collect();
+        let stop = gate.map(|since| json!({"why": "gate", "gate": "look", "since": begin + since}));
+        let card = json!({"name": name, "title": "Secret", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+            "goal": gate.map(|_| name), "stop": stop, "home": home, "from": "", "asked_at": begin + asked, "answers": answers});
+        let key = pefleet::cards::key(&serde_json::from_value(card.clone()).unwrap());
+        let path = match closed {
+            Some(at) => cards.join(format!("closed/{key}.{}.json", begin + at)),
+            None => cards.join(format!("{key}.json")),
+        };
+        write(&path, &card.to_string());
+    };
+    let here = home.to_str().unwrap();
+    // This one was only closed when somebody wrote the next.
+    file("search", here, Some(0), 120, &[], Some(3000));
+    file("release", here, None, 600, &[[1200, 1260]], Some(1300));
+    file("chat", here, None, 600, &[], Some(900));
+    file("colors", here, None, 3000, &[], None);
+    file("push", here, None, 3900, &[[4200, 9000]], None);
+    file("other", "/another/queue", None, 600, &[], None);
+
+    let time = |at: i64| pefleet::engine::local_time(begin + at);
+    let (start, middle, end) = (time(0), time(3600), time(5400));
+    let later = ["insights", "--since", &middle, "--until", &end];
+    let both = [&later[..], &["--compare-since", &start]].concat();
+    let commands: [&[&str]; 3] = [
+        &["insights", "--since", &start, "--until", &middle],
+        &later,
+        &both,
+    ];
+    let mut text = session(&stage, "herdr", &commands);
+    let found = run(&stage, "herdr", &[&both[..], &["--json"]].concat(), "").out;
+    let found: Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(
+        found["before"]["cards"]["to_answer"],
+        json!({"median_secs": 1200, "longest_secs": 1800})
+    );
+    assert_eq!(
+        found["after"]["cards"]["waiting"],
+        json!([{"name": "colors", "goal": null, "secs": 2400}])
+    );
+
+    // Cards of that time may have been deleted.
+    let old = json!({"at": begin - 40 * 86400, "event": "run", "pid": 1, "version": "0.12.0", "limit": 2});
+    history::append(&stage.home(), &[old]).unwrap();
+    let long = [&later[..], &["--compare-since", "35d"]].concat();
+    for words in [&["insights", "--since", "35d"], &long[..]] {
+        let said = run(&stage, "herdr", words, "").out;
+        let said: Vec<&str> = said
+            .lines()
+            .filter(|line| line.contains("not known for"))
+            .collect();
+        text += &format!("{}\n", said.join("\n"));
+    }
+    // Nobody knows anything about cards that cannot be read.
+    fs::remove_dir_all(&cards).unwrap();
+    write(&cards, "");
+    let said = run(&stage, "herdr", &later, "");
+    assert_eq!(said.code, Some(0));
+    assert!(said.err.contains("cannot read"), "{}", said.err);
+    assert!(said.out.contains("CARDS   not known"), "{}", said.out);
+    for (time, name) in [(start, "START"), (middle, "MIDDLE"), (end, "END")] {
+        text = text.replace(&time, name);
+    }
+    expect("insights-cards.txt", &text);
 }
 
 /// The same with tokens: stored, read from a session, and unknown

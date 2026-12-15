@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
+use crate::card_times::CardInsights;
 use crate::insights::{AGAIN, Cause, Holder, Insights, Kind, StepInsights, WhyNot};
 
 /// So many goals have to be done in each period, or nobody can tell whether something is different. With fewer, a
@@ -61,7 +62,8 @@ pub struct Number {
     pub after: Option<i64>,
     /// `after` minus `before`, as they are here. None if one of them is
     pub difference: Option<i64>,
-    /// How many goals waited, or how many visits to the step ended. None for numbers that are about neither
+    /// How many goals waited, or how many visits to the step ended. For cards, how many answers there were, or how many
+    /// gates had no card. None for numbers that are about neither
     pub counts: Option<Counts>,
 }
 
@@ -107,6 +109,20 @@ pub enum What {
     HeldByParked,
     /// Nobody worked, and a goal was at a gate or parked.
     Alone,
+    CardsWritten,
+    CardsAnswered,
+    AnswerMedian,
+    AnswerLongest,
+    /// The cards without an answer at the end
+    CardsWaiting,
+    CardsWaitingLongest,
+    /// From an answer to the agent that took it
+    TakeMedian,
+    TakeLongest,
+    /// Time at gates about which there was no card
+    WithoutCard,
+    /// Time at the other gates until their card was written
+    BeforeCard,
     Fixes {
         step: String,
         check: String,
@@ -120,6 +136,9 @@ pub enum What {
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
     Goals,
+    Cards,
+    /// As it is, and divided by nothing
+    Secs,
     GoalsPerDay,
     PercentOfDone,
     SecsPerDone,
@@ -139,6 +158,7 @@ pub fn compare(before: Insights, after: Insights) -> Comparison {
     numbers.extend(both.waiting());
     numbers.extend(both.steps());
     numbers.extend(both.slots_and_person());
+    numbers.extend(both.cards());
     numbers.extend(both.again());
     Comparison {
         doubts,
@@ -368,6 +388,89 @@ impl Both<'_> {
             );
         }
         numbers
+    }
+
+    /// Unlike the others, these are unknown for a period if cards from it may be missing. None at all if neither period
+    /// had a card or a gate
+    fn cards(&self) -> Vec<Number> {
+        let nothing = Some(CardInsights::default());
+        if self.0.iter().all(|found| found.cards == nothing) {
+            return Vec::new();
+        }
+        type Value = fn(&Insights, &CardInsights) -> Option<i64>;
+        type Count = fn(&CardInsights) -> usize;
+        let number = |what, unit, value: Value, count: Option<Count>| {
+            let values = self.0.map(|found| value(found, found.cards.as_ref()?));
+            let counts = count.map(|count| {
+                let [before, after] = self.0.map(|found| found.cards.as_ref().map(count));
+                Counts { before, after }
+            });
+            Number {
+                counts,
+                ..self.row(what, unit, values, None)
+            }
+        };
+        let (cards, secs) = (Unit::Cards, Unit::Secs);
+        let answered: Count = |cards| cards.answered;
+        let taken: Count = |cards| cards.taken;
+        let gates: Count = |cards| cards.without_card.gates;
+        vec![
+            number(What::CardsWritten, cards, |_, c| Some(int(c.written)), None),
+            number(
+                What::CardsAnswered,
+                cards,
+                |_, c| Some(int(c.answered)),
+                None,
+            ),
+            number(
+                What::AnswerMedian,
+                secs,
+                |_, c| Some(c.to_answer?.median_secs),
+                Some(answered),
+            ),
+            number(
+                What::AnswerLongest,
+                secs,
+                |_, c| Some(c.to_answer?.longest_secs),
+                None,
+            ),
+            number(
+                What::CardsWaiting,
+                cards,
+                |_, c| Some(int(c.waiting.len())),
+                None,
+            ),
+            number(
+                What::CardsWaitingLongest,
+                secs,
+                |_, c| c.waiting.first().map(|wait| wait.secs),
+                None,
+            ),
+            number(
+                What::TakeMedian,
+                secs,
+                |_, c| Some(c.to_take?.median_secs),
+                Some(taken),
+            ),
+            number(
+                What::TakeLongest,
+                secs,
+                |_, c| Some(c.to_take?.longest_secs),
+                None,
+            ),
+            number(
+                What::WithoutCard,
+                Unit::SecsPerDone,
+                |found, c| per_done(found, c.without_card.secs),
+                Some(gates),
+            ),
+            number(
+                What::BeforeCard,
+                Unit::SecsPerDone,
+                |found, c| per_done(found, c.without_card.before_card_secs),
+                None,
+            ),
+        ]
     }
 
     /// What was done more than once

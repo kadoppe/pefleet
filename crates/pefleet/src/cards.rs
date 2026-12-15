@@ -12,6 +12,7 @@ use std::process;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use pefleet_kernel::card_times::{Kept, Record};
 use pefleet_kernel::cards::{Answer, Card, Fit, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::{Queue, Time};
@@ -21,7 +22,7 @@ use crate::queues::{self, fingerprint};
 use crate::settings::{Given, Settings};
 
 /// How long a card stays that is over, in seconds
-const KEPT: i64 = 30 * 86400;
+pub const KEPT: i64 = 30 * 86400;
 /// How long an answer counts after somebody has taken it, in seconds. If nobody has closed the card by then, they have
 /// forgotten it, and the question is open again.
 const TAKEN: i64 = 86400;
@@ -102,6 +103,39 @@ impl Cards {
         cards.collect()
     }
 
+    /// All that there is about the queue with this home, also what is over. This changes nothing.
+    pub fn record(&self, home: &Path, now: Time) -> Result<Record, String> {
+        let is_own = |card: &Card| card.home.as_deref().map(Path::new) == Some(home);
+        // Read these first: a card that is closed in between is found twice then, and not missed.
+        let open = files(&self.dir)?.unwrap_or_default();
+        let open = open.iter().filter_map(|file| {
+            // Not a copy, and not one that is being written
+            read(file).filter(|card| *file == self.path(&key(card)) && is_own(card))
+        });
+        let open: Vec<Card> = open.collect();
+        let over = files(&self.dir.join("closed"))?;
+        let closed = over.iter().flatten().filter_map(|file| {
+            let closed_at = closed_at(&file.file_name()?.to_string_lossy())?;
+            let card = read(file).filter(is_own)?;
+            Some(Kept {
+                card,
+                closed_at: Some(closed_at),
+            })
+        });
+        let mut cards: Vec<Kept> = closed.collect();
+        let closed: Vec<String> = cards.iter().map(|kept| id(&kept.card)).collect();
+        let open = open.into_iter().filter(|card| !closed.contains(&id(card)));
+        cards.extend(open.map(|card| Kept {
+            card,
+            closed_at: None,
+        }));
+        Ok(Record {
+            // Without the directory, nobody has ever closed one.
+            since: over.map(|_| now - KEPT),
+            cards,
+        })
+    }
+
     fn create_dirs(&self) -> Result<(), String> {
         let mut private = DirBuilder::new();
         private.recursive(true).mode(0o700);
@@ -177,6 +211,19 @@ pub fn place_is_gone(card: &Card) -> bool {
         let found = fs::metadata(place);
         found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
     })
+}
+
+/// What is in a directory. `None` if it does not exist
+fn files(dir: &Path) -> Result<Option<Vec<PathBuf>>, String> {
+    let failed = |error| format!("cannot read {}: {error}", dir.display());
+    match fs::read_dir(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(error)),
+        Ok(files) => {
+            let paths = files.map(|file| file.map(|file| file.path()));
+            paths.collect::<io::Result<_>>().map(Some).map_err(failed)
+        }
+    }
 }
 
 /// `None` if this is no card, or cannot be read
