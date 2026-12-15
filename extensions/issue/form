@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Check of an issue: it says what a worker needs to know. `pefleet add --from` calls this with `look` and the issue as
+# JSON on standard input. 0: nothing is missing. 10: the output says what is. It never prints what is in the issue,
+# because strangers can have written that. docs/ISSUES.md has the questions and the answers.
+# pefleet-needs: jq
+set -euo pipefail
+export LC_ALL=C   # awk reads bytes, so no encoding stops it
+
+# One heading per line, and what belongs below it. For other headings, change these lines in a copy of this file.
+parts='Done when: how somebody can check that the work is done
+Out of scope: what is near, and not part of it
+Already decided: what is settled, and why'
+# Not every issue has this one, so nobody hears that it is missing. More words can follow.
+optional='Open questions'
+# Whatever is not below one of these is about the problem.
+problem='The problem: what is in the way today, with what was seen'
+
+fail() { echo "$*" >&2; exit 1; }
+[ "${1:-}" = look ] || fail "usage: form look, with {\"issue\": {\"text\": \"...\"}} on standard input"
+# With -s, no input at all is an error too.
+text=$(jq -r -s 'if length == 1 and (.[0].issue.text | type) == "string" then .[0].issue.text else error("there is no issue.text") end')
+
+missing=$(PARTS="$parts" OPTIONAL="$optional" PROBLEM="$problem" awk '
+  function heading(s) { gsub(/^[ \t]+|[ \t#:]+$/, "", s); return tolower(s) }
+  BEGIN {
+    count = split(ENVIRON["PARTS"], lines, "\n"); optional = tolower(ENVIRON["OPTIONAL"])
+    for (i = 1; i <= count; i++) { name = lines[i]; sub(/:.*/, "", name); known[tolower(name)] = i }
+  }
+  { sub(/\r$/, ""); line = $0; gsub(/<!--[^>]*-->/, "", line) }
+  # Between two fences is code, such as the output of a command, where # begins no heading.
+  /^ ? ? ?(```|~~~)/ {
+    mark = substr($0, match($0, /[`~]/), 3)
+    if (fence == "") fence = mark; else if (fence == mark) fence = ""
+    next
+  }
+  # A part ends at the next heading that is not below its own.
+  fence == "" && /^#+[ \t]/ && !/^#######/ {
+    level = match($0, /[^#]/) - 1; title = heading(substr($0, level + 1))
+    if (title in known) { part = known[title]; top = level }
+    else if (index(title, optional) == 1) { part = "optional"; top = level }
+    else if (level <= top) { part = ""; top = 0 }
+    next
+  }
+  # GitHub writes "_No response_" for a field that was left empty.
+  line !~ /^[ \t]*(_No response_)?[ \t]*$/ { if (part == "") about = 1; else has[part] = 1 }
+  END {
+    if (!about) print ENVIRON["PROBLEM"]
+    for (i = 1; i <= count; i++) if (!has[i]) print lines[i]
+  }' <<<"$text")
+if [ -n "$missing" ]; then
+  echo "$missing"
+  exit 10
+fi

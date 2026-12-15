@@ -155,7 +155,7 @@ pub fn named(settings: &Settings, setting: &str, name: &str) -> Result<PathBuf, 
 /// How an extension for the whole queue has ended
 pub struct Said {
     pub end: End,
-    /// Its standard output
+    /// Its standard output, if it came to its own end
     pub out: Vec<u8>,
     /// The last lines of its standard error, or that there is nothing
     pub err: String,
@@ -198,7 +198,7 @@ pub fn ask_once(
         words => words,
     };
     let out = match end {
-        End::Exited(0) => fs::read(&out).map_err(|error| error.to_string())?,
+        End::Exited(_) => fs::read(&out).map_err(|error| error.to_string())?,
         _ => Vec::new(),
     };
     Ok(Said {
@@ -411,7 +411,7 @@ pub fn environment_without_goal(settings: &Settings) -> Vec<(OsString, Option<Os
 }
 
 /// What the output says, short enough for a request
-fn message(output: &str) -> String {
+pub fn message(output: &str) -> String {
     let message: String = plain(output).chars().take(4000).collect();
     message.trim_end().into()
 }

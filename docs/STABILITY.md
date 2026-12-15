@@ -51,6 +51,7 @@ These can still change. They get the promise once they have proved themselves.
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`, the keys `conditions`, `ask_person` and `look` of `gates`, and the event `opened`
 - [Quick decisions](PIPELINES.md#quick-decisions): the key `quick_decision` of a gate in a pipeline, in `gates`, in `wait --json` and in `needs_person` of `state`
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
+- The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker), and the key `from` in `gates` and of a goal in `state`
 - `card` and `inbox`, the [form of a card](OPERATING.md#writing-a-card), what `card --take` [prints](OPERATING.md#reading-an-answer), `wait --card`, and the events `answer` and `closed` of `wait`
 - [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, what pefleet makes of it, the key `next_move` in `gates` and of a goal in `state`, and the event `next` of `wait`. Also when a gate [opens after the merge](OPERATING.md#gates-that-open-after-the-merge). Only the names of the settings `PEFLEET_FOLLOW` and `PEFLEET_FOLLOW_APPROVES` stay

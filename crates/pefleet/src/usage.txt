@@ -18,6 +18,7 @@ Usage: pefleet <command> [arguments]
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                              --from URL          the goal is about this issue. Refused if the issue was taken before,
                                                  or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
+                                                 Says what the issue lacks, see PEFLEET_ISSUE_CHECK
                              --again             another goal from an issue that was taken before
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once

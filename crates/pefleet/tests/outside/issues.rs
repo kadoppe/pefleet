@@ -9,9 +9,12 @@ use crate::scene::{Scene, play_on_one_terminal};
 
 const ADD: &str = "--from https://x.invalid/1";
 
+/// All that the shipped check of issues looks for
+const WHOLE: &str = "It is broken\n### Done when\nx\n### Out of scope\nx\n### Already decided\nx";
+
 /// The issue 1, which ada, who is on the list, has written
 fn issue(more: &Value) -> Value {
-    let mut issue = json!({"item": "x:i1", "url": "https://x.invalid/1", "open": true, "title": "Broken", "text": "It is broken",
+    let mut issue = json!({"item": "x:i1", "url": "https://x.invalid/1", "open": true, "title": "Broken", "text": WHOLE,
         "author": {"id": "x:1", "name": "ada"}, "edits": [], "accepted": null});
     let more = more.as_object().unwrap().clone();
     issue.as_object_mut().unwrap().extend(more);
@@ -315,5 +318,112 @@ fn the_issues_that_are_accepted_or_taken() {
         assert!(s.refused("issues").contains("missing field `me`"));
         says(s, "look", &json!({"me": bob, "issues": []}).to_string());
         assert!(s.run("issues").contains("No open issue is accepted"));
+    });
+}
+
+#[test]
+fn a_goal_from_an_issue_that_lacks_something_is_added_with_a_hint() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        let text = "It is broken\n### Already decided\nx";
+        says(s, "find", &issue(&json!({"text": text})).to_string());
+        let said = s.run(&format!("add a A {ADD}"));
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines.len(), 5, "{said}");
+        assert_eq!(lines[0], "Added a, from https://x.invalid/1");
+        assert!(lines[1].ends_with("(issue/form):"), "{said}");
+        assert!(lines[2].starts_with("  Done when: "), "{said}");
+        assert!(lines[3].starts_with("  Out of scope: "), "{said}");
+        assert!(lines[4].ends_with("change a --prompt-file FILE"), "{said}");
+        assert_eq!(s.status("a"), "pending");
+        // The goal is refused, so there is nothing to say about the issue.
+        let said = s.refused(&format!("add b B {ADD}"));
+        assert!(!said.contains("lacks"), "{said}");
+    });
+}
+
+/// A check of the person, which takes the place of the shipped one by its name. It does what `script` says.
+fn check(s: &Scene, script: &str) {
+    let note = "printf '%s %s\\n' \"$1\" \"$(cat)\" >> \"$PEFLEET_HOME/checked\"\n";
+    s.extension("issue/form", &format!("{note}{script}\n"));
+}
+
+#[test]
+fn a_check_of_issues_of_your_own_can_refuse_one() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        check(s, "printf 'No label\\033[2J\\n'; exit 20");
+        let checked = s.home().join("checked");
+        // It never gets a text that does not count.
+        let eve = json!({"id": "x:9", "name": "eve"});
+        says(s, "find", &issue(&json!({"author": eve})).to_string());
+        s.refused(&format!("add a A {ADD}"));
+        assert!(!checked.exists());
+
+        says(s, "find", &issue(&json!({"text": "x"})).to_string());
+        let said = s.refused(&format!("add a A {ADD}"));
+        let why = "no goal can be made from https://x.invalid/1: No label";
+        assert!(
+            said.contains(why) && said.contains("(said by issue/form)"),
+            "{said}"
+        );
+        assert!(!said.contains('\u{1b}'), "{said}");
+        let asked = r#"look {"issue":{"url":"https://x.invalid/1","title":"Broken","text":"x"}}"#;
+        assert_eq!(read(&checked).trim(), asked);
+        assert_eq!(queue(s)["goals"], json!([]));
+        assert!(queue(s).get("taken").is_none());
+
+        s.set("PEFLEET_ISSUE_CHECK", "0");
+        let said = s.run(&format!("add a A {ADD}"));
+        assert_eq!(said.trim(), "Added a, from https://x.invalid/1");
+    });
+}
+
+#[test]
+fn a_check_of_issues_without_an_answer_stops_no_goal() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        for (n, (script, expected)) in [
+            (
+                "echo oops >&2; exit 1",
+                "issue/form is broken (exit code 1): oops",
+            ),
+            ("exit 10", "without saying what is missing"),
+            (
+                "echo no net >&2; exit 30",
+                "issue/form cannot tell now: no net",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            check(s, script);
+            let said = s.run(&format!("add g{n} A {ADD} --again"));
+            assert!(said.starts_with(&format!("Added g{n}, ")), "{said}");
+            assert!(said.contains("\nNobody has checked"), "{said}");
+            assert!(said.contains(expected), "{said}");
+        }
+        s.set("PEFLEET_ISSUE_CHECK", "no/where");
+        let said = s.run(&format!("add a A {ADD} --again"));
+        assert!(said.contains("there is no such extension"), "{said}");
+    });
+}
+
+/// `add` uses the shipped files that the daemon has kept, and those of an older version have no check of issues.
+#[test]
+fn files_from_before_the_check_of_issues_are_no_reason_to_complain() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        says(s, "find", &issue(&json!({"text": "x"})).to_string());
+        // Something that keeps the daemon here
+        s.run("add other B");
+        s.behave("other", "working");
+        let _daemon = s.daemon();
+        s.wait_until("other runs", || s.status("other") == "running");
+        let mut kept = fs::read_dir(s.home().join("shipped")).unwrap();
+        let kept = kept.next().unwrap().unwrap().path();
+        fs::remove_dir_all(kept.join("extensions/issue")).unwrap();
+        let said = s.run(&format!("add a A {ADD}"));
+        assert_eq!(said.trim(), "Added a, from https://x.invalid/1");
     });
 }

@@ -28,6 +28,7 @@ PEFLEET_GITHUB_ISSUES=owner/repository
 |---|---|---|
 | `PEFLEET_TRACKER` | empty | The [tracker](#another-tracker): an extension. `tracker/github` comes with pefleet |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people whose issues count, separated by blanks. **Empty means nobody** |
+| `PEFLEET_ISSUE_CHECK` | `issue/form` | The program that says [what an issue lacks](#what-an-issue-should-say) when you make a goal from it. `0` switches it off |
 | `PEFLEET_GITHUB_ISSUES` | empty | The repository with the issues, or `host/owner/repository` if it is not on github.com. Addresses of other repositories are refused |
 | `PEFLEET_GITHUB_ACCEPTED` | `accepted` | The label that says that an issue is accepted |
 | `PEFLEET_GITHUB_CONFIG` | empty | The `GH_CONFIG_DIR` of another account to ask with. Empty means the usual login |
@@ -46,6 +47,33 @@ A closed issue is always refused. Comments are not looked at: they do not count 
 pefleet looks at the issue when you call `add`. It does not compare your prompt with the issue, and does not look again later. So write the prompt from the text as it is then. The request to the worker names the address of the issue, and says to work from the request and not from the page.
 
 **What this does not cover:** a program that uses the login of somebody in `PEFLEET_TRACKER_PEOPLE` can set the label in their name. If your agents work with your login, only their permissions keep them from that.
+
+## What an issue should say
+
+A worker knows only its prompt, and the prompt is seldom better than the issue behind it. If the issue does not say when the work is done, the worker has to guess. So `add --from` says what is missing:
+
+```console
+$ pefleet add short-list --prompt-file brief.md --from https://github.com/owner/repository/issues/70
+Added short-list, from https://github.com/owner/repository/issues/70
+The issue lacks something that a worker needs (issue/form):
+  Done when: how somebody can check that the work is done
+  Out of scope: what is near, and not part of it
+If the prompt does not say it either, give the goal a better one before it starts: pefleet change short-list --prompt-file FILE
+```
+
+**The goal is added all the same.** This goes to the standard error. It looks for these parts:
+
+| Part | Where |
+|---|---|
+| The problem, best with what was seen, how often and where | Any text that is not below one of the headings here, such as that at the top |
+| How somebody can check that the work is done | Below the heading `Done when` |
+| What is near, and not part of it | Below `Out of scope` |
+| What is settled, and why | Below `Already decided` |
+| What a design has to answer first | Below `Open questions`. Not every issue has some, so nobody hears that they are missing |
+
+Headings are lines that begin with `#`, of any level, in upper or lower case. The check only sees whether something is there, and not whether it is good. The [forms of pefleet itself](../.github/ISSUE_TEMPLATE/idea.yml) ask for these parts, and you can copy them into your repository. The skill `add-goals` writes issues in the same way.
+
+If your issues look different, use [a check of your own](#a-check-of-your-own), or switch it off with `PEFLEET_ISSUE_CHECK=0`. An empty value leads to the default.
 
 ## An issue is taken once
 
@@ -77,6 +105,36 @@ With `--json` there is one object per line:
 | `by` | Who has accepted or written it, or `null` |
 | `why` | Why no goal can be made from it, or `null`. An issue that is `taken` can have one, too |
 | `goals` | The goals that were made from it, each with its `goal` and its `status`, which is `null` once it has left the queue |
+
+## A check of your own
+
+What an issue has to say differs between projects, so a program says what is missing. Yours takes the place of the shipped one if it has the same name: `.pefleet/extensions/issue/form` for you, or `.pefleet-project/extensions/issue/form` for [a team](TEAM.md#sharing-with-a-team). With another name, set `PEFLEET_ISSUE_CHECK`, which a project cannot do. If only the headings differ, copy [`issue/form`](../extensions/issue/form) and change the list at its top.
+
+It is an [extension](EXTENSIONS.md) that runs at the top of the main checkout, with all settings of pefleet as variables, and has 20 seconds. Its argument is `look`, and on its standard input is the issue:
+
+```json
+{"issue": {"url": "https://github.com/owner/repository/issues/70", "title": "A shorter form of the list", "text": "..."}}
+```
+
+| Exit code | Meaning | What `add` does |
+|---|---|---|
+| `0` | Nothing is missing | Adds the goal |
+| `10` | Something is missing. The standard output says what | Adds the goal, and shows the output |
+| `20` | No goal may be made from this issue as it is. The standard output says why | Refuses, and shows the output |
+| `30` | It cannot tell now. The standard error says why | Adds the goal, and says that nobody has checked the issue |
+| Other, no answer in time, or `10` without a text | The program is broken | The same |
+
+- **The codes are like those of a [check](EXTENSIONS.md#exit-codes), but the goal does not exist yet.** So `10` is for whoever calls `add` and not for a worker, and `20` parks nothing.
+- **This does not keep anybody out.** If the program is broken, the goal is added, also if it would have said `20`. [Whose text counts](#whose-text-counts) is decided before, and the program is called only for a text that does.
+- Do not print text from the issue. Often an agent reads what `add` says, and strangers can have written the issue.
+- End with another code than these for an argument that you do not know, and ignore keys that you do not know. A later version may have more of both.
+
+To try it, call it yourself. `pefleet extension run` gives a program neither the argument nor an issue:
+
+```bash
+echo '{"issue": {"url": "https://example.com/1", "title": "Try", "text": "Only an idea"}}' |
+  .pefleet/extensions/issue/form look; echo $?
+```
 
 ## Another tracker
 

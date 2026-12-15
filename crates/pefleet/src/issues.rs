@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use pefleet_kernel::event::Answer;
 use pefleet_kernel::issues::{Grounds, Issue, Taken, admit};
 use serde_json::{Value, json};
 
@@ -10,13 +11,21 @@ use crate::list::align;
 use crate::options::{Done, need_queue, told};
 use crate::settings::Settings;
 use crate::shown::visible;
-use crate::tracker;
+use crate::{issue_check, tracker};
 
 const USAGE: &str = "usage: issues [--json]";
 
-/// The issue at this address for the key `from` of a goal, if its text may be used. Whether it was taken before is
-/// decided when the goal is added.
-pub fn admitted(settings: &Settings, url: &str) -> Result<Value, Failure> {
+/// An issue from which a goal can be made
+pub struct Admitted {
+    /// For the key `from` of the goal
+    pub from: Value,
+    /// What the person should hear about the issue once the goal is in the queue
+    pub remark: Option<String>,
+}
+
+/// The issue at this address for the goal `id`, if its text may be used. Whether it was taken before is decided when the
+/// goal is added.
+pub fn admitted(settings: &Settings, url: &str, id: &str) -> Result<Admitted, Failure> {
     need_tracker(settings)?;
     let issue = tracker::find(settings, url)?;
     if let Err(why) = admit(&issue, &settings.tracker_people) {
@@ -32,7 +41,37 @@ pub fn admitted(settings: &Settings, url: &str) -> Result<Value, Failure> {
         };
         return told(format!("no goal can be made from {url}: {why}{hint}"));
     }
-    Ok(json!({"item": issue.item, "url": issue.url}))
+    let remark = remark(settings, &issue, id)?;
+    let from = json!({"item": issue.item, "url": issue.url});
+    Ok(Admitted { from, remark })
+}
+
+/// What the check says about an issue whose text may be used. A missing answer stops nobody, because the check is there to
+/// help whoever writes the goal, and not to keep anybody out.
+fn remark(settings: &Settings, issue: &Issue, id: &str) -> Result<Option<String>, Failure> {
+    let (answer, message) = issue_check::look(settings, issue)?;
+    let name = settings.issue_check.as_deref().unwrap_or_default();
+    // Somebody else can have written the check, and it can repeat what strangers wrote.
+    let lines: Vec<String> = message.lines().map(|l| visible(l.as_bytes())).collect();
+    match answer {
+        Answer::Fine => Ok(None),
+        Answer::Fix => {
+            let change = settings.command(&format!("change {id} --prompt-file FILE"));
+            let lacks = lines.join("\n  ");
+            Ok(Some(format!(
+                "The issue lacks something that a worker needs ({name}):\n  {lacks}\nIf the prompt does not say it either, give the goal a better one before it starts: {change}"
+            )))
+        }
+        Answer::Person => told(format!(
+            "no goal can be made from {}: {} (said by {name})",
+            issue.url,
+            lines.join("\n")
+        )),
+        Answer::Later | Answer::Broken => Ok(Some(format!(
+            "Nobody has checked whether the issue says what a worker needs: {}",
+            lines.join(" ")
+        ))),
+    }
 }
 
 fn need_tracker(settings: &Settings) -> Done {

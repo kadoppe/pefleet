@@ -25,6 +25,7 @@ mod follow;
 pub mod history;
 mod inbox;
 mod insights;
+mod issue_check;
 mod issues;
 mod launch;
 mod list;

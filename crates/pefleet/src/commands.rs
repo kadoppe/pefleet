@@ -609,11 +609,14 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         from,
         again,
     } = new_goal(&engine.settings, words)?;
-    // Before the lock, because the tracker can take its time
-    if let Some(url) = from {
-        goal.insert("from".into(), issues::admitted(&engine.settings, &url)?);
-    }
     let id = text(get(&Value::Object(goal.clone()), "id"));
+    let mut remark = None;
+    // Before the lock, because the tracker and the check can take their time
+    if let Some(url) = from {
+        let issue = issues::admitted(&engine.settings, &url, &id)?;
+        goal.insert("from".into(), issue.from);
+        remark = issue.remark;
+    }
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
         unused(&engine.settings, &id)?;
@@ -635,7 +638,12 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),
     })?;
-    finish(engine, engine.follow(added)).map(drop)
+    let followed = engine.follow(added);
+    // The goal is in the queue now, whatever came after that. Programs read the other output.
+    if let Some(remark) = remark {
+        complain(&remark);
+    }
+    finish(engine, followed).map(drop)
 }
 
 // --- Looking ----------------------------------------------------------------------

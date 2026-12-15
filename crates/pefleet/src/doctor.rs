@@ -19,7 +19,10 @@ use crate::options::Done;
 use crate::place::{self, logical};
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::{allow, conf, daemon, facts, files, follow, launch, queue_check, space, stop, tracker};
+use crate::{
+    allow, conf, daemon, facts, files, follow, issue_check, launch, queue_check, space, stop,
+    tracker,
+};
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
 /// whether it ignores the state, has the limit of those.
@@ -201,6 +204,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
     look_at_tracker(engine, probe, &mut report);
+    look_at_issue_check(engine, probe, &mut report);
     look_at_follower(engine, probe, queue.as_ref(), &mut report);
 
     // If goals use the terminal too, its own trouble has been said.
@@ -592,29 +596,73 @@ fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
     if settings.tracker.is_empty() {
         return;
     }
-    let file = match tracker::program(settings) {
-        Ok(file) => file,
-        Err(why) => {
-            let repair =
-                "set PEFLEET_TRACKER to an extension that can run, or leave it empty".into();
-            return report.add(Scope::Later, Obstacle { why, repair });
-        }
-    };
-    for tool in files::needs(&file) {
-        let look = match settings.tool(&tool).look(probe) {
-            Look::Obstacle(Obstacle { why, repair }) => {
-                let why = format!("{why} (needed by {})", settings.tracker);
-                Look::Obstacle(Obstacle { why, repair })
-            }
-            look => look,
-        };
-        report.look(Scope::Later, look);
+    let repair = "set PEFLEET_TRACKER to an extension that can run, or leave it empty";
+    if !look_at_extension(
+        engine,
+        probe,
+        tracker::program(settings),
+        &settings.tracker,
+        repair,
+        report,
+    ) {
+        return;
     }
     if settings.tracker_people.is_empty() {
         let why = "PEFLEET_TRACKER_PEOPLE is empty, so no goal can be made from an issue".into();
         let repair = "set it to the IDs of the people whose issues count, separated by blanks. As long as it is empty, `add` with `--from` and an issue of yours says what your ID is".into();
         report.add(Scope::Later, Obstacle { why, repair });
     }
+}
+
+/// The program that says what an issue lacks. Without a tracker, nobody asks it.
+fn look_at_issue_check(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    let Some(name) = settings
+        .issue_check
+        .as_ref()
+        .filter(|_| !settings.tracker.is_empty())
+    else {
+        return;
+    };
+    let repair = "set PEFLEET_ISSUE_CHECK to an extension that can run, or to 0 to switch it off. If it is issue/form and a daemon from before an update is running, restart that one";
+    look_at_extension(
+        engine,
+        probe,
+        issue_check::program(settings, name),
+        name,
+        repair,
+        report,
+    );
+}
+
+/// An extension for the whole queue and what it needs. No goal that is here needs it. Whether there is one that can run
+fn look_at_extension(
+    engine: &Engine,
+    probe: &Probe,
+    found: Result<PathBuf, String>,
+    name: &str,
+    repair: &str,
+    report: &mut Report,
+) -> bool {
+    let file = match found {
+        Ok(file) => file,
+        Err(why) => {
+            let repair = repair.into();
+            report.add(Scope::Later, Obstacle { why, repair });
+            return false;
+        }
+    };
+    for tool in files::needs(&file) {
+        let look = match engine.settings.tool(&tool).look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let why = format!("{why} (needed by {name})");
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            look => look,
+        };
+        report.look(Scope::Later, look);
+    }
+    true
 }
 
 /// The program that says who has the next move at the gates, if there is one. Without it, the gates are as they were.
@@ -630,29 +678,21 @@ fn look_at_follower(engine: &Engine, probe: &Probe, queue: Option<&Queue>, repor
         }
         return;
     }
-    let repair =
-        || "set PEFLEET_FOLLOW to an extension that can run, or leave it empty".to_string();
-    let file = match follow::program(settings) {
-        Ok(file) => file,
-        Err(why) => {
-            let repair = repair();
-            return report.add(Scope::Later, Obstacle { why, repair });
-        }
-    };
-    for tool in files::needs(&file) {
-        let look = match settings.tool(&tool).look(probe) {
-            Look::Obstacle(Obstacle { why, repair }) => {
-                let why = format!("{why} (needed by {})", settings.follow);
-                Look::Obstacle(Obstacle { why, repair })
-            }
-            look => look,
-        };
-        report.look(Scope::Later, look);
+    let repair = "set PEFLEET_FOLLOW to an extension that can run, or leave it empty";
+    if !look_at_extension(
+        engine,
+        probe,
+        follow::program(settings),
+        &settings.follow,
+        repair,
+        report,
+    ) {
+        return;
     }
     let asked = queue.filter(|queue| queue.followed().next().is_some());
     if let Some((_, Some(why))) = asked.map(Queue::follow_record) {
         let why = format!("the follower was broken the last time it was asked: {why}");
-        let repair = format!("{}. The next round asks it again", repair());
+        let repair = format!("{repair}. The next round asks it again");
         report.add(Scope::Later, Obstacle { why, repair });
     }
 }

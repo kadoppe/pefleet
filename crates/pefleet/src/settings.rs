@@ -32,6 +32,9 @@ use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::values::Values;
 
+/// The check of issues that comes with pefleet
+pub const ISSUE_CHECK: &str = "issue/form";
+
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
 const DEFAULTS: &[(&str, &str)] = &[
@@ -76,6 +79,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_APPROVE_IF", "1"),
     ("PEFLEET_TRACKER", ""),
     ("PEFLEET_TRACKER_PEOPLE", ""),
+    ("PEFLEET_ISSUE_CHECK", ISSUE_CHECK),
     ("PEFLEET_FOLLOW", ""),
     ("PEFLEET_FOLLOW_APPROVES", "0"),
     (PROJECT, "1"),
@@ -512,6 +516,8 @@ pub struct Settings {
     pub tracker: String,
     /// The IDs of the people whose issues count, and who can accept those of others
     pub tracker_people: Vec<String>,
+    /// The extension that says what an issue lacks when a goal is made from it. `None` if nobody is to look
+    pub issue_check: Option<String>,
     /// The extension that says who has the next move at the gates. Without one, nobody asks.
     pub follow: String,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
@@ -637,6 +643,8 @@ impl Settings {
                 let people = read.text("PEFLEET_TRACKER_PEOPLE");
                 people.split_whitespace().map(String::from).collect()
             },
+            // Empty leads to the default, as for all settings.
+            issue_check: Some(read.text("PEFLEET_ISSUE_CHECK")).filter(|name| name != "0"),
             follow: read.text("PEFLEET_FOLLOW"),
             stop: None,
             terminals: Settings::real_terminal,

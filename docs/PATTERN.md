@@ -1925,6 +1925,18 @@ that something went wrong or came to its end. A gate that opened without a perso
 tells of it. A nudge is not among them, because the orchestrator deals
 with it by itself.
 
+### What the issue behind a goal says
+
+A goal that is made from an issue is seldom better than the issue. If that does not say when the work is done, the worker
+guesses, and a person finds out at the gate. So `add` has a program look at the issue and says what is missing.
+
+**It says so and does not refuse.** The prompt may have what the issue lacks, and a short idea must stay possible. Only a
+check that a project has written can refuse. It is a help for whoever writes the goal and no guard, so if it is broken, the
+goal is added, and `add` says that nobody has looked.
+
+**Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
+answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
+
 ### Taking over work in progress
 
 Work that was started by hand, or with another orchestrator, can join the queue at a later step. The
