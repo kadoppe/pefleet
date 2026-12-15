@@ -2402,6 +2402,56 @@
     ]
   },
   {
+    "name": "cards: every way to decide about a goal is an answer, also if the line only says what came next. Removing it or parking it at its gate is none, and an answer on the border is in the later period",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}, {"name": "land"}],
+    "lines": [
+      [1000, "continue", "park", "work", "parked"],
+      [1000, "accept", "park", "work", "parked"],
+      [1000, "reset", "park", "work", "parked"],
+      [1000, "by-itself", "park", "work", "parked"],
+      [1000, "followed", "arrive", "look", "gate"],
+      [1000, "parked", "arrive", "look", "gate"],
+      [1000, "late", "arrive", "look", "gate"],
+      [1000, "both", "park", "look", "parked"],
+      [1000, "border", "arrive", "look", "gate"],
+      [1100, "continue", "continue", "work", "working"],
+      [1100, "accept", "accept", "look", "gate"],
+      [1100, "reset", "reset", "work", null],
+      [1100, "by-itself", "start", "work", "working"],
+      [1100, "followed", "wait", "land", "waiting"],
+      [1100, "parked", "park", "look", "parked"],
+      [1100, "late", "approve", "land", "working"],
+      [2000, "border", "approve", "land", "working"]
+    ],
+    "cards": [
+      {"name": "continue", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "accept", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "reset", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "by-itself", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "followed", "gate": "look", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "parked", "gate": "look", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "late", "gate": "look", "since": 1000, "asked": 1000, "answers": [[1200, null]], "closed": 1800},
+      {"name": "both", "gate": "look", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "border", "gate": "look", "since": 1000, "asked": 1000}
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2000,
+        "expect": {"cards": {
+          "written": 9, "answered": 5, "decided": 5, "to_answer": {"median_secs": 100, "longest_secs": 100}, "unanswered": 2,
+          "waiting": [{"name": "border", "goal": "border", "secs": 1000}],
+          "without_card": {"gates": 1, "secs": 900, "longest_secs": 900, "before_card_secs": 0}
+        }}
+      },
+      {
+        "from": 2000,
+        "to": 3000,
+        "expect": {"cards": {"answered": 1, "decided": 1, "to_answer": {"median_secs": 1000, "longest_secs": 1000}, "unanswered": 0, "waiting": []}}
+      }
+    ]
+  },
+  {
     "name": "cards from a period may have been deleted: their numbers are not known there, and the others are. A goal whose card is open does not wait if the queue says that it has moved on",
     "steps": [{"name": "work"}, {"name": "look", "type": "gate"}],
     "lines": [

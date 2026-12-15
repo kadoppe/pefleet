@@ -378,7 +378,7 @@ fn cards(found: &Insights) -> Vec<String> {
 
 fn unknown_cards(time: &str) -> String {
     format!(
-        "not known for {time}. Those that are over are only kept for {} days",
+        "not known for {time}: some cannot be read, or were deleted {} days after they were closed",
         KEPT / 86400
     )
 }

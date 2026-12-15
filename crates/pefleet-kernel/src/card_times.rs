@@ -145,15 +145,19 @@ impl Halt {
     }
 
     /// Did it end with a decision about the goal? The history does not say whether that was the person, a verdict from
-    /// outside or a condition.
+    /// outside, a condition or a follower.
     fn was_decided(&self, past: &Past) -> bool {
         let was = Some(self.state.at(&self.step));
-        let decisions = ["approve", "reject", "continue", "accept", "done"];
-        past.moves.iter().any(|line| {
-            Some(line.at) == self.to
-                && line.goal == self.goal
-                && line.was == was
-                && decisions.contains(&line.event.as_str())
+        let mut lines = past
+            .moves
+            .iter()
+            .filter(|line| Some(line.at) == self.to && line.goal == self.goal && line.was == was);
+        lines.any(|line| match line.event.as_str() {
+            "fix" | "remove" | "park" => false,
+            // A gate only opens or sends back. If a follower opens it, the line only says what came next.
+            _ if self.gate => true,
+            // `continue` is a `reset` if the worker is gone before the first step is over.
+            event => ["continue", "accept", "reject", "reset", "done"].contains(&event),
         })
     }
 
@@ -180,10 +184,14 @@ enum End {
 
 fn end(kept: &Kept, halt: Option<&Halt>, past: &Past, queue: &Queue) -> End {
     let card = &kept.card;
-    if let Some(first) = card.answers.first() {
-        return End::Answer(first.at);
-    }
     let left = halt.and_then(|halt| Some((halt, halt.to?)));
+    if let Some(first) = card.answers.first() {
+        // A view that is behind can still take an answer after that.
+        return match left {
+            Some((halt, to)) if to < first.at && halt.was_decided(past) => End::Decision(to),
+            _ => End::Answer(first.at),
+        };
+    }
     match (left, kept.closed_at) {
         // A card that is over is closed some time later.
         (Some((halt, to)), closed) if closed.is_none_or(|closed| to <= closed) => {
@@ -192,6 +200,8 @@ fn end(kept: &Kept, halt: Option<&Halt>, past: &Past, queue: &Queue) -> End {
                 false => End::Other(to),
             }
         }
+        // Its goal has left at some time before that.
+        (_, Some(_)) if card.goal.is_some() && halt.is_none() => End::Unknown,
         (_, Some(closed)) => End::Other(closed),
         _ if halt.is_some() || card.goal.is_none() => End::Not,
         _ => {
