@@ -601,8 +601,8 @@ impl Reader {
             self.note = None;
             return self.look(key, entries);
         }
-        // The terminal has become too small to show anything.
-        if !self.reads {
+        // The terminal has become too small to show anything. Leaving still works, and sending does not.
+        if !self.reads && key == Key::Enter {
             return Act::Nothing;
         }
         self.note = None;

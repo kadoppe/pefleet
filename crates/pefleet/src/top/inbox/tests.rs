@@ -588,7 +588,12 @@ fn nothing_is_answered_while_the_terminal_shows_nothing() {
         view.say(begun, None);
         view.size = (30, 40);
         view.draw();
-        assert_eq!(view.say("y\r", None), [], "{begun:?}");
+        assert_eq!(view.say("\r", None), [], "{begun:?}");
+        view.say("\x1b", None);
+        assert!(matches!(view.reader.mode, Mode::Look));
+        view.size = (140, 40);
+        view.draw();
+        view.say(begun, None);
         // With room for one of the two, what is asked about is in view.
         view.size = (50, 14);
         let text = view.text();
