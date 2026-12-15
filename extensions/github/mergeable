@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# May a pull request of the goal be merged now, at which commit, and if not, why? It only reads from GitHub.
+# For a person: may a pull request of the goal be merged now, at which commit, and if not, why? It only
+# reads from GitHub.
 # pefleet-needs: jq gh
 #
 # A person or their agent calls it: pefleet extension run github/mergeable --goal ID. github/merge asks it too.

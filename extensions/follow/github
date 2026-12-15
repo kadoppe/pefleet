@@ -2,7 +2,7 @@
 # Follower: who has the next move in the pull requests of goals that wait at a gate. It only reads from GitHub.
 # pefleet-needs: jq gh
 #
-# NOTHING IN PEFLEET CALLS THIS YET, AND WHAT IT READS AND PRINTS CAN STILL CHANGE.
+# pefleet calls it if PEFLEET_FOLLOW names it, and github/mergeable does. What it reads and prints can still change.
 #
 # Called as `follow/github look`. Standard input, with paths that are absolute or start at the current directory:
 #   {"goals": [{"goal": "search", "gate": "await-review", "since": 1797170530, "branch": "pefleet/search",

@@ -1703,6 +1703,27 @@ the move of the worker, unless no watcher would send it there or the worker is g
 for days without a word in just the goals that this is for. `needs_person` of `state` does not change: only a person
 can open the gate in any case.
 
+### Who merges
+
+Once a follower says that only the merge is missing, a person with ten such goals clicks ten times. They may want to
+hand that over, but a merge cannot be taken back. So it is a program that merges, and only what a person has named.
+
+**No worker merges.** A worker has a shell and reads what others have written, so nothing would limit it to what was
+allowed. A step for the merge would also reach no goal that is at its gate already, and a worker that is gone could
+not do it. A program does the same thing each time, as with landing.
+
+**A permission is for a commit,** and not for a goal. Otherwise whatever is pushed later would be merged unseen. GitHub
+compares the commit itself, so a push in the last second does no harm either. The permission ends with the call.
+After a crash there is nothing to repair, because GitHub alone knows what is merged, and the same call finds that out.
+
+**Approving a gate is no such permission.** "The work is good" and "merge it now" are two statements, and people approve
+and then wait for a release. Neither is a card, which decides nothing.
+
+What has to be true before a merge is stricter than what a follower means by "only the merge is missing". That one
+answers who is next. A pull request that a bot has approved while a reviewer has not looked yet is the move of the person,
+and all the same nothing that a program should merge. So these conditions are in an extension of their own, and no part
+of pefleet knows what a review is.
+
 ### Where the time goes
 
 Why did a goal take so long? Often it was not the work. Measured by hand for one day, goals waited at

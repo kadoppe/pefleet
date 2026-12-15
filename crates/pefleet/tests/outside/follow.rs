@@ -172,6 +172,39 @@ fn the_shipped_follower_gets_the_branch_that_the_pull_requests_go_into() {
 }
 
 #[test]
+fn a_person_merges_a_pull_request_with_what_the_first_call_has_said() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        // The real scripts, which ask the stand-in for GitHub
+        s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
+        s.git("remote set-url origin https://github.invalid/o/r.git");
+        let url = "https://github.invalid/o/r/pull/12";
+        write(
+            &s.goal_dir("a").join("prs.json"),
+            &json!([{"url": url}]).to_string(),
+        );
+        let commit = s.tip("pefleet/a").trim().to_string();
+        let pull = json!([{"url": url, "branch": "pefleet/a", "headRefOid": commit, "baseRefName": "develop",
+            "state": "OPEN"}]);
+        write(&s.stage.stub.join("gh.json"), &pull.to_string());
+        let said = s.run("extension run github/mergeable --goal a");
+        let allowed = said
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix("may-merge: "))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert_eq!(allowed, format!("12@{commit}"));
+        s.set("PEFLEET_MERGE_ALLOWED", allowed);
+        let said = s.refused("extension run github/merge --goal a");
+        assert!(said.contains("--for-real"), "{said}");
+        let state = || read(&s.stage.stub.join("gh.json"));
+        assert!(!state().contains("MERGED"));
+        let said = s.run("extension run github/merge --goal a --for-real");
+        assert!(said.contains("#12 is merged into develop as 777"), "{said}");
+        assert!(state().contains("MERGED"));
+    });
+}
+
+#[test]
 fn what_the_worker_could_repair_is_the_move_of_the_person_once_the_worker_is_gone() {
     play_on_one_terminal(|s| {
         s.extension("w/quiet", "exit 0");

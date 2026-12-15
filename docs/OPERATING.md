@@ -340,6 +340,76 @@ It prints one object, with an entry for each goal that it can judge now:
 
 A goal that it leaves out keeps what was known. Exit code `0` means that this is the answer, and `30` that it cannot tell now. Anything else, an answer in another form, or a word that pefleet does not know means that it is broken. [`pefleet-needs:`](EXTENSIONS.md#lines-about-the-extension-itself) counts as for every extension. All of this can [still change](STABILITY.md#not-yet).
 
+### Merging what you have allowed
+
+With `github/pr`, the last thing that a goal waits for is often a merge on GitHub. pefleet merges nothing by itself. But two programs that come with it take the clicking off you: one says what can be merged and why not, and the other merges one pull request at the commit that you have seen. Nothing calls them unless you or your agent do.
+
+```bash
+# May it be merged? This only reads.
+pefleet extension run github/mergeable --goal search
+
+# Merge it, with what came after "may-merge: " above
+PEFLEET_MERGE_ALLOWED=12@3f2a... pefleet extension run github/merge --goal search --for-real
+```
+
+If all is well, the first one prints this, with the full commit in place of `3f2a...`:
+
+```text
+may-merge: 12@3f2a...
+#12 can be merged into main (squash). Approved by alice. All checks passed.
+2 commits came after the approval of alice.
+https://github.com/owner/repository/pull/12
+```
+
+**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them.
+
+`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
+
+| Exit code | `github/mergeable` | `github/merge` |
+|---|---|---|
+| `0` | It may be merged, or everything is merged | It is merged, or everything was already |
+| `20` | You have to do something first | It was not merged as you have allowed it. The text says why |
+| `30` | Not yet, such as while checks run, or GitHub gives no answer | The same, or nobody knows whether it was merged. Calling it again is safe |
+
+**A pull request may be merged only if all of this is true:**
+
+- It is the next one of the goal, as [`follow/github`](#who-has-the-next-move) sees it: no draft, no conflict, and it goes to the branch that the goal is meant for. You need not set `PEFLEET_FOLLOW` for this.
+- There is no `before-merge.md`, see below.
+- Your login has opened it, and it has all commits that its branch has here.
+- **Everybody who was asked for a review has answered.** There is no setting for this. If you do not want to wait for somebody, take the request back on GitHub, where the others see it too.
+- A person who may write to the repository has approved it, and none of them wants changes. The approval of a bot counts only if you name that bot. An account that a program uses, but that was registered like that of a person, looks like a person.
+- All checks passed, also those that are not required. `PEFLEET_GITHUB_CI_IGNORE` does not count here.
+- GitHub itself would let it be merged. A login with the rights of an administrator gets no further.
+- It is clear how to merge.
+- It is neither in a repository with a merge queue nor in a stack that is linked on GitHub. Merge those yourself.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PEFLEET_GITHUB_MERGE_BOTS` | empty | The names of bots whose approval is enough, with blanks between them |
+| `PEFLEET_GITHUB_MERGE_METHOD` | empty | `merge`, `squash` or `rebase`. Empty means the only one that the repository allows. If it allows several, you have to choose |
+| `PEFLEET_GITHUB_MERGE_UNCHECKED` | `0` | With `1`, a pull request without any checks may be merged. Right after a push, GitHub may not have created them yet, and that looks the same |
+
+Set them in `pefleet.conf`. A project [cannot set](TEAM.md#settings-of-a-project) them for you.
+
+**What a person has to do** is something that no program can know, such as a key that has to be in production first. So the request for the step `pr` tells the worker to write it into two files in the directory of the goal. `before-merge.md` stops both programs until you have removed it. `after-merge.md` is for afterwards, and `github/merge` reminds you of it. If a file is missing, the worker has noted nothing. That does not mean that there is nothing, so look at the description too.
+
+**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. If GitHub does not change the base of the next one, because the branch below is still there, do that yourself.
+
+**An agent can do this for you.** The skill `operate` shows you a list, and merges the goals that you name. [This is an agreement and not a lock](#what-an-agent-may-change): pefleet cannot tell whether you have said yes. If you want to be asked each time, have the settings of your agent ask for `pefleet extension run github/merge`. A worker with your login for GitHub can also merge without any of this.
+
+**For a condition of your own,** write an extension that looks first, and calls the shipped one after that:
+
+```bash
+#!/usr/bin/env bash
+# .pefleet/extensions/merge: nothing is merged on a Friday afternoon
+# pefleet-needs: jq gh
+# pefleet-changes: merges a pull request on GitHub
+[ "$(date +%u)" != 5 ] || [ "$(date +%H)" -lt 12 ] || { echo "It is Friday afternoon"; exit 20; }
+exec "$PEFLEET_DIR/extensions/github/merge"
+```
+
+All of this can [still change](STABILITY.md#not-yet).
+
 ### Letting an agent look after the queue
 
 `wait` ends as soon as something needs attention, and prints it. An agent runs it in the background, acts on what it says, and starts it again:

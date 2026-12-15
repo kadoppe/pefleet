@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Merge one pull request of the goal, at exactly the commit that a person has allowed, if github/mergeable still says
-# that it may be merged. It deletes no branch, and changes nothing else.
+# For a person: merge one pull request of the goal, at exactly the commit that they have allowed, if
+# github/mergeable still says that it may be merged. It deletes no branch, and changes nothing else.
 # pefleet-needs: jq gh
 # pefleet-changes: merges a pull request on GitHub
 #

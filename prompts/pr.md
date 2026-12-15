@@ -5,6 +5,7 @@ The branches are in `{{state}}/segments.json`. If there is no such file, there i
 1. Push it. Never force a push.
 2. Create a draft with `gh pr create --draft --base <base> --head <branch>`. If there already is an open pull request for the branch, update its description and its base (`gh pr edit --base`) instead. If its pull request was merged and the branch has new commits, open another one.
 3. Follow the template of the repository if it has one. Otherwise describe the purpose, the approach, and what a reviewer should look at. Say why it is safe to release on its own.
-4. If it builds on another pull request, link that one at the top and say that it has to be merged first.
+4. If a person has to do something before this may be merged, such as a setting, an account or a step in production, or if something else has to be in production first, write it into `{{state}}/before-merge.md`, one line for each. What has to be done after the merge goes into `{{state}}/after-merge.md`. If there is nothing, write no file. Say both in the description too.
+5. If it builds on another pull request, link that one at the top and say that it has to be merged first.
 
 Do not mark anything as ready for review, and do not merge.

@@ -266,7 +266,7 @@ An extension can say two things about itself in comments that begin with `#`. Th
 
 If it uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs it. A daemon keeps its version until you restart it.
 
-**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `trunk/land` and `github/pr` have one. If you have made your own copy of them, or call them from a program of yours, add the line.
+**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `trunk/land`, `github/pr` and [`github/merge`](OPERATING.md#merging-what-you-have-allowed) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
 
 ### Trying one
 
@@ -366,7 +366,7 @@ For a conflict, the worker merges the base into the lowest open branch and that 
 
 `PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all. If several checks have the same name, workflow and event, only the one that started last counts, as in `gh pr checks`.
 
-`PEFLEET_GITHUB_RETRY_SECS` is for `github/conflicts`. GitHub works out whether a pull request can be merged only when somebody asks. If it is not ready, the watcher asks again after this many seconds, `2` by default. After three tries in all, it looks again at the next interval. The waiting counts towards `PEFLEET_EXTENSION_TIMEOUT_SECS`. This setting [can still change](STABILITY.md#not-yet).
+`PEFLEET_GITHUB_RETRY_SECS` is for `github/conflicts`, and for [`github/mergeable` and `github/merge`](OPERATING.md#merging-what-you-have-allowed). GitHub works out whether a pull request can be merged only when somebody asks. If it is not ready, the watcher asks again after this many seconds, `2` by default. After three tries in all, it looks again at the next interval. The waiting counts towards `PEFLEET_EXTENSION_TIMEOUT_SECS`. This setting [can still change](STABILITY.md#not-yet).
 
 Both watchers and the checks `github/pr` and `github/screenshots` use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
 
