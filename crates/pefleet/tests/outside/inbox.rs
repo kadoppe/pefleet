@@ -246,6 +246,17 @@ fn keys_that_come_in_one_piece_answer_nothing() {
                 "{paste:?}"
             );
         }
+        // Also not in two pieces, if the second one comes before anybody could have read the question.
+        send(&mut view, "y");
+        view.wait_for_times("Answer yes to", 2);
+        send(&mut view, "\r");
+        thread::sleep(Duration::from_millis(500));
+        send(&mut view, "\x1b");
+        view.wait_until_it_shows("  y yes");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
         // Something has written over the view. That says nothing about the answer.
         send(&mut view, "y\x0c");
         view.wait_until_it_shows("Answer yes to");
@@ -319,6 +330,8 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         write_card(s, TITLE);
         let tip = s.tip("pefleet/search").trim().to_string();
         s.run(&format!("card --goal search --commit {tip} card.json"));
+        // The view asks when it starts. Asking again only because of an answer would take too long.
+        s.before_git("pefleet/search", 2, "sleep 3");
         let (mut view, _inbox) = s.view("inbox");
         let screen = view.wait_until_it_shows("a write");
         assert!(!screen.contains("  y yes"), "{screen}");
