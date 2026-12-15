@@ -517,7 +517,8 @@ exec git \"$@\"",
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
-    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open.
+    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open. If it has met a
+    /// usage limit, the record is from after that.
     #[track_caller]
     pub fn transcript(&self, id: &str) {
         self.records(id, "{}");
@@ -532,7 +533,9 @@ exec git \"$@\"",
         let quota = quota.unwrap_or_default();
         self.records(
             id,
-            &format!(r#"{{isApiErrorMessage: true, {quota} error: "rate_limit", apiErrorStatus: 429}}"#),
+            &format!(
+                r#"{{isApiErrorMessage: true, {quota} error: "rate_limit", apiErrorStatus: 429}}"#
+            ),
         );
         self.stage.agent(&format!("pf-{id}"), "idle 99");
     }
@@ -543,11 +546,13 @@ exec git \"$@\"",
         let goal = self.goal(id);
         let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
         let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-        let record = r#"{type: "assistant", timestamp: (now | floor | todate),
+        let record = r#"{type: "assistant", timestamp: ([now | floor, $after + 1] | max | todate),
             message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
         let record = format!("{record} + {more}");
         let mut jq = Command::new("jq");
-        jq.args(["-cn", "--arg", "id", id, "--arg", "token"]);
+        let after = goal["usage_limit"]["at"].as_i64().unwrap_or(0);
+        jq.args(["-cn", "--argjson", "after", &after.to_string()]);
+        jq.args(["--arg", "id", id, "--arg", "token"]);
         jq.args([token.as_str().unwrap(), &record]);
         let (code, said) = self.said(jq);
         assert_eq!(code, Some(0), "jq: {said}");
@@ -644,14 +649,13 @@ exec git \"$@\"",
         self.edit(id, "failed_start", failed);
     }
 
-    /// The time has come for a goal that waits for the end of a usage limit. Its record is from a while ago then.
+    /// The time has come for a goal that waits for the end of a usage limit.
     pub fn limit_ends(&self, id: &str) {
         let mut limit = self.goal(id)["usage_limit"].clone();
-        let again_at = limit["again_at"].as_i64().expect("it waits for nothing");
-        for key in ["since", "at", "until", "again_at"] {
-            if let Some(time) = limit[key].as_i64() {
-                limit[key] = (time - (again_at - limit["since"].as_i64().unwrap()).max(0)).into();
-            }
+        assert!(limit["again_at"].is_number(), "{id} waits for nothing");
+        limit["again_at"] = limit["since"].clone();
+        if limit["until"].is_number() {
+            limit["until"] = (limit["at"].as_i64().unwrap() + 1).into();
         }
         self.edit(id, "usage_limit", limit);
     }
