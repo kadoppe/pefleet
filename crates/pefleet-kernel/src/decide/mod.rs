@@ -62,7 +62,12 @@ pub fn decide(
         }),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
-        Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
+        Event::LaunchFailed {
+            goal,
+            seen,
+            reason,
+            may_pass,
+        } => work.launch_failed(goal, seen, reason, *may_pass)?,
         Event::LaunchPutOff { goal, seen } => work.launch_put_off(goal, seen)?,
         Event::Delivered {
             goal,
@@ -264,6 +269,7 @@ pub fn decide(
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
     work.queue.end_counts();
+    work.queue.forget_failed_starts();
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);

@@ -52,11 +52,14 @@ impl Terminal for Trap {
         }
         self.answer.unwrap_or_else(|| self.inner.send(worker, text))
     }
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         self.inner.open(opening)
     }
     fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError> {
         self.inner.start(worker, launch)
+    }
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
+        self.inner.wait_for_input(worker)
     }
     fn state(&self, worker: &Worker) -> Presence {
         let known = self.state.clone();
@@ -178,11 +181,14 @@ impl Terminal for Full {
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
         self.then("send", self.trap.send(worker, text))
     }
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         self.then("open", self.trap.open(opening))
     }
     fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError> {
         self.then("start", self.trap.start(worker, launch))
+    }
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
+        self.trap.wait_for_input(worker)
     }
     fn state(&self, worker: &Worker) -> Presence {
         self.trap.state(worker)

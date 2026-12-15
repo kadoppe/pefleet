@@ -161,6 +161,17 @@ impl Herdr {
         Ok(Reader::NobodyYet)
     }
 
+    /// Does the shell of a pane wait for a command? Without an agent that Herdr knows, something can run there all the
+    /// same, such as an agent that is slow to start.
+    fn is_free(&self, pane: &str) -> Result<bool, NoAnswer> {
+        let info = self.process_info(pane);
+        let of = |field| found(&info, &format!("/result/process_info/{field}"));
+        match (of("shell_pid"), of("foreground_process_group_id")) {
+            (Some(shell), Some(group)) => Ok(shell == group),
+            _ => Err(NoAnswer),
+        }
+    }
+
     fn not_started(&self, why: &str, worker: &Worker) -> String {
         match &*self.last_words(worker) {
             "" => format!("cannot start the agent: {why}"),
@@ -292,7 +303,7 @@ impl Terminal for Herdr {
         Look::Fine(with_version("Herdr", &self.program, &["--version"], probe))
     }
 
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         let dir = opening.dir.to_string_lossy();
         let args = ["workspace", "create", "--cwd", &dir, "--label"];
         let args = [&args[..], &[opening.label, "--no-focus"]].concat();
@@ -302,15 +313,29 @@ impl Terminal for Herdr {
         if pane.is_none() {
             if end == End::TimedOut {
                 let why = too_late("Herdr", self.limits.change);
-                return Err(format!("cannot create a workspace: {why}"));
+                return Err(format!("cannot create a workspace: {why}").into());
             }
-            return Err(format!("cannot create a workspace: {}", beginning(&out)));
+            return Err(format!("cannot create a workspace: {}", beginning(&out)).into());
         }
         let workspace = found(&answer, "/result/workspace/workspace_id").unwrap_or_default();
         Ok(Place {
             pane,
             workspace: Some(workspace),
         })
+    }
+
+    /// The shell stays when an agent ends, so the same pane can have the next one.
+    fn open_again(&self, opening: &Opening) -> Result<Place, StartError> {
+        let place = opening.old.place;
+        let still = |why: &str| StartError::Passing {
+            why: format!("cannot start the agent again: {why}"),
+            may_run: true,
+        };
+        match self.is_free(place.pane().unwrap_or_default()) {
+            Ok(true) => Ok(place.clone()),
+            Ok(false) => Err(still("something runs in its pane")),
+            Err(NoAnswer) => Err(still(SILENT)),
+        }
     }
 
     /// Herdr finds the workspace that is already open in this worktree and lists it under the one of
@@ -336,26 +361,15 @@ impl Terminal for Herdr {
         }
         let (end, out) = self.program.limited(&args, &self.limits.change());
         if end == End::Exited(0) {
-            return match self.wait_for_reader(worker) {
-                Ok(Reader::Agent) => Ok(()),
-                // It did run, so it would end again.
-                Ok(Reader::Shell) => {
-                    Err(StartError::Final(self.not_started("it has ended", worker)))
-                }
-                Ok(Reader::NobodyYet) => Err(StartError::Final(format!(
-                    "the agent did not accept input within {}s",
-                    self.ready_secs
-                ))),
-                Ok(Reader::Unknown) => Err(StartError::Final(WHO_READS.into())),
-                Err(NoAnswer) => Err(StartError::Final(format!(
-                    "cannot start the agent: {SILENT}"
-                ))),
-            };
+            return self.wait_for_input(worker);
         }
         if end == End::TimedOut {
             // The agent may be running, and another attempt would type into it.
             let why = too_late("Herdr", self.limits.change);
-            return Err(StartError::Final(format!("cannot start the agent: {why}")));
+            return Err(StartError::Passing {
+                why: format!("cannot start the agent: {why}"),
+                may_run: true,
+            });
         }
         Err(match error_code(&out) {
             // The agent is up but sits at a dialog. Another attempt would type into that.
@@ -365,10 +379,38 @@ impl Terminal for Herdr {
                 let ended = ["timeout", "agent_start_failed", "agent_name_not_found"];
                 let why = code.unwrap_or_else(|| beginning(&out));
                 match ended.contains(&&*why) {
-                    true => StartError::Retry(self.not_started(&why, worker)),
+                    // Something may be slow to start in there, and another attempt would type into it.
+                    true if self.is_free(pane) != Ok(true) => StartError::Passing {
+                        why: self.not_started(&why, worker),
+                        may_run: true,
+                    },
+                    true => StartError::Ended {
+                        why: self.not_started(&why, worker),
+                        at_once: true,
+                    },
                     false => StartError::Retry(format!("cannot start the agent: {why}")),
                 }
             }
+        })
+    }
+
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
+        Err(match self.wait_for_reader(worker) {
+            Ok(Reader::Agent) => return Ok(()),
+            // It did run, so it would end again at once.
+            Ok(Reader::Shell) => StartError::Ended {
+                why: self.not_started("it has ended", worker),
+                at_once: false,
+            },
+            Ok(Reader::NobodyYet) => StartError::Final(format!(
+                "the agent did not accept input within {}s",
+                self.ready_secs
+            )),
+            Ok(Reader::Unknown) => StartError::Final(WHO_READS.into()),
+            Err(NoAnswer) => StartError::Passing {
+                why: format!("cannot start the agent: {SILENT}"),
+                may_run: true,
+            },
         })
     }
 

@@ -39,6 +39,7 @@ const LAYERS: &[&[&str]] = &[
     &["checks", "extension", "facts", "request", "space"],
     // Orchestrator: carries out the decisions of the kernel
     &[
+        "card_check",
         "chain",
         "conditions",
         "daemon",

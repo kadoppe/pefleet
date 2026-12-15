@@ -869,6 +869,24 @@ fn a_follower_that_may_open_gates_has_to_be_there() {
     assert!(!follower("follow/github", "1").contains(why));
 }
 
+#[test]
+fn the_checker_of_cards() {
+    let stage = scene();
+    let checker = |name: &'static str| says(&stage, 0, &[("PEFLEET_CARD_CHECK", name)]);
+    assert!(!checker("").contains("CARD_CHECK"));
+    let text = checker("card/none");
+    let why = "PEFLEET_CARD_CHECK is card/none, but there is no such extension";
+    assert!(later(&text).contains(why), "{text}");
+    write(&stage.home().join("extensions/mine"), "");
+    script(
+        &stage.home().join("extensions/mine"),
+        "#!/bin/bash\n# pefleet-needs: no-such-tool\n",
+    );
+    let text = checker("mine");
+    let why = "no-such-tool is not in the PATH (needed by mine)";
+    assert!(later(&text).contains(why), "{text}");
+}
+
 /// No goal that is here needs it, so it is only worth knowing.
 #[test]
 fn the_tracker_for_issues() {

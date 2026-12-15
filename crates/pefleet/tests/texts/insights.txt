@@ -20,6 +20,7 @@ PERSON  2h40m at gates, 18m20s parked. Goals under way waited 15m00s for what pa
         36m00s  g7 at the gate look
         27m40s  g9 at the gate look
         15m00s  g0 at the gate look
+CARDS   10 gates waited 2h40m without a card, 36m00s at most
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 
 TRY
@@ -41,6 +42,7 @@ PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goal
         14m20s  g0 at the gate look
         12m40s  g1 at the gate look
         11m00s  g2 at the gate look
+CARDS   9 gates waited 1h09m without a card, 14m20s at most
 AGAIN   lint asked for a fix 3 times in work
 
 NOT NOW
@@ -58,6 +60,7 @@ PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goal
         14m20s  g0 at the gate look
         12m40s  g1 at the gate look
         11m00s  g2 at the gate look
+CARDS   9 gates waited 1h09m without a card, 14m20s at most
 
 NOT NOW
 - A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
@@ -72,6 +75,7 @@ READY   1 goal was ready to start at the end. No wait of such goals for a slot i
 PERSON  30s at gates, 0s parked. No goal under way waited for what parked goals held
         20s  g7 at the gate look
         10s  g9 at the gate look
+CARDS   2 gates waited 30s without a card, 20s at most
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:00
 ! pefleet: the time of --since has to be before that of --until, and not in the future
 (exit code 1)
@@ -140,29 +144,33 @@ PERSON  1h30m at gates, 0s parked. No goal under way waited for what parked goal
         30m00s  r1 at the gate look
         30m00s  r2 at the gate look
         30m00s  trial at the gate look, a quick decision
+CARDS   3 gates waited 1h30m without a card, 30m00s at most
 $ pefleet insights --compare-since 2026-12-12 20:10 --compare-until 2026-12-12 20:30 --since 2026-12-12 20:30 --until 2026-12-12 20:50
 Cannot tell whether anything is different: 0 goals done before, and it takes at least 10
 Cannot tell whether anything is different: 3 goals done after, and it takes at least 10
 BEFORE  2026-12-12 20:10:00 to 2026-12-12 20:30:00, 20m00s, limit 7
 AFTER   2026-12-12 20:30:00 to 2026-12-12 20:50:00, 20m00s, limit 7
 
-GOALS                                   BEFORE  AFTER   DIFFERENCE
-done                                    0       3       +3
-done per 24 hours                       0       216     +216
-done after `look`                       -       100%    -
+GOALS                                   BEFORE  AFTER       DIFFERENCE
+done                                    0       3           +3
+done per 24 hours                       0       216         +216
+done after `look`                       -       100%        -
 
-WAITED, PER GOAL DONE                   BEFORE  AFTER   DIFFERENCE
-other                                   -       0s      -
-total                                   -       0s (0)  -
+WAITED, PER GOAL DONE                   BEFORE  AFTER       DIFFERENCE
+other                                   -       0s          -
+total                                   -       0s (0)      -
 
-SLOTS, READY AND PERSON                 BEFORE  AFTER   DIFFERENCE
-waited to start, per goal done          -       0s      -
-at gates, per goal done                 -       10m00s  -
-for quick decisions, per goal done      -       3m20s   -
-parked, per goal done                   -       0s      -
-held up by parked goals, per goal done  -       0s      -
+SLOTS, READY AND PERSON                 BEFORE  AFTER       DIFFERENCE
+waited to start, per goal done          -       0s          -
+at gates, per goal done                 -       10m00s      -
+for quick decisions, per goal done      -       3m20s       -
+parked, per goal done                   -       0s          -
+held up by parked goals, per goal done  -       0s          -
 
-(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+CARDS                                   BEFORE  AFTER       DIFFERENCE
+gates without a card, per goal done     -       10m00s (3)  -
+
+(N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:59
 Cannot tell what to change: for 11% of the time of goals under way, nobody knows where they were
 49m00s, no goal done
@@ -180,6 +188,7 @@ PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked g
         15m00s  g0 at the gate look
         15m00s  g3 at the gate look
         13m20s  g1 at the gate look
+CARDS   9 gates waited 1h36m without a card, 15m00s at most
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:43
 33m00s, no goal done
@@ -198,6 +207,7 @@ PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked g
         15m00s  g0 at the gate look
         15m00s  g3 at the gate look
         13m20s  g1 at the gate look
+CARDS   9 gates waited 1h36m without a card, 15m00s at most
 AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
 
 TRY

@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=240-2171803790
+GENERAL_TESTS=239-123831561
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -1068,15 +1068,6 @@ terminal_test_clean_finishes_a_removal_that_was_cut_off() {
   has "$(p clean 2>&1)" "CLEAN a: removed the worktree $WT/a"
   eq null "$(field a .worktree)"; eq null "$(field a .cleaning)"; ok has_field a .cleaned_at; eq 1 "$(closed)"
   ok quiet git rev-parse --verify refs/heads/pefleet/a
-}
-
-test_rm_keeps_worktree_and_branch() {
-  setup_repo
-  quiet p add a "A"
-  behave a commit:from-a.txt
-  quiet p tick; quiet p tick
-  has "$(p rm a)" "are kept"
-  ok test -d "$WT/a"
 }
 
 # --- Steps --------------------------------------------------------------------

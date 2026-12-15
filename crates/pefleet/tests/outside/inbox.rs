@@ -2,16 +2,16 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
-use crate::common::write;
+use crate::common::{root, write};
 use crate::follow::{at_gate, at_gate_watched_by, says};
-use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbox};
+use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbox, under_test};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
@@ -552,6 +552,29 @@ fn a_terminal_that_an_agent_has_opened_takes_no_answers() {
             s.refused("card --take release")
                 .contains("nobody has answered")
         );
+
+        // The same at a gate, with or without a card
+        s.run("card --close release");
+        goal_at_gate(s);
+        let (_daemon, tip) = (waiting_daemon(s), s.tip("pefleet/search"));
+        for _ in 0..2 {
+            view.wait_until_it_shows(&tip[..7]);
+            view.wait_until_it_shows("was opened by an agent");
+            send(&mut view, "y");
+            send_later(&mut view, "\r");
+            send(&mut view, "nno");
+            send_later(&mut view, "\r");
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(verdicts(s), [""; 0]);
+            assert_eq!(s.step("search"), "2/3 look");
+            assert!(!s.log().contains("VERDICT"), "{}", s.log());
+            write_card(s, TITLE);
+            s.run(&format!(
+                "card --goal search --commit {} card.json",
+                tip.trim()
+            ));
+            view.wait_until_it_shows("May this go onto main?");
+        }
     });
 }
 
@@ -566,9 +589,8 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         s.before_git("pefleet/search", 2, "sleep 3");
         let (mut view, _inbox) = s.view("inbox");
         let screen = view.wait_until_it_shows("a write");
-        assert!(!screen.contains("  y yes"), "{screen}");
         assert!(
-            screen.contains("Or say yes or no in the chat of"),
+            screen.contains("Answer here, or in the chat of"),
             "{screen}"
         );
         // Wait for what git says. An answer must not bring the doubt back, not even for one picture.
@@ -836,6 +858,158 @@ fn one_key_shows_what_is_hidden_and_hides_it_again() {
     });
 }
 
+/// A checker that leaves what it got in files, and then does this
+fn checker(s: &mut Scene, then: &str) {
+    s.set("PEFLEET_CARD_CHECK", "card/x");
+    let keep = "dir=$PEFLEET_HOME/seen; mkdir -p \"$dir\"; echo \"$*\" > \"$dir/words\"; cat > \"$dir/card\"; env > \"$dir/env\"";
+    s.extension("card/x", &format!("{keep}\n{then}\n"));
+}
+
+#[test]
+fn a_checker_of_the_person_can_refuse_the_text_of_a_card() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        write_card(s, "Old");
+        // Without the setting, the option changes nothing.
+        s.run("card release --as-is card.json");
+        checker(
+            s,
+            "grep -q Bad \"$dir/card\" || exit 0\necho 'title: say what is bad'\nexit 10",
+        );
+        s.set("PEFLEET_CARD_LANGUAGE", "Japanese");
+        s.set("PEFLEET_GOAL_ID", "other");
+        let seen = s.home().join("seen");
+
+        // What pefleet refuses by itself needs no program.
+        write(&s.dir().join("half.json"), r#"{"title": "Bad"}"#);
+        assert!(
+            s.refused("card release half.json")
+                .contains("about is missing")
+        );
+        write_card(s, "Bad");
+        let other = format!("card --goal search --commit {} card.json", "0".repeat(40));
+        assert!(s.refused(&other).contains("Read what has changed"));
+        assert!(!seen.exists());
+
+        let said = s.refused("card release card.json");
+        assert!(
+            said.starts_with("the card was not stored. extensions/card/x wants its text changed:\ntitle: say what is bad\nChange the texts"),
+            "{said}"
+        );
+        assert!(said.contains("add --as-is"), "{said}");
+        let shown = inbox(s);
+        assert!(
+            shown.contains("\nOld\n") && !shown.contains("Bad"),
+            "{shown}"
+        );
+
+        let read = |name: &str| fs::read_to_string(seen.join(name)).unwrap();
+        assert_eq!(read("words"), "check\n");
+        let got: Value = serde_json::from_str(&read("card")).unwrap();
+        let wanted = json!({"card": {
+            "title": "Bad",
+            "about": "The search only looks at the text of a page.",
+            "decide": "May this go onto main?",
+            "recommend": "Yes.",
+            "unsure": "Nobody has tried it on a large site.",
+            "blocks": null, "more": [], "options": [],
+        }});
+        assert_eq!(got, wanted);
+        let env = read("env");
+        assert!(env.contains("PEFLEET_CARD_LANGUAGE=Japanese\n"), "{env}");
+        assert!(!env.contains("PEFLEET_GOAL_ID="), "{env}");
+
+        fs::remove_dir_all(&seen).unwrap();
+        // Nobody is there to write the text of a program anew.
+        s.run("card ask --to x/y card.json");
+        assert!(!seen.exists());
+        s.run("card release --as-is card.json");
+        assert!(!seen.exists());
+        assert!(inbox(s).contains("\nBad\n"));
+        write_card(s, "Good");
+        let said = s.run("card release card.json");
+        assert!(!said.contains("not checked"), "{said}");
+        assert!(inbox(s).contains("\nGood\n"));
+        assert!(
+            s.refused("card --close release --as-is")
+                .contains("usage: ")
+        );
+    });
+}
+
+#[test]
+fn a_checker_that_fails_keeps_no_card_from_the_person() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_EXTENSION_TIMEOUT_SECS", "1");
+        for (i, (then, why)) in [
+            (
+                "echo no login >&2; exit 1",
+                "extensions/card/x is broken (exit code 1): no login",
+            ),
+            (
+                "exit 10",
+                "extensions/card/x is broken: it asked for a change without saying what",
+            ),
+            (
+                "echo who knows; exit 20",
+                "extensions/card/x is broken (exit code 20)",
+            ),
+            (
+                "echo offline >&2; exit 30",
+                "extensions/card/x cannot tell now: offline",
+            ),
+            (
+                "sleep 30",
+                "extensions/card/x took longer than 1s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            checker(s, then);
+            write_card(s, &format!("Question {i}"));
+            let said = s.run(&format!("card q{i} card.json"));
+            let warning = format!("the card is stored, but its text was not checked: {why}");
+            assert!(said.contains(&warning), "{said}");
+            assert!(inbox(s).contains(&format!("\nQuestion {i}\n")));
+        }
+        s.set("PEFLEET_CARD_CHECK", "card/none");
+        write_card(s, "Last");
+        let said = s.run("card last card.json");
+        assert!(
+            said.contains("card/none, but there is no such extension"),
+            "{said}"
+        );
+        assert!(inbox(s).contains("\nLast\n"));
+    });
+}
+
+/// The checker does itself what another session can do while it runs.
+#[test]
+fn what_another_session_does_during_the_check_is_not_undone() {
+    play_on_one_terminal(|s| {
+        write_card(s, "Old");
+        s.run("card release card.json");
+        fs::rename(s.dir().join("card.json"), s.dir().join("old.json")).unwrap();
+        write_card(s, "New");
+        let pefleet = under_test();
+        let other = |words: &str| format!("'{}' {words} >&2 || exit 1", pefleet.display());
+
+        checker(s, &other("card release --as-is card.json"));
+        let said = s.refused("card release old.json");
+        assert!(said.contains("the card release has changed"), "{said}");
+        let shown = inbox(s);
+        assert!(
+            shown.contains("\nNew\n") && !shown.contains("\nOld\n"),
+            "{shown}"
+        );
+
+        checker(s, &other("card --close release"));
+        s.refused("card release old.json");
+        assert!(inbox(s).starts_with("nothing needs you\n"));
+    });
+}
+
 #[test]
 fn a_queue_has_the_name_of_its_project_in_every_view() {
     play_on_one_terminal(|s| {
@@ -887,5 +1061,461 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
             pty.keys.write_all(b"q").unwrap();
             assert_eq!(view.ends(), Some(0));
         }
+    });
+}
+
+/// A daemon that stays at a gate
+fn waiting_daemon(s: &mut Scene) -> Daemon {
+    s.set("PEFLEET_WAIT_HUMAN", "1");
+    let daemon = s.daemon();
+    s.wait_until("run waits", || s.log().contains("RUN waiting"));
+    daemon
+}
+
+/// The verdicts that a round has still to apply
+fn verdicts(s: &Scene) -> Vec<String> {
+    let files = std::fs::read_dir(s.home().join("verdicts"));
+    let names = files.into_iter().flatten();
+    let names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.contains("inbox-")).collect()
+}
+
+/// Say yes to the goal in view, once there is a question with this in it.
+fn say_yes(view: &mut Pty, question: &str) {
+    view.wait_until_it_shows("y yes");
+    send(view, "y");
+    view.wait_until_it_shows(question);
+    send_later(view, "\r");
+}
+
+#[test]
+fn a_yes_opens_the_gate_and_a_no_sends_the_work_back_with_the_text() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        let question = format!(
+            "Nobody has looked at search for you. Approve it at {}? Next: again.",
+            &tip[..7]
+        );
+        say_yes(&mut view, &question);
+        // The file is moved after the goal.
+        let applied = || {
+            std::fs::read_dir(s.home().join("verdicts/applied"))
+                .ok()?
+                .next()
+        };
+        s.wait_until("the yes is applied", || applied().is_some());
+        assert_eq!(s.step("search"), "3/3 again");
+        assert!(
+            s.log()
+                .contains("VERDICT search: approved gate look (by inbox, inbox-search-")
+        );
+        let file = applied().unwrap().unwrap();
+        let verdict = std::fs::read_to_string(file.path()).unwrap();
+        let verdict: Value = serde_json::from_str(&verdict).unwrap();
+        assert_eq!(verdict["commit"], tip, "{verdict}");
+
+        view.wait_until_it_shows("at again for");
+        s.behave("search", "working");
+        send(&mut view, "n");
+        view.wait_until_it_shows("Send search back to impl. What has to change?");
+        send_later(&mut view, "Ｆａｓｔｅｒ, please");
+        send_later(&mut view, "\r");
+        s.wait_until("the work goes back", || s.step("search") == "1/3 impl");
+        s.wait_until("the worker hears why", || {
+            s.last_request("search").contains("Ｆａｓｔｅｒ, please")
+        });
+        view.wait_until_it_shows("Nothing needs you.");
+    });
+}
+
+#[test]
+fn a_yes_is_only_for_the_work_that_was_shown() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "done_when": {"artifacts": ["{{state}}/design.md"]}},
+            {"name": "look", "type": "gate"},
+        ]));
+        s.run("add search A --steps-file steps.json");
+        let design = s.goal_dir("search").join("design.md");
+        write(&design, "one");
+        s.behave("search", "commit:work.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/2 look");
+        let _daemon = waiting_daemon(s);
+        // What was shown is not looked up again for 30 seconds, so each of these is news for the view.
+        type Change<'a> = &'a dyn Fn(&Scene);
+        let commit: Change = &|s| {
+            s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        };
+        let other_design: Change = &|_| write(&design, "two");
+        for change in [commit, other_design] {
+            let (mut view, _inbox) = s.view("inbox");
+            view.wait_until_it_shows("y yes");
+            change(s);
+            say_yes(&mut view, "Then it is done.");
+            view.wait_until_it_shows("The work has changed since you have seen it.");
+            assert_eq!(verdicts(s), [""; 0]);
+            assert_eq!(s.step("search"), "2/2 look");
+        }
+        assert!(!s.log().contains("VERDICT"), "{}", s.log());
+        // Somebody who looks now sees what is there now.
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(&mut view, "Then it is done.");
+        s.wait_until("the end", || s.status("search") == "done");
+    });
+}
+
+#[test]
+fn a_card_that_was_not_read_gets_no_yes() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        let _daemon = waiting_daemon(s);
+        // The view is stopped, so that it still has what was there before when it reads the enter.
+        let (mut view, mut inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        send(&mut view, "y");
+        view.wait_until_it_shows("Nobody has looked at search");
+        thread::sleep(Duration::from_millis(500));
+        inbox.signal(libc::SIGSTOP);
+        write_card(s, TITLE);
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        send(&mut view, "\r");
+        inbox.signal(libc::SIGCONT);
+        view.wait_until_it_shows("The card has changed. Read it, and answer again.");
+        assert_eq!(s.step("search"), "2/3 look");
+
+        // A card about other work says nothing about this one.
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("The work has changed since this was written.");
+        send(&mut view, "y");
+        view.wait_until_it_shows("Ask for a new card, or read the work");
+        send_later(&mut view, "\r");
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(s.step("search"), "2/3 look");
+        assert!(!s.log().contains("VERDICT"), "{}", s.log());
+    });
+}
+
+#[test]
+fn without_a_daemon_nothing_is_answered_at_a_gate() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        drop(daemon);
+        say_yes(&mut view, "Next: again.");
+        view.wait_until_it_shows("No daemon is running, so nothing was answered. Start one: ");
+        send(&mut view, "n");
+        view.wait_until_it_shows("What has to change?");
+        send_later(&mut view, "this");
+        send_later(&mut view, "\r");
+        let screen = view.wait_until_it_shows("! No daemon is running, so nothing was answered.");
+        assert!(screen.contains("\u{2502} this"), "the text stays: {screen}");
+        assert_eq!(verdicts(s), [""; 0]);
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/3 look");
+    });
+}
+
+#[test]
+fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        write_card(s, TITLE);
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        let mut daemon = waiting_daemon(s);
+        // It is there, but makes no round.
+        daemon.signal(libc::SIGSTOP);
+        let (mut view, mut inbox) = s.view("inbox");
+        // A text for the agent is another answer, and stays when this one goes.
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Why?");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        let question = format!("Approve search at {}? Next: again.", &tip[..7]);
+        say_yes(&mut view, &question);
+        let screen = view.wait_until_it_shows("The next round applies it.");
+        assert!(screen.contains("ANSWERED"), "{screen}");
+        assert!(!screen.contains("Not here"), "{screen}");
+        assert!(!screen.contains("y yes"), "{screen}");
+        assert_eq!(verdicts(s).len(), 1);
+        send(&mut view, "u");
+        view.wait_until_it_shows("Taken back.");
+        assert_eq!(verdicts(s), [""; 0]);
+        let screen = view.wait_until_it_shows("Not read yet.");
+        assert!(screen.contains("Why?"), "{screen}");
+        daemon.signal(libc::SIGCONT);
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(s.step("search"), "2/3 look");
+        assert!(!s.home().join("verdicts/ignored").exists());
+
+        // Somebody commits after the yes.
+        daemon.signal(libc::SIGSTOP);
+        say_yes(&mut view, &question);
+        view.wait_until_it_shows("The next round applies it.");
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        daemon.signal(libc::SIGCONT);
+        let screen = view.wait_until_it_shows("THIS ANSWER DID NOT COUNT");
+        assert!(
+            screen.contains("the work of search has changed"),
+            "{screen}"
+        );
+        assert_eq!(s.step("search"), "2/3 look");
+
+        // Whoever is too late hears so. The view has not looked again in between.
+        send(&mut view, "n");
+        view.wait_until_it_shows("What has to change?");
+        send_later(&mut view, "this");
+        daemon.signal(libc::SIGSTOP);
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("no: this");
+        inbox.signal(libc::SIGSTOP);
+        std::fs::remove_file(s.home().join("verdicts").join(&verdicts(s)[0])).unwrap();
+        send(&mut view, "u");
+        inbox.signal(libc::SIGCONT);
+        view.wait_until_it_shows("Too late: pefleet has it already.");
+        daemon.signal(libc::SIGCONT);
+    });
+}
+
+#[test]
+fn a_yes_that_waits_for_an_errand_is_not_for_the_design_that_comes_out_of_it() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        // The yes comes while the watcher looks.
+        let (started, go) = (s.dir().join("started"), s.dir().join("go"));
+        s.extension(
+            "ci",
+            &format!(
+                "touch '{}'; until [ -e '{}' ]; do sleep 0.1; done; printf 'ci:1\\nFix it\\n'; exit 10",
+                started.display(),
+                go.display()
+            ),
+        );
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "done_when": {"artifacts": ["{{state}}/design.md"]}},
+            {"name": "look", "type": "gate", "watch": ["ci"]},
+        ]));
+        s.run("add search A --steps-file steps.json");
+        let design = s.goal_dir("search").join("design.md");
+        write(&design, "one");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let _daemon = s.daemon();
+        s.wait_until("the watcher looks", || started.exists());
+        s.behave("search", "working");
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(&mut view, "Then it is done.");
+        view.wait_until_it_shows("The next round applies it.");
+        write(&go, "");
+        s.wait_until("the errand", || {
+            s.goal("search")["errand"]["sent_at"].is_number()
+        });
+        // Nobody else has to do anything, but this can still be taken back.
+        thread::sleep(Duration::from_millis(1500));
+        let screen = view.wait_until_it_shows("The next round applies it.");
+        assert!(screen.contains("u take back"), "{screen}");
+        write(&design, "two");
+        s.extension("ci", "exit 0");
+        s.finish("search");
+        s.wait_until("the yes is refused", || {
+            s.log().contains("VERDICT ignored: inbox-search-")
+        });
+        assert_eq!(s.step("search"), "2/2 look");
+        view.wait_until_it_shows("such as a design, has changed since");
+    });
+}
+
+#[test]
+fn a_gate_that_waits_for_others_is_listed_while_it_has_an_answer_and_hidden_if_that_did_not_count()
+{
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        let is_hidden = |s: &Scene| {
+            let shown = inbox(s);
+            shown.contains("\nNot yours at the moment:\na · others: ")
+        };
+        assert!(is_hidden(s));
+        let since = s.goal("a")["gate_since"].as_i64().unwrap();
+        // As `y` after `h` writes it
+        let yes = json!({"goal": "a", "gate": "review", "since": since, "source": "inbox",
+            "verdict": "approve", "commit": "0".repeat(40)});
+        let name = format!("verdicts/inbox-a-{since}.json");
+        fs::create_dir_all(s.home().join("verdicts")).unwrap();
+        write(&s.home().join(name), &yes.to_string());
+        let shown = inbox(s);
+        assert!(!shown.contains("Not yours"), "{shown}");
+        assert!(shown.contains("a · answered · "), "{shown}");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/2 review");
+        assert!(s.log().contains("VERDICT ignored: inbox-a-"), "{}", s.log());
+        assert!(is_hidden(s), "{}", inbox(s));
+    });
+}
+
+/// People copy it, so it has to do what the page says.
+#[test]
+fn the_example_of_the_page_does_only_what_was_chosen() {
+    play_on_one_terminal(|s| {
+        let page = fs::read_to_string(root().join("docs/EXTENSIONS.md")).unwrap();
+        let begin = "#!/usr/bin/env bash\n# Watcher: asks before it deletes";
+        let example = &page[page.find(begin).unwrap()..];
+        let example = &example[..example.find("```").unwrap()];
+        let example = example.replace("pefleet>=0.14", "");
+        let delete = "touch \"$PEFLEET_GOAL_STATE/deleted\"";
+        let example = example.replace("./delete-preview >&2", delete);
+        assert!(example.contains(delete));
+        s.extension_as_it_is("team/preview", &example);
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "watch": ["team/preview"]},
+        ]));
+        let cards = s.stage.dir.join("state/cards");
+        let files = |dir: &Path| -> Vec<PathBuf> {
+            let all = fs::read_dir(dir).into_iter().flatten();
+            let all = all.map(|file| file.unwrap().path());
+            all.filter(|file| file.extension().is_some_and(|end| end == "json"))
+                .collect()
+        };
+        for (id, answer, deletes) in [
+            (
+                "a",
+                json!({"answer": "text", "text": "Yes, but keep the data"}),
+                false,
+            ),
+            (
+                "b",
+                json!({"answer": "option", "option": 1, "text": "Delete it"}),
+                true,
+            ),
+        ] {
+            s.run(&format!("add {id} A --steps-file steps.json"));
+            s.behave(id, &format!("commit:{id}.txt"));
+            for _ in 0..4 {
+                s.run("tick");
+            }
+            let open = files(&cards);
+            assert_eq!(open.len(), 1, "{}", s.log());
+            let mut card: Value =
+                serde_json::from_str(&fs::read_to_string(&open[0]).unwrap()).unwrap();
+            assert_eq!(card["with"], id);
+            let mut answer = answer;
+            answer["at"] = json!(5);
+            answer["via"] = json!("inbox");
+            card["answers"] = json!([answer]);
+            write(&open[0], &card.to_string());
+            s.run("tick");
+            assert_eq!(s.goal_dir(id).join("deleted").exists(), deletes);
+            assert!(files(&cards).is_empty());
+            let reports = files(&cards.join("closed")).into_iter();
+            let reports: String = reports
+                .map(|file| fs::read_to_string(file).unwrap())
+                .collect();
+            let report = if deletes {
+                "Deleted it."
+            } else {
+                "Did nothing."
+            };
+            assert!(reports.contains(report), "{reports}");
+        }
+    });
+}
+
+/// The way from a watcher to the person and back, without an agent
+#[test]
+fn a_watcher_asks_the_person_and_acts_on_the_answer() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "watch": ["team/preview"]},
+        ]));
+        s.extension(
+            "team/preview",
+            r#"state=$("$PEFLEET_PROGRAM" card --state preview | jq -er .state) || exit 1
+echo "$state" >>"$PEFLEET_GOAL_STATE/states"
+case $state in
+  open) exit 20 ;;
+  none)
+    jq -n '{title: "Delete the preview?", about: "A", decide: "D", recommend: "R", unsure: "U",
+      options: ["Delete it", "Keep it"], yes: 1}' |
+      "$PEFLEET_PROGRAM" card preview --to team/preview --with "$PEFLEET_GOAL_ID" - || exit 1
+    echo "A question waits in pefleet inbox."
+    exit 20 ;;
+  answered)
+    "$PEFLEET_PROGRAM" card --take preview --to team/preview >"$PEFLEET_GOAL_STATE/answer" || exit 1 ;;
+  taken)
+    "$PEFLEET_PROGRAM" card --take preview --to team/preview >"$PEFLEET_GOAL_STATE/again" || exit 1
+    "$PEFLEET_PROGRAM" card --close preview --say "It is deleted." || exit 1 ;;
+esac"#,
+        );
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:one.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        let files = s.goal_dir("a");
+        let file = |name: &str| fs::read_to_string(files.join(name)).unwrap_or_default();
+        while !file("states").contains("none") {
+            s.run("tick");
+        }
+        let (mut view, _inbox) = s.view("inbox");
+        // The goal itself is at its gate, and older.
+        let screen = view.wait_until_it_shows("preview");
+        send(&mut view, if screen.contains("CHOOSE") { "" } else { "j" });
+        view.wait_until_it_shows("y as 1   1-2 pick");
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("Answer 1, \"Delete it\", to");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Nobody reads this: no daemon is running.");
+
+        // Set back, because whoever looks after the queue would not hear of any answer for 2 minutes.
+        let cards = s.stage.dir.join("state/cards");
+        let cards = fs::read_dir(&cards)
+            .unwrap()
+            .map(|file| file.unwrap().path());
+        let mut cards = cards.filter(|file| file.extension().is_some_and(|end| end == "json"));
+        let path = cards.next().unwrap();
+        let mut card: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let at = card["answers"][0]["at"].as_i64().unwrap();
+        card["answers"][0]["at"] = json!(at - 121);
+        write(&path, &card.to_string());
+        let said = s.run("wait --timeout-min 0");
+        assert!(!said.contains("preview has an answer"), "{said}");
+
+        s.run("tick");
+        s.run("tick");
+        for (name, is_first) in [("answer", true), ("again", false)] {
+            let answer: Value = serde_json::from_str(&file(name)).unwrap();
+            assert_eq!(answer["option"], 1, "{answer}");
+            assert_eq!(answer["taken_at"].is_null(), is_first, "{answer}");
+        }
+        view.wait_until_it_shows("It is deleted.");
+        assert!(
+            s.goal("a")["errands"].is_null(),
+            "the worker has nothing to do"
+        );
+
+        // The program says itself that it has asked, so nobody hears of one question twice.
+        write_card(s, TITLE);
+        let before = s.notices();
+        assert_eq!(s.run("card other card.json --to team/preview"), "");
+        assert_eq!(s.notices(), before);
     });
 }

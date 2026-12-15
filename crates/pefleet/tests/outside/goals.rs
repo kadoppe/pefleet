@@ -4,7 +4,7 @@ use std::fs;
 
 use serde_json::json;
 
-use crate::scene::{Scene, play, play_on_one_terminal};
+use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
 fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
@@ -49,6 +49,152 @@ fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
         let reason = s.goal("a")["park_reason"].to_string();
         assert!(reason.contains("argument 'auto' is invalid"), "{reason}");
         assert_eq!(s.prompts("a"), 0);
+    });
+}
+
+/// How the log says that a start failed for a reason that may pass
+const ANOTHER: &str = "that may pass, so there is another attempt";
+
+/// The first round meets a program that is being replaced. No round waits for it.
+#[test]
+fn an_agent_whose_program_is_being_replaced_is_started_again_after_a_minute() {
+    play(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        s.run("tick");
+        assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+        s.agent_is_whole(true);
+        let list = s.run("list");
+        assert!(list.contains("another attempt in "), "{list}");
+        // Too early for this one
+        s.run("tick");
+        assert_eq!((&*s.status("a"), s.prompts("a")), ("launching", 0));
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert!(s.goal("a")["failed_start"].is_null());
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+#[test]
+fn a_second_failure_of_the_start_parks_the_goal() {
+    play(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        s.run("tick");
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+        assert_eq!(s.prompts("a"), 0);
+        // It has ended, or never began.
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(!reason.contains("may be running"), "{reason}");
+    });
+}
+
+#[test]
+fn other_goals_go_on_while_one_waits_to_start_again() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        let daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.agent_is_whole(true);
+        s.behave("b", "done");
+        s.run("add b B");
+        s.wait_until("the other goal is done", || s.status("b") == "done");
+        assert_eq!(s.status("a"), "launching", "{}", s.log());
+        drop(daemon);
+    });
+}
+
+#[test]
+fn an_agent_that_refuses_its_arguments_is_not_started_again() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "start-ends");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert!(!s.log().contains(ANOTHER), "{}", s.log());
+    });
+}
+
+/// Herdr has given up, but the agent is on its way. Another one would be the second in the same worktree.
+#[test]
+fn no_second_agent_starts_beside_one_that_is_slow() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "start-slow");
+        s.run("tick");
+        assert!(s.run("list").contains("may still be coming"));
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.starts("a"), 1, "{}", s.log());
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("may be running all the same"), "{reason}");
+    });
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "start-slow");
+        s.run("tick");
+        s.agent_arrives("a", "w1:p1");
+        s.behave("a", "working");
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!((s.starts("a"), s.prompts("a")), (1, 1), "{}", s.log());
+    });
+}
+
+#[test]
+fn a_goal_that_a_person_takes_back_before_the_other_attempt_is_left_alone() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        s.run("tick");
+        assert!(s.goal("a")["failed_start"]["again_at"].is_number());
+        let starts = s.starts("a");
+        s.run("done a");
+        assert!(s.goal("a")["failed_start"].is_null());
+        s.run("tick");
+        assert_eq!((&*s.status("a"), s.starts("a")), ("done", starts));
+    });
+}
+
+/// A goal that is being launched when a daemon begins is parked otherwise, because nobody knows how far that got.
+#[test]
+fn the_next_daemon_makes_the_other_attempt() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        let mut daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.run("stop");
+        s.wait_until("the daemon ends", || !daemon.is_running());
+        s.agent_is_whole(true);
+        s.minute_passes("a");
+        let _next = s.daemon();
+        s.wait_until("the agent works", || s.status("a") == "running");
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+/// The next daemon does not start the second one in another pane either.
+#[test]
+fn the_next_daemon_starts_no_agent_beside_one_that_may_be_coming() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "start-slow");
+        let mut daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.run("stop");
+        s.wait_until("the daemon ends", || !daemon.is_running());
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!((&*s.status("a"), s.starts("a")), ("park", 1));
     });
 }
 
