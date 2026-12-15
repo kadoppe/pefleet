@@ -173,7 +173,7 @@ fn invariants_hold_in_random_sequences() {
         let count = seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
-    for reason in SHUT {
+    for &reason in SHUT {
         let count = seen.get(reason).copied().unwrap_or(0);
         assert!(count >= 3, "{reason}: only {count} times");
     }
@@ -1121,7 +1121,7 @@ impl Witness {
                 assert!(is["conditions"].is_null(), "a stale record");
             }
             if told && let Some(why) = is["conditions"]["why"].as_str() {
-                for start in SHUT {
+                for &start in SHUT {
                     if why.starts_with(start) {
                         *self.seen.entry(start.into()).or_default() += 1;
                     }

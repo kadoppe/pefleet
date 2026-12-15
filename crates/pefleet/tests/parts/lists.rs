@@ -2,18 +2,20 @@
 //!
 //! An array names its length in its type, such as `[&str; 41]`. Two branches that each add one entry then change the
 //! same number: the second to land conflicts on that line, or it merges cleanly and does not compile. A slice, such as
-//! `&[&str]`, names no length, so two new entries in two branches merge without a person.
+//! `&[&str]`, names no length, so that line stays the same. Two branches that add an entry in the same place, such as
+//! both at the end, still conflict there, so put a new entry next to the one it is closest to.
 
 use std::fs;
 use std::path::Path;
 
-/// The lists that get an entry with a new setting, key of a step, command, option or kind of event: the file, from
-/// the top of the repository, and the name of the constant. Add a list here when you make one of that kind.
+/// The lists that get an entry with a new setting, key of a step, command, option, kind of event or terminal: the
+/// file, from the top of the repository, and the name of the constant. Add a list here when you make one of that kind.
 const GROWING: &[(&str, &str)] = &[
     ("crates/pefleet/src/settings.rs", "DEFAULTS"),
     ("crates/pefleet/src/commands.rs", "ALONE"),
     ("crates/pefleet/src/options.rs", "REPEATABLE"),
     ("crates/pefleet/src/allow.rs", "GROUPS"),
+    ("crates/pefleet/src/drivers/orca.rs", "NOT_FOR_WORKERS"),
     ("crates/pefleet-kernel/src/problems.rs", "KNOWN_KEYS"),
     ("crates/pefleet-kernel/tests/spec.rs", "STATES"),
     ("crates/pefleet-kernel/tests/spec.rs", "EVENTS"),

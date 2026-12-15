@@ -39,7 +39,7 @@ const NO_PROCESSES: &str = "cannot list the processes, so nobody knows which age
 
 /// The variables that a worker must not get, if Orca has them from the terminal or the session in which it was started.
 /// `env` takes no patterns, so all of them are here by name.
-const NOT_FOR_WORKERS: [&str; 19] = [
+const NOT_FOR_WORKERS: &[&str] = &[
     "CLAUDECODE",
     "CLAUDE_CODE_BRIDGE_SESSION_ID",
     "CLAUDE_CODE_CHILD_SESSION",
