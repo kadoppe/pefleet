@@ -7,6 +7,7 @@ mod common;
 mod scene;
 mod space;
 
+mod card_errands;
 mod change;
 mod daemon;
 mod errands;

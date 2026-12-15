@@ -357,6 +357,45 @@ fn a_worker_at_a_dialog_needs_no_card() {
 }
 
 #[test]
+fn a_card_that_was_asked_for_says_how_far_it_is() {
+    let errand = |state: &str| json!({"state": state, "since": NOW - 300, "why": "git broke"});
+    let begun = "No card yet. The worker has been writing it for 5m.";
+    for (state, said, kind) in [
+        ("asked", "No card yet. It was asked for 5m ago", "card…"),
+        ("starting", "No card yet. A new worker is starting", "card…"),
+        ("writing", begun, "card…"),
+        (
+            "failed",
+            "No card. The worker was asked for one, but: git broke",
+            "gate",
+        ),
+    ] {
+        let mut objects = objects();
+        let entry = objects[0]["entries"][1].as_object_mut().unwrap();
+        assert!(entry["card"].is_null() && entry["needs_person"]["why"] == "gate");
+        entry.insert("card_errand".into(), errand(state));
+        let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
+        assert!(text.contains(said), "no {said:?} in\n{text}");
+
+        let mut view = View::new((140, 40));
+        view.objects = objects;
+        let text = view.text();
+        let line = text.lines().find(|line| line.contains("help-typo"));
+        assert!(line.is_some_and(|line| line.contains(kind)), "{text}");
+
+        // One that is about older work is still there to read. One that is right says it all.
+        let entry = &mut view.entries(0)[0];
+        entry["card_errand"] = errand(state);
+        for (fit, says) in [("changed", true), ("now", false)] {
+            view.entries(0)[0]["fit"] = fit.into();
+            let text = in_words(&view.objects.iter().collect::<Vec<_>>(), NOW);
+            assert_eq!(text.contains("No new card"), says, "{text}");
+            assert!(text.contains("Let search include tags?"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn as_text_it_has_everything_and_steers_no_terminal() {
     let mut objects = objects();
     let card = &mut objects[0]["entries"][0]["card"];

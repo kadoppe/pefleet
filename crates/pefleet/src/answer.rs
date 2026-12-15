@@ -130,6 +130,9 @@ impl<'a> AtGate<'a> {
 
     fn approve(&self) -> Result<Value, String> {
         let no_errand = |goal: &Goal| match goal.has_errand() {
+            true if goal.writes_card() => Err(
+                "Its worker is on the errand for the card, which has to end first. Nothing was approved.",
+            ),
             true => Err(
                 "Its worker is on an errand, which can still change the work. Nothing was approved.",
             ),

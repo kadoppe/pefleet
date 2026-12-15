@@ -6,10 +6,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pefleet_kernel::cards::Fit;
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript, Worker as State};
 
+use crate::cards::{Cards, Place as CardPlace};
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
 use crate::drivers::{Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace};
@@ -321,8 +323,58 @@ fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
     })
 }
 
+/// What there is to read for whoever decides about a goal at its gate
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoundCard {
+    /// None, or one for another stop
+    Missing,
+    /// The person has answered one, and nobody has read that. It must not get lost, so no other card can take its place.
+    Answered,
+    /// One about older work
+    Changed,
+    Fits,
+}
+
+/// The card of a goal at a gate. Fails if git gives no answer, or if nobody can say where the cards are.
+pub fn card_of(settings: &Settings, goal: &Goal) -> Result<FoundCard, String> {
+    let cards = Cards::of(settings.given.as_ref())?;
+    let Some(card) = cards.look(&CardPlace::of(settings)?.card(goal.id(), true, 0))? else {
+        return Ok(FoundCard::Missing);
+    };
+    if card.waiting_answer().is_some() {
+        return Ok(FoundCard::Answered);
+    }
+    // Then nobody has to ask git.
+    if card.fit(Some(goal), None, None) == Fit::Over {
+        return Ok(FoundCard::Missing);
+    }
+    let tip = hear_branch_tip(settings, goal)?;
+    let files = artifacts(settings, goal);
+    Ok(match card.fit(Some(goal), Some(&tip), Some(&files)) {
+        Fit::Now => FoundCard::Fits,
+        Fit::Changed => FoundCard::Changed,
+        Fit::Over => FoundCard::Missing,
+    })
+}
+
+/// What is missing of the card that the worker was asked for. Nothing else counts: what is uncommitted can be of the person,
+/// and the worker would commit it or take it back if it heard of that.
+fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
+    let gate = goal.step_name();
+    Some(match card_of(settings, goal).ok()? {
+        FoundCard::Fits | FoundCard::Answered => Vec::new(),
+        FoundCard::Missing => vec![format!("there is no card for the gate {gate}")],
+        FoundCard::Changed => vec![format!(
+            "the card for the gate {gate} is about older work, so write it again"
+        )],
+    })
+}
+
 /// The completion conditions that are not met. `None` if git does not answer.
 fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String> {
+    if goal.writes_card() {
+        return Ok(unmet_card(settings, goal));
+    }
     let git = settings.git_for_questions();
     let artifacts = Requests {
         settings,

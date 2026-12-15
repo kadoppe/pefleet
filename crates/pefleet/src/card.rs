@@ -1,5 +1,6 @@
 //! `card`: write down what a person has to decide, so that it stays until they have, read what they have answered, and say
-//! what came of it. It changes nothing in the queue.
+//! what came of it. It changes nothing in the queue, unless somebody asks for the card that a goal at a gate does not have:
+//! then its worker writes one.
 
 use std::io::Write;
 
@@ -7,19 +8,19 @@ use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, from_lines, is_name, is
 use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
-use pefleet_kernel::{Goal, Queue, Status};
+use pefleet_kernel::{Event, Goal, Queue, Status};
 use serde_json::{Value, json};
 
 use crate::card_check::{self, Checked};
 use crate::cards::{Cards, Locked, Place, id, reads_itself};
-use crate::drivers::Harness;
+use crate::drivers::{self, Harness, Presence};
 use crate::engine::{Engine, Failure, complain, now, say};
-use crate::facts;
-use crate::options::{Done, Options, need_queue, read_text, told};
+use crate::facts::{self, FoundCard};
+use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
-use crate::stop;
+use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --language";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -40,6 +41,9 @@ struct Wish<'a> {
     /// The goal with which a question ends
     with: Option<&'a str>,
     language: bool,
+    /// Have the worker write it
+    ask: bool,
+    all: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
 }
@@ -61,6 +65,8 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--to" => wish.to = Some(options.value_of(word)?),
             "--with" => wish.with = Some(options.value_of(word)?),
             "--language" => wish.language = options.flag(word)?,
+            "--ask" => wish.ask = options.flag(word)?,
+            "--all" => wish.all = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
             _ => wish.words.push(word),
@@ -77,6 +83,14 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         }
         say(&language(&engine.settings.card_language()));
         return Ok(());
+    }
+    if wish.ask || wish.all {
+        return match (wish.all, &wish.words[..]) {
+            _ if !wish.ask || words.len() != 2 => told(USAGE),
+            (true, []) => ask(engine, None),
+            (false, [id]) => ask(engine, Some(id)),
+            _ => told(USAGE),
+        };
     }
     let cards = Cards::of(engine.settings.given.as_ref())?;
     let about_old = [wish.close, wish.take, wish.state];
@@ -161,7 +175,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let is_ahead = about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
     let worker = me.as_deref().and_then(|me| worker(engine, me));
     // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
-    let worker = worker.or_else(|| wish.goal.filter(|_| is_ahead).map(String::from));
+    // At its gate, the goal has such an errand only as long as its worker writes the card.
+    let worker = worker.or_else(|| {
+        let is_worker = is_ahead || (about.is_asked && me.is_none());
+        wish.goal.filter(|_| is_worker).map(String::from)
+    });
+    let is_errand = about.is_asked && worker.as_deref() == wish.goal;
     let mut card = Card {
         from: from.unwrap_or(&place.called).into(),
         text,
@@ -204,10 +223,21 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         .as_ref()
         .is_none_or(|before| !before.answers.is_empty());
     if let Some(before) = before {
+        // Whoever has written that one has looked at the work for the person. This one is only the word of its author.
+        if is_errand && before.worker != card.worker && is_still_right(&before, &card, &queue) {
+            return told(format!(
+                "somebody who has looked at the work has written a card for {name} in the meantime. Leave that one, and declare completion"
+            ));
+        }
         // The answer is not for the worker, and it would use it up.
         if is_ahead && before.waiting_answer().is_some() {
             return told(format!(
                 "the person has answered the last card of {name}, and that is for whoever looks after the queue. Leave it alone, and go on without a card"
+            ));
+        }
+        if is_errand && before.waiting_answer().is_some() {
+            return told(format!(
+                "the person has answered the last card of {name}, and that is for whoever looks after the queue. Leave it alone, and declare completion"
             ));
         }
         need_no_answer(engine, &before)?;
@@ -234,7 +264,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             "the card is stored, but its text was not checked: {why}. Go on, and do not stop or ask because of this. If you talk to the person, mention it once"
         ));
     }
-    if let Some(gate) = card.stop.as_ref().filter(|_| is_ahead) {
+    if let Some(gate) = card.stop.as_ref().filter(|_| is_ahead || is_errand) {
         let gate: String = harmless(gate.gate.as_deref().unwrap_or_default()).collect();
         say(&format!(
             "card \"{}\" is ready for the gate {gate}",
@@ -286,6 +316,14 @@ fn unchecked(engine: &Engine, text: &Text) -> Result<Option<String>, Failure> {
             "the card was not stored. {findings}\nChange the texts, and run the same command again. If a finding is wrong, or if the text would become less exact, for example in a command or a name, add --as-is. Then the card is stored without this check"
         ))),
     }
+}
+
+/// Is an earlier card about the same work as a new one?
+fn is_still_right(before: &Card, card: &Card, queue: &Option<Queue>) -> bool {
+    let goal = queue.as_ref().and_then(|queue| queue.goal(&card.name));
+    let text = |text: &Option<String>| text.clone().unwrap_or_default();
+    let (commit, files) = (text(&card.commit), text(&card.files));
+    goal.is_some() && before.fit(goal, Some(&commit), Some(&files)) == Fit::Now
 }
 
 /// Is the goal still where this card is about? A worker writes one before its goal gets there, so the stops can differ.
@@ -538,12 +576,148 @@ fn queue(engine: &Engine) -> Option<Queue> {
     engine.store.read().ok()
 }
 
+// --- Asking for a card -------------------------------------------------------------
+
+/// Have the workers of goals at a gate write the cards that are missing there, or that of one goal. The rounds do that, one
+/// after the other, because a worker can take a while.
+fn ask(engine: &Engine, id: Option<&str>) -> Done {
+    need_queue(engine)?;
+    let queue = engine.store.read()?;
+    let at_gate = |goal: &&Goal| matches!(goal.status(), Status::Gate { .. });
+    let goals: Vec<&Goal> = match id {
+        None => queue.goals().iter().filter(at_gate).collect(),
+        Some(id) => match queue.goal(id) {
+            None => return told(format!("no such goal: {id}")),
+            Some(goal) if !at_gate(&goal) => {
+                return told(format!(
+                    "{id} is not waiting at a gate, so it needs no card now"
+                ));
+            }
+            Some(goal) => vec![goal],
+        },
+    };
+    let limit = engine.settings.kernel.max_errands;
+    if limit == 0 {
+        return told("PEFLEET_MAX_ERRANDS is 0, so no worker gets an errand");
+    }
+    if let Some(own) = engine.asker().and_then(|me| worker(engine, &me)) {
+        // A worker may use this command for its own card. With this, it would give work to others.
+        return told(format!(
+            "this is the session of the worker of {own}, and only whoever looks after the queue asks for cards"
+        ));
+    }
+    let (mut asked, mut under_way, mut failed) = (0, 0, 0);
+    let mut old = Vec::new();
+    for goal in goals {
+        let is_enough = id.is_none() || goal.wants_new_card();
+        if goal.writes_card() || (goal.card_wished().is_some() && is_enough) {
+            under_way += 1;
+            continue;
+        }
+        let why_not = match facts::card_of(&engine.settings, goal) {
+            Ok(FoundCard::Missing) => out_of_reach(engine, goal),
+            Ok(FoundCard::Changed) if id.is_some() => out_of_reach(engine, goal),
+            Ok(FoundCard::Changed) => {
+                old.push(goal.id());
+                continue;
+            }
+            Ok(FoundCard::Fits | FoundCard::Answered) if id.is_none() => continue,
+            Ok(FoundCard::Fits) => Some("there is a card already".into()),
+            Ok(FoundCard::Answered) => {
+                let take = format!("card --take --goal {}", goal.id());
+                let take = engine.settings.command(&take);
+                Some(format!(
+                    "its card has been answered. Read that first: {take}"
+                ))
+            }
+            Err(why) => Some(why),
+        };
+        let event = Event::AskCard {
+            goal: goal.id().into(),
+            seen: Some(goal.stamp()),
+            again: id.is_some(),
+        };
+        let done = match why_not {
+            Some(why) => told(format!("{}: {why}", goal.id())),
+            None => change(engine, &event),
+        };
+        match done {
+            Ok(()) => asked += 1,
+            // One goal that has moved on keeps no other from its card.
+            Err(Failure::Told(why) | Failure::Lines(why)) => {
+                complain(&why);
+                failed += 1;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    let cards = |count| match count {
+        1 => "1 card".to_string(),
+        count => format!("{count} cards"),
+    };
+    if asked > 0 {
+        let errands = match limit {
+            1 => "1 errand runs".to_string(),
+            limit => format!("{limit} errands run"),
+        };
+        say(&format!(
+            "asked for {}. At most {errands} at the same time",
+            cards(asked)
+        ));
+    }
+    if under_way > 0 {
+        say(&format!("{} asked for before", cards(under_way)));
+    }
+    if !old.is_empty() {
+        let ask = engine.settings.command("card --ask ID");
+        say(&format!(
+            "about older work: {}. For a new card: {ask}",
+            old.join(", ")
+        ));
+    }
+    if asked + under_way > 0 && daemon::running(&engine.settings.home).is_none() {
+        let start = engine.settings.command("start");
+        say(&format!(
+            "no daemon is running, so no worker hears of it yet. Start one: {start}"
+        ));
+    }
+    if failed > 0 && asked == 0 {
+        return Err(Failure::Exit(1));
+    }
+    if asked + under_way + failed == 0 && old.is_empty() {
+        say("every goal at a gate has a card");
+    }
+    Ok(())
+}
+
+/// Why nobody can write the card of this goal now. If the terminal does not answer, a round finds out.
+fn out_of_reach(engine: &Engine, goal: &Goal) -> Option<String> {
+    let config = &engine.settings.kernel;
+    match facts::presence(&engine.settings, goal) {
+        Presence::Gone if goal.may_get_new_worker(config) => None,
+        Presence::Gone if config.errand_new_worker => {
+            Some("its worker is gone, and a new one has failed at this gate".into())
+        }
+        Presence::Gone => Some(
+            "its worker is gone. With PEFLEET_ERRAND_NEW_WORKER=1, a new one starts for the card"
+                .into(),
+        ),
+        Presence::Alive {
+            status: drivers::Status::Blocked,
+            ..
+        } => Some("its worker is at a dialog. Answer that first, and then ask again".into()),
+        Presence::Alive { .. } | Presence::NoAnswer => None,
+    }
+}
+
 /// What pefleet adds to a card about a goal
 #[derive(Default)]
 struct About {
     stop: Option<Stop>,
     commit: Option<String>,
     files: Option<String>,
+    /// Is its worker on the errand to write it?
+    is_asked: bool,
 }
 
 fn about_goal(engine: &Engine, id: &str, read: Option<&str>) -> Result<About, Failure> {
@@ -562,6 +736,7 @@ fn about_goal(engine: &Engine, id: &str, read: Option<&str>) -> Result<About, Fa
         stop: Some(stop),
         commit: commit(engine, goal, read)?,
         files: some(facts::artifacts(&engine.settings, goal)),
+        is_asked: goal.writes_card(),
     })
 }
 

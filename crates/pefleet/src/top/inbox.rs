@@ -113,9 +113,19 @@ impl Entry<'_> {
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
+            (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
             (_, "park") => "parked",
             (_, why) => why,
         }
+    }
+
+    /// What has become of the card that its worker was asked for, and whether that has failed. Nothing if a card is there
+    /// that is right
+    fn card_errand(&self) -> Option<(bool, &Value)> {
+        let errand = &self.value["card_errand"];
+        let has_card = self.value["card"].is_object() && self.value["fit"] != "changed";
+        let is_asked = errand.is_object() && !has_card;
+        is_asked.then(|| (errand["state"] == "failed", errand))
     }
 
     fn waits_elsewhere(&self) -> bool {
@@ -351,6 +361,9 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
             pages.rows.push(Vec::new());
             pages.warn(0, doubt);
         }
+        if let Some((_, errand)) = entry.card_errand() {
+            pages.warn(0, &format!("No new card{}", after_no_card(errand, now)));
+        }
     }
     let has_changed = matches!(reading, Reading::Open(_, true));
     if has_changed && entry.is_for_pefleet() && value["fit"] != "changed" {
@@ -391,9 +404,14 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
     } else if !entry.waits_elsewhere() {
         pages.part("DECIDE", what_to_do(entry), INK);
         if value["can_have_card"] == true {
-            let nobody = "No card. Nobody has written what this is about or looked at it for you.";
+            let nobody = match entry.card_errand() {
+                Some((_, errand)) => format!("No card{}", after_no_card(errand, now)),
+                None => {
+                    "No card. Nobody has written what this is about or looked at it for you.".into()
+                }
+            };
             pages.heading("RECOMMENDED");
-            pages.warn(2, nobody);
+            pages.warn(2, &nobody);
         }
         if entry.is_for_pefleet() && matches!(reading, Reading::Locked) {
             pages.rows.push(Vec::new());
@@ -595,6 +613,27 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     pages.put(0, &text, INK);
     if matches!(reading, Reading::Locked) {
         pages.put(0, LOCKED, INK);
+    }
+}
+
+/// How it goes on with the card that the worker was asked for, after the words "No card"
+fn after_no_card(errand: &Value, now: i64) -> String {
+    let lasts = number(errand, "since").map_or("a moment".into(), |since| ago(now - since));
+    match text_of(errand, "state") {
+        "failed" => format!(
+            ". The worker was asked for one, but: {}",
+            text_of(errand, "why")
+        ),
+        "asked" => match text_of(errand, "start") {
+            "" => format!(
+                " yet. It was asked for {lasts} ago, and is written as soon as there is room for an errand."
+            ),
+            start => format!(
+                " yet. It was asked for {lasts} ago, but no daemon is running. Start one: {start}"
+            ),
+        },
+        "starting" => " yet. A new worker is starting for it.".into(),
+        _ => format!(" yet. The worker has been writing it for {lasts}."),
     }
 }
 

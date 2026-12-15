@@ -285,7 +285,9 @@ impl Position {
             let own_key = format!("{key} author");
             let is_mine = me.is_some() && card.by.as_deref() == me;
             // A worker that has written the card for its gate has declared completion since, and waits for nothing.
-            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+            // The same holds for one that was asked for it at the gate.
+            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some())
+                || (card.worker.is_some() && card.worker == card.goal);
             let before = |key: &String| self.answers.get(key).copied();
             let is_due = match before(if is_mine { &own_key } else { &key }) {
                 Some(before) => passed(before, TELL_AGAIN),

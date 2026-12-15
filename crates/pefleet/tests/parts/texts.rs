@@ -1754,6 +1754,11 @@ fn what_a_worker_is_sent() {
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
     let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
         {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
+    let card = json!({"key": "", "kind": "card", "watcher": "pefleet", "text": "Write the card for the gate review", "at": 5});
+    let of_worker = json!({"step": 3, "status": "gate", "errand": card, "attempts": {"impl": 1}});
+    let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
+    let mut of_new = nowhere.clone();
+    of_new["errand"] = card.clone();
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1797,6 +1802,24 @@ fn what_a_worker_is_sent() {
             scene.goal(done),
             What::Errand,
             found,
+        ),
+        (
+            "an errand for the card",
+            scene.goal(of_worker),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for an agent that was taken over",
+            scene.goal(of_adopted),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for a new worker without a worktree",
+            of_new,
+            What::Errand,
+            "",
         ),
         (
             "a check that failed",

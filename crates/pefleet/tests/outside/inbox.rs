@@ -13,9 +13,9 @@ use crate::common::{root, write};
 use crate::follow::{at_gate, at_gate_watched_by, says};
 use crate::scene::{Daemon, Scene, play_on_one_terminal, under_test};
 
-const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
+pub const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
-fn write_card(s: &Scene, title: &str) {
+pub fn write_card(s: &Scene, title: &str) {
     let card = json!({
         "title": title,
         "about": "The search only looks at the text of a page.",
@@ -27,7 +27,7 @@ fn write_card(s: &Scene, title: &str) {
 }
 
 /// A goal with a commit at a gate
-fn goal_at_gate(s: &mut Scene) {
+pub fn goal_at_gate(s: &mut Scene) {
     s.repository();
     s.steps(&json!([
         {"name": "impl", "prompt": "I"},
@@ -110,7 +110,7 @@ fn worker_before_gate(s: &mut Scene) -> String {
 }
 
 /// The only open card, and its file
-fn the_card(s: &Scene) -> (PathBuf, Value) {
+pub fn the_card(s: &Scene) -> (PathBuf, Value) {
     let cards = s.stage.dir.join("state-home/pefleet/cards");
     let files = fs::read_dir(&cards).unwrap().flatten();
     let mut files = files.map(|file| file.path());
@@ -127,24 +127,33 @@ fn edit_card(s: &Scene, key: &str, value: Value) {
 }
 
 /// The person has just written an answer, as `inbox` keeps it.
-fn answer_in_the_file(s: &Scene) {
+pub fn answer_in_the_file(s: &Scene) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let answer = json!({"answer": "text", "text": "Why?", "at": now.as_secs(), "via": "inbox"});
     edit_card(s, "answers", json!([answer]));
 }
 
-/// The worker does exactly what its request says, with texts of its own.
+/// The worker does exactly what its request says, with texts of its own, and needs no permission for it.
 fn do_as_the_request_says(s: &Scene, tip: &str) -> String {
-    let request = s.last_request("search");
-    let from = request.find("\nPEFLEET_HOME=").expect("a command");
-    let to = request.find("\nCARD\n").expect("its end");
-    let command = format!("{}\nCARD\n", &request[from..to]);
+    let command = card_command(s);
     // It may run what begins like this, and nothing else.
     let (allowed, _) = command.trim().split_once(" --goal ").unwrap();
     let launch = format!("--allowedTools=Bash({allowed}:*)");
     let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
     assert!(calls.contains(&launch), "no {launch} in\n{calls}");
-    let command = command.replace("SHA", tip).replace(
+    write_as_the_request_says(s, tip)
+}
+
+fn card_command(s: &Scene) -> String {
+    let request = s.last_request("search");
+    let from = request.find("\nPEFLEET_HOME=").expect("a command");
+    let to = request.find("\nCARD\n").expect("its end");
+    format!("{}\nCARD\n", &request[from..to])
+}
+
+/// The same on every terminal
+pub fn write_as_the_request_says(s: &Scene, tip: &str) -> String {
+    let command = card_command(s).replace("SHA", tip).replace(
         "title: the question, on one line of at most 100 characters",
         &format!("title: {TITLE}"),
     );
@@ -1051,7 +1060,7 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
 }
 
 /// A daemon that stays at a gate
-fn waiting_daemon(s: &mut Scene) -> Daemon {
+pub fn waiting_daemon(s: &mut Scene) -> Daemon {
     s.set("PEFLEET_WAIT_HUMAN", "1");
     let daemon = s.daemon();
     s.wait_until("run waits", || s.log().contains("RUN waiting"));
@@ -1067,7 +1076,7 @@ fn verdicts(s: &Scene) -> Vec<String> {
 }
 
 /// Say yes to the goal in view, once there is a question with this in it.
-fn say_yes(view: &mut Pty, question: &str) {
+pub fn say_yes(view: &mut Pty, question: &str) {
     view.wait_until_it_shows("y yes");
     send(view, "y");
     view.wait_until_it_shows(question);

@@ -154,7 +154,7 @@ fn note(
             }
             if step.as_ref().is_some_and(|step| step.flag("hold")) {
                 // An errand holds them in any case.
-                note += match goal.keeps_at_gate() || goal.has_errand() {
+                note += match goal.keeps_at_gate() || goal.has_repair() {
                     true => " (holding resources)",
                     false if goal.look_again().is_some() => " (without its resources)",
                     false => " (without its resources: another goal had them)",
@@ -183,6 +183,9 @@ fn note(
             }
             if let Some(reason) = why_not_opened(goal) {
                 note += &format!(" ({reason})");
+            }
+            for card in card_notes(goal, now) {
+                note += &format!("; {card}");
             }
             for watch in watch_notes(settings, queue, goal, now) {
                 note += &format!("; {watch}");
@@ -235,7 +238,7 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         follow::Turn::Worker => "its worker",
         follow::Turn::Unknown => "?",
     };
-    if goal.has_errand() {
+    if goal.has_repair() {
         // What was merged stays so. Any other move can be another one after the errand.
         let known = goal.next_move(&settings.kernel);
         let merged = known.filter(|known| known.next == Some(Next::Over));
@@ -405,13 +408,35 @@ fn why_not_opened(goal: &Goal) -> Option<String> {
     (reason != goal.warned() && Some(&reason) != goal.look_again().as_ref()).then_some(reason)
 }
 
+/// What there is to say about the card that somebody has asked the worker for
+fn card_notes(goal: &Goal, now: Time) -> Vec<String> {
+    if goal.writes_card() {
+        let note = match goal.errand_launching() {
+            true => "a new worker starts to write the card",
+            false => "its worker writes the card",
+        };
+        return Some(note.into())
+            .into_iter()
+            .chain(dialog(goal, now))
+            .collect();
+    }
+    if goal.card_wished().is_some() {
+        return vec!["a card was asked for".into()];
+    }
+    let failure = goal.card_failure();
+    failure
+        .map(|(_, why)| format!("no card: {why}"))
+        .into_iter()
+        .collect()
+}
+
 /// What there is to say about a goal that watchers look after
 fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Vec<String> {
     if goal.watchers().is_empty() {
         return Vec::new();
     }
     let mut notes = Vec::new();
-    if goal.has_errand() {
+    if goal.has_repair() {
         let errand = goal.get("errand");
         let watcher = text(get(errand, "watcher"));
         let request = text(get(errand, "text"));

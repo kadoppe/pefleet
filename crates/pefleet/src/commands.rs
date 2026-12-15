@@ -24,7 +24,7 @@ use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, change, explained, failure, finish, need_one_text,
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
@@ -444,12 +444,6 @@ fn init(engine: &Engine) -> Done {
 fn recover_check(engine: &Engine, id: &str) {
     // If this fails, the kernel still knows of the check, and the command says so.
     let _ = engine.recover_check(id);
-}
-
-/// Change the queue, and do what follows from it.
-fn change(engine: &Engine, event: &Event) -> Done {
-    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
-    finish(engine, engine.follow(settled)).map(drop)
 }
 
 // --- Adding -----------------------------------------------------------------------

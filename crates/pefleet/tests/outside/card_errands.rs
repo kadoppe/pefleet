@@ -1,0 +1,437 @@
+//! `pefleet card --ask`: the worker of a goal at a gate writes the card that is missing there
+
+use std::fs;
+
+use serde_json::{Value, json};
+
+use crate::common::write;
+use crate::follow;
+use crate::inbox::{
+    TITLE, answer_in_the_file, goal_at_gate, say_yes, the_card, waiting_daemon,
+    write_as_the_request_says, write_card,
+};
+use crate::scene::{Scene, play, play_on_one_terminal};
+
+const NEW_WORKER: &str = "PEFLEET_ERRAND_NEW_WORKER";
+
+fn tip(s: &Scene) -> String {
+    s.tip("pefleet/search").trim().to_string()
+}
+
+/// The result of every errand so far
+fn results(s: &Scene, id: &str) -> Vec<Value> {
+    let errands = s.goal(id)["errands"].as_array().cloned();
+    let errands = errands.unwrap_or_default().into_iter();
+    errands.map(|errand| errand["result"].clone()).collect()
+}
+
+/// The worker of `search`, at the gate `look`, has got the errand and goes on working.
+fn asked(s: &mut Scene) {
+    goal_at_gate(s);
+    s.behave("search", "working");
+    s.run("card --ask search");
+    s.run("tick");
+    assert_eq!(s.goal("search")["errand"]["kind"], "card", "{}", s.log());
+}
+
+/// Goals without a worktree at their only gate
+fn goals_at_gate(s: &mut Scene, ids: &[&str]) {
+    s.steps(&json!([{"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}]));
+    for id in ids {
+        s.run(&format!("add {id} A --steps-file steps.json"));
+    }
+    for _ in 0..4 {
+        s.run("tick");
+    }
+    for id in ids {
+        assert_eq!(s.status(id), "gate", "{}", s.log());
+        s.behave(id, "working");
+    }
+}
+
+#[test]
+fn the_worker_writes_the_card_that_is_missing_and_the_gate_stays_shut() {
+    play(|s| {
+        goal_at_gate(s);
+        let notices = s.notices();
+        s.behave("search", "working");
+        let said = s.run("card --ask search");
+        assert!(
+            said.contains("asked for 1 card. At most 2 errands run at the same time\n"),
+            "{said}"
+        );
+        assert!(said.contains("no daemon is running"), "{said}");
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("No card yet. It was asked for ") && shown.contains("Start one: "),
+            "{shown}"
+        );
+        assert!(s.run("list").contains("a card was asked for"));
+        let said = s.run("card --ask search");
+        assert!(said.contains("1 card asked for before\n"), "{said}");
+
+        s.run("tick");
+        assert_eq!(s.opened(), 1);
+        assert_eq!(s.step("search"), "2/3 look");
+        let request = s.last_request("search");
+        for what in [
+            "waits for a person at the gate `look`",
+            "After a yes, it waits at the gate `again`.",
+            "Change nothing in it. Do not commit, do not push",
+        ] {
+            assert!(request.contains(what), "no {what:?} in\n{request}");
+        }
+        // It is the person who decides, so the goal stays in their list.
+        let shown = s.run("inbox");
+        assert!(shown.starts_with("1 needs you\n"), "{shown}");
+        assert!(
+            shown.contains("No card yet. The worker has been writing it for "),
+            "{shown}"
+        );
+        assert!(s.run("list").contains("its worker writes the card"));
+        let refused = s.refused("approve search");
+        assert!(
+            refused.contains("is writing the card for this gate"),
+            "{refused}"
+        );
+
+        // Without the card, the errand is not done.
+        s.finish("search");
+        s.run("tick");
+        assert!(s.goal("search")["errand"].is_object(), "{}", s.log());
+        assert!(
+            s.last_request("search")
+                .contains("there is no card for the gate look"),
+            "{}",
+            s.last_request("search")
+        );
+        s.run_script(
+            &format!("pefleet card --goal search --commit {} card.json", {
+                write_card(s, TITLE);
+                tip(s)
+            }),
+            &[],
+        );
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert_eq!(s.step("search"), "2/3 look");
+        assert_eq!(s.notices(), notices, "nobody has to do anything");
+        let shown = s.run("inbox");
+        assert!(shown.contains(TITLE), "{shown}");
+        assert!(
+            shown.contains("Written by the worker of search, not by whoever looks after"),
+            "{shown}"
+        );
+        assert!(!shown.contains("No card"), "{shown}");
+        let refused = s.refused("card --ask search");
+        assert!(refused.contains("there is a card already"), "{refused}");
+        assert_eq!(
+            s.run("card --ask --all"),
+            "every goal at a gate has a card\n"
+        );
+        s.run("approve search");
+        assert_eq!(s.step("search"), "3/3 again");
+    });
+}
+
+#[test]
+fn what_the_request_says_is_all_that_the_worker_needs() {
+    play_on_one_terminal(|s| {
+        asked(s);
+        assert_eq!(
+            write_as_the_request_says(s, &tip(s)),
+            format!("card \"{TITLE}\" is ready for the gate look\n")
+        );
+        assert_eq!(the_card(s).1["worker"], "search");
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        // Whoever looks after the queue hears of an answer at once, because the worker waits for none.
+        s.run("wait --timeout-min 0");
+        answer_in_the_file(s);
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains("search has an answer"), "{said}");
+        // An answer that nobody has read must not get lost.
+        let refused = s.refused("card --ask search");
+        assert!(refused.contains("its card has been answered"), "{refused}");
+    });
+}
+
+#[test]
+fn if_the_worker_is_gone_a_new_one_writes_the_card_if_that_is_allowed() {
+    play(|s| {
+        goal_at_gate(s);
+        s.worker_exits("search");
+        let refused = s.refused("card --ask search");
+        assert!(
+            refused.contains("its worker is gone. With PEFLEET_ERRAND_NEW_WORKER=1"),
+            "{refused}"
+        );
+        assert!(s.goal("search")["card_wish"].is_null());
+
+        s.set(NEW_WORKER, "1");
+        s.behave("search", "working");
+        s.run("card --ask --all");
+        s.run("tick");
+        assert_eq!(s.opened(), 2, "{}", s.log());
+        assert_eq!(s.step("search"), "2/3 look");
+        let request = s.last_request("search");
+        assert!(request.contains("You are a new worker"), "{request}");
+        assert!(
+            request.contains("> Include tags in the search"),
+            "{request}"
+        );
+        write_as_the_request_says(s, &tip(s));
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert!(s.run("inbox").contains(TITLE));
+    });
+}
+
+#[test]
+fn a_worker_that_goes_after_the_wish_leaves_a_reason() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let notices = s.notices();
+        s.run("card --ask search");
+        s.worker_exits("search");
+        s.run("tick");
+        assert_eq!(s.notices(), notices + 1);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("The worker was asked for one, but: its worker is gone"),
+            "{shown}"
+        );
+        assert!(s.run("list").contains("no card: its worker is gone"));
+        // Nothing tries again by itself.
+        s.set(NEW_WORKER, "1");
+        s.run("tick");
+        assert_eq!((s.opened(), s.notices()), (1, notices + 1));
+
+        // It does not start beside the work of a person.
+        write(&s.worktree("search").join("mine.txt"), "by hand");
+        s.run("card --ask search");
+        s.run("tick");
+        assert_eq!(s.opened(), 1);
+        assert!(s.run("list").contains("uncommitted changes (1)"));
+    });
+}
+
+#[test]
+fn all_cards_are_written_one_after_the_other_if_there_is_room_for_one_errand() {
+    play_on_one_terminal(|s| {
+        goals_at_gate(s, &["a", "b", "c"]);
+        s.set("PEFLEET_MAX_ERRANDS", "1");
+        write_card(s, "Is b right?");
+        s.run("card --goal b card.json");
+        let said = s.run("card --ask --all");
+        assert!(
+            said.contains("asked for 2 cards. At most 1 errand runs at the same time\n"),
+            "{said}"
+        );
+        s.run("tick");
+        let busy = |s: &Scene, id: &str| s.goal(id)["errand"].is_object();
+        assert_eq!(
+            [busy(s, "a"), busy(s, "b"), busy(s, "c")],
+            [true, false, false],
+            "{}",
+            s.log()
+        );
+        s.run("tick");
+        assert!(!busy(s, "c"));
+        write_card(s, "Is a right?");
+        s.run("card --goal a card.json");
+        s.finish("a");
+        s.run("tick");
+        s.run("tick");
+        assert!(!busy(s, "a") && busy(s, "c"), "{}", s.log());
+        assert_eq!(results(s, "b"), [] as [Value; 0]);
+    });
+}
+
+#[test]
+fn only_whoever_looks_after_the_queue_asks() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        for line in [
+            "card --ask",
+            "card --ask search --all",
+            "card --all",
+            "card --ask search --from me",
+            "card --ask search card.json",
+        ] {
+            assert!(s.refused(line).contains("usage: card"), "{line}");
+        }
+        assert!(s.refused("card --ask nothing").contains("no such goal"));
+        s.run("add later A --after search");
+        let refused = s.refused("card --ask later");
+        assert!(refused.contains("is not waiting at a gate"), "{refused}");
+        s.set("PEFLEET_MAX_ERRANDS", "0");
+        let refused = s.refused("card --ask --all");
+        assert!(refused.contains("PEFLEET_MAX_ERRANDS is 0"), "{refused}");
+        s.set("PEFLEET_MAX_ERRANDS", "2");
+        let session = s.goal("search")["session"].clone();
+        if let Some(session) = session.as_str() {
+            s.set("CLAUDE_CODE_SESSION_ID", session);
+            let refused = s.refused("card --ask --all");
+            assert!(
+                refused.contains("the session of the worker of search"),
+                "{refused}"
+            );
+        }
+        assert!(s.goal("search")["card_wish"].is_null());
+    });
+}
+
+#[test]
+fn a_card_of_somebody_else_stays_and_ends_the_errand() {
+    play_on_one_terminal(|s| {
+        asked(s);
+        // Whoever looks after the queue was faster.
+        s.set("CLAUDE_CODE_SESSION_ID", "other");
+        write_card(s, "Read and tried");
+        let write_it = format!("card --goal search --commit {} card.json", tip(s));
+        s.run(&write_it);
+        s.set("CLAUDE_CODE_SESSION_ID", "");
+        write_card(s, TITLE);
+        let refused = s.refused(&write_it);
+        assert!(
+            refused.contains("Leave that one, and declare completion"),
+            "{refused}"
+        );
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert!(s.run("inbox").contains("Read and tried"));
+    });
+}
+
+#[test]
+fn a_wish_ends_with_a_card_or_the_gate() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.run("card --ask search");
+        write_card(s, "Read and tried");
+        s.run(&format!("card --goal search --commit {} card.json", tip(s)));
+        let requests = s.prompts("search");
+        s.run("tick");
+        assert!(s.goal("search")["card_wish"].is_null(), "{}", s.log());
+        assert_eq!(s.prompts("search"), requests);
+
+        // A card about older work is only written again if somebody asks for that one.
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        let said = s.run("card --ask --all");
+        assert!(said.contains("about older work: search."), "{said}");
+        assert!(s.goal("search")["card_wish"].is_null());
+        s.run("card --ask search");
+        // The yes is for this gate, and the wish was too.
+        s.run("approve search");
+        assert_eq!(s.step("search"), "3/3 again");
+        s.run("tick");
+        assert!(s.goal("search")["card_wish"].is_null());
+        assert_eq!(s.prompts("search"), requests);
+    });
+}
+
+#[test]
+fn a_commit_during_the_errand_is_announced_and_watchers_stay_away() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.extension("ci", "echo x >> \"$PEFLEET_HOME/looked\"; exit 0\n");
+        s.extension("gate/ok", "echo x >> \"$PEFLEET_HOME/checked\"; exit 0\n");
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "watch": ["ci"], "watch_checks": ["gate/ok"]},
+        ]));
+        s.run("add search 'Include tags in the search' --steps-file steps.json");
+        s.behave("search", "commit:work.txt");
+        s.run("tick");
+        s.run("tick");
+        let looked = || fs::read_to_string(s.home().join("looked")).unwrap_or_default();
+        s.behave("search", "working");
+        s.run("card --ask search");
+        s.run("tick");
+        assert_eq!(s.goal("search")["errand"]["kind"], "card", "{}", s.log());
+        let before = looked();
+        s.run("tick");
+        assert_eq!(looked(), before);
+
+        let notices = s.notices();
+        let reached = s.goal("search")["reached"].clone();
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        write_card(s, TITLE);
+        s.run(&format!("card --goal search --commit {} card.json", tip(s)));
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert!(s.log().contains("its branch has moved from"), "{}", s.log());
+        assert_eq!(s.notices(), notices + 1);
+        assert_eq!(s.goal("search")["reached"], reached);
+        assert!(
+            !s.home().join("checked").exists(),
+            "the checks are for repairs"
+        );
+    });
+}
+
+#[test]
+fn a_yes_in_the_view_waits_until_the_card_is_there() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.behave("search", "working");
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        s.run("card --ask --all");
+        view.wait_until_it_shows("The worker has been writing it for");
+        view.wait_until_it_shows("card…");
+        write_as_the_request_says(s, &tip(s));
+        s.finish("search");
+        s.wait_until("the errand ends", || results(s, "search") == ["done"]);
+        view.wait_until_it_shows("ABOUT");
+        say_yes(&mut view, "Next: again.");
+        s.wait_until("the gate opens", || s.step("search") == "3/3 again");
+    });
+}
+
+/// A gate that a follower gives to somebody else can have a card too, and stays where it was.
+#[test]
+fn a_follower_keeps_its_word_while_the_card_is_written() {
+    play_on_one_terminal(|s| {
+        follow::at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        follow::says(s, "others", "waits for a review by ben", &[]);
+        s.run("tick");
+        assert!(s.run("inbox").contains("Not yours at the moment:"));
+        s.behave("a", "working");
+        s.run("card --ask a");
+        s.run("tick");
+        assert_eq!(s.goal("a")["errand"]["kind"], "card", "{}", s.log());
+        let shown = s.run("inbox");
+        assert!(shown.contains("waits for a review by ben"), "{shown}");
+    });
+}
+
+#[test]
+fn a_daemon_that_dies_while_the_worker_writes_changes_nothing() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.behave("search", "working");
+        s.run("card --ask search");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let mut daemon = s.daemon();
+        s.wait_until("the errand is sent", || {
+            s.goal("search")["errand"]["sent_at"].is_number()
+        });
+        daemon.signal(libc::SIGKILL);
+        daemon.ends();
+        write_as_the_request_says(s, &tip(s));
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert_eq!(s.prompts("search"), 2, "the goal and the errand");
+    });
+}

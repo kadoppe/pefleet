@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::problems::unknown_keys;
-use pefleet_kernel::{Kind, Queue, Refusal};
+use pefleet_kernel::{Event, Kind, Queue, Refusal};
 use serde_json::Value;
 
 use crate::chain::{Chain, Halt};
@@ -388,4 +388,10 @@ pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> 
 
 pub fn separated(names: &str) -> Vec<&str> {
     names.split(',').filter(|name| !name.is_empty()).collect()
+}
+
+/// Change the queue, and do what follows from it.
+pub fn change(engine: &Engine, event: &Event) -> Done {
+    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
+    finish(engine, engine.follow(settled)).map(drop)
 }

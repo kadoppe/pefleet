@@ -95,6 +95,9 @@ Usage: pefleet <command> [arguments]
   card --close <name> [--say TEXT] | --close --goal ID [--say TEXT]
                            take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
                            shows the person for a day what came of their answer
+  card --ask ID | --ask --all
+                           have the worker of a goal at a gate write the card that is missing there, or those of all
+                           such goals. Needs a daemon. At most PEFLEET_MAX_ERRANDS workers write at the same time
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
