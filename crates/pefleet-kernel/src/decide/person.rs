@@ -388,7 +388,10 @@ impl Work<'_> {
         let kept = goal.holds(self.config.park_holds);
         let next = goal.step_idx() + 1;
         let taken = self.queue.taken_at(&goal, next, self.config);
-        self.update(id, |g| g.drop_instructions(Some(&goal.step_name())));
+        self.update(id, |g| {
+            g.drop_instructions(Some(&goal.step_name()));
+            facts.branch.iter().for_each(|on| g.ended_on(on));
+        });
         self.queue.advance(id, self.config, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);

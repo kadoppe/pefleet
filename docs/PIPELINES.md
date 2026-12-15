@@ -114,6 +114,16 @@ If it fails although the last segment is complete, merge that one into the branc
 
 **What it cannot notice.** A later commit on a segment counts as a fix, also if it drops or spoils a part of a file. So does a merge that resolves a conflict wrongly, for example by taking the version of the trunk for a file that the goal has changed too. A lost file can pass for a renamed one if a similar file is new. And the check does not know about fixes: it wants the commits of one segment in the next, but not that a merge has kept what they changed.
 
+### A split goal that goes back
+
+If you reject a goal of `full-pr` to `impl` or an earlier step after its work was split, its segments and their pull requests stay as they are. They are now the state before your rejection:
+
+1. The worker goes on [on the branch of the goal](WORKTREES.md#a-goal-that-goes-back), and not on a segment. The branch of the goal can lack fixes that only the segments got, for example after a review. So the request for `impl` tells the worker to compare it with the last segment first, and to merge that one if it has such fixes.
+2. Until the goal is at `split` again, the pull requests do not show the new work. Do not merge them in the meantime if your rejection is about what is in them.
+3. In `split`, the worker adds the new commits to the segments that they belong to, and merges each one into the next. The pull requests are updated and not replaced. If the work has to be divided differently, it uses new names. `split/check` then compares the last segment with the branch of the goal as before.
+
+This is what the shipped requests ask for. If you have your own `impl.md`, take the point about `segments.json` from the shipped one. A fix for a single segment needs no way back to `impl`: without `--to`, `reject` at `await-review` goes back to `verify`, which may work on the segments.
+
 ### Landing on the trunk
 
 In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into the **trunk**, the branch that the work is meant for. That is `{{target}}`, usually the branch that was checked out when the goal started. The step `land` then does this:

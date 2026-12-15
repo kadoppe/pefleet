@@ -916,6 +916,8 @@ pub struct WorkspaceSpec {
     pub recorded: Option<PathBuf>,
     /// The worktree may be on another branch by now.
     pub may_stray: bool,
+    /// Where else the goal has worked. If the worktree is still on one of these and must not be, it is switched back.
+    pub other_branches: Vec<String>,
     /// The branch was there before the goal, so it is never created.
     pub adopted: bool,
     pub base: Option<String>,

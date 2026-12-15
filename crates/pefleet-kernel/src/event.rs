@@ -497,6 +497,10 @@ pub struct Facts {
     /// How many uncommitted changes are in the worktree of the goal. 0 if they do not matter
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uncommitted: Option<usize>,
+    /// The branch that the worktree is on, if the request lets it be another one than that of the goal. It comes with
+    /// `unmet`, so the kernel does not ask for it. Absent if unknown
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// What the terminal says about the agent
