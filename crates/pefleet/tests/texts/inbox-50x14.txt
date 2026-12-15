@@ -1,17 +1,17 @@
  pefleet inbox   4 need you, 2 first        23:41
  ! api: no daemon is running
- HOLDS UP OTHERS
+ NEEDS YOU FIRST
 ▌web/search                  3 wait  gate      2h
  api/import                  1 waits parked   14m
 
- THE OTHERS
+ NEEDS YOU
  release-0-12                        card      1d
  web/help-typo                       gate      5m
 
 
 
 
- ↑↓ choose   enter read   d diff   q quit
+ j/k choose   enter read   d diff   q quit
  pefleet inbox   4 need you, 2 first        23:41
  ! api: no daemon is running
  Let search include tags?
@@ -25,4 +25,4 @@
 
    Ｗｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌ
    ａｎｋｓ、ａｓｉｎｏｔｈｅｒｌａｎｇｕａｇｅ
- esc back   space more   d diff   q quit
+ esc back   j/k choose   a write   q quit

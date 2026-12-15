@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
+use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
@@ -26,13 +27,13 @@ use crate::options::{
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
-use crate::place::quoted;
+use crate::screen;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, author, card, cards, change, conf, daemon, doctor, facts, files, history, inbox,
-    insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds, state,
-    stop, tidy, times, tokens, top, wait,
+    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, history,
+    inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds,
+    state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -50,7 +51,8 @@ const INSIGHTS_USAGE: &str = "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
-const WAIT_USAGE: &str = "usage: wait [--json] [--timeout-min N]";
+const WAIT_USAGE: &str =
+    "usage: wait [--json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
 
 /// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
 const ALONE: &[&str] = &[
@@ -255,13 +257,17 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     let mut eyes = Vec::new();
     let is_own = own.is_some();
     for (settings, n) in own.into_iter().chain(others).zip(0..) {
-        let (name, home) = (
-            settings.project_name().into(),
-            settings.home.to_string_lossy().into(),
-        );
+        let name = settings.project_name().into();
+        // As `inbox` has it, because the path tells queues of the same name apart
+        let home = queues::home_of(&settings).unwrap_or_else(|_| settings.home.clone());
+        let home = home.to_string_lossy().into_owned();
         let mut watcher = state::Watcher::new(settings, texts);
+        let resolved = home.clone();
         let look = move |span| match watcher.look(span) {
-            found if is_own && n == 0 || state::is_alive(&found) => found,
+            mut found if is_own && n == 0 || state::is_alive(&found) => {
+                found["queue"]["home"] = resolved.as_str().into();
+                found
+            }
             _ => Value::Null,
         };
         eyes.push(top::Eye {
@@ -281,6 +287,8 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
 /// Everything that needs the person, from all queues. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     need_nothing("inbox", rest.len())?;
+    // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
+    let is_of_agent = engine.is_of_agent();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
     let git = engine.settings.git();
@@ -318,7 +326,31 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         look: Box::new(move |_| inbox::others(&all, &homes)),
     });
     if top::has_terminal() {
-        return ended(top::inbox::run(eyes, local_time, &show_diff));
+        let cards = cards()?;
+        let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
+        let via = format!("inbox {terminal} (pid {})", std::process::id());
+        let give = |entry: &Value, say: top::inbox::Say| {
+            use top::inbox::Say;
+            let say = match say {
+                Say::Yes => answer::Say::Yes,
+                Say::No => answer::Say::No,
+                Say::Option(number) => answer::Say::Option(number),
+                Say::Text(text) => answer::Say::Text(text),
+                Say::Back => answer::Say::Back,
+            };
+            answer::give(&cards, entry, say, &via)
+        };
+        let edit = |entry: &Value, text: &str| {
+            let set = |name| std::env::var(name).ok().filter(|editor| !editor.is_empty());
+            let editor = set("VISUAL").or_else(|| set("EDITOR"));
+            answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
+        };
+        let answering = (!is_of_agent).then_some(top::inbox::Answering {
+            give: &give,
+            edit: &edit,
+        });
+        let _open = answering.and_then(|_| cards.hold_open());
+        return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
     }
     say(top::inbox::text(eyes)?.trim_end());
     Ok(())
@@ -612,7 +644,10 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
-    // Programs read the table, so this does not go with it either.
+    // Programs read the table, so none of this goes with it.
+    if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
+        complain(&quick);
+    }
     if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
         complain(&sums);
     }
@@ -686,6 +721,7 @@ fn gates(engine: &Engine) -> Done {
                 None => or_null(of_step("note")),
             },
             "hold": *of_step("hold") == true,
+            "quick_decision": goal.needs_quick_decision(),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
@@ -944,12 +980,12 @@ fn earlier_period(
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
-    need_queue(engine)?;
-    let (mut json, mut limit) = (false, None);
+    let (mut json, mut limit, mut cards) = (false, None, Vec::new());
     let mut words = Options::of(words, WAIT_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = true,
+            "--card" => cards.push(words.value_of(word)?),
             "--timeout-min" => {
                 let Ok(minutes) = words.value_of(word)?.parse::<u32>() else {
                     return told("--timeout-min has to be a whole number of minutes");
@@ -959,6 +995,13 @@ fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
             _ => return told(WAIT_USAGE),
         }
     }
+    if !cards.is_empty() {
+        return match json {
+            true => told(WAIT_USAGE),
+            false => wait::wait_for_cards(engine, limit, &cards),
+        };
+    }
+    need_queue(engine)?;
     wait::wait(engine, limit, json)
 }
 

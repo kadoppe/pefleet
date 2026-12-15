@@ -667,3 +667,42 @@ fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {
         assert!(request.contains("- work.txt:2-4: Too long"), "{request}");
     });
 }
+
+#[test]
+fn a_gate_that_needs_only_a_quick_decision_is_not_hidden_behind_a_review() {
+    play_on_one_terminal(|s| {
+        let steps = |gate: Value| json!([{"name": "work", "prompt": "W"}, gate]);
+        s.steps(&steps(json!({"name": "review", "type": "gate"})));
+        s.run("add long A --steps-file steps.json");
+        s.steps(&steps(
+            json!({"name": "decide", "type": "gate", "quick_decision": true}),
+        ));
+        s.run("add trial B --steps-file steps.json");
+        s.run("tick");
+        s.run("wait --timeout-min 0"); // From here on, it reads the log.
+        s.finish("long");
+        s.finish("trial");
+        s.run("tick");
+        assert_eq!(s.status("trial"), "gate");
+
+        let each = |said: String| {
+            let lines = said.lines().filter(|line| line.starts_with('{'));
+            let all = lines.map(|line| serde_json::from_str::<Value>(line).unwrap());
+            let quick = all.filter(|one| one["quick_decision"] == true);
+            quick.map(|one| one["goal"].clone()).collect::<Vec<Value>>()
+        };
+        assert_eq!(each(s.run("gates")), ["trial"]);
+        assert_eq!(each(s.run("wait --timeout-min 0 --json")), ["trial"]);
+        assert_eq!(each(read(&s.home().join("history.jsonl"))), ["trial"]);
+        let list = s.run("list");
+        assert!(
+            list.contains("1 goal waits for a quick decision: trial\n"),
+            "{list}"
+        );
+        let inbox = s.run("inbox");
+        assert!(
+            inbox.find("trial").unwrap() < inbox.find("long").unwrap(),
+            "{inbox}"
+        );
+    });
+}

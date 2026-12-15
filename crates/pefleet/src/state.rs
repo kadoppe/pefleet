@@ -528,7 +528,8 @@ pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<V
         alt(get(reached, "commit"), &Value::Null)
     });
     Some(json!({"why": why, "since": since, "text": text,
-        "gate": gate, "commit": commit}))
+        "gate": gate, "commit": commit,
+        "quick_decision": why == "gate" && goal.needs_quick_decision()}))
 }
 
 /// A check that does not end, although nobody waits for its answer any more. It keeps its resources. A goal that still

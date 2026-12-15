@@ -24,7 +24,15 @@
     { "name": "what waits for a goal is not up to the author", "goal": true, "text": { "blocks": "b" }, "refuse": ["leave out blocks"] },
     { "name": "a title of two lines", "text": { "title": "one\ntwo" }, "refuse": ["title has to be one line"] },
     { "name": "what could steer a terminal", "text": { "title": "red \u001b[31m", "\u001b[31m": 1 }, "refuse": ["a card has no key \\u{1b}[31m"] },
-    { "name": "a title that could steer a terminal", "text": { "title": "red \u001b[31m" }, "refuse": ["title has to be one line"] }
+    { "name": "a title that could steer a terminal", "text": { "title": "red \u001b[31m" }, "refuse": ["title has to be one line"] },
+    { "name": "options", "text": { "options": ["Old", "New"] }, "refuse": [] },
+    { "name": "one option is no choice", "text": { "options": ["Old"] }, "refuse": ["options has to be a list of 2 to 6 texts"] },
+    { "name": "more options than keys", "text": { "options": ["1", "2", "3", "4", "5", "6", "7"] }, "refuse": ["options has to be a list"] },
+    { "name": "an option of two lines", "text": { "options": ["Old", "New\nor not"] }, "refuse": ["options has to be a list"] },
+    { "name": "an option without a text", "text": { "options": ["Old", " "] }, "refuse": ["options has to be a list"] },
+    { "name": "options that are no list", "text": { "options": "Old" }, "refuse": ["options has to be a list"] },
+    { "name": "options at a gate", "goal": true, "stop": { "why": "gate", "gate": "review", "since": 900 }, "text": { "options": ["Old", "New"] }, "refuse": ["leave out options"] },
+    { "name": "options for a parked goal", "goal": true, "stop": { "why": "park", "gate": null, "since": 900 }, "text": { "options": ["Old", "New"] }, "refuse": [] }
   ],
   "fits": [
     { "name": "the same gate, commit and files", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "f1", "fit": "now" },
@@ -43,10 +51,28 @@
     { "name": "parked again", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 870 }, "tip": "c1", "files": "f1", "fit": "over" },
     { "name": "a question without a goal stays until it is closed", "card": { "goal": null, "stop": null }, "goal": null, "fit": "now" }
   ],
+  "answers": [
+    { "name": "yes to a question", "card": { "goal": null, "stop": null }, "answer": { "answer": "yes" } },
+    { "name": "no to a parked goal", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "answer": { "answer": "no" } },
+    { "name": "yes at a gate is a verdict", "answer": { "answer": "yes" }, "refuse": "A yes or no at a gate" },
+    { "name": "no at a gate too", "answer": { "answer": "no" }, "refuse": "A yes or no at a gate" },
+    { "name": "a text at a gate", "answer": { "answer": "text", "text": "Why?" } },
+    { "name": "yes, but to what?", "card": { "goal": null, "stop": null, "options": ["Old", "New"] }, "answer": { "answer": "yes" }, "refuse": "Choose one" },
+    { "name": "the last option", "card": { "goal": null, "stop": null, "options": ["Old", "New"] }, "answer": { "answer": "option", "option": 2, "text": "New" } },
+    { "name": "an option that is not there", "card": { "goal": null, "stop": null, "options": ["Old", "New"] }, "answer": { "answer": "option", "option": 3 }, "refuse": "There is no such option" },
+    { "name": "they begin with 1", "card": { "goal": null, "stop": null, "options": ["Old", "New"] }, "answer": { "answer": "option", "option": 0 }, "refuse": "There is no such option" },
+    { "name": "an option of a card without any", "card": { "goal": null, "stop": null }, "answer": { "answer": "option", "option": 1 }, "refuse": "There is no such option" },
+    { "name": "a text instead of an option", "card": { "goal": null, "stop": null, "options": ["Old", "New"] }, "answer": { "answer": "text", "text": "Neither" } },
+    { "name": "a text with nothing in it", "answer": { "answer": "text", "text": " \n" }, "refuse": "Nothing is written" },
+    { "name": "an answer that nobody has read is in the way", "card": { "goal": null, "stop": null, "answers": [{ "answer": "no", "text": "", "at": 960, "via": "inbox" }] }, "answer": { "answer": "yes" }, "refuse": "It has an answer" },
+    { "name": "another one once it was read", "card": { "goal": null, "stop": null, "answers": [{ "answer": "yes", "text": "", "at": 960, "via": "inbox", "taken_at": 970 }] }, "answer": { "answer": "text", "text": "Stop" } }
+  ],
   "ranks": [
     { "name": "others wait for the goal", "goal": { "id": "a", "status": "gate", "gate_since": 900 }, "holds_up": true, "rank": 1 },
     { "name": "a person has put it first", "goal": { "id": "a", "status": "gate", "gate_since": 900, "urgent_at": 900 }, "rank": 1 },
     { "name": "its worker is at a dialog", "goal": { "id": "a", "status": "running", "token": "t", "dialog_since": 900 }, "rank": 1 },
+    { "name": "a quick decision goes before what holds up others", "goal": { "id": "a", "status": "gate", "gate_since": 900, "step": 1, "steps": [{ "name": "one", "prompt": "x" }, { "name": "decide", "type": "gate", "quick_decision": true }] }, "holds_up": true, "rank": 0 },
+    { "name": "its worker asks something there during an errand", "goal": { "id": "a", "status": "gate", "gate_since": 900, "dialog_since": 950, "errand": { "key": "k", "watcher": "ci", "text": "fix", "at": 940, "sent_at": 945 }, "step": 1, "steps": [{ "name": "one", "prompt": "x" }, { "name": "decide", "type": "gate", "quick_decision": true }] }, "rank": 1 },
     { "name": "nothing waits for it", "goal": { "id": "a", "status": "gate", "gate_since": 900 }, "rank": 2 },
     { "name": "a question that something waits for", "card": { "goal": null, "blocks": "the release" }, "rank": 1 },
     { "name": "a question that nothing waits for", "card": { "goal": null, "blocks": " " }, "rank": 2 }

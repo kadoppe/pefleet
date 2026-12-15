@@ -65,12 +65,41 @@ fn a_gate_cannot_be_approved_before_its_errand_is_over() {
     let first = wait(&stage, &["--json"]);
     let asks = "the agent is waiting for an approval or an answer. After its errand, the goal still waits for a person at 2/2 look";
     let works = "waiting for a person at 2/2 look";
-    let event = |event: &str, id: &str, at: i64, text: &str| json!({"event": event, "goal": id, "at": at, "text": text});
+    let event = |event: &str, id: &str, at: i64, text: &str| json!({"event": event, "goal": id, "at": at, "text": text, "quick_decision": false});
     let expected = [
         event("dialog", "asks", 5, asks),
         event("gate", "works", 3, works),
     ];
     assert_eq!(first.out, format!("{}\n{}\n", expected[0], expected[1]));
+}
+
+#[test]
+fn quick_decisions_come_before_reviews() {
+    let stage = Stage::new();
+    let goal = |id: &str, quick: bool| {
+        json!({"id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": 3, "steps": [
+            {"name": "work", "prompt": "x"}, {"name": "look", "type": "gate", "quick_decision": quick}]})
+    };
+    put(&stage, &json!([goal("long", false), goal("short", true)]));
+    let first = wait(&stage, &["--json"]);
+    let event = |id: &str, what: &str, quick: bool| {
+        let text = format!("waiting for {what} at 2/2 look");
+        json!({"event": "gate", "goal": id, "at": 3, "text": text, "quick_decision": quick})
+    };
+    let expected = [
+        event("short", "a quick decision", true),
+        event("long", "a person", false),
+    ];
+    assert_eq!(first.out, format!("{}\n{}\n", expected[0], expected[1]));
+    let second = wait(&stage, &[]);
+    let (_, goals) = second
+        .out
+        .split_once("for a person: short (gate for ")
+        .unwrap();
+    let (_, long) = goals
+        .split_once(", quick decision), long (gate for ")
+        .unwrap();
+    assert!(!long.contains("quick"), "{long}");
 }
 
 #[test]
@@ -86,7 +115,7 @@ fn a_goal_at_a_dialog_waits_for_a_person() {
     );
     let first = wait(&stage, &["--json"]);
     let why = "the agent is waiting for an approval or an answer";
-    let event = |id: &str| json!({"event": "dialog", "goal": id, "at": 5, "text": why});
+    let event = |id: &str| json!({"event": "dialog", "goal": id, "at": 5, "text": why, "quick_decision": false});
     assert_eq!(first.out, format!("{}\n{}\n", event("a"), event("b")));
     let second = wait(&stage, &[]);
     assert!(second.out.contains("a (dialog for "), "{}", second.out);

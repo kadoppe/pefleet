@@ -1,6 +1,7 @@
 //! The terminal of the person, as a grid of cells: what has changed since the last picture, the keys, and giving
 //! everything back at the end.
 
+use std::ffi::CStr;
 use std::fmt::Write;
 use std::io;
 use std::mem;
@@ -44,6 +45,9 @@ pub struct Grid {
     cells: Vec<Cell>,
     /// The terminal counts some characters in another way than [`width`] does. Then only ASCII is certain.
     doubtful: bool,
+    /// Where the person writes, as column and line. An input method shows there what is not finished yet. Without it, the
+    /// cursor is hidden.
+    pub cursor: Option<(usize, usize)>,
 }
 
 impl Grid {
@@ -59,6 +63,7 @@ impl Grid {
             height,
             cells: vec![blank; width * height],
             doubtful: false,
+            cursor: None,
         }
     }
 
@@ -600,6 +605,17 @@ pub fn changes(old: Option<&Grid>, new: &Grid, depth: Depth) -> String {
     out
 }
 
+/// What to send after the changes so that the cursor is where the new picture has it
+fn cursor(old: Option<(usize, usize)>, new: &Grid, is_changed: bool) -> String {
+    match new.cursor {
+        Some((x, y)) if is_changed || old != new.cursor => {
+            format!("\x1b[{};{}H\x1b[?25h", y + 1, x + 1)
+        }
+        None if old.is_some() => "\x1b[?25l".into(),
+        _ => String::new(),
+    }
+}
+
 /// What has to be undone, and whose panic undoes it. At most one screen is open at a time.
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 
@@ -613,6 +629,17 @@ struct Open {
 pub fn is_terminal(file: RawFd) -> bool {
     // SAFETY: isatty looks at any number, also at one that is no open file.
     unsafe { libc::isatty(file) == 1 }
+}
+
+/// What the system calls the terminal, such as `ttys004`
+pub fn name_of(file: RawFd) -> Option<String> {
+    let mut name = [0u8; 256];
+    // SAFETY: the buffer is as long as the call is told, and is only read if the call has filled it in.
+    if unsafe { libc::ttyname_r(file, name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return None;
+    }
+    let name = CStr::from_bytes_until_nul(&name).ok()?.to_str().ok()?;
+    Some(name.strip_prefix("/dev/").unwrap_or(name).into())
 }
 
 /// Start a thread next to the one that has the screen. All signals go to that one: while it writes to a terminal that
@@ -632,14 +659,25 @@ pub struct Screen {
     stop: &'static AtomicBool,
     /// What has come from the terminal and is not read yet, such as the beginning of a key
     typed: Vec<u8>,
+    /// When something came last
+    heard: Instant,
+    /// Where the cursor is, if it can be seen
+    cursor: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
     Char(char),
+    /// A character of a text that was pasted. A line ends with `\n`. It is no key, so a paste can press none.
+    Pasted(char),
     Up,
     Down,
+    Left,
+    Right,
     Enter,
+    /// Ctrl-J, or enter together with alt
+    NewLine,
+    Backspace,
     Escape,
 }
 
@@ -648,6 +686,12 @@ const ANSWER: Duration = Duration::from_millis(200);
 
 /// After this time, an escape is a key of its own and not the beginning of another one, in milliseconds.
 const SEQUENCE: u64 = 50;
+
+/// Between these two comes what was pasted, if the terminal knows that.
+const PASTE: &[u8] = b"\x1b[200~";
+const PASTED: &[u8] = b"\x1b[201~";
+/// How long the rest of a paste may take. Without an end, nobody could press a key any more.
+const REST: Duration = Duration::from_secs(2);
 
 impl Screen {
     /// Both have to be the terminal and stay open. The reason if they are none is for the person.
@@ -675,6 +719,8 @@ impl Screen {
             shown: None,
             stop,
             typed: Vec::new(),
+            heard: Instant::now(),
+            cursor: None,
         };
         screen.take_keys_at_once()?;
         screen.begin()?;
@@ -703,9 +749,9 @@ impl Screen {
         Ok(())
     }
 
-    /// The second screen, without a cursor and without a break at the end of a line
+    /// The second screen, without a cursor and without a break at the end of a line. What is pasted comes with marks.
     fn begin(&self) -> Result<(), String> {
-        self.write("\x1b[?1049h\x1b[?25l\x1b[?7l")
+        self.write("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h")
     }
 
     fn write(&self, text: &str) -> Result<(), String> {
@@ -732,7 +778,7 @@ impl Screen {
         // SAFETY: this takes plain numbers.
         unsafe { libc::tcflush(self.input, libc::TCIFLUSH) };
         self.typed.clear();
-        self.shown = None;
+        (self.shown, self.cursor) = (None, None);
         self.write(USUAL)?;
         if let Some(text) = text {
             let text = text.replace(char::is_control, " ");
@@ -763,12 +809,14 @@ impl Screen {
     /// Show this picture. Returns how many bytes that took.
     pub fn show(&mut self, grid: Grid) -> io::Result<usize> {
         let changes = changes(self.shown.as_ref(), &grid, self.depth);
+        let cursor = cursor(self.cursor, &grid, !changes.is_empty());
+        self.cursor = grid.cursor;
         self.shown = Some(grid);
-        if changes.is_empty() {
+        if changes.is_empty() && cursor.is_empty() {
             return Ok(0);
         }
         // Between these two, a terminal that knows them shows nothing half done.
-        let text = format!("\x1b[?2026h{changes}\x1b[?2026l");
+        let text = format!("\x1b[?2026h{changes}{cursor}\x1b[?2026l");
         send(self.output, &text, Some(self.stop))?;
         Ok(text.len())
     }
@@ -807,7 +855,14 @@ impl Screen {
         if !keys.is_empty() {
             return Some(keys);
         }
-        let begun = !self.typed.is_empty();
+        // The mark itself can come in parts. No key begins like this and ends before it.
+        let pasting = self.typed.starts_with(PASTE)
+            || (self.typed.len() > 2 && PASTE.starts_with(&self.typed));
+        if pasting && self.heard.elapsed() > REST {
+            self.typed.clear();
+        }
+        // Half a character is the beginning of nothing else, so there is no hurry.
+        let begun = !pasting && self.typed.first() == Some(&0x1b);
         let before = self.typed.len();
         let wait = if begun { millis.min(SEQUENCE) } else { millis };
         if !self.read(wait) {
@@ -838,13 +893,14 @@ impl Screen {
             // Nothing has come, or a signal was faster.
             return true;
         }
-        let mut bytes = [0u8; 64];
+        let mut bytes = [0u8; 4096];
         // SAFETY: the buffer is as long as the call is told.
         let read = unsafe { libc::read(self.input, bytes.as_mut_ptr().cast(), bytes.len()) };
         match usize::try_from(read) {
             Ok(0) => false,
             Ok(read) => {
                 self.typed.extend(&bytes[..read]);
+                self.heard = Instant::now();
                 true
             }
             Err(_) => io::Error::last_os_error().kind() == io::ErrorKind::Interrupted,
@@ -884,43 +940,77 @@ fn end_of_sequence(bytes: &[u8]) -> Option<usize> {
     end.map(|end| end + 3)
 }
 
-/// Take the keys out of what the terminal has sent. What may be the beginning of one stays, unless it is `over`.
+/// Take the keys out of what the terminal has sent. What may be the beginning of one stays. If a sequence is `over`, it
+/// was none. The beginning of a character always stays, because it can be nothing else.
 fn take_keys(typed: &mut Vec<u8>, over: bool) -> Vec<Key> {
     let (mut keys, mut at) = (Vec::new(), 0);
     while at < typed.len() {
         let rest = &typed[at..];
-        at += match rest {
-            [0x1b, b'[' | b'O', ..] => {
-                let Some(end) = end_of_sequence(rest) else {
+        let (key, length) = match rest {
+            _ if rest.starts_with(PASTE) => {
+                let inside = &rest[PASTE.len()..];
+                let mut ends = inside.windows(PASTED.len());
+                let Some(end) = ends.position(|part| part == PASTED) else {
                     break;
                 };
-                match rest[end - 1] {
-                    b'A' => keys.push(Key::Up),
-                    b'B' => keys.push(Key::Down),
-                    _ => {}
-                }
-                end
+                keys.extend(pasted(&inside[..end]));
+                (None, PASTE.len() + end + PASTED.len())
             }
+            [0x1b, b'[' | b'O', ..] => match end_of_sequence(rest) {
+                Some(end) => (arrow(&rest[..end]), end),
+                None if over => (None, rest.len()),
+                None => break,
+            },
             [0x1b] if !over => break,
-            [0x1b, ..] => {
-                keys.push(Key::Escape);
-                1
-            }
-            [b'\r' | b'\n', ..] => {
-                keys.push(Key::Enter);
-                1
-            }
-            [byte, ..] => {
-                if byte.is_ascii() {
-                    keys.push(Key::Char((*byte).into()));
-                }
-                1
-            }
-            [] => 0,
+            [0x1b, b'\r', ..] => (Some(Key::NewLine), 2),
+            [0x1b, ..] => (Some(Key::Escape), 1),
+            [b'\r', ..] => (Some(Key::Enter), 1),
+            [b'\n', ..] => (Some(Key::NewLine), 1),
+            [0x7f | 0x08, ..] => (Some(Key::Backspace), 1),
+            _ => match first_char(rest) {
+                Ok(ch) => (Some(Key::Char(ch)), ch.len_utf8()),
+                // A character can come in two parts.
+                Err(None) => break,
+                Err(Some(broken)) => (None, broken),
+            },
         };
+        keys.extend(key);
+        at += length;
     }
-    typed.drain(..if over { typed.len() } else { at });
+    typed.drain(..at);
     keys
+}
+
+fn arrow(sequence: &[u8]) -> Option<Key> {
+    match sequence {
+        [.., b'A'] => Some(Key::Up),
+        [.., b'B'] => Some(Key::Down),
+        // With shift and the like, these mean something else.
+        [_, _, b'C'] => Some(Key::Right),
+        [_, _, b'D'] => Some(Key::Left),
+        _ => None,
+    }
+}
+
+/// The error is how many bytes belong to no character, or `None` if the rest of one is missing.
+fn first_char(bytes: &[u8]) -> Result<char, Option<usize>> {
+    let bytes = &bytes[..bytes.len().min(4)];
+    let text = match str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if error.valid_up_to() == 0 => return Err(error.error_len()),
+        Err(error) => str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or_default(),
+    };
+    text.chars().next().ok_or(None)
+}
+
+/// What was pasted, without anything that could steer a terminal
+fn pasted(bytes: &[u8]) -> Vec<Key> {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.replace('\t', " ");
+    let mut characters: Vec<char> = text.chars().collect();
+    characters.retain(|ch| *ch == '\n' || !ch.is_control());
+    characters.into_iter().map(Key::Pasted).collect()
 }
 
 /// Take the first answer about the place of the cursor, `ESC [ line ; column R`, and return the column.
@@ -945,8 +1035,9 @@ fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Takes back what this or a pager that was killed has changed: colors, the keys, the mouse, the end of a line, the cursor
-const USUAL: &str = "\x1b[0m\x1b[?1l\x1b>\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h";
+/// Takes back what this or a pager that was killed has changed: colors, the keys, the mouse, pasting, the end of a line, the
+/// cursor
+const USUAL: &str = "\x1b[?2004l\x1b[0m\x1b[?1l\x1b>\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h";
 
 /// Make the terminal as it was. Does nothing the second time.
 fn give_back() {
@@ -1221,7 +1312,7 @@ mod tests {
 
     #[test]
     fn keys_come_without_other_sequences() {
-        use Key::{Char, Down, Enter, Escape, Up};
+        use Key::{Char, Down, Enter, Escape, NewLine, Up};
         let (found, left) = keys(b"\x1b[At\x1bOB\x1b[1;5Cq\r\x1b[1;2R\x1b", false);
         assert_eq!(found, [Up, Char('t'), Down, Char('q'), Enter]);
         // It may be the beginning of another key.
@@ -1230,7 +1321,69 @@ mod tests {
         assert_eq!(keys(b"\x1b[1;", false), (vec![], b"\x1b[1;".to_vec()));
         assert_eq!(keys(b"\x1b[1;", true), (vec![], vec![]));
         assert_eq!(keys(b"\x1b\x1b[A", false).0, [Escape, Up]);
-        assert_eq!(keys("é\x03".as_bytes(), false).0, [Char('\x03')]);
+        assert_eq!(keys("é\x03".as_bytes(), false).0, [Char('é'), Char('\x03')]);
+        let (found, _) = keys(b"\n\x1b\r\x1bOC\x1b[D\x7f", false);
+        let edit = [Key::Right, Key::Left, Key::Backspace];
+        assert_eq!(found, [&[NewLine; 2][..], &edit].concat());
+    }
+
+    #[test]
+    fn a_character_can_come_in_parts() {
+        let text = "\u{65e5}\u{672c}\u{1f600}é";
+        let all: Vec<Key> = text.chars().map(Key::Char).collect();
+        for cut in 0..text.len() {
+            let (one, two) = text.as_bytes().split_at(cut);
+            let mut typed = one.to_vec();
+            // Waiting does not end it.
+            let mut found = take_keys(&mut typed, true);
+            typed.extend(two);
+            found.extend(take_keys(&mut typed, false));
+            assert_eq!(found, all, "cut at {cut}");
+            assert!(typed.is_empty());
+        }
+        // What belongs to no character hides nothing behind it.
+        assert_eq!(
+            keys(b"\xe6\x97q\xff\x97\xe9q", false).0,
+            [Key::Char('q'); 2]
+        );
+    }
+
+    #[test]
+    fn what_is_pasted_presses_no_key() {
+        let text = "y\u{65e5}\r\n1\r\x1b[A\tq\n";
+        let bytes = format!("a\x1b[200~{text}\x1b[201~j");
+        let (found, left) = keys(bytes.as_bytes(), false);
+        let inside: String = found[1..found.len() - 1]
+            .iter()
+            .map(|key| match key {
+                Key::Pasted(ch) => *ch,
+                key => panic!("{key:?}"),
+            })
+            .collect();
+        assert_eq!(inside, "y\u{65e5}\n1\n[A q\n");
+        assert_eq!(
+            (found[0], found.last()),
+            (Key::Char('a'), Some(&Key::Char('j')))
+        );
+        assert!(left.is_empty());
+        // Without its end, it stays.
+        let begun = &bytes.as_bytes()[..12];
+        assert_eq!(
+            keys(begun, false),
+            (vec![Key::Char('a')], begun[1..].to_vec())
+        );
+    }
+
+    #[test]
+    fn the_cursor_is_sent_after_each_change_and_hidden_once() {
+        let mut new = grid("a");
+        assert_eq!(cursor(None, &new, true), "");
+        assert_eq!(cursor(Some((1, 0)), &new, false), "\x1b[?25l");
+        new.cursor = Some((4, 1));
+        for (old, is_changed) in [(None, false), (Some((3, 1)), false), (Some((4, 1)), true)] {
+            assert_eq!(cursor(old, &new, is_changed), "\x1b[2;5H\x1b[?25h");
+        }
+        assert_eq!(cursor(Some((4, 1)), &new, false), "");
     }
 
     #[test]

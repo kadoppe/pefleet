@@ -7,6 +7,7 @@ use crate::common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -203,7 +204,29 @@ fn followed() -> Value {
             )
         ),
         gate("pushes", json!({}), pushes),
+        gate("quick", json!({"quick_decision": true}), json!({})),
+        gate(
+            "not-now",
+            json!({"quick_decision": true}),
+            said(json!("others"), "#23 waits for bob", Value::Null, 7_530, 60)
+        ),
     ])
+}
+
+/// More goals that need only a quick decision than the line about them names, behind a review
+fn quick() -> Value {
+    let since = |n: i64| json!({"gate_since": now() - 11_550 - 60 * n});
+    let mark = json!({"quick_decision": true, "note": "keep it?"});
+    let mut goals = vec![gate("review", json!({}), json!({}))];
+    goals.extend((1..=6).map(|n| gate(&format!("trial-{n}"), mark.clone(), since(n))));
+    goals.push(gate(
+        "again",
+        mark.clone(),
+        json!({"look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}}),
+    ));
+    let errand = json!({"key": "k", "watcher": "ci", "text": "fix", "at": 5, "sent_at": 6});
+    goals.push(gate("errand", mark, json!({"errand": errand})));
+    json!(goals)
 }
 
 /// What becomes of a goal without its worker, if errands may start a new one
@@ -256,6 +279,7 @@ fn what_people_see_of_a_queue() {
         ("gates", gates()),
         ("goals without their workers", lost()),
         ("gates with a follower", followed()),
+        ("quick decisions", quick()),
         ("running goals", running()),
     ] {
         let stage = Stage::new();
@@ -630,6 +654,35 @@ fn what_insights_says() {
     fs::remove_file(history::path(&stage.home())).unwrap();
     history::append(&stage.home(), &parked).unwrap();
     text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
+
+    // Among the gates is one that its pipeline calls a quick decision. No such goal is done in the earlier period.
+    let end = at("2026-12-12 20:40:00");
+    let gates = [("r1", false), ("r2", false), ("trial", true)];
+    let gates: Vec<Value> = gates
+        .iter()
+        .flat_map(|(goal, quick)| {
+            let at_gate = json!({"at": begin, "event": "arrive", "goal": goal, "was": null, "since": null, "step": "look",
+                "index": 1, "of": 2, "gate": true, "quick_decision": quick, "resources": [], "state": "gate",
+                "commit": null, "ready": 0});
+            let done = json!({"at": end, "event": "done", "goal": goal, "was": "look/gate", "since": begin, "step": "look",
+                "index": 1, "of": 2, "gate": true, "resources": [], "state": null, "commit": null, "ready": 0});
+            [at_gate, done]
+        })
+        .collect();
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &gates).unwrap();
+    let both = [
+        "insights",
+        "--compare-since",
+        "2026-12-12 20:10",
+        "--compare-until",
+        "2026-12-12 20:30",
+        "--since",
+        "2026-12-12 20:30",
+        "--until",
+        "2026-12-12 20:50",
+    ];
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:50"), &both]);
 
     // A line is missing for most of the time.
     let mut lines = busy_hours(at("2026-12-12 20:10:00"));
@@ -1718,6 +1771,41 @@ fn a_worker_learns_where_its_worktree_is() {
         request.contains(&format!("The worktree is on a detached HEAD {back}")),
         "{request}"
     );
+}
+
+#[test]
+fn a_worker_learns_where_else_its_goal_has_worked() {
+    let scene = Scene::new();
+    let file = scene.stage.home().join("goals/a/segments.json");
+    let told = |goal: &Value| {
+        let request = scene.request(goal, What::Step, "").unwrap();
+        let (_, rest) = request.split_once("other branches: ")?;
+        Some(rest.split_once(". ").unwrap().0.to_string())
+    };
+    let goal = scene.goal(json!({"other_branches": ["one", "gone"]}));
+    for name in ["one", "two"] {
+        run_git(&scene.stage.dir.join("repo"), &["branch", name]);
+    }
+    assert_eq!(told(&goal).as_deref(), Some("one"));
+    // A worker writes this file, so anything can be in it.
+    let segments = json!({"segments": [{"branch": "pefleet/a"}, {"branch": "two"}, {"branch": "one"}, {"branch": 1}, 2, {"branch": "x\ny"}]});
+    write(&file, &segments.to_string());
+    assert_eq!(told(&goal).as_deref(), Some("one, two"));
+    assert_eq!(told(&scene.goal(json!({"step": 2}))), None);
+    for broken in ["", "no json", "[]", r#"{"segments": 1}"#] {
+        write(&file, broken);
+        assert_eq!(told(&scene.goal(json!({}))), None);
+    }
+    // Nobody writes into it, so reading it would take for ever.
+    fs::remove_file(&file).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(told(&goal).as_deref(), Some("one"));
 }
 
 #[test]

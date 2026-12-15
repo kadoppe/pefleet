@@ -57,6 +57,12 @@ impl ClaudeCode {
     }
 }
 
+fn asker(id: &str) -> Option<String> {
+    let fine = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let sound = (1..=64).contains(&id.len()) && id.chars().all(fine);
+    sound.then(|| format!("{COMMAND}:{id}"))
+}
+
 impl Harness for ClaudeCode {
     /// Another agent is never run, because nobody knows what it would do. And for Herdr, its kind need not be
     /// the name of a program.
@@ -128,10 +134,12 @@ impl Harness for ClaudeCode {
 
     /// This has nothing to do with `kind`, which is about the workers.
     fn asker(&self, variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-        let id = variable(self.session_variable()?)?;
-        let fine = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        let sound = (1..=64).contains(&id.len()) && id.chars().all(fine);
-        sound.then(|| format!("{COMMAND}:{id}"))
+        asker(&variable(self.session_variable()?)?)
+    }
+
+    /// The record has the name of the session.
+    fn asker_of(&self, session: &Path) -> Option<String> {
+        asker(session.file_stem()?.to_str()?)
     }
 
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec {

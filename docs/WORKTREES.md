@@ -8,7 +8,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 |---|---|
 | Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree. Once a goal has a worktree, it keeps that one as long as it exists |
 | Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
-| Reuse | An existing worktree is used as it is, unless its creation or removal [was cut off](TROUBLESHOOTING.md#a-worktree-that-is-not-whole). If only the branch is left, the new worktree continues from that branch |
+| Reuse | An existing worktree is used as it is, unless its creation or removal [was cut off](TROUBLESHOOTING.md#a-worktree-that-is-not-whole), or it is on another branch [after the goal went back](#a-goal-that-goes-back). If only the branch is left, the new worktree continues from that branch |
 | Cleanup | When the work is merged, or when you run `clean`. See [Cleaning up](#cleaning-up) |
 
 ### Starting point
@@ -22,6 +22,15 @@ When pefleet creates the branch of a goal, it starts from the first of these tha
 If the starting point is a branch of a remote, such as `origin/main`, pefleet fetches it first. When the remote cannot be reached, the goal starts from the last known commit, and the log has a warning.
 
 pefleet does not resolve merge conflicts. It undoes the merge, removes the new worktree and branch, and parks the goal with the names of the conflicting files. To go on, prepare a merged branch and set it as the goal's `base` in `queue.json`, or fix the branches of the earlier goals. Then use `continue`.
+
+### A goal that goes back
+
+A step with [`any_branch`](PIPELINES.md#steps-and-gates), such as `split`, can leave the worktree on another branch than that of the goal. If you then send the goal back to a step before that one, for example with `reject --to impl`, the work goes on on the branch of the goal:
+
+- **If the worker is still there,** its request says to switch back first.
+- **If a new worker has to start,** pefleet switches the worktree back before that. The log says so, and the request names the other branches of the goal. Nothing on them changes.
+
+pefleet switches only if nothing is uncommitted, and only from a branch that the goal is known to have worked on: one on which such a step or an errand has ended, or one that `segments.json` names. Otherwise the goal is parked, and the worktree stays as it is. The reason says what is in the way, such as uncommitted changes, a detached HEAD, another worktree that uses the branch of the goal, or a branch that somebody else may have checked out there. Put that right and use `pefleet continue`. [After a split](PIPELINES.md#a-split-goal-that-goes-back) says what becomes of the segments.
 
 ### Cleaning up
 

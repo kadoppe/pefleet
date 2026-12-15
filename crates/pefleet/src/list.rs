@@ -4,15 +4,17 @@ use std::collections::BTreeMap;
 
 use pefleet_kernel::follow::{Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
-use pefleet_kernel::text::{fmt_secs, waiting_for};
+use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, waiting_for};
 use pefleet_kernel::waits::in_words;
-use pefleet_kernel::{Goal, Queue, Status, Time};
+use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 
 use crate::drivers::Presence;
 use crate::facts;
 use crate::settings::Settings;
 use crate::tidy;
 
+/// How many goals the line about quick decisions names
+const NAMED: usize = 5;
 const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 
 /// How long a worker has been silent
@@ -139,7 +141,13 @@ fn note(
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
             let lead = turn.and_then(|turn| turn.lead.clone());
-            let mut note = lead.clone().unwrap_or_else(|| "waiting for review".into());
+            let what = match goal.needs_quick_decision() {
+                true => QUICK_DECISION,
+                false => "review",
+            };
+            let mut note = lead
+                .clone()
+                .unwrap_or_else(|| format!("waiting for {what}"));
             // Here and not under QUIET, which is the silence of a worker, also during an errand
             if let Some(since) = since.filter(|_| lead.is_none()) {
                 note += &format!(" for {}", fmt_secs(now.saturating_sub(since).max(0)));
@@ -324,6 +332,37 @@ pub fn sums(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
         };
     }
     (!line.is_empty()).then_some(line)
+}
+
+/// One line with the goals that a person can decide about in a minute. They can be far down in the table, which has the
+/// order of the queue. `None` if there are none
+pub fn quick(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
+    let mut goals: Vec<(Option<Time>, &str)> = Vec::new();
+    for goal in queue.goals() {
+        let Some((ForPerson::Gate, since)) = goal.for_person() else {
+            continue;
+        };
+        // Without a follower, or before its first answer, nobody else can have the next move.
+        let is_yours =
+            turn(settings, goal, now).is_none_or(|turn| ["you", "?"].contains(&turn.who));
+        if goal.needs_quick_decision() && !goal.has_errand() && is_yours {
+            goals.push((since, goal.id()));
+        }
+    }
+    goals.sort_by_key(|(since, _)| *since);
+    let names = goals.iter().take(NAMED).map(|(_, id)| *id);
+    let names = names.collect::<Vec<_>>().join(", ");
+    let more = match goals.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    match goals.len() {
+        0 => None,
+        1 => Some(format!("1 goal waits for {QUICK_DECISION}: {names}")),
+        count => Some(format!(
+            "{count} goals wait for {QUICK_DECISION}: {names}{more}"
+        )),
+    }
 }
 
 /// A worker that asks something. Its goal is not parked yet.

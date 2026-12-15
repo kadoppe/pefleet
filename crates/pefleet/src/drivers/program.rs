@@ -391,7 +391,7 @@ impl Program {
 
     /// Let the program have the terminal until it ends, with every key and the job control of the shell, as after a
     /// direct call. Ctrl-C reaches this process too, so the caller has to be ready for that.
-    pub(super) fn on_terminal<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<ExitStatus, String> {
+    pub(crate) fn on_terminal<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<ExitStatus, String> {
         let run = |mut command: Command| command.stdin(Stdio::inherit()).status();
         self.start(args, run)
             .map_err(|error| self.cannot_run(&error))
@@ -829,4 +829,14 @@ impl Drop for Group {
             let _ = self.reap();
         }
     }
+}
+
+/// A path as a word for the shell
+pub fn quoted(path: &Path) -> String {
+    let text = AsRef::<OsStr>::as_ref(path).to_string_lossy();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.into_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
 }

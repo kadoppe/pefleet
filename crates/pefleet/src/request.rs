@@ -306,7 +306,16 @@ impl Requests<'_> {
                     dir: Path::new(worktree),
                 };
                 match repo.hear_current_branch() {
-                    Ok(Some(current)) if current == branch => {}
+                    Ok(Some(current)) if current == branch => {
+                        let mut others = files::other_branches(self.settings, goal);
+                        others.retain(|other| repo.has_branch(other));
+                        if !others.is_empty() {
+                            rule += &format!(
+                                " This goal has also worked on other branches: {}. The worktree is back on {branch}, which may lack some of that work.",
+                                others.join(", ")
+                            );
+                        }
+                    }
                     Ok(current) => {
                         let current = current.as_deref().unwrap_or("a detached HEAD");
                         rule += &format!(

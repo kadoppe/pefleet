@@ -561,6 +561,16 @@ impl Engine {
         if std::io::stderr().is_terminal() {
             return None;
         }
+        self.session_around()
+    }
+
+    /// Does the environment say that an agent has opened this? Also if a person sits there by now, because nobody can tell
+    /// the two apart then.
+    pub fn is_of_agent(&self) -> bool {
+        self.session_around().is_some()
+    }
+
+    fn session_around(&self) -> Option<String> {
         let given = &self.settings.given.as_ref()?.environment;
         let variable = |name: &str| given.get(OsStr::new(name))?.to_str().map(String::from);
         self.settings.harness().asker(&variable)

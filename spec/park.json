@@ -450,6 +450,37 @@
     "do": [{"log": "CONTINUE a"}]
   },
   {
+    "name": "accepted on another branch, where the step may end: the goal remembers which one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "branch": "own",
+          "steps": [{"name": "one", "prompt": "do one", "any_branch": true}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "branch": "b"}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "done", "done_at": 10000, "accepted_by_human_at": 10000, "other_branches": ["b"]},
+        "unset": ["parked_at", "park_reason"]
+      }
+    },
+    "do": [{"log": "ACCEPT a: a person accepted the completion reached while parked"}, {"log": "DONE a"}]
+  },
+  {
     "name": "accepted: nobody has to hear any more what was to be done in this step",
     "now": 10000,
     "queue": {
@@ -1671,7 +1702,7 @@
           "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
           "steps": [
             {"name": "impl", "prompt": "do it", "resources": ["db"]},
-            {"name": "review", "type": "gate"},
+            {"name": "review", "type": "gate", "quick_decision": true},
             {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
           ]
         }

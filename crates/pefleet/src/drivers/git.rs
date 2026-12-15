@@ -385,6 +385,17 @@ impl Repo<'_> {
         self.ask(&args).is_some()
     }
 
+    /// How many commits this one has in its history that no branch, remote-tracking branch or tag contains, apart from
+    /// this branch. `None` if git does not answer.
+    pub fn commits_only_on(&self, commit: &str, branch: Option<&str>) -> Option<usize> {
+        let but = branch.map(|branch| format!("--exclude={branch}"));
+        let mut args = vec!["rev-list", "--count", commit, "--not"];
+        // It counts for the next option only.
+        args.extend(but.as_deref());
+        args.extend(["--branches", "--remotes", "--tags"]);
+        self.ask(&args)?.parse().ok()
+    }
+
     /// False at the top of a bare repository.
     pub fn is_inside_work_tree(&self) -> bool {
         self.ask(&["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")

@@ -339,9 +339,14 @@ impl View<'_> {
                 rows.push(vec![piece(2, need.in_words(), need.color)]);
                 continue;
             };
-            let holds_up = (need.holds_up > 0)
-                .then(|| piece(2, format!("holds up {}", need.holds_up), Style::bold(AMBER)));
-            rows.push(self.goal(goal, need.since, width, holds_up));
+            let remark = match (need.quick, need.holds_up) {
+                (false, 0) => None,
+                (false, count) => Some((format!("holds up {count}"), AMBER)),
+                (true, 0) => Some(("quick".into(), GREEN)),
+                (true, count) => Some((format!("quick, holds up {count}"), GREEN)),
+            };
+            let remark = remark.map(|(text, color)| piece(2, text, Style::bold(color)));
+            rows.push(self.goal(goal, need.since, width, remark));
             if need.says_why {
                 rows.push(vec![piece(5, need.in_words(), INK)]);
             }
