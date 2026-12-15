@@ -42,7 +42,7 @@ tests/run.sh
 # Only one of the groups: general, herdr, rex, tmux or orca
 tests/run.sh --group tmux
 
-# Every test on one terminal, as before a release
+# Every test on one terminal
 tests/run.sh --all-on tmux
 
 # Only tests with "park" or "adopt" in their name
@@ -97,7 +97,7 @@ All of this uses stand-ins, so it says nothing about a new version of a terminal
 
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list.
 
-**To try something out in a copy of the repository,** make the copy below `target/scratch/` with `git clone`, and build there too. git ignores that directory, and it goes away with the worktree. Do not use `cp`: the copy of a worktree has no repository of its own, so git in it would work on yours.
+**To try something out in a copy of the repository,** make the copy below `target/scratch/` with `git clone`, and build there too. It has only what you have committed. git ignores that directory, and it goes away with the worktree. Do not use `cp`: the copy of a worktree has no repository of its own, so git in it would work on yours.
 
 **Never use `pkill` or `killall`,** and end only processes that you started, by their PID. macOS takes options after the pattern as more patterns, and one such call ended programs all over a machine.
 
@@ -106,7 +106,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.
-  - A driver or a stand-in for a terminal: also run `tests/run.sh --all-on` with the name of that terminal, before the review. Without the option, the general tests run on one terminal only.
+  - A driver or a stand-in for a terminal: also run `tests/run.sh --all-on` with the name of that terminal, before the review. Without the option, the general tests run only on the stand-in for Herdr.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What pefleet does with a goal from round to round, if neither the terminal nor what a command prints is the subject: `crates/pefleet/tests/parts/stories.rs`. It looks like a test from outside and costs a quarter of the CPU time, because nothing starts pefleet or a stand-in for a terminal. Its top says what does not work there.

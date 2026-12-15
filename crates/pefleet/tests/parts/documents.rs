@@ -296,7 +296,8 @@ const FOR_AGENTS_ONLY: [&str; 2] = [
 ];
 
 /// Every agent reads CLAUDE.md at the start, and CONTRIBUTING.md only if a link leads there. So the one says what to do,
-/// and the other how and why, and nobody has to change both.
+/// and the other how and why, and nobody has to change both. Whether a line repeats a short detail, or links to the wrong
+/// section, is for a review to see.
 #[test]
 fn what_agents_read_first_only_points_to_the_details() {
     const LONGEST: usize = 120;
