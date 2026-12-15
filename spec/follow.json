@@ -881,6 +881,86 @@
     ]
   },
   {
+    "name": "the first answer is silent also during an errand, so its news counts as told",
+    "config": {
+      "follows": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate",
+              "watch": [
+                "github/ci"
+              ]
+            }
+          ],
+          "errand": {
+            "key": "k",
+            "watcher": "github/ci",
+            "text": "fix",
+            "at": 9800,
+            "sent_at": 9801
+          },
+          "token": "t2"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "goals": [
+        {
+          "goal": "a",
+          "next": "merge",
+          "text": "#12 can be merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "merge:12"
+          ],
+          "commit": null
+        }
+      ]
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
     "name": "an answer about another stop does not count",
     "config": {
       "follows": true

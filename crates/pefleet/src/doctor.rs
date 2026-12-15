@@ -642,7 +642,8 @@ fn look_at_follower(engine: &Engine, probe: &Probe, queue: Option<&Queue>, repor
         };
         report.look(Scope::Later, look);
     }
-    if let Some((_, Some(why))) = queue.map(Queue::follow_record) {
+    let asked = queue.filter(|queue| queue.followed().next().is_some());
+    if let Some((_, Some(why))) = asked.map(Queue::follow_record) {
         let why = format!("the follower was broken the last time it was asked: {why}");
         let repair = format!("{}. The next round asks it again", repair());
         report.add(Scope::Later, Obstacle { why, repair });

@@ -303,7 +303,9 @@ pub fn sums(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    if let (_, Some(why)) = queue.follow_record() {
+    // An old record says nothing once no goal is asked about.
+    let asked = queue.followed().next().is_some();
+    if let (true, (_, Some(why))) = (asked, queue.follow_record()) {
         let broken = format!("the follower is broken: {why}");
         line = match line.is_empty() {
             true => broken,

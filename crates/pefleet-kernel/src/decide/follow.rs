@@ -108,8 +108,9 @@ impl Work<'_> {
             && !goal.has_errand()
             && next.is_some_and(Next::tells)
             && !new.is_empty();
-        // The first look at a stop is silent: the gate itself has just been announced, or the setting is new.
-        if (before.is_none() || tell) && !goal.has_errand() {
+        // The first look at a stop is silent: the gate itself has just been announced, or the setting is new. That counts
+        // during an errand too. Otherwise news counts as told only once it is told.
+        if before.is_none() || tell {
             told.extend(new.into_iter().cloned());
         }
         let url = answer.url.as_deref().map(clean);

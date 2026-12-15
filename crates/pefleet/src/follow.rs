@@ -172,3 +172,43 @@ fn sound(name: &str, goals: Vec<Move>, asked: &[Asked]) -> Result<Vec<Move>, Str
     }
     Ok(goals)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(goal: &str, url: Option<&str>, news: &[&str]) -> Move {
+        Move {
+            goal: goal.into(),
+            next: Some(Next::You),
+            text: "t".into(),
+            url: url.map(String::from),
+            news: news.iter().map(|name| name.to_string()).collect(),
+            commit: None,
+        }
+    }
+
+    #[test]
+    fn an_answer_that_is_not_complete_counts_as_none() {
+        let asked = [Asked {
+            goal: "a".into(),
+            since: 1.into(),
+        }];
+        let fine = answer("a", Some("https://h/o/r/pull/1"), &["x:1"]);
+        assert!(sound("f", vec![fine.clone()], &asked).is_ok());
+        for wrong in [
+            vec![answer("b", None, &[])],
+            vec![fine.clone(), fine],
+            vec![answer("a", Some("javascript:x"), &[])],
+            vec![answer("a", Some("https://h/a b"), &[])],
+            vec![answer("a", None, &[""])],
+            vec![answer("a", None, &["x\u{1b}"])],
+        ] {
+            assert!(sound("f", wrong.clone(), &asked).is_err(), "{wrong:?}");
+        }
+        assert!(moves(br#"{"goals": [{"goal": "a", "next": "later", "text": "", "url": null, "news": [], "commit": null}]}"#).is_err());
+        assert!(moves(br#"{"goals": [{"goal": "a", "next": null, "text": "", "url": null, "commit": null}]}"#).is_err());
+        assert!(moves(br#"{}"#).is_err());
+        assert!(moves(br#"{"goals": [{"goal": "a", "next": "over", "text": "", "url": null, "news": [], "commit": "c"}]}"#).is_ok());
+    }
+}
