@@ -12,7 +12,9 @@ set -uo pipefail
 : "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_CLOSE_STALE:=0}" "${PEFLEET_ERRAND_KEY:=}"
 segments="$PEFLEET_GOAL_STATE/segments.json"; prs="$PEFLEET_GOAL_STATE/prs.json"
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
-later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+reason() { sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "no answer"; }
+later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
 # Ask jq for a yes or a no. A jq that was killed has said neither.
 is() { jq -e "$@" >/dev/null 2>&1; local rc=$?; [ "$rc" -le 128 ] || { echo "jq was killed" >&2; exit 1; }; return "$rc"; }
 

@@ -23,7 +23,9 @@ files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exi
 
 urls=$(jq -r '.[].url' "$prs") || exit 1
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
-later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+reason() { sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "no answer"; }
+later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
 for url in $urls; do
   # A description can be empty. The text before it tells that apart from no answer.
   body=$("$PEFLEET_GH" pr view "$url" --json body --jq '"body: " + .body' 2>"$err") || later

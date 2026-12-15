@@ -227,7 +227,7 @@ test_github_pr_closes_stale_drafts_only_if_asked() {
   pull pefleet/a-1 2; segments "$(segment one pefleet/a-1 main)"
   cp "$S/prs.json" "$T/before"; run_ext github/pr; answers 0
   eq OPEN "$(jq -r '.[0].state' "$STUB/gh.json")" "nothing is closed by default"
-  cp "$T/before" "$S/prs.json"; export PEFLEET_GITHUB_CLOSE_STALE=1; run_ext github/pr; answers 0
+  cp "$T/before" "$S/prs.json"; export PEFLEET_GITHUB_CLOSE_STALE=1; refused_by_github github/pr; run_ext github/pr; answers 0
   eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"
 }
 
@@ -305,7 +305,7 @@ test_github_screenshots_check() {
 
 test_github_screenshots_without_an_answer() {
   goal_with_work; pull pefleet/a 1 OPEN ""; write_prs; export PEFLEET_SCREENSHOT_PATHS='^ui/'
-  run_ext github/screenshots; answers 10 "ui/two.txt"
+  run_ext github/screenshots; answers 10 "ui/two.txt"; refused_by_github github/screenshots
   echo "pr view" > "$STUB/gh-silent"; run_ext github/screenshots; answers 30 "unexpected answer about https://github.invalid/pull/1"
   rm "$STUB/gh-silent"; jq_dies_at '.[].url'; run_ext github/screenshots; answers 1; ok test -e "$T/died"
 }
@@ -456,6 +456,11 @@ nonsense() {
   done
   rm "$STUB/gh-answer"; mv "$STUB/gh.json" "$T/away"; run_ext "$1"; answers 30 "unexpected answer"; mv "$T/away" "$STUB/gh.json"
   touch "$STUB/gh-down"; run_ext "$1"; answers 30 "error connecting"; rm "$STUB/gh-down"
+  refused_by_github "$1"
+}
+# gh prints a hint behind the error, and that is not the reason. $1: the extension
+refused_by_github() {
+  echo "Not today" > "$STUB/gh-error"; run_ext "$1"; answers 30; eq "cannot ask GitHub: gh: Not today" "$OUT"; rm "$STUB/gh-error"
 }
 
 test_github_conflicts_with_unexpected_answers() {
@@ -686,6 +691,7 @@ test_follow_github_leaves_out_what_it_cannot_read() {
 
 test_follow_github_without_an_answer() {
   local bad; followed; touch "$STUB/gh-down"; look; eq 30 "$RC"; eq "" "$OUT"; has "$ERR" "cannot ask GitHub: error connecting"; rm "$STUB/gh-down"
+  echo "Not today" > "$STUB/gh-error"; look; eq 30 "$RC"; eq "cannot ask GitHub: gh: Not today" "$ERR"; rm "$STUB/gh-error"
   for bad in '' 'no json' '{}' '{"data":null,"errors":[{"message":"timeout"}]}'; do echo "$bad" > "$STUB/gh-answer"; look; eq 30 "$RC" "$bad"; eq "" "$OUT"; done
   for bad in '{"data":{}}' '{"data":{"p0":{"number":12,"state":"MERGED"}}}'; do echo "$bad" > "$STUB/gh-answer"; look; unknown "because"; done
   rm "$STUB/gh-answer"; rm "$S/prs.json"; touch "$STUB/gh-down"; look; says null "" ""
@@ -843,12 +849,12 @@ test_github_mergeable_waits_until_github_has_computed_it() {
 test_github_mergeable_without_an_answer() {
   local bad; mergeable; touch "$STUB/gh-down"; run_merge mergeable; answers 30 "error connecting"; rm "$STUB/gh-down"
   for bad in '' 'no json' '{}' '{"data":{"resource":null}}' '{"data":{"resource":{"number":12,"state":"OPEN"}}}'; do
-    echo "$bad" > "$STUB/gh-answer-mergeable"; run_merge mergeable; answers 30 "cannot ask GitHub"
+    echo "$bad" > "$STUB/gh-answer-mergeable"; run_merge mergeable; answers 30; eq "cannot ask GitHub: unexpected answer about https://github.invalid/o/r/pull/12" "$OUT"
   done
   rm "$STUB/gh-answer-mergeable"
   # The name of a reviewer may be missing, and nothing else
   change_pull 12 ".unread = [[\"reviewRequests\", \"nodes\", 0, \"requestedReviewer\"]]"; ready "$(asks 1 null)" 20 "a team was asked"
-  change_pull 12 '.unread = [["commits"]]'; ready . 30 "cannot ask GitHub"; change_pull 12 '.unread = [null]'; ready . 30 "cannot ask GitHub"
+  change_pull 12 '.unread = [["commits"]]'; ready . 30; eq "cannot ask GitHub: gh: there are errors" "$OUT"; change_pull 12 '.unread = [null]'; ready . 30 "cannot ask GitHub"
   change_pull 12 'del(.unread)'; jq_dies_at 'def who'; run_merge mergeable; eq "1 " "$RC $OUT"
 }
 
@@ -874,7 +880,7 @@ after-merge.md in the directory of the goal says what a person has to do now" "$
 
 test_github_merge_says_what_became_of_it() {
   mergeable; local ALLOWED="12@$HEAD"
-  echo refuse > "$STUB/gh-merge"; run_merge merge; answers 20 "#12 is still open: gh: refused by fake-gh"
+  echo refuse > "$STUB/gh-merge"; run_merge merge; answers 20; eq "#12 is still open: gh: refused by fake-gh" "$OUT"
   # GitHub says yes, and then still calls it open
   echo slow > "$STUB/gh-merge"; run_merge merge; answers 30 "nobody knows whether #12 was merged. Ask again"; mutations 2
   echo '{"data":{"resource":{"state":"MERGED","headRefOid":"other","baseRefName":"main","mergeCommit":null}}}' > "$STUB/gh-answer-merged"
@@ -900,7 +906,7 @@ test_github_merge_if_the_answer_gets_lost() {
 # The commit moves between the last look and the merge.
 test_github_merge_leaves_it_to_github_to_compare_the_commit() {
   mergeable; jq --arg h "$HEAD" 'map(.ready = {headRefOid: $h, commits: {nodes: [{commit: {oid: $h, statusCheckRollup: {state: "SUCCESS"}}}]}} | .headRefOid = ("1" * 40))' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
-  ALLOWED="12@$HEAD" run_merge merge; answers 20 "#12 is still open: gh: Head branch was modified"; mutations 1; eq OPEN "$(jq -r '.[0].state' "$STUB/gh.json")"
+  ALLOWED="12@$HEAD" run_merge merge; answers 20; eq "#12 is still open: gh: Head branch was modified. Review and try the merge again." "$OUT"; mutations 1; eq OPEN "$(jq -r '.[0].state' "$STUB/gh.json")"
 }
 
 test_github_merge_takes_only_the_lowest_of_a_stack() {

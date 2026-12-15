@@ -80,7 +80,8 @@ stack_query='query stack($url: URI!) { resource(url: $url) { ... on PullRequest 
 # gh can print hints to stderr when all is well, so that stays out of the JSON. It also fails if only a part of the
 # answer is missing, so what it has printed decides.
 graphql() { local host=${url#*://}; "$PEFLEET_GH" api graphql --hostname "${host%%/*}" -f query="$1" -f url="$url" 2>"$err"; }
-unanswered() { later "cannot ask GitHub: $(grep . "$err" | tail -1 | grep . || echo "unexpected answer about $url")"; }
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+unanswered() { later "cannot ask GitHub: $(sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "unexpected answer about $url")"; }
 # Set pr to what GitHub says about the pull request at url, or computing if it is not ready
 ask_github() {
   local said

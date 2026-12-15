@@ -48,7 +48,8 @@ host=${url#*://}; host=${host%%/*}
 said=$("$PEFLEET_GH" api graphql --hostname "$host" -f query='mutation merge($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
   mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method}) { clientMutationId } }' \
   -f id="$id" -f head="$commit" -f method="$method" 2>"$err")
-why=$(grep . "$err" | tail -1)
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+why=$(sed '/^hint: /,$d' "$err" | grep . | tail -1)
 # Has GitHub refused it? If the connection broke or GitHub took too long, it can still be at it.
 refused=$(jq -s -r 'length == 1 and (.[0] | (.data | type) == "object" and (.data | has("mergePullRequest")) and .data.mergePullRequest == null
   and (.errors | type) == "array" and .errors != [] and all(.errors[]; (.type | type) == "string"))' <<<"$said" 2>/dev/null)

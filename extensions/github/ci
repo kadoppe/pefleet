@@ -16,7 +16,9 @@ if [ -n "$PEFLEET_GITHUB_CI_IGNORE" ]; then
   [ $? -le 1 ] || { echo "PEFLEET_GITHUB_CI_IGNORE is not a valid regular expression" >&2; exit 1; }
 fi
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
-later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+reason() { sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "no answer"; }
+later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
 
 # shellcheck disable=SC2016
 query='query($url: URI!, $endCursor: String) { resource(url: $url) { ... on PullRequest {
