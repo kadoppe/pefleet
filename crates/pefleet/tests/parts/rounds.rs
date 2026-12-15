@@ -6,13 +6,14 @@ use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::sleep;
+use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
 use common::{
     Session, Silence, Stage, Started, executable, read, repository, run_git, script,
-    start_with_usual_signals, write,
+    start_with_usual_signals, within, write,
 };
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
@@ -28,7 +29,9 @@ use pefleet::settings::Settings;
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
 
-/// Herdr, with something that happens before a text is sent to the worker pf-a. With an answer of its own it
+use crate::plain::plain;
+
+/// A terminal, with something that happens before a text is sent to the worker pf-a. With an answer of its own it
 /// sends nothing, and with a state of its own it does not ask for that of the worker.
 struct Trap {
     inner: Box<dyn Terminal>,
@@ -78,12 +81,12 @@ impl Terminal for Trap {
     }
 }
 
+/// On [`Plain`](crate::plain::Plain), which answers at once. A process could make a busy machine miss a time limit of
+/// pefleet, and then the queue may never break, or not when the test expects it.
 fn trap(settings: &Settings, backend: &str, spring: fn(&Path)) -> Option<Box<dyn Terminal>> {
-    let inner = settings.real_terminal(backend)?;
-    let home = settings.home.clone();
     Some(Box::new(Trap {
-        inner,
-        home,
+        inner: plain(settings, backend)?,
+        home: settings.home.clone(),
         spring,
         answer: None,
         state: None,
@@ -105,11 +108,27 @@ fn that_answers(
 }
 
 fn that_panics(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {
-    trap(settings, backend, |_| panic!("the terminal\nbroke"))
+    Some(Box::new(Trap {
+        inner: settings.real_terminal(backend)?,
+        home: settings.home.clone(),
+        spring: |_| panic!("the terminal\nbroke"),
+        answer: None,
+        state: None,
+    }))
 }
 
+/// The worker never shows that a request has arrived.
 fn that_spoils_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {
-    trap(settings, backend, spoil_the_next_write)
+    Some(Box::new(Trap {
+        inner: plain(settings, backend)?,
+        home: settings.home.clone(),
+        spring: spoil_the_next_write,
+        answer: Some(SendAnswer::Accepted),
+        state: Some(Presence::Alive {
+            status: Status::Idle,
+            marker: String::new(),
+        }),
+    }))
 }
 
 /// The queue is written to a file beside it first. Let this one lead nowhere. The failed attempt removes it.
@@ -131,7 +150,7 @@ fn obstacle(home: &Path) -> PathBuf {
     home.join(format!("queue.json.tmp.{}", process::id()))
 }
 
-/// Herdr, and after one of its calls for a launch, something happens to the queue.
+/// The same, and after one of its calls for a launch, something happens to the queue.
 struct Full {
     trap: Trap,
     after: &'static str,
@@ -197,7 +216,7 @@ fn happens_after(
 ) -> Option<Box<dyn Terminal>> {
     Some(Box::new(Full {
         trap: Trap {
-            inner: settings.real_terminal(backend)?,
+            inner: plain(settings, backend)?,
             home: settings.home.clone(),
             spring: |_| {},
             answer: None,
@@ -450,13 +469,55 @@ fn tokens_of_a_done_goal_outlast_the_records_of_its_agent() {
 
 type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
 
-/// An engine that tries again soon, and what tells it to end
-fn impatient(stage: &Stage, terminals: Terminals) -> (Engine, &'static AtomicBool) {
+/// An engine that tries again soon, and what tells it to end. The terminal shows the notifications.
+fn impatient(stage: &Stage, terminals: Terminals) -> (Arc<Engine>, &'static AtomicBool) {
     let stop: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
-    let mut settings = stage.settings_for_rounds(&[IN_PLACE, ("PEFLEET_TICK_SECS", "0.1")]);
+    let quick = [
+        IN_PLACE,
+        ("PEFLEET_TICK_SECS", "0.1"),
+        ("PEFLEET_NOTIFY", ""),
+    ];
+    let mut settings = stage.settings_for_rounds(&quick);
     settings.terminals = terminals;
     settings.stop = Some(stop);
-    (Engine::new(settings), stop)
+    (Arc::new(Engine::new(settings)), stop)
+}
+
+/// How long a test waits for a thread before it fails. None should need more than a few seconds.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Begin a round in a thread of its own. An answer waits for the queue as long as it takes, so a test must not wait
+/// for the round without a limit, and a scope would. If the test fails, its home goes, and that ends the round too.
+fn begin_round(engine: &Arc<Engine>) -> JoinHandle<bool> {
+    let engine = Arc::clone(engine);
+    thread::spawn(move || engine.tick())
+}
+
+#[track_caller]
+fn wait_for_end<T>(stage: &Stage, thread: JoinHandle<T>, what: &str) -> T {
+    let ended = within(PATIENCE, || thread.is_finished());
+    assert!(
+        ended,
+        "{what} did not end within {PATIENCE:?}\n{}",
+        log(stage)
+    );
+    thread.join().unwrap()
+}
+
+#[track_caller]
+fn tick(stage: &Stage, engine: &Arc<Engine>) {
+    wait_for_end(stage, begin_round(engine), "the round");
+}
+
+/// Wait until a person has heard that the queue cannot be used, from what runs in this thread.
+#[track_caller]
+fn wait_until_told<T>(stage: &Stage, thread: &JoinHandle<T>) {
+    within(PATIENCE, || notices(stage) > 0 || thread.is_finished());
+    assert!(
+        notices(stage) > 0,
+        "nobody was told within {PATIENCE:?} that the queue cannot be used, or the round was over before\n{}",
+        log(stage)
+    );
 }
 
 const AFTER_OPEN: Terminals = |settings, backend| full_after(settings, backend, "open");
@@ -464,16 +525,15 @@ const AFTER_START: Terminals = |settings, backend| full_after(settings, backend,
 const AFTER_SEND: Terminals = |settings, backend| full_after(settings, backend, "send");
 
 /// Run a round in which the launch of `a` cannot be written. `then` happens while it waits, after some more tries.
-fn tick_in_outage(stage: &Stage, engine: &Engine, then: impl FnOnce()) {
-    std::thread::scope(|scope| {
-        let round = scope.spawn(|| engine.tick());
-        wait_until_told(stage);
-        sleep(Duration::from_millis(500));
-        let waits = !round.is_finished();
-        then();
-        round.join().unwrap();
-        assert!(waits, "{}", log(stage));
-    });
+#[track_caller]
+fn tick_in_outage(stage: &Stage, engine: &Arc<Engine>, then: impl FnOnce()) {
+    let round = begin_round(engine);
+    wait_until_told(stage, &round);
+    sleep(Duration::from_millis(500));
+    let waits = !round.is_finished();
+    assert!(waits, "the round did not wait\n{}", log(stage));
+    then();
+    wait_for_end(stage, round, "the round that waited for the queue");
 }
 
 fn notices(stage: &Stage) -> usize {
@@ -670,20 +730,14 @@ fn a_daemon_that_begins_without_a_queue_recovers_the_launches_later() {
     edit(&stage, "a", json!({"status": "launching"}));
     let sound = read(&stage.queue());
     write(&stage.queue(), "{");
-    let (mut engine, stop) = impatient(&stage, |settings, backend| settings.real_terminal(backend));
-    std::thread::scope(|scope| {
-        let daemon = scope.spawn(|| engine.run());
-        wait_until_told(&stage);
-        write(&stage.queue(), &sound);
-        let start = Instant::now();
-        while goal(&stage, "a")["status"] == "launching"
-            && start.elapsed() < Duration::from_secs(10)
-        {
-            sleep(Duration::from_millis(50));
-        }
-        stop.store(true, Ordering::Relaxed);
-        let _ = daemon.join().unwrap();
-    });
+    let (engine, stop) = impatient(&stage, plain);
+    let mut engine = Arc::into_inner(engine).unwrap();
+    let daemon = thread::spawn(move || engine.run());
+    wait_until_told(&stage, &daemon);
+    write(&stage.queue(), &sound);
+    within(PATIENCE, || goal(&stage, "a")["status"] != "launching");
+    stop.store(true, Ordering::Relaxed);
+    let _ = wait_for_end(&stage, daemon, "the daemon");
     assert_eq!(goal(&stage, "a")["status"], "park", "{}", log(&stage));
 }
 
@@ -846,22 +900,18 @@ fn a_launch_that_crashes_is_parked_when_its_damaged_goal_is_repaired() {
 
 #[test]
 fn nobody_hears_of_a_damage_that_is_gone_a_moment_later() {
-    let stage = Stage::new();
-    add(&stage, "a", &two_steps());
-    let engine = engine(&stage);
-    let sound = read(&stage.queue());
-    edit_queue(&stage.home(), add_a_twin);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            sleep(Duration::from_millis(200));
-            write(&stage.queue(), &sound);
-        });
-        engine.tick();
+    unless_late(|stage| {
+        add(stage, "a", &two_steps());
+        let (engine, _) = impatient(stage, plain);
+        break_for_a_moment(&stage.home(), |home| edit_queue(home, add_a_twin));
+        tick(stage, &engine);
+        repaired_in_time(stage)?;
+        tick(stage, &engine);
+        assert_eq!(goal(stage, "a")["status"], "running", "{}", log(stage));
+        assert!(!log(stage).contains("ERROR"), "{}", log(stage));
+        assert_eq!(notices(stage), 0);
+        Ok(())
     });
-    engine.tick();
-    assert_eq!(goal(&stage, "a")["status"], "running");
-    assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
-    assert_eq!(notices(&stage), 0);
 }
 
 /// What a launch has made gets into the queue next to a damaged goal. That does not mean that all is well again.
@@ -886,28 +936,58 @@ fn a_launch_ends_next_to_a_damaged_goal() {
     assert!(!log.contains("can be used again"), "{log}");
 }
 
-fn wait_until_told(stage: &Stage) {
+/// pefleet looks a second time after a second. A repair that took longer says nothing about it.
+struct Late;
+
+/// Break the queue, and repair it a moment later. [`repaired_in_time`] says how that went.
+fn break_for_a_moment(home: &Path, damage: fn(&Path)) {
+    let (home, file) = (home.to_path_buf(), home.join("queue.json"));
+    let whole = read(&file);
     let start = Instant::now();
-    while notices(stage) == 0 && start.elapsed() < Duration::from_secs(20) {
-        sleep(Duration::from_millis(10));
+    damage(&home);
+    thread::spawn(move || {
+        sleep(Duration::from_millis(200));
+        write(&file, &whole);
+        if start.elapsed() >= Duration::from_secs(1) {
+            write(&home.join("late"), "");
+        }
+        write(&home.join("repaired"), "");
+    });
+}
+
+/// As while an editor saves the queue
+fn save_slowly(home: &Path) {
+    break_for_a_moment(home, |home| {
+        let file = home.join("queue.json");
+        let whole = read(&file);
+        write(&file, &whole[..whole.len() / 2]);
+    });
+}
+
+#[track_caller]
+fn repaired_in_time(stage: &Stage) -> Result<(), Late> {
+    let repaired = stage.home().join("repaired");
+    let is_there = within(PATIENCE, || repaired.exists());
+    assert!(is_there, "the test did not repair the queue");
+    std::fs::remove_file(repaired).unwrap();
+    match stage.home().join("late").exists() {
+        true => Err(Late),
+        false => Ok(()),
     }
 }
 
-/// Break the queue, as while an editor saves it, and repair it a moment later.
-fn save_slowly(home: &Path) {
-    let file = home.join("queue.json");
-    let whole = read(&file);
-    write(&file, &whole[..whole.len() / 2]);
-    std::thread::spawn(move || {
-        sleep(Duration::from_millis(200));
-        write(&file, &whole);
-    });
+/// On a busy machine, the repair can come too late. Then try again with another queue.
+#[track_caller]
+fn unless_late(attempt: impl Fn(&Stage) -> Result<(), Late>) {
+    let in_time = (0..5).any(|_| attempt(&Stage::new()).is_ok());
+    assert!(
+        in_time,
+        "the machine is too busy: in 5 attempts, the test never repaired the queue within a second"
+    );
 }
 
 #[test]
 fn nobody_hears_of_a_queue_that_is_being_saved() {
-    let stage = Stage::new();
-    add(&stage, "a", &two_steps());
     let terminals: Terminals = |settings, backend| {
         trap(settings, backend, |home| {
             // Only once: by the next call, the launch has been written.
@@ -917,16 +997,22 @@ fn nobody_hears_of_a_queue_that_is_being_saved() {
             }
         })
     };
-    // First an answer comes at that moment, and then a round begins.
-    let (engine, _) = impatient(&stage, terminals);
-    engine.tick();
-    assert!(stage.home().join("saved").exists());
-    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
-    save_slowly(&stage.home());
-    engine.tick();
-    assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
-    assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
-    assert_eq!(notices(&stage), 0);
+    unless_late(|stage| {
+        add(stage, "a", &two_steps());
+        // First an answer comes at that moment, and then a round begins.
+        let (engine, _) = impatient(stage, terminals);
+        tick(stage, &engine);
+        assert!(stage.home().join("saved").exists(), "{}", log(stage));
+        repaired_in_time(stage)?;
+        assert_eq!(goal(stage, "a")["status"], "running", "{}", log(stage));
+        save_slowly(&stage.home());
+        tick(stage, &engine);
+        repaired_in_time(stage)?;
+        assert_eq!(goal(stage, "a")["step"], 1, "{}", log(stage));
+        assert!(!log(stage).contains("ERROR"), "{}", log(stage));
+        assert_eq!(notices(stage), 0);
+        Ok(())
+    });
 }
 
 #[test]
@@ -994,14 +1080,14 @@ fn a_panic_ends_only_the_work_on_one_goal() {
 fn a_park_that_cannot_be_written_waits_until_it_can() {
     let stage = Stage::new();
     add(&stage, "a", &two_steps());
-    engine(&stage).tick();
-    stage.behave("pf-a", "nodeliver");
-    impatient(&stage, that_spoils_the_queue).0.tick();
+    tick(&stage, &impatient(&stage, plain).0);
+    tick(&stage, &impatient(&stage, that_spoils_the_queue).0);
     let a = goal(&stage, "a");
     let why = a["park_reason"].as_str().unwrap();
     assert!(why.starts_with("cannot confirm that the prompt"), "{why}");
     let log = log(&stage);
-    assert!(log.contains("ERROR the queue cannot be used: ") && !log.contains("crashed"));
+    let waited = log.contains("ERROR the queue cannot be used: ") && !log.contains("crashed");
+    assert!(waited, "{log}");
 }
 
 #[test]
