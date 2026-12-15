@@ -688,7 +688,8 @@ fn a_nudge_does_not_go_to_the_agent_of_another_queue() {
         s.agent_comes("pf-a", "w9:p1");
         fs::write(s.stage.stub.join("cwd").join("pf-a"), "/somewhere/else").unwrap();
         s.stage.agent("pf-a", "idle 9");
-        s.run("tick");
+        // It has been idle for long enough.
+        s.edit("a", "idle_since", json!(1));
         s.run("tick");
         assert_eq!((s.status("a").as_str(), s.prompts("a")), ("park", 1));
         let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
