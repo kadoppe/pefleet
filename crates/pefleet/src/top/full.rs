@@ -53,6 +53,8 @@ pub struct Look<'a> {
     pub span: usize,
     /// With 256 colors, a tint behind a panel would be another color.
     pub tint: bool,
+    /// The scheme of a terminal has no shades. Between two of its colors is another one, which means something else.
+    pub shades: bool,
     /// How often the worker of a goal has written something since the start
     pub turns: &'a BTreeMap<String, usize>,
     /// Can the person choose one of several queues?
@@ -73,6 +75,14 @@ impl Look<'_> {
         match self.still {
             true => 0.0,
             false => (self.clock * times).floor() / times,
+        }
+    }
+
+    /// The color of what is new or current
+    pub fn brighter(&self, color: Color, part: f64) -> Color {
+        match self.shades {
+            true => mix(color, INK, part),
+            false => color,
         }
     }
 
@@ -164,7 +174,10 @@ pub fn panel(
     remark: &str,
     heat: f64,
 ) {
-    let edge = mix(LINE, color, 0.25 + 0.6 * heat);
+    let edge = match look.shades {
+        true => mix(LINE, color, 0.25 + 0.6 * heat),
+        false => LINE,
+    };
     let (right, bottom) = (area.right(), area.bottom());
     if look.tint {
         let behind = mix(BG, color, 0.035 + 0.02 * heat);

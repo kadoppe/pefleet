@@ -134,13 +134,26 @@ impl Pages {
         }
     }
 
+    /// What the person must not miss. Only the mark has a color, because yellow is hard to read on white.
+    fn warn(&mut self, x: usize, text: &str) {
+        let first = self.rows.len();
+        self.put(x + 2, text, Style::bold(INK));
+        if let Some(row) = self.rows.get_mut(first) {
+            row.insert(0, piece(x, "!", Style::bold(AMBER)));
+        }
+    }
+
     fn part(&mut self, title: &str, text: &str, style: impl Into<Style>) {
         if text.trim().is_empty() {
             return;
         }
+        self.heading(title);
+        self.put(2, text, style);
+    }
+
+    fn heading(&mut self, title: &str) {
         self.rows.push(Vec::new());
         self.put(0, title, Style::bold(GREEN));
-        self.put(2, text, style);
     }
 }
 
@@ -172,7 +185,7 @@ fn pages(entry: &Entry, width: usize, now: i64) -> Vec<Row> {
         };
         if !doubt.is_empty() {
             pages.rows.push(Vec::new());
-            pages.put(0, doubt, Style::bold(AMBER));
+            pages.warn(0, doubt);
         }
     }
     if card.is_object() {
@@ -184,7 +197,8 @@ fn pages(entry: &Entry, width: usize, now: i64) -> Vec<Row> {
         pages.part("DECIDE", what_to_do(entry), INK);
         if value["can_have_card"] == true {
             let nobody = "No card. Nobody has written what this is about or looked at it for you.";
-            pages.part("RECOMMENDED", nobody, Style::bold(AMBER));
+            pages.heading("RECOMMENDED");
+            pages.warn(2, nobody);
         }
     }
     let waiting = words(value, "holds_up").into_iter();
@@ -195,7 +209,7 @@ fn pages(entry: &Entry, width: usize, now: i64) -> Vec<Row> {
     if card.is_object() {
         pages.rows.push(Vec::new());
         let (from, name) = (text_of(card, "from"), text_of(value, "name"));
-        pages.put(0, &format!("Answer in the chat of \"{from}\": {name}"), MID);
+        pages.put(0, &format!("Answer in the chat of \"{from}\": {name}"), INK);
     } else {
         let mut how = words(value, "commands").join("\n");
         let look = text_of(value, "look");
@@ -384,7 +398,8 @@ fn picture(
         let all: Vec<&str> = problems.iter().map(|(text, _)| text.as_str()).collect();
         let is_bad = problems.iter().any(|(_, is_bad)| *is_bad);
         let color = if is_bad { RED } else { AMBER };
-        grid.put(1, 1, &cut(&all.join("   "), width - 2), color);
+        grid.put(1, 1, "!", Style::bold(color));
+        grid.put(3, 1, &cut(&all.join("   "), width - 4), INK);
         y = 2;
     }
     let body = Place {
@@ -525,7 +540,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
     for (line, y) in lines.iter().skip(first).zip(place.y..place.y + room) {
         match line {
             Line::Blank => {}
-            Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(MID))),
+            Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(INK))),
             Line::Entry(at) => {
                 put_entry(grid, &entries[*at], (place.x, y), place.width, now, reader)
             }
@@ -538,7 +553,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
             (above, 0) => format!("{above} more above"),
             (above, below) => format!("{above} more above, {below} below"),
         };
-        grid.put(place.x + 1, place.y + room, &text, AMBER);
+        grid.put(place.x + 1, place.y + room, &text, MID);
     }
 }
 
@@ -568,7 +583,7 @@ fn put_entry(
     let mut room = kind - 1;
     if !waiting.is_empty() {
         room -= columns(&waiting).max(7) + 1;
-        grid.put(room + 1, y, &waiting, AMBER);
+        grid.put(room + 1, y, &waiting, Style::bold(INK));
     }
     let mark = if reader.is_new(entry) { " new" } else { "" };
     let name = cut(&entry.name, room.saturating_sub(x + 1 + columns(mark)));
@@ -630,7 +645,7 @@ pub fn run(eyes: Vec<Eye>, local: fn(i64) -> String, show_diff: ShowDiff) -> Res
 
 fn show(source: &mut Source, local: fn(i64) -> String, show_diff: ShowDiff) -> Result<End, String> {
     let env = |name: &str| std::env::var(name).ok();
-    let mut screen = Screen::open(INPUT, OUTPUT, Depth::of(env))?;
+    let mut screen = Screen::open(INPUT, OUTPUT, Depth::of(env).in_scheme())?;
     let signs = super::signs(&mut screen, false, env);
     let mut reader = Reader::default();
     loop {
@@ -698,9 +713,12 @@ fn in_words(objects: &[&Value], now: i64) -> String {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.
         for row in pages(entry, usize::MAX, now) {
-            let pieces = row.iter();
-            let line = pieces.map(|piece| " ".repeat(piece.x) + &piece.text);
-            lines.push(line.collect());
+            let mut line = String::new();
+            for piece in row {
+                line += &" ".repeat(piece.x.saturating_sub(columns(&line)));
+                line += &piece.text;
+            }
+            lines.push(line);
         }
     }
     let lines = lines.iter().map(|line| harmless(line).collect::<String>());

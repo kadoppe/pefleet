@@ -190,7 +190,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]";
+    const USAGE: &str =
+        "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
     let mut wishes = top::Wishes::default();
@@ -198,6 +199,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         match option {
             "--still" => wishes.still = true,
             "--ascii" => wishes.ascii = true,
+            "--terminal-colors" => wishes.scheme = true,
             "--all" => all = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
