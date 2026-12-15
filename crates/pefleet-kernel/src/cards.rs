@@ -14,6 +14,11 @@ use serde_json::Value;
 /// The most characters of a title, and of all texts of a card together
 const TITLE: usize = 100;
 const ALL: usize = 4000;
+/// The most characters of a text that a person writes as their answer
+pub const ANSWER: usize = 4000;
+/// How many options a card can have, and the most characters of one
+const OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
+const OPTION: usize = 100;
 
 /// What has to be in a card, and what it says
 const REQUIRED: [(&str, &str); 5] = [
@@ -53,6 +58,9 @@ pub struct Text {
     /// Links and files
     #[serde(default)]
     pub more: Vec<String>,
+    /// The ways to choose from, if the answer is not yes or no
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
 }
 
 impl Text {
@@ -77,7 +85,8 @@ impl Text {
         wrong.extend(optional(written, about_goal));
         let known = |key: &&String| {
             let mut required = REQUIRED.iter();
-            required.any(|(name, _)| name == key) || ["blocks", "more"].contains(&key.as_str())
+            required.any(|(name, _)| name == key)
+                || ["blocks", "more", "options"].contains(&key.as_str())
         };
         let unknown = written.keys().filter(|key| !known(key));
         wrong.extend(unknown.map(|key| format!("a card has no key {}", visible(key))));
@@ -99,13 +108,24 @@ impl Text {
             ));
         }
         let texts = [&self.about, &self.decide, &self.recommend, &self.unsure];
-        let more = self.blocks.iter().chain(&self.more);
+        let more = self.blocks.iter().chain(&self.more).chain(&self.options);
         let all: usize = texts.into_iter().chain(more).map(|text| length(text)).sum();
         if title + all > ALL {
             return Err(format!(
                 "all texts together have {} characters, at most {ALL}. What needs more is a document: name it in more",
                 title + all
             ));
+        }
+        Ok(())
+    }
+
+    /// May a card with this text be about a goal at this stop? At a gate, the answer is yes or no.
+    pub fn may_stand_at(&self, stop: &Stop) -> Result<(), String> {
+        if stop.is_gate() && !self.options.is_empty() {
+            return Err(
+                "leave out options: at a gate, the answer is yes or no. For another question, write a card of its own"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -128,6 +148,23 @@ fn optional(written: &Map, about_goal: bool) -> Vec<String> {
             wrong.push("more has to be a list of texts, such as links and files".into());
         }
     }
+    if let Some(options) = written.get("options") {
+        let fine = |option: &Value| {
+            option.as_str().is_some_and(|option| {
+                !option.trim().is_empty()
+                    && option.chars().count() <= OPTION
+                    && !option.contains(char::is_control)
+            })
+        };
+        let options = options.as_array();
+        if !options.is_some_and(|all| OPTIONS.contains(&all.len()) && all.iter().all(fine)) {
+            wrong.push(format!(
+                "options has to be a list of {} to {} texts, each on one line of at most {OPTION} characters. Without options, the answer is yes or no",
+                OPTIONS.start(),
+                OPTIONS.end()
+            ));
+        }
+    }
     wrong
 }
 
@@ -146,6 +183,10 @@ pub struct Stop {
 }
 
 impl Stop {
+    fn is_gate(&self) -> bool {
+        self.why == "gate"
+    }
+
     /// By its status alone. While its conditions are asked or its worker is on an errand, a goal is at its gate too,
     /// although nobody has to do anything for that moment.
     pub fn of(goal: &Goal) -> Option<Stop> {
@@ -165,7 +206,33 @@ impl Stop {
     }
 }
 
-/// A card as it is kept. Keys that are not named here are ignored, because a later version can have more.
+/// What kind of answer a person has given
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Yes,
+    No,
+    Option,
+    Text,
+}
+
+/// What the person has answered to a card
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Answer {
+    pub answer: Kind,
+    /// The number of the option, from 1 on
+    pub option: Option<usize>,
+    /// What the person has written, or the text of the option
+    pub text: String,
+    pub at: Time,
+    /// Where the person has answered
+    pub via: String,
+    /// When an agent has read it, and which session that was, if that is known. From then on, it is used.
+    pub taken_at: Option<Time>,
+    pub taken_by: Option<String>,
+}
+
+/// A card as it is kept
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Card {
     /// The goal, or the name of a question that is about none
@@ -186,6 +253,19 @@ pub struct Card {
     /// The session of the agent that has written it
     pub by: Option<String>,
     pub asked_at: Time,
+    /// The goal whose worker has written it. Usually, that is whoever looks after the queue, and there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The oldest first. Only the last one can still wait for somebody to take it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Answer>,
+    /// What an agent has done about it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+    /// What a later version has written. A view that is open for days writes answers into cards, and must not lose this.
+    /// It has to stay the last one, because it gets what the others have left.
+    #[serde(flatten)]
+    pub rest: Map,
 }
 
 /// Is a card still about what it says?
@@ -215,6 +295,37 @@ impl Card {
             return Fit::Changed;
         }
         Fit::Now
+    }
+
+    /// The answer that nobody has taken yet
+    pub fn waiting_answer(&self) -> Option<&Answer> {
+        self.answers.last().filter(|last| last.taken_at.is_none())
+    }
+
+    /// Can a person answer this card like that? A yes or no at a gate is a verdict, which is not for the agent.
+    pub fn may_answer(&self, answer: &Answer) -> Result<(), String> {
+        if self.waiting_answer().is_some() {
+            return Err("It has an answer already.".into());
+        }
+        let options = &self.text.options;
+        match answer.answer {
+            Kind::Yes | Kind::No if self.stop.as_ref().is_some_and(Stop::is_gate) => {
+                Err("A yes or no at a gate is not for the agent.".into())
+            }
+            Kind::Yes | Kind::No if !options.is_empty() => Err("Choose one of the options.".into()),
+            Kind::Option => {
+                let number = answer.option.and_then(|number| number.checked_sub(1));
+                match number.and_then(|at| options.get(at)) {
+                    Some(_) => Ok(()),
+                    None => Err("There is no such option.".into()),
+                }
+            }
+            Kind::Text if answer.text.trim().is_empty() => Err("Nothing is written yet.".into()),
+            Kind::Text if answer.text.chars().count() > ANSWER => {
+                Err(format!("The text has more than {ANSWER} characters."))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Does anything wait for the answer, as far as the author says?
