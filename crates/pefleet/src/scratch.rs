@@ -20,8 +20,9 @@ pub fn temp_dir() -> PathBuf {
     let Some(dir) = OWN.get() else {
         return std::env::temp_dir();
     };
-    // If this fails, so does whatever needs the directory, and says why.
-    let _ = DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    // If this fails, so does whatever needs the directory, and says why. The sandbox itself is not created anew, because
+    // somebody may have deleted it under a daemon.
+    let _ = DirBuilder::new().mode(0o700).create(dir);
     dir.clone()
 }
 

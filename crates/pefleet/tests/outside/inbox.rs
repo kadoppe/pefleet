@@ -2,14 +2,16 @@
 
 use std::fs;
 use std::io::Write;
+use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
 use crate::common::write;
-use crate::scene::{Daemon, Scene, play_on_one_terminal};
+use crate::follow::{at_gate, at_gate_watched_by, says};
+use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbox};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
@@ -99,6 +101,166 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         assert!(!shown.contains(TITLE), "{shown}");
         s.run("approve search");
         assert!(inbox(s).starts_with("nothing needs you\n"));
+    });
+}
+
+/// The worker of `search` is at the step before the gate `look`, and has committed something.
+fn worker_before_gate(s: &mut Scene) -> String {
+    s.repository();
+    s.steps(&json!([{"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}]));
+    s.run("add search 'Include tags in the search' --steps-file steps.json");
+    s.behave("search", "working");
+    s.run("tick");
+    write(&s.worktree("search").join("work.txt"), "done");
+    s.git("-C ../repo.worktrees/search add work.txt");
+    s.git("-C ../repo.worktrees/search commit -q -m work");
+    write_card(s, TITLE);
+    s.tip("pefleet/search").trim().to_string()
+}
+
+/// The only open card, and its file
+fn the_card(s: &Scene) -> (PathBuf, Value) {
+    let cards = s.stage.dir.join("state/cards");
+    let files = fs::read_dir(&cards).unwrap().flatten();
+    let mut files = files.map(|file| file.path());
+    let file = files.find(|path| path.extension().is_some_and(|end| end == "json"));
+    let file = file.expect("a card");
+    let card = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    (file, card)
+}
+
+fn edit_card(s: &Scene, key: &str, value: Value) {
+    let (file, mut card) = the_card(s);
+    card[key] = value;
+    write(&file, &card.to_string());
+}
+
+/// The person has just written an answer, as `inbox` keeps it.
+fn answer_in_the_file(s: &Scene) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let answer = json!({"answer": "text", "text": "Why?", "at": now.as_secs(), "via": "inbox"});
+    edit_card(s, "answers", json!([answer]));
+}
+
+/// The worker does exactly what its request says, with texts of its own.
+fn do_as_the_request_says(s: &Scene, tip: &str) -> String {
+    let request = s.last_request("search");
+    let from = request.find("\nPEFLEET_SANDBOX=").expect("a command");
+    let to = request.find("\nCARD\n").expect("its end");
+    let command = format!("{}\nCARD\n", &request[from..to]);
+    // It may run what begins like this, and nothing else.
+    let (allowed, _) = command.trim().split_once(" --goal ").unwrap();
+    let launch = format!("--allowedTools=Bash({allowed}:*)");
+    let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
+    assert!(calls.contains(&launch), "no {launch} in\n{calls}");
+    let command = command.replace("SHA", tip).replace(
+        "title: the question, on one line of at most 100 characters",
+        &format!("title: {TITLE}"),
+    );
+    // A worker does not get the variable. The request has to say it.
+    s.run_script(&format!("unset PEFLEET_SANDBOX\n{command}"), &[])
+}
+
+#[test]
+fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        let write_it = format!("card --goal search --commit {tip} card.json");
+        s.set("CLAUDE_CODE_SESSION_ID", "worker");
+        assert_eq!(
+            do_as_the_request_says(s, &tip),
+            format!("card \"{TITLE}\" is ready for the gate look\n")
+        );
+        // Writing a card tidies away those that are over, and this one is not.
+        s.run("card release card.json");
+        s.run("card --close release");
+        let shown = inbox(s);
+        assert!(shown.starts_with("nothing needs you\n"), "{shown}");
+
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/2 look");
+        let shown = inbox(s);
+        for what in [
+            TITLE,
+            "Written by the worker of search, not by whoever looks after",
+        ] {
+            assert!(shown.contains(what), "no {what:?} in\n{shown}");
+        }
+        assert!(!shown.contains("No card."), "{shown}");
+        assert!(!shown.contains("has changed"), "{shown}");
+
+        // The worker waits for no answer, so whoever looks after the queue hears of it at once.
+        s.set("CLAUDE_CODE_SESSION_ID", "other");
+        s.run("wait --timeout-min 0");
+        let asked_at = the_card(s).1["asked_at"].clone();
+        answer_in_the_file(s);
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains("search has an answer"), "{said}");
+        edit_card(s, "answers", json!([]));
+
+        // Whoever looks after the queue has read the work.
+        thread::sleep(Duration::from_millis(1100));
+        write_card(s, "Read and tried");
+        s.run(&write_it);
+        let shown = inbox(s);
+        assert!(shown.contains("Read and tried"), "{shown}");
+        assert!(!shown.contains("Written by the worker"), "{shown}");
+        // It is still the same question.
+        assert_eq!(the_card(s).1["asked_at"], asked_at);
+    });
+}
+
+#[test]
+fn the_card_of_a_worker_does_not_come_back_after_a_rejection() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        let write_it = format!("card --goal search --commit {tip} card.json");
+        s.run(&write_it);
+        s.finish("search");
+        s.run("tick");
+        assert!(inbox(s).contains(TITLE));
+        // The time tells the two attempts apart.
+        thread::sleep(Duration::from_millis(1100));
+        s.run("reject search 'Not yet'");
+        s.run("tick");
+        assert_eq!(s.status("search"), "running");
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/2 look");
+        let shown = inbox(s);
+        assert!(shown.contains("No card."), "{shown}");
+        assert!(!shown.contains(TITLE), "{shown}");
+    });
+}
+
+/// A goal can be in the list for another reason while its worker is at the step before the gate.
+#[test]
+fn a_card_for_the_gate_to_come_says_nothing_about_something_else() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        let check = json!({"phase": "running", "index": 0, "name": "slow", "run": "r", "stuck": true, "cancelled": true});
+        s.edit("search", "check_run", check);
+        let shown = inbox(s);
+        assert!(
+            shown.contains("the check slow has lost its pefleet"),
+            "{shown}"
+        );
+        assert!(!shown.contains(TITLE), "{shown}");
+    });
+}
+
+#[test]
+fn a_worker_is_not_told_to_take_the_answer_of_the_person() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        let write_it = format!("card --goal search --commit {tip} card.json");
+        s.run(&write_it);
+        answer_in_the_file(s);
+        let refused = s.refused(&write_it);
+        assert!(refused.contains("go on without a card"), "{refused}");
+        assert!(!refused.contains("--take"), "{refused}");
     });
 }
 
@@ -446,6 +608,231 @@ fn the_agent_hears_in_which_language_the_person_reads() {
         let set = s.run("card --language");
         assert_eq!(set, "Write cards in Brazilian Portuguese.\n");
         assert!(s.refused("card --language card.json").contains("usage: "));
+    });
+}
+
+/// Its worker has the permission from its start, and another process can send it the next request.
+#[test]
+fn a_worker_may_still_write_its_card_if_the_home_is_named_in_another_way() {
+    for named_first in [true, false] {
+        play_outside_of_a_sandbox(|s| {
+            s.repository();
+            let home = s.dir().join(".pefleet");
+            let name = |named: bool| if named { home.to_str().unwrap() } else { "" };
+            s.set("PEFLEET_HOME", name(named_first));
+            s.run("init");
+            s.steps(&json!([{"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}]));
+            s.run("add search 'Include tags' --steps-file steps.json");
+            s.behave("search", "working");
+            s.run("tick");
+            s.finish("search");
+            s.run("tick");
+            s.set("PEFLEET_HOME", name(!named_first));
+            s.behave("search", "working");
+            s.run("reject search 'Again'");
+            s.run("tick");
+            assert_eq!(s.opened(), 1);
+            let request = s.last_request("search");
+            let line = request
+                .lines()
+                .find(|line| line.contains("pefleet card --goal "));
+            let (command, _) = line.unwrap().split_once(" --goal ").unwrap();
+            assert_eq!(command == "pefleet card", named_first);
+            let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
+            assert!(
+                calls.contains(&format!("--allowedTools=Bash({command}:*)")),
+                "{command}\n{calls}"
+            );
+        });
+    }
+}
+
+/// What `inbox` says of somebody else's gates, at the end
+fn hidden_lines(shown: &str) -> &str {
+    let found = shown.split_once("\nNot yours at the moment:\n");
+    found.unwrap_or_else(|| panic!("{shown}")).1
+}
+
+const PULL: &str = "https://h.invalid/o/r/pull/12";
+
+#[test]
+fn a_gate_that_waits_for_others_is_hidden_and_counted_also_with_a_card() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        // Without a follower, every gate is for the person, with a card or without.
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        assert!(inbox(s).starts_with("1 needs you\n"));
+        write_card(s, TITLE);
+        let tip = s.tip("pefleet/a").trim().to_string();
+        let card = format!("card --goal a --commit {tip} card.json");
+        assert!(!s.run(&card).contains("hides it"));
+        assert!(inbox(s).starts_with("1 needs you\n"));
+
+        // As long as the follower has said nothing, nobody knows better.
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        assert!(inbox(s).starts_with("1 needs you\n"));
+        s.run("tick");
+        let shown = inbox(s);
+        let first = "nothing needs you · hidden: 1 waits for others\n";
+        assert!(shown.starts_with(first), "{shown}");
+        assert_eq!(
+            hidden_lines(&shown),
+            format!("a \"{TITLE}\" · others: #12 waits for a review by bob · {PULL}\n")
+        );
+        let said = s.run(&card);
+        let why = "The inbox hides it while the goal waits for others.";
+        assert!(said.contains(why), "{said}");
+
+        // A question is always for the person.
+        assert!(!s.run("card release card.json").contains("hides it"));
+        let shown = inbox(s);
+        let first = "1 needs you · hidden: 1 waits for others\n";
+        assert!(shown.starts_with(first), "{shown}");
+
+        // The answer stays, and the list says that it may be wrong.
+        let mut old = s.goal("a")["next_move"].clone();
+        old["at"] = 5.into();
+        s.edit("a", "next_move", old);
+        let shown = inbox(s);
+        assert!(shown.starts_with(first), "{shown}");
+        let why = "who has the next move is as of ";
+        assert!(shown.contains(why), "{shown}");
+        write(&s.home().join("says"), "no JSON");
+        s.run("tick");
+        let shown = inbox(s);
+        assert!(shown.starts_with(first), "{shown}");
+        assert!(shown.contains("the follower is broken: "), "{shown}");
+    });
+}
+
+#[test]
+fn a_gate_with_a_move_of_the_person_is_listed_and_says_what_it_is() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        for (next, text) in [
+            ("others", "#12 waits for a review by bob"),
+            ("you", "alice wants changes on #12"),
+            ("merge", "#12 can be merged"),
+            ("over", "#12 is merged"),
+        ] {
+            says(s, next, text, &[]);
+            s.run("tick");
+            let shown = inbox(s);
+            let is_listed = shown.starts_with("1 needs you\n");
+            assert_eq!(is_listed, next != "others", "{shown}");
+            if is_listed {
+                assert!(
+                    shown.contains(&format!("\nNEXT MOVE\n  {text}, for ")),
+                    "{shown}"
+                );
+                assert!(shown.contains(&format!("\n  {PULL}\n")), "{shown}");
+                assert!(shown.contains("pefleet approve a\n"), "{shown}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_gate_that_waits_for_its_worker_is_hidden_until_a_watcher_asks_for_the_person() {
+    play_on_one_terminal(|s| {
+        s.extension("w/ci", "exit 0");
+        at_gate_watched_by(s, &["w/ci"]);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "worker", "#12 conflicts with its base", &[]);
+        s.run("tick");
+        // With 0, there is no time in which an errand could still come.
+        s.set("PEFLEET_WATCH_SECS", "600");
+        let first = "nothing needs you · hidden: 1 waits for a worker\n";
+        let shown = inbox(s);
+        assert!(shown.starts_with(first), "{shown}");
+        assert_eq!(
+            hidden_lines(&shown),
+            format!("a · worker: #12 conflicts with its base · {PULL}\n")
+        );
+
+        // Nobody has sent the worker anything for long. It can be at a dialog, or the watcher does not mind.
+        let known = s.goal("a")["next_move"].clone();
+        let mut old = known.clone();
+        old["since"] = 5.into();
+        s.edit("a", "next_move", old);
+        let shown = inbox(s);
+        assert!(shown.starts_with("1 needs you\n"), "{shown}");
+        let why = "#12 conflicts with its base. Its worker could repair it, but is not at it, for ";
+        assert!(shown.contains(why), "{shown}");
+        s.edit("a", "next_move", known);
+        assert!(inbox(s).starts_with(first));
+
+        s.set("PEFLEET_WATCH_SECS", "0");
+        // The follower goes on saying that it is up to the worker, but the watcher knows more.
+        s.extension("w/ci", "echo 'the login has expired'; exit 20");
+        s.run("tick");
+        let shown = inbox(s);
+        assert!(shown.starts_with("1 needs you\n"), "{shown}");
+        assert!(shown.contains("w/ci: the login has expired"), "{shown}");
+
+        s.extension("w/ci", "printf 'ci:1\\nThe build fails\\n'; exit 10");
+        s.behave("a", "working");
+        s.run("tick");
+        assert!(s.run("list").contains("working on an errand"));
+        let shown = inbox(s);
+        assert!(shown.starts_with(first), "{shown}");
+        assert_eq!(
+            hidden_lines(&shown),
+            "a · worker: Its worker is on an errand.\n"
+        );
+        // Only the person can answer a dialog.
+        s.edit("a", "dialog_since", Value::from(5));
+        let shown = inbox(s);
+        assert!(
+            shown.starts_with("1 needs you, and goes first\n"),
+            "{shown}"
+        );
+        assert!(shown.contains("Answer it there."), "{shown}");
+    });
+}
+
+#[test]
+fn with_a_follower_parked_goals_and_dialogs_are_listed_as_before() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("add parked B");
+        s.edit("parked", "status", Value::from("park"));
+        s.edit("parked", "parked_at", Value::from(5));
+        s.edit("parked", "park_reason", Value::from("which format counts?"));
+        s.run("add asks C");
+        s.behave("asks", "blocked");
+        s.run("tick");
+        s.run("tick");
+        let shown = inbox(s);
+        let first = "2 need you, 1 first · hidden: 1 waits for others\n";
+        assert!(shown.starts_with(first), "{shown}");
+        assert!(shown.contains("which format counts?"), "{shown}");
+        assert!(shown.contains("Answer it there."), "{shown}");
+    });
+}
+
+#[test]
+fn one_key_shows_what_is_hidden_and_hides_it_again() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        let (mut view, mut inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("h shows 1 that waits for somebody else.");
+        let first = "nothing needs you · hidden: 1 waits for others";
+        assert!(screen.contains(first), "{screen}");
+        send(&mut view, "h");
+        let screen = view.wait_until_it_shows("WAIT FOR OTHERS");
+        assert!(screen.contains("#12 waits for a review by bob"), "{screen}");
+        send(&mut view, "h");
+        view.wait_until_it_shows("h shows 1 that");
+        send(&mut view, "q");
+        assert_eq!(inbox.ends(), Some(0));
     });
 }
 

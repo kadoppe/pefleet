@@ -110,6 +110,10 @@ struct View {
     #[serde(default)]
     for_person: BTreeMap<String, Value>,
     #[serde(default)]
+    turn: BTreeMap<String, Value>,
+    #[serde(default)]
+    waits_elsewhere: BTreeMap<String, Value>,
+    #[serde(default)]
     gate_note: BTreeMap<String, Value>,
     #[serde(default)]
     waits: BTreeMap<String, Value>,
@@ -313,6 +317,14 @@ fn wrong_views(case: &View) -> Vec<String> {
     for (id, expected) in &case.for_person {
         let answer = json!(goal(id).for_person());
         answers.push((format!("for_person of {id}"), expected.clone(), answer));
+    }
+    for (id, expected) in &case.turn {
+        let answer = json!(goal(id).turn(&case.config));
+        answers.push((format!("turn of {id}"), expected.clone(), answer));
+    }
+    for (id, expected) in &case.waits_elsewhere {
+        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
+        answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
         let answer = json!(goal(id).gate_note(&case.config));
@@ -590,6 +602,25 @@ fn a_card_has_room_for_a_text_in_any_language() {
     assert!(text(100, 3897));
     assert!(!text(100, 3898));
     assert!(!text(101, 1));
+}
+
+/// Without braces and escapes, for an agent that may not run a command with JSON in it
+#[test]
+fn a_card_can_be_written_in_lines() {
+    let read = |text: &str| cards::from_lines(text);
+    let written = "\ntitle: Tags: yes?\nabout: One\n\n  it's \"two\"\ndecide:\nThis\nrecommend: R\nunsure: U\nmore: a.md\n\n- https://b";
+    let expected = json!({"title": "Tags: yes?", "about": "One\n\n  it's \"two\"", "decide": "This", "recommend": "R",
+        "unsure": "U", "more": ["a.md", "https://b"]});
+    assert_eq!(read(written), Some(Ok(expected.clone())));
+    assert!(cards::Text::read(&expected, true).is_ok());
+    assert_eq!(
+        read("options:\n- Old\n- New"),
+        Some(Ok(json!({"options": ["Old", "New"]})))
+    );
+    assert_eq!(read("{\"title\": 1}"), None);
+    assert_eq!(read("Title\ntitle: T"), None);
+    let twice = read("title: T\nabout: A\ntitle: again");
+    assert_eq!(twice, Some(Err("title is there twice".into())));
 }
 
 /// `insights.json`: what a history means

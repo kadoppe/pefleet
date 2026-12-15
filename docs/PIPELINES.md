@@ -55,7 +55,7 @@ Some gates need a long review, and others only a short look, such as at the resu
 { "name": "decide", "type": "gate", "quick_decision": true, "note": "keep the result of the trial? {{state}}/result.md" }
 ```
 
-- **What it does:** such goals come first in [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) and in NEEDS YOU of `top`. `list` names them below its table, except while a [follower](OPERATING.md#who-has-the-next-move) says that the next move is not yours, the notification and `wait` say that it is a quick decision, and [`insights`](REPORTS.md#finding-the-bottleneck) has their time apart. It opens no gate, and changes nothing about slots, resources and the order in which goals run.
+- **What it does:** such goals come first in [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) and in NEEDS YOU of `top`, and `list` names them below its table. `inbox` and `list` leave them out while a [follower](OPERATING.md#who-has-the-next-move) says that the next move is not yours. The notification and `wait` say that it is a quick decision, and [`insights`](REPORTS.md#finding-the-bottleneck) has their time apart. It opens no gate, and changes nothing about slots, resources and the order in which goals run.
 - **When to use it:** if a minute is enough. If every gate has the mark, it says nothing. No shipped pipeline has it, because their gates are for reviews.
 - **If the gate is the last step,** `approve` ends the goal, whether you want to keep the result or not. `reject` sends the worker back to work, so it does not mean "drop it". What becomes of the branch is up to you.
 - If the goal comes [back to the gate](#back-to-the-gate) because somebody has to look again, it counts as a review.
@@ -76,6 +76,10 @@ A prompt file is read when the step starts, so an edit of your own files applies
 The same placeholders count in the `note` of a gate, so it can say where a file of the goal is. They are replaced when pefleet shows the note, also in notifications and for other programs, and `queue.json` keeps the note as you wrote it. A request with a placeholder that has no value is not sent, but a note shows such a placeholder as it is. It also shows `{{target}}` as it is if the goal has no worktree. The notes of the shipped pipelines use this: those of `full-pr` and `full-trunk` name the file with the design, and those of `full-trunk` and `quick-trunk` the branch that the work goes to.
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
+
+### A card for the gate
+
+If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the ground rules, which stand at the end of every request, also of your own. So your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
 
 ### Shipped pipelines and checks
 

@@ -276,10 +276,12 @@ impl Position {
             // That others know it already tells the author nothing.
             let own_key = format!("{key} author");
             let is_mine = me.is_some() && card.by.as_deref() == me;
+            // A worker that has written the card for its gate has declared completion since, and waits for nothing.
+            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some());
             let before = |key: &String| self.answers.get(key).copied();
             let is_due = match before(if is_mine { &own_key } else { &key }) {
                 Some(before) => passed(before, TELL_AGAIN),
-                None => is_mine || passed(answer.at, FOR_AUTHOR),
+                None => is_mine || is_left || passed(answer.at, FOR_AUTHOR),
             };
             if is_due {
                 events.extend(answered(engine, card));

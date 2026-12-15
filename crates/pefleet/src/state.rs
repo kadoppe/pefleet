@@ -498,6 +498,11 @@ pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<V
     if goal.has_errand() && goal.at_dialog().is_none() {
         return None;
     }
+    need(settings, queue, goal)
+}
+
+/// The same as if there was no errand
+pub fn need(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
     let (why, since) = match (goal.for_person(), goal.status()) {
         (Some((ForPerson::Dialog, since)), _) => ("dialog", since),
         (Some((ForPerson::Gate, since)), _) => ("gate", since),

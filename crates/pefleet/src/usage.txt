@@ -75,11 +75,13 @@ Usage: pefleet <command> [arguments]
                            --all shows all queues as `state --all` does, and tab chooses one.
                            --terminal-colors uses the colors that you have chosen for your terminal, as `inbox` does
   inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
-                           card, and answer there. Without a terminal, it is printed once
+                           card, and answer there. Gates at which a follower says that somebody else has the next
+                           move are only counted, and h shows them. Without a terminal, it is printed once
   card --goal ID [--commit SHA] [--from TEXT] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
-                           `inbox`. FILE is JSON, or - for the standard input. --commit is the one that you have
-                           read, and is required if the goal has a branch. --from says where to answer
+                           `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
+                           "title: ...", or is - for the standard input. --commit is the one that you have read, and
+                           is required if the goal has a branch. --from says where to answer
   card <name> [--from TEXT] FILE
                            the same for a question of your own
   card --take <name> [--again] | --take --goal ID [--again]
