@@ -21,7 +21,7 @@ use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
     Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
-    StartError, Terminal, Worker,
+    StartError, Status, Terminal, Worker,
 };
 use pefleet::engine::{Engine, Failure};
 use pefleet::settings::Settings;
@@ -29,12 +29,13 @@ use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
 
 /// Herdr, with something that happens before a text is sent to the worker pf-a. With an answer of its own it
-/// sends nothing.
+/// sends nothing, and with a state of its own it does not ask for that of the worker.
 struct Trap {
     inner: Box<dyn Terminal>,
     home: PathBuf,
     spring: fn(&Path),
     answer: Option<SendAnswer>,
+    state: Option<Presence>,
 }
 
 impl Terminal for Trap {
@@ -54,7 +55,8 @@ impl Terminal for Trap {
         self.inner.start(worker, launch)
     }
     fn state(&self, worker: &Worker) -> Presence {
-        self.inner.state(worker)
+        let known = self.state.clone();
+        known.unwrap_or_else(|| self.inner.state(worker))
     }
     fn read(&self, worker: &Worker) -> Option<String> {
         self.inner.read(worker)
@@ -84,6 +86,7 @@ fn trap(settings: &Settings, backend: &str, spring: fn(&Path)) -> Option<Box<dyn
         home,
         spring,
         answer: None,
+        state: None,
     }))
 }
 
@@ -97,6 +100,7 @@ fn that_answers(
         home: settings.home.clone(),
         spring: |_| {},
         answer: Some(answer),
+        state: None,
     }))
 }
 
@@ -197,6 +201,7 @@ fn happens_after(
             home: settings.home.clone(),
             spring: |_| {},
             answer: None,
+            state: None,
         },
         after,
         happens,
@@ -1302,7 +1307,7 @@ fn a_check_after_which_git_does_not_answer_is_asked_again() {
 
 fn that_breaks_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {
     // As when an editor saves the file: for a moment, only half of it is there.
-    trap(settings, backend, |home| {
+    let spring = |home: &Path| {
         let (file, whole) = (home.join("queue.json"), home.join("whole"));
         if whole.exists() {
             write(&file, &read(&whole));
@@ -1310,14 +1315,26 @@ fn that_breaks_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn T
             write(&whole, &read(&file));
             write(&file, "{");
         }
-    })
+    };
+    // Only a second call of `send` repairs the queue, and it may not come if the terminal leaves a question without an
+    // answer. So no process answers here, because a busy machine can make it miss the time limit. For pefleet, the
+    // worker runs already.
+    Some(Box::new(Trap {
+        inner: settings.real_terminal(backend)?,
+        home: settings.home.clone(),
+        spring,
+        answer: Some(SendAnswer::Accepted),
+        state: Some(Presence::Alive {
+            status: Status::Idle,
+            marker: String::new(),
+        }),
+    }))
 }
 
 #[test]
 fn a_queue_that_is_unreadable_for_a_moment_is_not_the_work_of_a_person() {
     let stage = Stage::new();
     add(&stage, "a", &two_steps());
-    stage.behave("pf-a", "nodeliver");
     let mut engine = engine(&stage);
     engine.settings.terminals = that_breaks_the_queue;
     engine.tick();
