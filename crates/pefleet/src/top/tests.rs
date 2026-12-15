@@ -155,7 +155,10 @@ fn each_color_has_one_in_the_scheme_of_a_terminal() {
         (AMBER, ";33"),
         (EMBER, ";33"),
         (RED, ";31"),
-        (GRAY, ";90"),
+        (GRAY, ""),
+        // A worker that is quiet
+        (mix(GREEN, BG, 0.5), ";2;32"),
+        (mix(BLUE, BG, 0.5), ";2;34"),
     ] {
         let mut grid = Grid::new(1, 1, BG);
         grid.put(0, 0, "x", color);
@@ -191,6 +194,37 @@ fn without_shades_nothing_is_between_two_colors() {
     let bright = mix(CYAN, INK, 0.55);
     assert_eq!((has(&shades, bright), has(&plain, bright)), (true, false));
     assert!(has(&plain, CYAN));
+}
+
+#[test]
+fn without_shades_what_is_new_or_moves_keeps_its_color() {
+    let mut object = object();
+    let now = object["as_of"].clone();
+    for goal in object["goals"].as_array_mut().unwrap() {
+        goal["record_at"] = now.clone();
+    }
+    let look = Look {
+        shades: false,
+        still: false,
+        ..look(&object)
+    };
+    let grid = picture(&object, &look);
+    let (_, line) = find(&grid, "┤ LINE");
+    let (mut marks, mut arrows, mut dots) = (0, 0, 0);
+    for (x, y) in (line + 1..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y))) {
+        let cell = grid.cell(x, y).unwrap();
+        match cell.ch {
+            '●' => marks += 1,
+            '▸' => arrows += 1,
+            '\u{2801}'..='\u{28ff}' => dots += 1,
+            _ => continue,
+        }
+        let mut one = Grid::new(1, 1, BG);
+        one.put(0, 0, "x", cell.fg);
+        let sent = screen::changes(None, &one, Depth::Scheme);
+        assert!(sent.contains(";3"), "{} at {x}, {y}: {sent:?}", cell.ch);
+    }
+    assert!(marks > 0 && arrows > 0 && dots > 0, "{}", grid.text());
 }
 
 /// The columns where a goal got done, below the graph

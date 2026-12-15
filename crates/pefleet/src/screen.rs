@@ -437,11 +437,9 @@ struct Shade {
     faint: bool,
 }
 
-/// Number 8 of a palette. It can be hard to see, so this is for areas and never for text.
-const GRAY: Hue = Hue::Palette(8);
-
 /// By its hue and saturation, as in HSV. The quiet colors of text are greens without much saturation, so they become
-/// the color of text. `0` and `7` of the palette are never used, because one of them vanishes in each scheme.
+/// the color of text. So does the gray of an area, which is not faint, because it can be behind another color. Of the
+/// palette, only `1` to `6` are used: in some schemes, one of the others is the background.
 fn shade(color: Color) -> Shade {
     let [r, g, b] = color.map(f64::from);
     let (most, least) = (r.max(g).max(b), r.min(g).min(b));
@@ -459,15 +457,15 @@ fn shade(color: Color) -> Shade {
     };
     let (hue, faint) = match hue {
         _ if most < 30.0 => (Hue::Ground, false),
-        _ if saturation < 0.48 && most < 100.0 => (GRAY, false),
+        _ if saturation < 0.4 && most < 100.0 => (Hue::Text, false),
         _ if saturation < 0.48 => (Hue::Text, most < 200.0),
         100.0..160.0 if saturation < 0.76 => (Hue::Text, most < 200.0),
-        13.0..100.0 => (Hue::Palette(3), most < 130.0),
-        100.0..160.0 => (Hue::Palette(2), most < 130.0),
-        160.0..198.0 => (Hue::Palette(6), most < 130.0),
-        198.0..280.0 => (Hue::Palette(4), most < 130.0),
-        280.0..347.0 => (Hue::Palette(5), most < 130.0),
-        _ => (Hue::Palette(1), most < 130.0),
+        13.0..100.0 => (Hue::Palette(3), most < 135.0),
+        100.0..160.0 => (Hue::Palette(2), most < 135.0),
+        160.0..198.0 => (Hue::Palette(6), most < 135.0),
+        198.0..280.0 => (Hue::Palette(4), most < 135.0),
+        280.0..347.0 => (Hue::Palette(5), most < 135.0),
+        _ => (Hue::Palette(1), most < 135.0),
     };
     Shade { hue, faint }
 }
@@ -524,12 +522,10 @@ impl Codes {
                 .filter(|(on, _)| *on)
                 .map(|(_, code)| *code),
         );
-        for (number, normal, bright) in [(self.fg, 30, 90), (self.bg, 40, 100)] {
-            let _ = match number {
-                Some(number @ 0..8) => write!(out, ";{}", normal + number),
-                Some(number) => write!(out, ";{}", bright + number - 8),
-                None => Ok(()),
-            };
+        for (number, first) in [(self.fg, 30), (self.bg, 40)] {
+            if let Some(number) = number {
+                let _ = write!(out, ";{}", first + number);
+            }
         }
         out.push('m');
         out
@@ -1128,7 +1124,7 @@ mod tests {
         const INK: Color = [214, 255, 230];
         const GREEN: Color = [53, 255, 138];
         let mut grid = Grid::new(9, 1, GROUND);
-        let gray = [59, 90, 72];
+        let blue = [127, 168, 255];
         for (x, text, style) in [
             (0, "a", INK.into()),
             (1, "b", Style::bold(GREEN)),
@@ -1137,13 +1133,13 @@ mod tests {
             (3, "d ", Style::bold(GROUND).on(GREEN)),
             (5, "e", Style::bold(GROUND).on(INK)),
             // Two colors in one cell
-            (6, "f", Style::from(GREEN).on(gray)),
+            (6, "f", Style::from(GREEN).on(blue)),
             (7, "g", Style::from(GREEN).on(INK)),
         ] {
             grid.put(x, 0, text, style);
         }
         let all = changes(None, &grid, Depth::Scheme);
-        let expected = "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0ma\x1b[0;1;32mb\x1b[0;2;36mc\x1b[0;1;7;32md \x1b[0;1;7me\x1b[0;32;100mf\x1b[0;7;42mg\x1b[0m ";
+        let expected = "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0ma\x1b[0;1;32mb\x1b[0;2;36mc\x1b[0;1;7;32md \x1b[0;1;7me\x1b[0;32;44mf\x1b[0;7;42mg\x1b[0m ";
         assert_eq!(all, expected);
 
         let change = |x: usize, style: Style| {

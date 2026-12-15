@@ -253,7 +253,7 @@ fn as_text_it_has_everything_and_steers_no_terminal() {
     card["more"] = json!([format!("https://example.com/{}", "a".repeat(200))]);
     let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
     assert!(
-        text.starts_with("4 need you, 2 first\napi: no daemon is running\n"),
+        text.starts_with("4 need you, 2 first\n! api: no daemon is running\n"),
         "{text}"
     );
     for what in [

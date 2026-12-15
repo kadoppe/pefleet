@@ -708,7 +708,7 @@ fn in_words(objects: &[&Value], now: i64) -> String {
     let entries = entries(objects, &names);
     let problems = problems(objects, &names, now);
     let mut lines = vec![how_many(&entries, &problems)];
-    lines.extend(problems.into_iter().map(|(text, _)| text));
+    lines.extend(problems.into_iter().map(|(text, _)| format!("! {text}")));
     for entry in &entries {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.
