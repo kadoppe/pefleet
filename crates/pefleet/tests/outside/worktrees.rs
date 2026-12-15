@@ -4,6 +4,7 @@ use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
+use pefleet::engine::local_time;
 use serde_json::json;
 
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
@@ -822,5 +823,116 @@ fn a_nudge_does_not_go_to_the_agent_of_another_queue() {
             reason.contains("the agent pf-a in the pane w9:p1"),
             "{reason}"
         );
+    });
+}
+
+/// The goal x goes on with work that somebody has begun, at its last gate. Gives back when `adopt` was called, as
+/// pefleet shows it.
+fn take_over(s: &mut Scene, more: &str) -> String {
+    s.repository();
+    s.steps(&json!([
+        {"name": "impl", "prompt": "I"},
+        {"name": "final", "type": "gate"},
+    ]));
+    let place = s.existing_work("old");
+    s.agent_of_a_person("searcher", "w90:p1", &place);
+    s.run(&format!(
+        "adopt x X --steps-file steps.json --branch old --worktree {place} --at final{more}"
+    ));
+    local_time(s.goal("x")["adopted"]["at"].as_i64().unwrap())
+}
+
+#[test]
+fn whoever_took_an_agent_over_hears_when_and_how_to_end_it() {
+    play_only_on("herdr", |s| {
+        let at = take_over(s, " --agent searcher");
+        s.run("approve x");
+        let how = format!("taken over (adopt at {at}, with the agent searcher)");
+        for command in ["list", "tidy"] {
+            let said = s.run(command);
+            for part in [
+                how.as_str(),
+                "pefleet clean x (this does not end the agent pf-x, but says how to)",
+            ] {
+                assert!(said.contains(part), "no {part:?} in: {said}");
+            }
+        }
+
+        let said = s.run("clean x");
+        for part in [
+            format!("The agent pf-x was {how}, so it keeps running\n"),
+            "  To end it if nobody needs it: herdr pane close w90:p1\n".into(),
+            "  To give it its old name back: herdr agent rename pf-x searcher\n".into(),
+        ] {
+            assert!(said.contains(&part), "no {part:?} in: {said}");
+        }
+        assert_eq!(s.asked_to_close(), 0);
+    });
+}
+
+/// A person may have moved it. But it can also be the agent of another queue, and that one must not be closed.
+#[test]
+fn nobody_is_told_to_close_a_pane_that_was_not_taken_over() {
+    play_only_on("herdr", |s| {
+        take_over(s, " --agent searcher");
+        s.run("approve x");
+        s.agent_is_now("x", "pf-x", "w7:p1");
+        let said = s.run("clean x");
+        assert!(
+            said.contains("if nobody needs it, close its pane in Herdr\n"),
+            "{said}"
+        );
+        assert!(!said.contains("pane close"), "{said}");
+
+        s.terminal_answers(false);
+        let said = s.run("rm x");
+        assert!(
+            said.contains("does not say whether it still runs"),
+            "{said}"
+        );
+        assert!(!said.contains("keeps running"), "{said}");
+    });
+}
+
+#[test]
+fn a_worker_that_replaced_an_agent_does_not_count_as_taken_over() {
+    play_only_on("herdr", |s| {
+        let at = take_over(s, " --agent searcher");
+        s.worker_exits("x");
+        s.run("reject x 'Again' --to impl");
+        s.run("tick");
+        assert_eq!(s.opened(), 1);
+        assert!(s.goal("x")["adopted"]["agent"].is_null());
+        s.run("done x");
+        s.run("tick");
+        let listed = s.run("list");
+        let how = format!("taken over (adopt at {at}): clean it yourself: ");
+        assert!(listed.contains(&how), "{listed}");
+        assert!(listed.contains("this also closes its worker"), "{listed}");
+        let said = s.run("clean x");
+        assert!(!said.contains("taken over"), "{said}");
+        assert_eq!(s.closed(), 1);
+    });
+}
+
+#[test]
+fn cleaning_up_leaves_work_that_was_taken_over_to_a_person() {
+    play_on_one_terminal(|s| {
+        let at = take_over(s, "");
+        s.run("approve x");
+        s.git("merge -q --no-edit old");
+        s.run("tick");
+        let said = s.run("tidy");
+        let line = format!("x: taken over (adopt at {at}): clean it yourself: ");
+        assert!(said.contains(&line), "{said}");
+        assert!(said.ends_with(" pefleet clean x\n"), "{said}");
+        assert_eq!(s.status("x"), "done");
+        assert!(s.dir().join("../old").exists());
+
+        s.run("clean x");
+        s.run("tick");
+        assert!(s.has_left("x") && s.has_branch("old"));
+        let kept = "the branch old is kept: pefleet did not create it";
+        assert!(s.log().contains(kept), "{}", s.log());
     });
 }

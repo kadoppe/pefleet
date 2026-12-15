@@ -531,6 +531,9 @@ pub trait Handover {
 
     /// The command with which a person does the same as `rename`, to undo what pefleet has done.
     fn undo(&self, target: &str, name: Option<&str>) -> String;
+
+    /// The command with which a person ends the agent in this pane. pefleet never does that itself.
+    fn end(&self, pane: &str) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

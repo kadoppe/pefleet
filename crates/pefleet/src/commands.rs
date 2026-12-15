@@ -1445,21 +1445,33 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     if agent.is_null() || !goal.get("workspace").is_null() {
         return None;
     }
-    // Without an answer it may be there, and then the person has to know this.
-    if facts::presence(settings, goal) == Presence::Gone {
-        return None;
-    }
+    let why = match facts::presence(settings, goal) {
+        Presence::Gone => return None,
+        Presence::Alive { .. } => "so it keeps running",
+        // It may be there, and then the person has to know this.
+        Presence::NoAnswer => {
+            "so pefleet does not end it. The terminal does not say whether it still runs"
+        }
+    };
     let name = agent_name(goal.id());
-    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let undo = terminal.handover()?.undo(&name, old.as_deref());
+    let handover = terminal.handover()?;
+    // The agent of another queue can have this name by now, and nobody must close that one by mistake.
+    let pane = handover.find(&name).ok().and_then(|agent| agent.pane);
+    let same = pane.filter(|pane| get(agent, "pane") == pane.as_str());
+    let end = match same {
+        Some(pane) => format!(": {}", handover.end(&pane)),
+        None => format!(", close its pane in {}", handover.title()),
+    };
+    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
+    let undo = handover.undo(&name, old.as_deref());
     let what = match old {
         Some(_) => "To give it its old name back",
         None => "To take its name away",
     };
-    let how = format!("{what}: {undo}");
+    let how = tidy::taken_over(goal);
     Some(format!(
-        "The agent {name} was taken over, so it keeps running. {how}"
+        "The agent {name} was {how}, {why}\n  To end it if nobody needs it{end}\n  {what}: {undo}"
     ))
 }
 

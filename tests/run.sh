@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=241-1290030853
+GENERAL_TESTS=240-2171803790
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -3522,13 +3522,6 @@ test_tidy_waits_for_an_errand() {
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "final", "type": "gate", "watch": ["ci"]}]')"
   behave a commit:a.txt; quiet p tick; quiet p tick; eq gate "$(status a)"; note a
   quiet p approve a; eq "done" "$(status a)"; broken_build; behave a working; quiet p tick; ok has_field a .errand; merged a; echo "idle 50" > "$STUB/agents/pf-a"; quiet p tidy; whole a "its worker is on an errand"
-}
-
-test_tidy_keeps_work_that_was_taken_over() {
-  existing_work; quiet adopt final --worktree "$OLD"; quiet p approve x; git merge -q feature/x
-  quiet p tick; eq "x: taken over: clean it yourself" "$(p tidy 2>/dev/null)"; ok test -d "$OLD"; eq "done" "$(status x)"
-  ok quiet p clean x; quiet p tick; eq "" "$(status x)"; ok has_branch feature/x
-  has "$(log)" "the branch feature/x is kept: pefleet did not create it"
 }
 
 test_tidy_keeps_branches_that_others_use() {

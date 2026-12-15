@@ -35,7 +35,7 @@ When a goal is done and its work is merged, the next round cleans up after it: i
 - **A worktree stays** if it has uncommitted changes or untracked files. You get one notification, and pefleet tries again later. It also stays while the worker is busy or asks something, and while another goal works in it. It stays too if you have locked it (`git worktree lock`).
 - **The worker's place is closed first.** If the terminal does not answer or does not close it, the worktree stays, because an agent may still work there. In Herdr, it also stays if another agent is in the same workspace, for example one that you have started or renamed there, or if the worker is in another workspace by now. If no place was written down for the worker, but the terminal has one that runs, the worktree stays too. The next rounds try again.
 - **A goal without commits stays**, unless its end was your own approval. A gate that [opened by itself](GATES.md#gates-that-open-by-themselves) does not count. Its result may be only on the screen. pefleet looks for commits in the reflog of the branch, since the last `reset`. Without a reflog it finds none.
-- **Work that was [taken over](#taking-over-existing-work) stays**, until you use `clean`.
+- **Work that was [taken over](#taking-over-existing-work) stays**, until you use `clean`. `list` says when that was, and with which agent.
 - **A goal that others name in `after` stays in the queue** until they have left it.
 
 `list` says for each done goal why it is still there. `PEFLEET_TIDY=0` turns all this off in the rounds, and `pefleet tidy` does it once by hand.
@@ -50,7 +50,7 @@ pefleet clean
 pefleet clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it, or, in Orca, if a worker still runs whose place pefleet does not know. In Rex and tmux, pefleet does not notice such a worker here, so close it before you clean up. If the worker was taken over, `clean` does not ask the terminal: that agent goes on, in a directory that is gone. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch. It does not end the worker either, so close that yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as it is there. In Rex and tmux, this is so only if both would work in the same checkout.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker itself [was taken over](#taking-over-existing-work) with `--agent`. That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it, or, in Orca, if a worker still runs whose place pefleet does not know. In Rex and tmux, pefleet does not notice such a worker here, so close it before you clean up. If the worker itself was taken over, an answer of the terminal is not needed: that agent goes on, in a directory that is gone, and `clean` says how to end it. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch. It does not end the worker either, so close that yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as it is there. In Rex and tmux, this is so only if both would work in the same checkout.
 
 The ID of a goal that has left the queue like this cannot be used again while its notes are there. `pefleet rm ID` deletes them. Leave it out of `--after` too, and make sure that the new goal starts from a branch with its work.
 
@@ -208,7 +208,19 @@ Before you use it:
 - an agent that is not idle, that works outside the worktree, or that is the worker of another goal,
 - resources that the goal would hold at once, as a parked goal or at a gate with `hold`, while another goal has them.
 
-pefleet never closes the terminal of an agent that it took over, because other things of yours may be in there. `clean` removes the worktree and leaves the agent running. If you `reset` the goal after that, rename or close the agent first. Otherwise the goal is parked, because the agent has lost its directory.
+pefleet never closes the terminal of an agent that it took over, because other things of yours may be in there. `clean` removes the worktree and leaves the agent running. It says when the agent was taken over, and what ends it if nobody needs it:
+
+```text
+The agent pf-search was taken over (adopt at 2026-12-15 14:03:11, with the agent searcher), so it keeps running
+  To end it if nobody needs it: herdr pane close w90:p1
+  To give it its old name back: herdr agent rename pf-search searcher
+```
+
+If the agent is not in the pane any more in which it was taken over, there is no command to end it, because it may be another one with the same name. Have a look at it first.
+
+**Only `adopt` takes work over,** but an agent that looks after your queue can have called it. The log has a line with `ADOPT` then. `add` with an ID that was used before, `reset` and `continue` do not. `adopt --agent` also takes a worker that pefleet had started for a goal that is no longer in the queue, and then pefleet does not close that one either. If an agent that was taken over ends and pefleet starts a new worker for the goal, that worker is like any other, and `clean` closes its place.
+
+If you `reset` the goal after that, rename or close the agent first. Otherwise the goal is parked, because the agent has lost its directory.
 
 If `adopt` is killed in the middle, the agent may have its new name while the goal is not in the queue. Run it again with `--agent pf-<goal ID>`, or rename the agent.
 

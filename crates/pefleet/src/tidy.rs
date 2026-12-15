@@ -10,12 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use pefleet_kernel::json::get;
+use pefleet_kernel::text::agent_name;
 use pefleet_kernel::tidying::{self, BranchUse, Next};
 use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
 use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
-use crate::engine::{Engine, Failure, Fault, Refused, now};
+use crate::engine::{Engine, Failure, Fault, Refused, local_time, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
@@ -77,6 +79,40 @@ fn stays(why: impl Into<String>, wait: Wait) -> Verdict {
 
 fn by_hand(why: &str) -> Verdict {
     stays(format!("{why}: clean it yourself"), Wait::Person)
+}
+
+/// That the work of a goal was taken over, when, and with which agent. Only `adopt` does that, whoever calls it.
+pub fn taken_over(goal: &Goal) -> String {
+    let adopted = goal.get("adopted");
+    let mut how = String::from("adopt");
+    if let Some(at) = get(adopted, "at").as_i64() {
+        how += &format!(" at {}", local_time(at));
+    }
+    let agent = get(adopted, "agent");
+    let known = |key| get(agent, key).as_str().filter(|text| !text.is_empty());
+    match (known("name"), known("pane")) {
+        (Some(name), _) => how += &format!(", with the agent {name}"),
+        (None, Some(pane)) => how += &format!(", with the agent in the pane {pane}"),
+        (None, None) => {}
+    }
+    format!("taken over ({how})")
+}
+
+/// Why pefleet leaves such a goal alone, and what a person does once nobody needs it
+fn left_to_a_person(settings: &Settings, goal: &Goal) -> Verdict {
+    let clean = settings.command(&format!("clean {}", goal.id()));
+    let placed = goal.text("workspace").is_some();
+    let worker = match get(goal.get("adopted"), "agent").is_null() {
+        _ if placed => " (this also closes its worker)".into(),
+        true => String::new(),
+        false => {
+            let name = agent_name(goal.id());
+            format!(" (this does not end the agent {name}, but says how to)")
+        }
+    };
+    let how = taken_over(goal);
+    let why = format!("{how}: clean it yourself: {clean}{worker}");
+    stays(why, Wait::Person)
 }
 
 /// Asks about workers for one look at all goals.
@@ -234,7 +270,7 @@ fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(S
         let verdict = match next {
             Next::Nothing => return None,
             Next::Later(why) => stays(why, Wait::Moment),
-            Next::Adopted => by_hand("taken over"),
+            Next::Adopted => left_to_a_person(settings, goal),
             Next::Needed(by) => {
                 let by = format!("needed by {}", by.join(", "));
                 let why = match found {
