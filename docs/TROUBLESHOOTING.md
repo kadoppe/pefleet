@@ -42,8 +42,8 @@ git gives a branch to only one worktree. If another one has the branch of a goal
 
 The reason also says what is in that worktree: uncommitted changes, and commits that are on no other branch, remote-tracking branch or tag. pefleet never changes or removes it, because somebody may still need it. You have two ways to go on:
 
-- **If nobody needs that worktree,** remove it with the command from the reason, then use `continue`. git deletes the files that it ignores there, such as a local `.env`. The branch stays with its commits, and the goal goes on from them. In the main checkout, switch to another branch instead.
-- **Otherwise, give the goal another branch:** set its `branch` [in `queue.json`](REFERENCE.md#queuejson), then use `continue`.
+- **If nobody needs that worktree,** remove it with the command from the reason, then use `continue`. git refuses that while there are uncommitted or untracked files, so commit or delete them first. It deletes the files that it ignores there, such as a local `.env`. The branch stays with its commits, and the goal goes on from them. In your main checkout, switch to another branch instead.
+- **Otherwise, give the goal another branch:** set its `branch` [in `queue.json`](REFERENCE.md#queuejson), then use `continue`. The new branch starts where that of a new goal would, without the commits of the old one. This does not work for a goal from `adopt`.
 
 ## A worktree that is not whole
 

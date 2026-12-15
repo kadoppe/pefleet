@@ -569,8 +569,8 @@ fn whoever_has_the_branch_in_another_worktree_hears_what_is_there_and_what_to_do
         s.run("tick");
         let said = reason();
         for part in [
-            "has 1 uncommitted or untracked file, and 1 commit that is nowhere else",
-            "Save what you need from it",
+            "has 1 uncommitted or untracked file. It has 1 commit that is nowhere else",
+            "commit or delete these files",
         ] {
             assert!(said.contains(part), "{part}: {said}");
         }

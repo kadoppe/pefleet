@@ -246,7 +246,8 @@ fn another_worktree_with_the_branch_is_described() {
     }
     let remove = format!("`git worktree remove '{path}'`");
     let unlock = format!("`git worktree unlock '{path}'` and {remove}");
-    let nothing = "no uncommitted changes, and no commits that are nowhere else";
+    let free = format!("`git -C '{path}' switch --detach`");
+    let nothing = "no uncommitted changes. It has no commits that are nowhere else";
     says(
         &f,
         &spec,
@@ -264,7 +265,7 @@ fn another_worktree_with_the_branch_is_described() {
     says(
         &f,
         &spec,
-        &["Look at it first (git was told not to", &remove],
+        &["Do not just remove it: git was told not to", &free],
     );
     run_git(&other, &["update-index", "--no-assume-unchanged", name]);
 
@@ -278,7 +279,11 @@ fn another_worktree_with_the_branch_is_described() {
     run_git(&f.repo, &["tag", "kept", &first]);
     says(&f, &spec, &["1 commit that is nowhere else, which stays"]);
     write(&other.join("draft"), "");
-    says(&f, &spec, &["has 1 uncommitted", "Save what you need"]);
+    says(
+        &f,
+        &spec,
+        &["has 1 uncommitted", "commit or delete these files"],
+    );
     fs::remove_file(other.join("draft")).unwrap();
 
     // git does not list the branch in the middle of a rebase.
@@ -301,7 +306,7 @@ fn another_worktree_with_the_branch_is_described() {
     says(
         &f,
         &spec,
-        &["is gone, and 1 commit", &format!("Use {remove}")],
+        &["is gone. It has 1 commit", &format!("use {remove}")],
     );
     run_git(&f.repo, &["worktree", "remove", path]);
     f.prepare(&spec).0.unwrap();
@@ -309,9 +314,54 @@ fn another_worktree_with_the_branch_is_described() {
     // Nobody can remove the main checkout.
     spec = f.spec("b");
     spec.branch = "main".into();
-    says(&f, &spec, &["It is the main checkout, so switch"]);
+    says(&f, &spec, &["This checkout has to stay, so switch"]);
     let error = f.prepare(&spec).0.unwrap_err();
     assert!(!error.contains("worktree remove"), "{error}");
+}
+
+/// What a lock or a rebase must not hide, and advice that git would refuse
+#[test]
+fn nobody_is_told_to_remove_a_worktree_that_holds_more() {
+    let f = fixture();
+    let other = f.t.join("other");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "mine", path]);
+    let mut spec = f.spec("a");
+    spec.branch = "mine".into();
+    let said = |spec: &WorkspaceSpec| f.prepare(spec).0.unwrap_err();
+
+    write(&f.repo.join(".git/info/exclude"), "inner\n");
+    let inner = other.join("inner");
+    let inner = inner.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "inner", inner]);
+    run_git(&f.repo, &["worktree", "lock", path]);
+    let error = said(&spec);
+    for part in [
+        "It is locked",
+        "there is another worktree inside",
+        "Or set another `branch`",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+    assert!(!error.contains("worktree remove"), "{error}");
+
+    // A new branch would not do for work that was taken over.
+    spec.adopted = true;
+    assert!(!said(&spec).contains("another `branch`"));
+    spec.adopted = false;
+
+    // The advice works.
+    run_git(&other, &["switch", "-q", "--detach"]);
+    f.prepare(&spec).0.unwrap();
+
+    for name in ["one.txt", "two.txt", "three.txt"] {
+        commit(&f.repo, name);
+    }
+    run_git(&f.repo, &["bisect", "start", "HEAD", "HEAD~3"]);
+    spec = f.spec("b");
+    spec.branch = "main".into();
+    let error = said(&spec);
+    assert!(error.contains("end the rebase or bisect there"), "{error}");
 }
 
 /// The holder can be on a disk that hangs. That is no reason to say less about the goal.
@@ -330,7 +380,7 @@ fn another_worktree_that_does_not_answer_is_still_named() {
     for part in [
         path,
         "git does not say whether that worktree",
-        "Save what you need",
+        "Look at what is there",
     ] {
         assert!(error.contains(part), "{part}: {error}");
     }
