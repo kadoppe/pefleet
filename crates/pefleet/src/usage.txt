@@ -76,12 +76,13 @@ Usage: pefleet <command> [arguments]
                            --terminal-colors uses the colors that you have chosen for your terminal, as `inbox` does
   inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
                            card, and answer there. Without a terminal, it is printed once
-  card --goal ID [--commit SHA] [--from TEXT] FILE
+  card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. FILE is JSON, or - for the standard input. --commit is the one that you have
                            read, and is required if the goal has a branch. --from says where to answer
-  card <name> [--from TEXT] FILE
-                           the same for a question of your own
+  card <name> [--from TEXT] [--as-is] FILE
+                           the same for a question of your own. --as-is stores a card without asking the program in
+                           PEFLEET_CARD_CHECK about its text
   card --take <name> [--again] | --take --goal ID [--again]
                            for the agent: print what the person has answered in `inbox`, as JSON. Once, or with --again
                            also if another session has had it

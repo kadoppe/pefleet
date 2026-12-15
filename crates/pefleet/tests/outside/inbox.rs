@@ -440,6 +440,129 @@ fn the_agent_hears_in_which_language_the_person_reads() {
     });
 }
 
+/// A checker that leaves what it got in files, and then does this
+fn checker(s: &mut Scene, then: &str) {
+    s.set("PEFLEET_CARD_CHECK", "card/x");
+    let keep = "dir=$PEFLEET_HOME/seen; mkdir -p \"$dir\"; echo \"$*\" > \"$dir/words\"; cat > \"$dir/card\"; env > \"$dir/env\"";
+    s.extension("card/x", &format!("{keep}\n{then}\n"));
+}
+
+#[test]
+fn a_checker_of_the_person_can_refuse_the_text_of_a_card() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        write_card(s, "Old");
+        // Without the setting, the option changes nothing.
+        s.run("card release --as-is card.json");
+        checker(
+            s,
+            "grep -q Bad \"$dir/card\" || exit 0\necho 'title: say what is bad'\nexit 10",
+        );
+        s.set("PEFLEET_CARD_LANGUAGE", "Japanese");
+        s.set("PEFLEET_GOAL_ID", "other");
+        let seen = s.home().join("seen");
+
+        // What pefleet refuses by itself needs no program.
+        write(&s.dir().join("half.json"), r#"{"title": "Bad"}"#);
+        assert!(
+            s.refused("card release half.json")
+                .contains("about is missing")
+        );
+        write_card(s, "Bad");
+        let other = format!("card --goal search --commit {} card.json", "0".repeat(40));
+        assert!(s.refused(&other).contains("Read what has changed"));
+        assert!(!seen.exists());
+
+        let said = s.refused("card release card.json");
+        assert!(
+            said.starts_with("the card was not stored. extensions/card/x wants its text changed:\ntitle: say what is bad\nChange the texts"),
+            "{said}"
+        );
+        assert!(said.contains("add --as-is"), "{said}");
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("\nOld\n") && !shown.contains("Bad"),
+            "{shown}"
+        );
+
+        let read = |name: &str| fs::read_to_string(seen.join(name)).unwrap();
+        assert_eq!(read("words"), "check\n");
+        let got: Value = serde_json::from_str(&read("card")).unwrap();
+        let wanted = json!({"card": {
+            "title": "Bad",
+            "about": "The search only looks at the text of a page.",
+            "decide": "May this go onto main?",
+            "recommend": "Yes.",
+            "unsure": "Nobody has tried it on a large site.",
+            "blocks": null, "more": [], "options": [],
+        }});
+        assert_eq!(got, wanted);
+        let env = read("env");
+        assert!(env.contains("PEFLEET_CARD_LANGUAGE=Japanese\n"), "{env}");
+        assert!(!env.contains("PEFLEET_GOAL_ID="), "{env}");
+
+        fs::remove_dir_all(&seen).unwrap();
+        s.run("card release --as-is card.json");
+        assert!(!seen.exists());
+        assert!(s.run("inbox").contains("\nBad\n"));
+        write_card(s, "Good");
+        let said = s.run("card release card.json");
+        assert!(!said.contains("not checked"), "{said}");
+        assert!(s.run("inbox").contains("\nGood\n"));
+        assert!(
+            s.refused("card --close release --as-is")
+                .contains("usage: ")
+        );
+    });
+}
+
+#[test]
+fn a_checker_that_fails_keeps_no_card_from_the_person() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_EXTENSION_TIMEOUT_SECS", "1");
+        for (i, (then, why)) in [
+            (
+                "echo no login >&2; exit 1",
+                "extensions/card/x is broken (exit code 1): no login",
+            ),
+            (
+                "exit 10",
+                "extensions/card/x is broken: it asked for a change without saying what",
+            ),
+            (
+                "echo who knows; exit 20",
+                "extensions/card/x is broken (exit code 20)",
+            ),
+            (
+                "echo offline >&2; exit 30",
+                "extensions/card/x cannot tell now: offline",
+            ),
+            (
+                "sleep 30",
+                "extensions/card/x took longer than 1s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            checker(s, then);
+            write_card(s, &format!("Question {i}"));
+            let said = s.run(&format!("card q{i} card.json"));
+            let warning = format!("the card is stored, but its text was not checked: {why}");
+            assert!(said.contains(&warning), "{said}");
+            assert!(s.run("inbox").contains(&format!("\nQuestion {i}\n")));
+        }
+        s.set("PEFLEET_CARD_CHECK", "card/none");
+        write_card(s, "Last");
+        let said = s.run("card last card.json");
+        assert!(
+            said.contains("card/none, but there is no such extension"),
+            "{said}"
+        );
+        assert!(s.run("inbox").contains("\nLast\n"));
+    });
+}
+
 #[test]
 fn a_queue_has_the_name_of_its_project_in_every_view() {
     play_on_one_terminal(|s| {

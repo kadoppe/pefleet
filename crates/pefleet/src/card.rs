@@ -9,6 +9,7 @@ use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue};
 use serde_json::{Value, json};
 
+use crate::card_check::{self, Checked};
 use crate::cards::{Cards, Locked, Place, id};
 use crate::drivers::Harness;
 use crate::engine::{Engine, Failure, complain, now, say};
@@ -17,7 +18,7 @@ use crate::options::{Done, Options, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::stop;
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --take NAME [--again] | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --language";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card NAME [--from TEXT] [--as-is] FILE | card --take NAME [--again] | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -30,6 +31,8 @@ struct Wish<'a> {
     report: Option<&'a str>,
     take: bool,
     again: bool,
+    /// Without the checker
+    as_is: bool,
     language: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
@@ -47,6 +50,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--say" => wish.report = Some(options.value_of(word)?),
             "--take" => wish.take = options.flag(word)?,
             "--again" => wish.again = options.flag(word)?,
+            "--as-is" => wish.as_is = options.flag(word)?,
             "--language" => wish.language = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
@@ -77,7 +81,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     };
     if (wish.report.is_some() && !wish.close)
         || (wish.again && !wish.take)
-        || (wish.from.is_some() && is_old)
+        || ((wish.from.is_some() || wish.as_is) && is_old)
     {
         return told(USAGE);
     }
@@ -114,6 +118,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     if let Some(stop) = &about.stop {
         text.may_stand_at(stop)?;
     }
+    // This can take long, so it comes before the lock, and after everything that is refused at once.
+    let unchecked = match wish.as_is {
+        true => None,
+        false => unchecked(engine, &text)?,
+    };
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let me = engine.asker();
@@ -154,6 +163,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let all = cards.all();
     let count = all.iter().filter(|card| place.has(card)).count();
     drop(locked);
+    if let Some(why) = unchecked {
+        complain(&format!(
+            "the card is stored, but its text was not checked: {why}. Go on, and do not stop or ask because of this. If you talk to the person, mention it once"
+        ));
+    }
     let are = if count == 1 { "card is" } else { "cards are" };
     let unseen = match cards.is_one_open() {
         true => "",
@@ -170,6 +184,18 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         engine.notify(&format!("pefleet: a question from {from}"), &title(&card));
     }
     Ok(())
+}
+
+/// Refuse a text in which the person's checker finds something. If nobody can tell, this says why.
+fn unchecked(engine: &Engine, text: &Text) -> Result<Option<String>, Failure> {
+    match card_check::check(&engine.settings, text)? {
+        Checked::Fine => Ok(None),
+        Checked::Unknown(why) => Ok(Some(why)),
+        // Not every author has read the skill, so this says all that they need.
+        Checked::Findings(findings) => Err(Failure::Lines(format!(
+            "the card was not stored. {findings}\nChange the texts, and run the same command again. If a finding is wrong, or if the text would become less exact, for example in a command or a name, add --as-is. Then the card is stored without this check"
+        ))),
+    }
 }
 
 /// The command that reads the answer of a card

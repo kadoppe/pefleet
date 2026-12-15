@@ -1600,6 +1600,12 @@ reading and writing goes unnoticed.
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
 
+How a card is written decides how fast it can be read, and what is good style differs between languages and people.
+So a program of the person can look at the text before the card is stored, and the agent has to change what it finds.
+That program does not rewrite anything: a yes covers exactly what the card says, so the words have to be those of
+the agent that acts on them. And if the program fails, the card is stored all the same. A question that is badly
+written is better than one that never arrives.
+
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
 hides what is over, and the next command for that queue tidies it away.

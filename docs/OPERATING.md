@@ -321,6 +321,55 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 
+#### A checker for the text of cards
+
+A program of yours can look at the text of each card before it is stored, for example for long sentences or words that you do not want to read. If it finds something, the card is refused, and the agent has to write it better. pefleet comes with no such program. Name yours in `pefleet.conf`:
+
+```bash
+PEFLEET_CARD_LANGUAGE=Japanese
+PEFLEET_CARD_CHECK=card/japanese
+```
+
+This is the file `.pefleet/extensions/card/japanese`, an [extension](EXTENSIONS.md) that can be executed. pefleet does not know which one fits which language: each queue has its own `pefleet.conf`, and a program for several languages can read `PEFLEET_CARD_LANGUAGE`. A project cannot set either of the two.
+
+**A linter needs a small script around it.** Most of them end with `1` if they find something. For pefleet, `1` means that the program is broken, and the card is stored. So the script has to make `10` out of it. It also takes the texts out of the JSON, and names the key in each finding.
+
+This one needs no linter. It finds sentences with more than 120 characters:
+
+```bash
+#!/usr/bin/env bash
+# pefleet-needs: jq
+set -euo pipefail   # an error ends this with a code that pefleet calls broken, never with "fine"
+long=$(jq -r '.card | {about, decide, recommend, unsure} | to_entries[] | .key as $key | .value // ""
+  | split("[.!?]\\s+|[。！？]"; null)[] | select(length > 120)
+  | "\($key): a sentence has \(length) characters. Split it: \(.)"')
+if [ -n "$long" ]; then
+  echo "$long"
+  exit 10           # the agent gets what this has printed
+fi
+```
+
+It is called as `NAME check`, at the top of the main checkout, with all settings in its environment and none about a goal. Without a queue, that is the directory where the agent is. Its standard input is one object with the texts of the card, and nothing else about it. All keys are there. `blocks` can be `null`, and `more` and `options` can be empty:
+
+```json
+{"card": {"title": "Let search include tags?", "about": "...", "decide": "...", "recommend": "...", "unsure": "...",
+  "blocks": null, "more": ["https://example.com/web/issues/12"], "options": []}}
+```
+
+| It ends with | What becomes of the card |
+|---|---|
+| `0` | It is stored. Print nothing |
+| `10` | It is refused, and the agent gets the standard output, up to 4,000 characters. An earlier card with that name stays. Write a line for each finding, beginning with the key |
+| `30` | The program cannot tell now. The card is stored, with a warning to the agent |
+| Other, `10` without a text, or no end within `PEFLEET_EXTENSION_TIMEOUT_SECS` | The program is broken. The card is stored, with a warning to the agent. The same goes if there is no such program. `doctor` notices that too |
+
+- **It cannot change the card.** A yes of yours covers what the card says, so the agent has to have written it. A program that polishes a text can print its proposal and end with `10`. It must also end with `0` once the text is good enough.
+- **The agent can store a card against the findings,** with `--as-is`. Otherwise it would have to change a command or a name because a program does not know it.
+- **What it prints is an instruction to an agent,** as for a [check](EXTENSIONS.md#three-mistakes).
+- If the program asks a service, the text of your cards leaves your machine.
+
+To try one: `jq '{card: .}' card.json | .pefleet/extensions/card/japanese check; echo $?`. This passes on only the keys that are in the file.
+
 #### Reading an answer
 
 `pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
