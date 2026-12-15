@@ -463,13 +463,14 @@ impl Engine {
             settings: &self.settings,
             git: &git,
         };
-        // A launch and `continue` have asked this already. An errand goes to whoever is there.
-        if what == What::Errand {
-            let why = match facts::presence(&self.settings, goal) {
-                Presence::Alive { .. } => facts::intruder(&self.settings, goal),
-                Presence::Gone | Presence::NoAnswer => Ok(None),
+        // A launch and `continue` have just asked this. Everything else comes long after that, and the worker can have ended
+        // and somebody else can have its name.
+        if !matches!(what, What::Step | What::ResumedStep | What::CarryOn) {
+            let why = match facts::intruder(&self.settings, goal) {
+                Ok(why) => why.map(|why| facts::then_continue(&self.settings, goal, &why)),
+                Err(NoAnswer) => Some(facts::why_silent(&self.settings, goal)),
             };
-            if let Some(why) = why.unwrap_or_else(|NoAnswer| Some(facts::NO_ANSWER.into())) {
+            if let Some(why) = why {
                 return self.answer(queue, id, &|_| failed(&why));
             }
         }

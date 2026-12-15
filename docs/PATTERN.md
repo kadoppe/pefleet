@@ -803,7 +803,8 @@ The differences between the terminals stay inside the backend functions.
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
   A name is no proof: a removed goal can have had the same ID, and its agent may still be there. So an
-  agent is reused only if it is in the pane that was stored for this goal, or works in its worktree.
+  agent is reused only if it is in the pane that was stored for this goal, or works in its worktree
+  (without worktrees, in the directory of a goal that has had a worker).
   Otherwise the goal is parked, because nobody but a person knows what the agent is for.
   In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
   session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.

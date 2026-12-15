@@ -76,46 +76,42 @@ pub fn presence(settings: &Settings, goal: &Goal) -> Presence {
 /// worker, and where it works. A person can have moved the agent, so one of the two is enough.
 pub fn intruder(settings: &Settings, goal: &Goal) -> Result<Option<String>, NoAnswer> {
     let terminal = terminal(settings, goal).ok_or(NoAnswer)?;
-    let Handle { name, place } = Handle::of(goal);
-    let has_place = place.pane.is_some() || place.workspace.is_some();
-    let where_it_is = match terminal.handover() {
-        Some(handover) => {
-            let found = handover.find(&name).map_err(|_| NoAnswer)?;
-            // Without a worktree, other goals work in the same directory, so it counts only if this one had a worker.
-            let own_dir = goal.text("workdir").filter(|_| has_place);
-            let own_dir = goal.text("worktree").or(own_dir);
-            let is_there = |dir: &PathBuf| own_dir.is_some_and(|own| is_in(dir, Path::new(own)));
-            let is_own_pane = found.pane.is_some() && found.pane == place.pane;
-            if is_own_pane || found.dir.as_ref().is_some_and(is_there) {
-                return Ok(None);
-            }
-            let dir = found.dir.map(|dir| format!(" ({})", dir.display()));
-            let pane = found.pane.map(|pane| format!(" in the pane {pane}"));
-            pane.unwrap_or_default() + &dir.unwrap_or_default()
-        }
-        // The others go by the place. Without one, they can only know that there is an agent.
-        None if has_place || goal.text("worktree").is_some() => return Ok(None),
-        None => match terminal.state(&Handle::of(goal).worker()) {
-            Presence::Gone => return Ok(None),
-            Presence::NoAnswer => return Err(NoAnswer),
-            Presence::Alive { status, .. } => format!(" ({status})"),
-        },
+    let handle = Handle::of(goal);
+    let Some(found) = terminal.namesake(&handle.worker())? else {
+        return Ok(None);
     };
+    // Without a worktree, other goals work in the same directory, so it counts only if this one had a worker.
+    let had_worker = handle.place.pane.is_some() || handle.place.workspace.is_some();
+    let workdir = goal.text("workdir").filter(|_| had_worker);
+    if let Some(own) = goal.text("worktree").or(workdir) {
+        // If nobody knows where the agent works, it is taken for the one that was started here.
+        let mut dirs = found.dirs.iter();
+        if found.dirs.is_empty() || dirs.any(|dir| is_in(dir, Path::new(own))) {
+            return Ok(None);
+        }
+    }
+    let dir = found.dirs.first();
+    let dir = dir.map_or(String::new(), |dir| format!(" ({})", dir.display()));
+    let who = format!("the agent {} {}{dir}", handle.name, found.place);
     // `clean` leaves an agent that was taken over running, and forgets where it was.
     let was_taken_over = !get(goal.get("adopted"), "agent").is_null();
-    let why = match was_taken_over && goal.text("worktree").is_none() {
-        true => "is still there, but its worktree was removed",
-        false => {
-            "does not belong to this goal. It may be from a removed goal with the same ID, or from another queue"
-        }
-    };
-    Ok(Some(format!(
-        "the agent {name}{where_it_is} {why}. Close it or give it another name"
-    )))
+    Ok(Some(
+        match was_taken_over && goal.text("worktree").is_none() {
+            true => format!(
+                "{who} is still there, but its worktree was removed. Close it or give it another name"
+            ),
+            false => format!(
+                "{who} does not belong to this goal. It may be from a removed goal with the same ID, or from another queue. If nobody needs it, close it"
+            ),
+        },
+    ))
 }
 
-/// What a person does after that, if the goal is parked
+/// What a person does after that. At a gate, where an errand has failed, there is nothing to continue.
 pub fn then_continue(settings: &Settings, goal: &Goal, why: &str) -> String {
+    if goal.has_errand() {
+        return why.into();
+    }
     let command = settings.command(&format!("continue {}", goal.id()));
     format!("{why}, then: {command}")
 }

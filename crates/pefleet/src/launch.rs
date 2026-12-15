@@ -94,11 +94,6 @@ impl Engine {
                     let why = facts::then_continue(&self.settings, goal, &why);
                     return self.failed(queue, id, &seen, &why);
                 }
-                // The question was cut off, which says nothing about the terminal.
-                Err(NoAnswer) if self.settings.stopped() => {
-                    self.end(&format!("{id}: putting off the launch"), self.put_off(id));
-                    return Err(Halt::Stopped);
-                }
                 Err(NoAnswer) => return self.failed(queue, id, &seen, facts::NO_ANSWER),
             },
             // There may be a worker, and a second one must not start beside it.

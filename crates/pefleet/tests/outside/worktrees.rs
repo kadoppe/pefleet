@@ -580,15 +580,12 @@ fn add_again_beside_the_old_agent(s: &mut Scene) {
 
 #[test]
 fn a_goal_does_not_take_over_the_agent_of_a_removed_one_with_its_id() {
-    for (terminal, place) in [
-        ("herdr", "in the pane w1:p1"),
-        ("orca", "its terminal is not known, PID"),
-    ] {
+    for (terminal, place) in [("herdr", "in the pane w1:p1"), ("orca", "with the PID ")] {
         play_only_on(terminal, |s| {
             add_again_beside_the_old_agent(s);
             let requests = s.prompts("x");
             let reason = s.goal("x")["park_reason"].as_str().unwrap().to_string();
-            for part in ["the agent pf-x", place, "Close it", "pefleet continue x"] {
+            for part in ["the agent pf-x", place, "close it", "pefleet continue x"] {
                 assert!(reason.contains(part), "no {part:?} in: {reason}");
             }
 
@@ -677,4 +674,27 @@ fn a_worker_that_was_moved_gets_the_next_step() {
             assert_eq!(s.prompts("a"), 2);
         });
     }
+}
+
+/// The same for a goal that is under way: its worker has ended, and nobody has noticed before the name was taken again.
+#[test]
+fn a_nudge_does_not_go_to_the_agent_of_another_queue() {
+    play_only_on("herdr", |s| {
+        s.repository();
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.worker_exits("a");
+        s.agent_comes("pf-a", "w9:p1");
+        fs::write(s.stage.stub.join("cwd").join("pf-a"), "/somewhere/else").unwrap();
+        s.stage.agent("pf-a", "idle 9");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!((s.status("a").as_str(), s.prompts("a")), ("park", 1));
+        let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        assert!(
+            reason.contains("the agent pf-a in the pane w9:p1"),
+            "{reason}"
+        );
+    });
 }

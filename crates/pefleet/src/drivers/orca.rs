@@ -24,9 +24,9 @@ use super::program::{End, Program, text};
 use super::reports::{self, Launch, Listed, Reports};
 use super::terminals::{Kind, Needs};
 use super::{
-    LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
-    StartError, Status, Terminal, Worker, beginning, desktop, last_lines, not_found, too_late,
-    too_late_to_tell,
+    LaunchSpec, Limits, Look, Namesake, NoAnswer, Obstacle, Opening, Place, Presence, Probe,
+    SendAnswer, StartError, Status, Terminal, Worker, beginning, desktop, last_lines, not_found,
+    too_late, too_late_to_tell,
 };
 
 const SILENT: &str = "Orca does not answer";
@@ -861,6 +861,18 @@ impl Terminal for Orca {
         let address = Address::of(worker.place)?;
         let agent = self.agent(&self.launch(goal(worker), &address)).ok()??;
         agent.in_front.then_some(agent.group)
+    }
+
+    /// Without a place, the agent is known only from the arguments of its process, which name the goal.
+    fn namesake(&self, worker: &Worker) -> Result<Option<Namesake>, NoAnswer> {
+        if Address::of(worker.place).is_some() {
+            return Ok(None);
+        }
+        let agent = self.agent_of(goal(worker))?;
+        Ok(agent.map(|agent| Namesake {
+            place: format!("with the PID {}", agent.pid),
+            dirs: vec![],
+        }))
     }
 
     fn close(&self, workspace: &str) -> bool {

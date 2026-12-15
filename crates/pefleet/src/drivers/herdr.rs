@@ -1,7 +1,7 @@
 //! Workers in Herdr, which finds an agent by its name.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::thread::sleep;
 use std::time::Duration;
@@ -11,9 +11,9 @@ use serde_json::Value;
 use super::program::{End, Outputs, Program};
 use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening,
-    Place, Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found,
-    json, last_lines, not_found, program::text, told, too_late, with_version,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Namesake, NoAnswer, Obstacle,
+    Opening, Place, Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning,
+    found, json, last_lines, not_found, program::text, told, too_late, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -475,6 +475,25 @@ impl Terminal for Herdr {
             }
         }
         Ok(None)
+    }
+
+    fn namesake(&self, worker: &Worker) -> Result<Option<Namesake>, NoAnswer> {
+        let Some(agent) = self.agent(worker)? else {
+            return Ok(None);
+        };
+        let pane = pane_of(&agent);
+        if pane.is_some() && pane.as_deref() == worker.place.pane() {
+            return Ok(None);
+        }
+        let dirs = ["foreground_cwd", "cwd"].map(|field| {
+            let dir = found(&agent, &format!("/result/agent/{field}"));
+            dir.filter(|dir| !dir.is_empty()).map(PathBuf::from)
+        });
+        let pane = pane.unwrap_or_else(|| "that Herdr does not name".into());
+        Ok(Some(Namesake {
+            place: format!("in the pane {pane}"),
+            dirs: dirs.into_iter().flatten().collect(),
+        }))
     }
 
     fn close(&self, workspace: &str) -> bool {

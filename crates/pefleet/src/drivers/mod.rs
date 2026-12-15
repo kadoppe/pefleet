@@ -474,6 +474,12 @@ pub trait Terminal: Send + Sync {
         Ok(None)
     }
 
+    /// The agent that [`Terminal::state`] finds, if only its name fits and not the place of the worker. Somebody else can
+    /// have started it. `None` if it is in that place, or if there is none.
+    fn namesake(&self, _worker: &Worker) -> Result<Option<Namesake>, NoAnswer> {
+        Ok(None)
+    }
+
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;
 
@@ -502,6 +508,15 @@ pub trait Terminal: Send + Sync {
     fn handover(&self) -> Option<&dyn Handover> {
         None
     }
+}
+
+/// See [`Terminal::namesake`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Namesake {
+    /// Where a person finds it, to follow its name
+    pub place: String,
+    /// Where it works, as far as the terminal knows. Its program and its shell can be in different directories.
+    pub dirs: Vec<PathBuf>,
 }
 
 /// A target is the name or the pane of an agent.

@@ -26,11 +26,11 @@ If git does not answer a question within 60 seconds, the round goes on with the 
 
 ## An agent that belongs to another goal
 
-A goal uses an agent that is already there only if it is its own: it is in the place that pefleet knows from the launch or from `adopt`, or it works in the worktree of the goal. You can move a worker to another place, and it stays the worker of its goal.
+A goal uses an agent that is already there only if it is its own: it is in the place that pefleet knows from the launch or from `adopt`, or it works in the worktree of the goal. You can move a worker to another place, and it stays the worker of its goal. Without worktrees, the directory of the goal counts instead once it has had a worker. Then pefleet cannot tell its worker from an agent with the same name that another queue has started in that directory.
 
 In Herdr and Orca, an agent with the right name can belong to somebody else: to a goal with the same ID that you have removed with `rm`, or in Herdr to a goal in another queue. pefleet types nothing into it and starts no second agent beside it. The goal is parked, and the reason names the agent, with its pane in Herdr and its process in Orca. `continue` refuses as long as the agent is there, and an errand fails.
 
-See what the agent is. Close it, or give it another name if you still need it (in Herdr, `herdr agent rename`), then use `continue`.
+See what the agent is. If nobody needs it, close it, then use `continue`. If it works for another queue, leave it alone, remove the goal and add it with another ID. Do not just rename an agent that still works in the old worktree: a new goal in the same repository gets that worktree too.
 
 ## A worktree that is not whole
 
