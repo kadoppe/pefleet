@@ -554,6 +554,10 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    // Programs read the table, so this does not go with it either.
+    if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
+        complain(&sums);
+    }
     if let Err(why) = queue.check_usable() {
         // A daemon would not start either.
         complain(&format!(
@@ -628,6 +632,7 @@ fn gates(engine: &Engine) -> Done {
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
             "errand": goal.has_errand(),
+            "next_move": state::next_move(goal, &engine.settings.kernel),
             // Also why the gate is up to a person. A record of another stop says nothing about this one.
             "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
             "ask_person": goal.asks_person(),

@@ -48,13 +48,13 @@ again    gate    2/2 review  -      -           waiting for review for 3h12m (wi
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
-{"goal":"plain","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
-{"goal":"held","from":null,"gate":"review","since":SINCE,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false,"conditions":null,"ask_person":false,"look":null}
-{"goal":"there","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
-{"goal":"errand","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true,"conditions":null,"ask_person":false,"look":null}
-{"goal":"sending","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true,"conditions":null,"ask_person":false,"look":null}
-{"goal":"queued","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
-{"goal":"again","from":null,"gate":"review","since":SINCE,"note":"try it","hold":true,"branch":"pefleet/again","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":{"check":"c/land","text":"it has changed"}}
+{"goal":"plain","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"held","from":null,"gate":"review","since":SINCE,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"there","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"errand","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"sending","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"queued","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"again","from":null,"gate":"review","since":SINCE,"note":"try it","hold":true,"branch":"pefleet/again","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":{"check":"c/land","text":"it has changed"}}
 $ pefleet check
 OK: DIR/home
 
@@ -68,9 +68,37 @@ done      done    2/2 review  -      -           not watched, because its worker
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
-{"goal":"lost","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/lost","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
-{"goal":"failed","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/failed","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
-{"goal":"starting","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/starting","worktree":null,"commit":null,"errand":true,"conditions":null,"ask_person":false,"look":null}
+{"goal":"lost","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/lost","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"failed","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/failed","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"starting","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/starting","worktree":null,"commit":null,"errand":true,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+$ pefleet check
+OK: DIR/home
+
+=== gates with a follower
+$ pefleet list
+ID       STATUS  STEP        QUIET  WAITING-ON  NOTE
+yours    gate    2/2 review  -      you         alice wants changes on #12, for 2h05m: https://h.invalid/o/r/pull/12; review the pull request
+theirs   gate    2/2 review  -      others      1 of 3 merged; #15 waits for a review by bob, for 72h00m
+merge    gate    2/2 review  -      the merge   #18 can be merged, for 1h00m: https://h.invalid/o/r/pull/18
+over     gate    2/2 review  -      you         all 3 are merged, for 2h00m; approve it: PEFLEET_HOME=DIR/home pefleet approve over
+fixing   gate    2/2 review  ?      its worker  waiting for review for 3h12m; working on an errand from github/ci: CI failed
+asked    gate    2/2 review  -      ?           waiting for review for 3h12m: review the pull request
+nothing  gate    2/2 review  -      you         waiting for review for 3h12m
+old      gate    2/2 review  -      others      checks run on #20, for 4h01m: https://h.invalid/o/r/pull/20 (as of 4h01m ago)
+pushes   gate    2/3 review  -      you         waiting for review for 3h12m
+! 4 goals wait for you, 2 for others, 1 for the merge, 1 for their worker. The follower is broken: follow/x has no answer (exit code 1): oops
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+$ pefleet next
+$ pefleet gates
+{"goal":"yours","from":null,"gate":"review","since":SINCE,"note":"review the pull request","hold":false,"branch":"pefleet/yours","worktree":null,"commit":null,"errand":false,"next_move":{"next":"you","text":"alice wants changes on #12","url":"https://h.invalid/o/r/pull/12","since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
+{"goal":"theirs","from":null,"gate":"review","since":SINCE,"note":"review the pull request","hold":false,"branch":"pefleet/theirs","worktree":null,"commit":null,"errand":false,"next_move":{"next":"others","text":"1 of 3 merged; #15 waits for a review by bob","url":null,"since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
+{"goal":"merge","from":null,"gate":"review","since":SINCE,"note":"review the pull request","hold":false,"branch":"pefleet/merge","worktree":null,"commit":null,"errand":false,"next_move":{"next":"merge","text":"#18 can be merged","url":"https://h.invalid/o/r/pull/18","since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
+{"goal":"over","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/over","worktree":null,"commit":null,"errand":false,"next_move":{"next":"over","text":"all 3 are merged","url":null,"since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
+{"goal":"fixing","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/fixing","worktree":null,"commit":null,"errand":true,"next_move":{"next":"worker","text":"checks fail on #19","url":"https://h.invalid/o/r/pull/19","since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
+{"goal":"asked","from":null,"gate":"review","since":SINCE,"note":"review the pull request","hold":false,"branch":"pefleet/asked","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"nothing","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/nothing","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
+{"goal":"old","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/old","worktree":null,"commit":null,"errand":false,"next_move":{"next":"others","text":"checks run on #20","url":"https://h.invalid/o/r/pull/20","since":TIME,"at":TIME},"conditions":null,"ask_person":false,"look":null}
+{"goal":"pushes","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/pushes","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
 $ pefleet check
 OK: DIR/home
 

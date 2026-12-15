@@ -41,6 +41,7 @@ const LAYERS: &[&[&str]] = &[
         "conditions",
         "daemon",
         "engine",
+        "follow",
         "launch",
         "own",
         "preview",

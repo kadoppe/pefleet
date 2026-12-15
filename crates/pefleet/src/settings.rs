@@ -34,7 +34,7 @@ use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 41] = [
+const DEFAULTS: [(&str, &str); 42] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -75,6 +75,7 @@ const DEFAULTS: [(&str, &str); 41] = [
     ("PEFLEET_APPROVE_IF", "1"),
     ("PEFLEET_TRACKER", ""),
     ("PEFLEET_TRACKER_PEOPLE", ""),
+    ("PEFLEET_FOLLOW", ""),
     (PROJECT, "1"),
 ];
 
@@ -506,6 +507,8 @@ pub struct Settings {
     pub tracker: String,
     /// The IDs of the people whose issues count, and who can accept those of others
     pub tracker_people: Vec<String>,
+    /// The extension that says who has the next move at the gates. Without one, nobody asks.
+    pub follow: String,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
     pub stop: Option<&'static AtomicBool>,
     /// How to get a terminal by its name. Only tests want another one.
@@ -611,6 +614,7 @@ impl Settings {
                 approve_if: read.on("PEFLEET_APPROVE_IF"),
                 min_free: read.count::<u64>("PEFLEET_MIN_FREE_GB")?.saturating_mul(GB),
                 goal_state: files::goal_state_pattern(&home),
+                follows: !read.text("PEFLEET_FOLLOW").is_empty(),
             },
             base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
@@ -626,6 +630,7 @@ impl Settings {
                 let people = read.text("PEFLEET_TRACKER_PEOPLE");
                 people.split_whitespace().map(String::from).collect()
             },
+            follow: read.text("PEFLEET_FOLLOW"),
             stop: None,
             terminals: Settings::real_terminal,
             disk: &FileSystems,

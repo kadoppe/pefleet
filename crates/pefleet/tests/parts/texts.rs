@@ -127,6 +127,78 @@ fn gates() -> Value {
     ])
 }
 
+/// Goals at gates with what a follower has said about them: the person, others, the merge or the worker has the next
+/// move
+fn followed() -> Value {
+    let said = |next: Value, text: &str, url: Value, since: i64, at: i64| {
+        let gate_since = now() - 11_550;
+        json!({"next_move": {"next": next, "text": text, "url": url, "commit": null, "since": now() - since,
+            "at": now() - at, "told": [], "gate_since": gate_since}})
+    };
+    let url = |n: u32| json!(format!("https://h.invalid/o/r/pull/{n}"));
+    let note = json!({"note": "review the pull request"});
+    let errand =
+        json!({"key": "k", "watcher": "github/ci", "text": "CI failed", "at": 5, "sent_at": 6});
+    let mut fixing = said(json!("worker"), "checks fail on #19", url(19), 600, 60);
+    fixing["errand"] = errand;
+    fixing["token"] = json!("0a1b");
+    let pushes = json!({"steps": [{"name": "work", "prompt": "x"}, {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "x", "push": true}]});
+    json!([
+        gate(
+            "yours",
+            note.clone(),
+            said(
+                json!("you"),
+                "alice wants changes on #12",
+                url(12),
+                7_530,
+                60
+            )
+        ),
+        gate(
+            "theirs",
+            note.clone(),
+            said(
+                json!("others"),
+                "1 of 3 merged; #15 waits for a review by bob",
+                Value::Null,
+                259_200,
+                60
+            )
+        ),
+        gate(
+            "merge",
+            note.clone(),
+            said(json!("merge"), "#18 can be merged", url(18), 3_630, 60)
+        ),
+        gate(
+            "over",
+            json!({}),
+            said(json!("over"), "all 3 are merged", Value::Null, 7_230, 60)
+        ),
+        gate("fixing", json!({"watch": ["github/ci"]}), fixing),
+        gate("asked", note.clone(), json!({})),
+        gate(
+            "nothing",
+            json!({}),
+            said(Value::Null, "", Value::Null, 600, 60)
+        ),
+        gate(
+            "old",
+            json!({}),
+            said(
+                json!("others"),
+                "checks run on #20",
+                url(20),
+                14_460,
+                14_460
+            )
+        ),
+        gate("pushes", json!({}), pushes),
+    ])
+}
+
 /// What becomes of a goal without its worker, if errands may start a new one
 fn lost() -> Value {
     let watch = json!({"watch": ["github/ci"]});
@@ -176,15 +248,22 @@ fn what_people_see_of_a_queue() {
         ("goals that wait", waiting()),
         ("gates", gates()),
         ("goals without their workers", lost()),
+        ("gates with a follower", followed()),
         ("running goals", running()),
     ] {
         let stage = Stage::new();
         put(&stage, &goals);
+        if title == "gates with a follower" {
+            let queue = json!({"version": 1, "goals": goals,
+                "follow": {"at": now() - 60, "broken": "follow/x has no answer (exit code 1): oops"}});
+            write(&stage.queue(), &queue.to_string());
+        }
         worker(&stage, "pf-there", "block:there");
         worker(&stage, "pf-queued", "block:queued");
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         let new = match title {
             "goals without their workers" => "PEFLEET_ERRAND_NEW_WORKER=1\n",
+            "gates with a follower" => "PEFLEET_FOLLOW=follow/x\n",
             _ => "",
         };
         write(
@@ -201,6 +280,14 @@ fn what_people_see_of_a_queue() {
         for goal in goals.as_array().unwrap() {
             if let Some(since) = goal["gate_since"].as_i64() {
                 seen = seen.replace(&format!("\"since\":{since},"), "\"since\":SINCE,");
+            }
+            let said = &goal["next_move"];
+            for key in ["since", "at"] {
+                if let Some(time) = said[key].as_i64() {
+                    let shown = format!("\"{key}\":{time}");
+                    seen = seen.replace(&format!("{shown},"), &format!("\"{key}\":TIME,"));
+                    seen = seen.replace(&format!("{shown}}}"), &format!("\"{key}\":TIME}}"));
+                }
             }
         }
         text += &format!("=== {title}\n{seen}\n");

@@ -18,6 +18,7 @@ pub mod extension;
 pub mod facts;
 pub mod files;
 pub mod flock;
+mod follow;
 pub mod history;
 mod insights;
 mod issues;

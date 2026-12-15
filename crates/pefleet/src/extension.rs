@@ -135,6 +135,80 @@ pub fn lacks(settings: &Settings, extension: &Path) -> Option<String> {
     (!missing.is_empty()).then(|| format!("it needs {}", missing.join("; ")))
 }
 
+/// The extension that a setting names for the whole queue, such as a tracker, or why it cannot run
+pub fn named(settings: &Settings, setting: &str, name: &str) -> Result<PathBuf, String> {
+    let Some(path) = files::find(settings, "extensions", name) else {
+        return Err(format!(
+            "{setting} is {name}, but there is no such extension"
+        ));
+    };
+    if !files::is_executable(&path) {
+        let (name, repair) = (
+            files::called(settings, &path),
+            files::make_executable(settings, &path),
+        );
+        return Err(format!("{name} is not executable. Repair: {repair}"));
+    }
+    Ok(path)
+}
+
+/// How an extension for the whole queue has ended
+pub struct Said {
+    pub end: End,
+    /// Its standard output
+    pub out: Vec<u8>,
+    /// The last lines of its standard error, or that there is nothing
+    pub err: String,
+    /// What a message calls it
+    pub name: String,
+}
+
+/// Run an extension for the whole queue once, in the main checkout, with all settings and none about a goal, and with
+/// the question on its standard input. Fails if it cannot start.
+pub fn ask_once(
+    settings: &Settings,
+    path: &Path,
+    what: &str,
+    question: &str,
+    limit: Duration,
+) -> Result<Said, String> {
+    let name = files::called(settings, path);
+    if let Some(needs) = lacks(settings, path) {
+        return Err(format!("{name} cannot run: {needs}"));
+    }
+    let scratch = crate::scratch::Scratch::new(what)?;
+    let (out, err) = (scratch.path().join("out"), scratch.path().join("err"));
+    let program = Program {
+        env: environment_without_goal(settings),
+        ..Program::new(path.to_path_buf())
+    };
+    let args = [OsString::from(what)];
+    let end = Run {
+        dir: Some(&settings.cwd),
+        err: &err,
+        limit,
+        stop: settings.stop,
+        input: Some(question.as_bytes()),
+        may_leave_input: true,
+        ..Run::new(&program, &args, &out)
+    }
+    .run();
+    let said = match last_words(&read(&err)) {
+        none if none.is_empty() => "it has written nothing to the standard error".into(),
+        words => words,
+    };
+    let out = match end {
+        End::Exited(0) => fs::read(&out).map_err(|error| error.to_string())?,
+        _ => Vec::new(),
+    };
+    Ok(Said {
+        end,
+        out,
+        err: said,
+        name,
+    })
+}
+
 /// Where the extensions of a goal run
 pub fn dir(settings: &Settings, goal: &Goal) -> PathBuf {
     let here = Value::from(".");

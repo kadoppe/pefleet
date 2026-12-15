@@ -381,6 +381,7 @@ fn about(
             _ => None,
         },
         "needs_person": needs_person(settings, queue, goal),
+        "next_move": next_move(goal, config),
         "waits_for": null,
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
@@ -398,6 +399,18 @@ fn about(
         "commands": commands(settings, queue, goal, config),
         "diff": diff(goal),
     })
+}
+
+/// Who has the next move at the gate, as the follower has said last. `null` without one, before its first answer, and if
+/// there is nothing to follow
+pub fn next_move(goal: &Goal, config: &Config) -> Value {
+    let Some(known) = goal.next_move(config) else {
+        return Value::Null;
+    };
+    let Some(next) = known.next else {
+        return Value::Null;
+    };
+    json!({"next": next.word(), "text": known.text, "url": known.url, "since": known.since, "at": known.at})
 }
 
 /// What a person can type now to let a goal go on that waits for them. Only what needs nothing else from them, so

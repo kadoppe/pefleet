@@ -77,6 +77,8 @@ impl Engine {
         self.count_done();
         // Before the watchers, so that they do not ask about a goal that goes.
         let cut = self.settings.tidy && self.tidy(false, Some(self.settings.tick)) == Pass::Cut;
+        // Before the watchers, which can use up the time of a round
+        self.follow_gates();
         self.watch_goals();
         cut
     }

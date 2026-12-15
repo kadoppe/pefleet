@@ -296,6 +296,8 @@ impl Event {
             "DIALOG" => "dialog",
             "READY" => "ready",
             "DONE" => "done",
+            // Who has the next move at a gate, if it is that of a person. Not yet promised
+            "NEXT" => "next",
             // A person has taken it over in this state.
             "ADOPT" if adopted(" (gate)") => "gate",
             "ADOPT" if adopted(" (park)") => "park",

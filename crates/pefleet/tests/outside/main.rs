@@ -11,6 +11,7 @@ mod change;
 mod daemon;
 mod errands;
 mod extensions;
+mod follow;
 mod gates;
 mod goals;
 mod issues;

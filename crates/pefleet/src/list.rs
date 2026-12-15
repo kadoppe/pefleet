@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use pefleet_kernel::follow::Next;
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{fmt_secs, waiting_for};
 use pefleet_kernel::waits::in_words;
@@ -58,15 +59,18 @@ fn row(
 ) -> [String; 6] {
     let quiet = quiet(settings, queue, goal, now);
     let status = goal.get("status");
+    let turn = turn(settings, goal, now);
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
         let on = in_words(&queue.waits_for(goal, next_round, &settings.kernel));
         if on.is_empty() { "(ready)".into() } else { on }
+    } else if let Some(turn) = &turn {
+        turn.who.into()
     } else {
         "-".into()
     };
     let opened = goal.opened().into_iter();
     let opened = opened.map(|(gate, by)| format!("{gate} opened without a person ({by})"));
-    let notes = note(settings, queue, goal, quiet.long, now).into_iter();
+    let notes = note(settings, queue, goal, quiet.long, turn.as_ref(), now).into_iter();
     let urgent = goal.is_urgent().then(|| "urgent".to_string()).into_iter();
     // Once is what happens to everybody.
     let passed = Some(goal.passed()).filter(|times| *times > 1);
@@ -124,6 +128,7 @@ fn note(
     queue: &Queue,
     goal: &Goal,
     long_quiet: bool,
+    turn: Option<&Turn>,
     now: Time,
 ) -> Option<String> {
     if let Some(why) = why_parked(goal) {
@@ -133,9 +138,10 @@ fn note(
         Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
-            let mut note = "waiting for review".to_string();
+            let lead = turn.and_then(|turn| turn.lead.clone());
+            let mut note = lead.clone().unwrap_or_else(|| "waiting for review".into());
             // Here and not under QUIET, which is the silence of a worker, also during an errand
-            if let Some(since) = since {
+            if let Some(since) = since.filter(|_| lead.is_none()) {
                 note += &format!(" for {}", fmt_secs(now.saturating_sub(since).max(0)));
             }
             if step.as_ref().is_some_and(|step| step.flag("hold")) {
@@ -150,8 +156,14 @@ fn note(
             if let Some(look) = &look {
                 note += &format!(": {look}");
             }
-            if let Some(own) = goal.gate_note(&settings.kernel) {
-                let mark = if look.is_some() { ";" } else { ":" };
+            // It says what the person has to review, which is not the next move of others.
+            let own = goal.gate_note(&settings.kernel);
+            if let Some(own) = own.filter(|_| turn.is_none_or(|turn| turn.gate_note)) {
+                let mark = if look.is_some() || lead.is_some() {
+                    ";"
+                } else {
+                    ":"
+                };
                 note += &format!("{mark} {own}");
             }
             if let Some(rejected) = queue.rejected_base_note(goal) {
@@ -166,6 +178,9 @@ fn note(
             }
             for watch in watch_notes(settings, queue, goal, now) {
                 note += &format!("; {watch}");
+            }
+            if let Some(old) = turn.and_then(|turn| turn.old.as_ref()) {
+                note += &format!(" ({old})");
             }
             Some(note)
         }
@@ -188,6 +203,114 @@ fn note(
         }
         _ => None,
     }
+}
+
+/// Who has the next move at a gate, as the follower has said
+struct Turn {
+    /// For WAITING-ON
+    who: &'static str,
+    /// What NOTE begins with, in place of how long the goal has been waiting
+    lead: Option<String>,
+    /// Does NOTE have the note of the gate? It says what the person has to review.
+    gate_note: bool,
+    /// How old the answer is, if it is old
+    old: Option<String>,
+}
+
+/// `None` without a follower, and for a goal that is not at a gate whose conditions have answered
+fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
+    let at_gate = matches!(goal.status(), Status::Gate { .. }) && !goal.asks_conditions();
+    if settings.follow.is_empty() || !at_gate {
+        return None;
+    }
+    let simply = |who| {
+        Some(Turn {
+            who,
+            lead: None,
+            gate_note: true,
+            old: None,
+        })
+    };
+    if goal.has_errand() {
+        return simply("its worker");
+    }
+    if !goal.is_followed() {
+        return simply("you");
+    }
+    let Some(known) = goal.next_move(&settings.kernel) else {
+        return simply("?");
+    };
+    let Some(next) = known.next else {
+        return simply("you");
+    };
+    let mut lead = format!(
+        "{}, for {}",
+        known.text,
+        fmt_secs((now - known.since).max(0))
+    );
+    if let Some(url) = &known.url {
+        lead += &format!(": {url}");
+    }
+    if next == Next::Over {
+        let approve = settings.command(&format!("approve {}", goal.id()));
+        lead += &format!("; approve it: {approve}");
+    }
+    let age = now - known.at;
+    let old =
+        (age > 3 * settings.kernel.watch_secs).then(|| format!("as of {} ago", fmt_secs(age)));
+    let (who, gate_note) = match next {
+        Next::You | Next::Over => ("you", true),
+        Next::Others => ("others", false),
+        Next::Merge => ("the merge", false),
+        Next::Worker => ("its worker", true),
+    };
+    Some(Turn {
+        who,
+        lead: Some(lead),
+        gate_note,
+        old,
+    })
+}
+
+/// One line with the sums of WAITING-ON at the gates, and why the follower is broken. `None` without a follower.
+pub fn sums(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
+    if settings.follow.is_empty() {
+        return None;
+    }
+    let turns: Vec<Turn> = queue
+        .goals()
+        .iter()
+        .filter_map(|goal| turn(settings, goal, now))
+        .collect();
+    let words = [
+        ("you", "you"),
+        ("others", "others"),
+        ("the merge", "the merge"),
+        ("its worker", "their worker"),
+    ];
+    let counts = words.iter().map(|(who, said)| {
+        let count = turns.iter().filter(|turn| turn.who == *who).count();
+        (count, *said)
+    });
+    let counts: Vec<(usize, &str)> = counts.filter(|(count, _)| *count > 0).collect();
+    let mut line = counts
+        .iter()
+        .enumerate()
+        .map(|(i, (count, said))| match (i, count) {
+            (0, 1) => format!("1 goal waits for {said}"),
+            (0, _) => format!("{count} goals wait for {said}"),
+            _ => format!("{count} for {said}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let (_, Some(why)) = queue.follow_record() {
+        let broken = format!("the follower is broken: {why}");
+        line = match line.is_empty() {
+            true => broken,
+            false => format!("{line}. The follower is broken: {why}"),
+        };
+    }
+    (!line.is_empty()).then_some(line)
 }
 
 /// A worker that asks something. Its goal is not parked yet.

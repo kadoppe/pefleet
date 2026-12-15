@@ -1,0 +1,190 @@
+//! Who has the next move at a gate, as a follower says. The follower is a program of the test, which says what is in a
+//! file.
+
+use serde_json::{Value, json};
+
+use crate::common::{read, root, write};
+use crate::scene::{Scene, play_on_one_terminal};
+
+/// A goal at a gate, whose pull requests go into `develop` of `origin`
+fn at_gate(s: &mut Scene) {
+    at_gate_watched_by(s, &[]);
+}
+
+fn at_gate_watched_by(s: &mut Scene, watchers: &[&str]) {
+    s.repository();
+    s.git("remote add origin ../none");
+    s.git("update-ref refs/remotes/origin/develop HEAD");
+    s.set("PEFLEET_BASE", "origin/develop");
+    s.set("PEFLEET_WATCH_SECS", "0");
+    s.extension(
+        "follow/x",
+        r#"{ cat; echo; } >> "$PEFLEET_HOME/asked"
+cat "$PEFLEET_HOME/says" 2>/dev/null || exit 30
+"#,
+    );
+    s.steps(&json!([
+        {"name": "impl", "prompt": "I"},
+        {"name": "review", "type": "gate", "note": "read the diff", "watch": watchers},
+    ]));
+    s.run("add a A --steps-file steps.json");
+    s.behave("a", "commit:work.txt");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate");
+}
+
+/// What the follower says about the goal a
+fn says(s: &Scene, next: &str, text: &str, news: &[&str]) {
+    let answer = json!({"goals": [{"goal": "a", "next": next, "text": text,
+        "url": "https://h.invalid/o/r/pull/12", "news": news, "commit": null}]});
+    write(&s.home().join("says"), &answer.to_string());
+}
+
+fn gates(s: &Scene) -> Value {
+    serde_json::from_str(&s.run("gates")).unwrap()
+}
+
+#[test]
+fn a_goal_whose_worker_is_gone_gets_its_answer_and_wait_tells_the_move_of_a_person() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        s.worker_exits("a");
+        // It cannot tell yet.
+        s.run("tick");
+        let list = s.run("list");
+        assert_eq!(
+            list.lines().nth(1).unwrap().split_whitespace().nth(5),
+            Some("?"),
+            "{list}"
+        );
+        assert!(gates(s)["next_move"].is_null());
+        says(s, "others", "#12 waits for a review by alice", &[]);
+        s.run("tick");
+        let asked = read(&s.home().join("asked"));
+        let asked: Value = serde_json::from_str(asked.lines().last().unwrap()).unwrap();
+        let asked = &asked["goals"][0];
+        assert_eq!(asked["goal"], "a");
+        assert_eq!(asked["target"], "develop", "{asked}");
+        assert_eq!(asked["branch"], "pefleet/a");
+        assert_eq!(asked["gate"], "review");
+        let next = &gates(s)["next_move"];
+        assert_eq!(next["next"], "others", "{next}");
+        assert_eq!(next["text"], "#12 waits for a review by alice");
+        let list = s.run("list");
+        let row = list.lines().nth(1).unwrap();
+        assert!(row.contains(" others "), "{list}");
+        // The note of the gate is for the person, and not about the move of others.
+        assert!(
+            row.contains("#12 waits for a review by alice, for "),
+            "{row}"
+        );
+        assert!(!row.contains("read the diff"), "{row}");
+        assert!(!s.log().contains("NEXT"), "the first answer is silent");
+
+        // Without a watcher and without a worker, a conflict is the move of the person.
+        assert!(s.run("wait --json").contains("\"gate\""));
+        says(s, "worker", "#12 conflicts with its base", &["conflict:12"]);
+        s.run("tick");
+        let next = &gates(s)["next_move"];
+        assert_eq!(next["next"], "you", "{next}");
+        let told = s.run("wait --json");
+        let told: Vec<Value> = told
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let [told] = &told[..] else {
+            panic!("{told:?}");
+        };
+        assert_eq!(told["event"], "next", "{told}");
+        assert_eq!(told["goal"], "a");
+        let text = "you: #12 conflicts with its base, and no watcher looks after it https://h.invalid/o/r/pull/12";
+        assert_eq!(told["text"], text);
+        assert_eq!(s.notices(), 2, "the gate, and the move");
+        let row = s.run("list");
+        assert!(row.contains(" you "), "{row}");
+        assert!(row.contains("; read the diff"), "{row}");
+    });
+}
+
+#[test]
+fn a_broken_follower_is_told_once() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        write(
+            &s.home().join("says"),
+            r#"{"goals": [{"goal": "a", "next": "later"}]}"#,
+        );
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(
+            s.log().matches("WARN the follower is broken").count(),
+            1,
+            "{}",
+            s.log()
+        );
+        assert!(gates(s)["next_move"].is_null());
+        assert_eq!(s.notices(), 2, "the gate, and the follower");
+    });
+}
+
+#[test]
+fn without_the_setting_nobody_asks_and_everything_looks_as_before() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        says(s, "you", "alice wants changes on #12", &["changes:12@t"]);
+        s.run("tick");
+        assert!(!s.home().join("asked").exists());
+        let list = s.run("list");
+        let row = list.lines().nth(1).unwrap();
+        assert_eq!(row.split_whitespace().nth(5), Some("-"), "{list}");
+        assert!(row.contains("waiting for review for "), "{row}");
+        assert_eq!(list.lines().count(), 2, "no line with sums: {list}");
+        assert!(gates(s)["next_move"].is_null());
+    });
+}
+
+#[test]
+fn the_shipped_follower_gets_the_branch_that_the_pull_requests_go_into() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        // The real script, which asks the stand-in for GitHub
+        s.set("PEFLEET_FOLLOW", "follow/github");
+        s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
+        s.git("remote set-url origin https://github.invalid/o/r.git");
+        let url = "https://github.invalid/o/r/pull/12";
+        write(
+            &s.goal_dir("a").join("prs.json"),
+            &json!([{"url": url}]).to_string(),
+        );
+        let pull = json!([{"url": url, "branch": "pefleet/a", "headRefOid": s.tip("pefleet/a").trim(),
+            "baseRefName": "develop", "state": "OPEN"}]);
+        write(&s.stage.stub.join("gh.json"), &pull.to_string());
+        s.run("tick");
+        let next = &gates(s)["next_move"];
+        assert_eq!(next["next"], "merge", "{next}\n{}", s.log());
+        assert_eq!(next["text"], "#12 can be merged");
+        assert_eq!(next["url"], url);
+        assert!(s.run("list").contains(" the merge "));
+    });
+}
+
+#[test]
+fn what_the_worker_could_repair_is_the_move_of_the_person_once_the_worker_is_gone() {
+    play_on_one_terminal(|s| {
+        s.extension("w/quiet", "exit 0");
+        at_gate_watched_by(s, &["w/quiet"]);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "worker", "#12 conflicts with its base", &["conflict:12"]);
+        s.run("tick");
+        assert_eq!(gates(s)["next_move"]["next"], "worker");
+        s.worker_exits("a");
+        s.run("tick");
+        let next = &gates(s)["next_move"];
+        assert_eq!(next["next"], "you", "{next}");
+        let text = "#12 conflicts with its base, and there is no worker to repair it";
+        assert_eq!(next["text"], text);
+    });
+}
