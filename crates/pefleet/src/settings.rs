@@ -43,6 +43,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_AGENT_ARGS", ""),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_CARD_LANGUAGE", ""),
+    ("PEFLEET_CARD_CHECK", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_MIN_FREE_GB", "5"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -724,6 +725,11 @@ impl Settings {
     /// The language in which the person wants to read cards, in their own words. Empty if they have not said it
     pub fn card_language(&self) -> String {
         Values(&self.values).text("PEFLEET_CARD_LANGUAGE")
+    }
+
+    /// The extension that looks at the text of a card before it is stored. Empty if there is none
+    pub fn card_check(&self) -> String {
+        Values(&self.values).text("PEFLEET_CARD_CHECK")
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a

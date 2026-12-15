@@ -19,11 +19,12 @@
 | `gates` | Print the goals waiting at a gate as JSON |
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, `--ascii` uses only characters that every terminal has, and `--terminal-colors` the [colors of your terminal](REPORTS.md#the-queue-on-the-whole-screen). See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
 | `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted |
-| `card --goal ID [--commit SHA] [--from TEXT] FILE`, `card NAME [--from TEXT] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer |
+| `card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
 | `card --take NAME [--again]`, `card --take --goal ID [--again]` | Print [the answer of the person](OPERATING.md#reading-an-answer) as JSON, once |
+| `card NAME --to PROGRAM [--with ID] [--from TEXT] FILE`, `card --take NAME --to PROGRAM`, `card --state NAME` | For [a program that asks](EXTENSIONS.md#asking-a-person) and reads the answer itself: ask, read the answer as often as it wants, and print whether there is one, without using it up |
 | `state [--span 3h] [--work] [--all]` | Print everything about the queue as one JSON object, or with `--all` one for each of [your queues](REPORTS.md#several-queues). See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
-| `insights [--since TIME] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck). With `--compare-since`, show its numbers beside those of an earlier period. See [Comparing two periods](REPORTS.md#comparing-two-periods) |
+| `insights [--since TIME] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]` | Show what goals under way waited for in a period, who had it, how long decisions waited for you, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck). With `--compare-since`, show its numbers beside those of an earlier period. See [Comparing two periods](REPORTS.md#comparing-two-periods) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `wait --card NAME [--card NAME]... [--timeout-min N]` | End as soon as the person [has answered](OPERATING.md#reading-an-answer) one of these cards. Needs no queue |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
@@ -37,7 +38,7 @@
 | `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
-| `rm <id>` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
+| `rm <id> [--keep]` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted, the place of its worker is closed, and its worktree is removed if [nothing is only there](WORKTREES.md#removing-a-goal). The branch stays. `--keep` leaves the worker and the worktree as they are. Also deletes the directory of a goal that has left the queue |
 | `clean [id...]` | Remove the worktrees of finished goals, merged or not |
 | `tidy` | [Clean up](WORKTREES.md#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
@@ -46,7 +47,7 @@
 | `help` | Show the usage |
 | `--version` | Print the version |
 
-`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve` and `rm`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
 A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on to the agent.
 
@@ -168,6 +169,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](REPORTS.md#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results. `launched_at` is there if the errand needed a new worker, and `null` while that starts. `new_worker` marks such an errand in `errands` |
+| `failed_start` | Why the worker could not start, if that [may pass](TROUBLESHOOTING.md#an-agent-that-does-not-start), and when the other attempt is due (`again_at`). Without `again_at`, that attempt has begun. It goes when the worker is there or the goal is parked |
 | `new_worker` | `true` from the moment an errand needs a new worker until a request has arrived there |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves) or a [follower](OPERATING.md#gates-that-open-after-the-merge), also the commit and what they said |
@@ -241,7 +243,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TIDY` | `1` | [Clean up](WORKTREES.md#cleaning-up) after goals whose work is merged, as git or a [follower](OPERATING.md#gates-that-open-after-the-merge) says. This deletes worktrees with the files that git ignores, and merged branches |
 | `PEFLEET_PLACES` | empty | How many goals can hold a resource at the same time, as in `suite=2 build=3`. Those that are not named have one place. Not for things that exist once, such as a port or a database. See [Several places](CONCEPTS.md#several-places) |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
-| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher or condition in seconds. `0` means no limit |
+| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher, condition or [checker of cards](OPERATING.md#a-checker-for-the-text-of-cards) in seconds. `0` means no limit |
 | `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](GATES.md#gates-that-open-by-themselves). With `0`, every gate waits for a person, also with `PEFLEET_FOLLOW_APPROVES=1` |
 | `PEFLEET_TRACKER` | empty | The program that asks about [issues](ISSUES.md#switching-it-on), such as `tracker/github`. Empty means that there are none. The settings of that program are on the same page |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people [whose issues count](ISSUES.md#whose-text-counts), separated by blanks. Empty means nobody |
@@ -255,6 +257,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
+| `PEFLEET_CARD_CHECK` | empty | The extension that looks at [the text of a card](OPERATING.md#a-checker-for-the-text-of-cards) before it is stored, such as `card/english`. None comes with pefleet. Empty means that nobody looks. A project cannot set it |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
 | `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |

@@ -53,7 +53,7 @@ pub fn backend<'a>(settings: &'a Settings, goal: &'a Goal) -> &'a str {
     goal.text("backend").unwrap_or(&settings.backend)
 }
 
-fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
+pub fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
     settings.terminal(backend(settings, goal))
 }
 

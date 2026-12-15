@@ -799,6 +799,31 @@
     "do": [{"launch": {"goal": "b"}}]
   },
   {
+    "name": "the other attempt at a start waits for the reset too",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "launching", "failed_start": {"token": null, "again_at": 99990, "why": "timeout"}}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "and comes as soon as the limit is over",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}},
+        {"id": "b", "prompt": "do b", "status": "launching", "failed_start": {"token": null, "again_at": 99990, "why": "timeout"}}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"failed_start": {"token": null, "why": "timeout"}}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
     "name": "a goal that has finished a step waits with the next one, and keeps its resources",
     "now": 100000,
     "queue": {

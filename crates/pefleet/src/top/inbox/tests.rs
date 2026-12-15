@@ -1072,3 +1072,119 @@ fn work_that_changes_while_its_goal_is_out_of_the_list_is_noticed() {
     assert!(view.text().contains("changed while you were reading"));
     assert_eq!(view.say("y\r", None), []);
 }
+
+/// The question is for a program and ends with a goal, and yes stands for the second option.
+fn for_a_program(size: (usize, usize)) -> View {
+    let mut view = View::at_question(size);
+    let options = json!(["Leave it", "Delete it"]);
+    let card = &mut view.question()["card"];
+    card["options"] = options.clone();
+    card["to"] = "team/thread".into();
+    card["with"] = "search".into();
+    view.question()["keys"] = json!({"yes": false, "no": false, "text": true, "back": false,
+        "options": options, "yes_is": 2});
+    view
+}
+
+#[test]
+fn yes_can_stand_for_an_option() {
+    let mut view = for_a_program((140, 40));
+    let text = view.text();
+    for what in [
+        "y as 2   1-2 pick   a write",
+        "release-0-12 \u{b7} search \u{b7} open for",
+        "team/thread acts on your answer. No agent reads it before.",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    assert!(!text.contains("in the chat of"), "{text}");
+    let text = view.press(Key::Char('y'));
+    assert!(text.contains("Answer 2, \"Delete it\", to"), "{text}");
+    let sent = view.say("\r", None);
+    assert_eq!(sent, [own("release-0-12", "Option(2)")]);
+    let text = view.press(Key::Char('a'));
+    assert!(text.contains("To team/thread, about"), "{text}");
+    view.say("\x1b", None);
+    // Without it, or with one that is not there, y is no key.
+    for number in [json!(null), json!(0), json!(3)] {
+        view.question()["keys"]["yes_is"] = number;
+        assert!(!view.text().contains("y as"));
+        assert_eq!(view.say("y\r", None), []);
+    }
+}
+
+#[test]
+fn while_a_program_has_not_read_an_answer_it_says_what_to_expect() {
+    let mut view = for_a_program((140, 40));
+    let mut text = |waits: i64, reader: Value, with: Value| {
+        let entry = view.question();
+        entry["card"]["with"] = with;
+        entry["keys"] = json!({"back": true});
+        entry["reader"] = reader;
+        let given =
+            json!({"answer": "option", "option": 2, "text": "Delete it", "at": NOW - waits});
+        entry["answered"] = json!({"state": "waiting", "given": given});
+        // Without the line ends and the list beside it
+        let text = view.text();
+        let lines = text
+            .lines()
+            .map(|line| line.rsplit('\u{2502}').next().unwrap().trim());
+        lines.collect::<Vec<_>>().join(" ")
+    };
+    let known = json!({"every": 300, "start": null});
+    let back = "u takes it back until then.";
+    for (waits, reader, with, expected) in [
+        (
+            899,
+            known.clone(),
+            json!("search"),
+            format!("team/thread reads this within about 5m. {back}"),
+        ),
+        (
+            899,
+            json!({"every": null, "start": null}),
+            json!("search"),
+            format!("team/thread reads this itself. {back}"),
+        ),
+        // Of a queue that is not known here
+        (
+            0,
+            Value::Null,
+            json!("search"),
+            format!("team/thread reads this itself. {back}"),
+        ),
+        (
+            900,
+            known.clone(),
+            json!("search"),
+            "Nobody has read this for 15m. Does search have its worker?".into(),
+        ),
+        (
+            900,
+            known,
+            Value::Null,
+            "Nobody has read this for 15m. Does team/thread still run?".into(),
+        ),
+        // It looks once in an hour.
+        (
+            900,
+            json!({"every": 3600, "start": null}),
+            json!("search"),
+            format!("within about 1h00. {back}"),
+        ),
+        (
+            0,
+            json!({"every": 300, "start": "pefleet start"}),
+            json!("search"),
+            "! Nobody reads this: no daemon is running. Start it with: pefleet start".into(),
+        ),
+    ] {
+        let shown = text(waits, reader, with);
+        assert!(shown.contains(&expected), "no {expected:?} in\n{shown}");
+    }
+    // No daemon helps when the goal has left the queue.
+    view.question()["with_is_gone"] = true.into();
+    let shown = view.text();
+    assert!(shown.contains("may never read it"), "{shown}");
+    assert!(!shown.contains("pefleet start"), "{shown}");
+}

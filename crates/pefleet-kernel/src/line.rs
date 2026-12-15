@@ -5,8 +5,11 @@ use crate::config::Config;
 use crate::event::Spot;
 use crate::queue::{Goal, Queue};
 use crate::rules::full;
-use crate::status::Status;
+use crate::status::{Status, Time};
 use crate::waits::{Wait, sorted};
+
+/// How long a goal waits before the other attempt, if its worker could not start for a reason that may pass
+pub(crate) const START_AGAIN_SECS: i64 = 60;
 
 /// The place of a goal in the line. The lowest comes first, and within a class, the place in the queue decides.
 type Rank = (Class, usize);
@@ -249,6 +252,23 @@ impl Queue {
         };
         config.max_parallel > 0
             && (self.active() < config.max_parallel || goal.passes_limit() || first_urgent())
+    }
+
+    /// The goal whose worker did not start and has waited long enough for the other attempt. It has kept its slot and its
+    /// resources. If the clock was set back, it does not wait for the old time. It does wait for the end of a usage limit.
+    pub(crate) fn next_start_again(&self, config: &Config, now: Time) -> Option<&Goal> {
+        let is_due = |at: Time| at <= now || at > now + START_AGAIN_SECS;
+        self.goals().iter().find(|g| {
+            let at = g.failed_start().and_then(|failed| failed.again_at);
+            let may = config.max_parallel > 0 || g.has_errand();
+            at.is_some_and(is_due) && may && self.limit_for(g, config).is_none()
+        })
+    }
+
+    /// Forget why the worker of a goal did not start, once it is there or nobody starts it any more.
+    pub(crate) fn forget_failed_starts(&mut self) {
+        let over = self.goals.iter_mut().filter(|g| g.failed_start().is_none());
+        over.for_each(|g| g.del(&["failed_start"]));
     }
 
     pub(crate) fn next_start(&self, config: &Config) -> Option<&Goal> {

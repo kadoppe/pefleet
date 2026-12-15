@@ -10,7 +10,9 @@
 //! Answers of the person to cards are not in the log. They are looked up in the cards themselves, where each one knows
 //! whether an agent has taken it. This never prints what an answer says: only `card --take` does, and uses it up.
 //!
-//! It changes neither the queue nor the log, and takes no lock. Its own file says how far it has read.
+//! It changes neither the queue nor the log, and does not take the lock of the queue. Its own file says how far it has
+//! read. While it waits, it holds another file, so that a command can tell an agent that nobody does: after its context
+//! was compacted, an agent may not know that it has to call this again.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -27,8 +29,11 @@ use serde_json::{Value, json};
 use crate::cards::{self, Cards, Place};
 use crate::daemon;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
+use crate::flock;
 
 const POSITION: &str = "wait.json";
+/// Held for as long as somebody waits. Not the file above, because saving replaces that one.
+const WAITING: &str = "wait.lock";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.";
 /// What an entry says about a goal that somebody has taken over at such a gate
@@ -46,6 +51,8 @@ const TELL_AGAIN: Time = 600;
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
 pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
     let start = Instant::now();
+    // If that does not work, an agent is told once too often to call this.
+    let _waiting = flock::hold(&engine.settings.home.join(WAITING));
     let (home, log) = (&engine.settings.home, &engine.settings.log);
     let file = home.join(POSITION);
     let known = Position::load(&file)?;
@@ -114,6 +121,26 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     }
 }
 
+/// What an agent has to know after a command of its own: goals are not done, and nobody would hear of them. It may have
+/// forgotten that it looks after the queue, or only be somebody who adds a goal, so the line fits both. Whoever types
+/// commands by hand sees the goals without this, and gets nothing.
+pub fn hint(engine: &Engine) -> Option<String> {
+    engine.asker()?;
+    if flock::is_held(&engine.settings.home.join(WAITING)) {
+        return None;
+    }
+    // The command has done its work, so a queue that cannot be read now is no failure of it.
+    let queue = engine.store.read().ok()?;
+    let is_done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
+    if queue.goals().iter().all(is_done) {
+        return None;
+    }
+    let wait = engine.settings.command("wait");
+    Some(format!(
+        "Nobody waits for news of this queue, and not all goals are done. If you look after it, run this in the background, and again each time it has ended: {wait}"
+    ))
+}
+
 /// Wait until the person has answered one of these cards, or until one of them is closed. This needs no queue, and takes no
 /// news away from whoever looks after one.
 pub fn wait_for_cards(
@@ -128,6 +155,10 @@ pub fn wait_for_cards(
     for name in names {
         // A question can have the name of a goal.
         let question = place.find(&cards, name, false);
+        let question = question.and_then(|card| match &card.to {
+            Some(to) => Err(cards::reads_itself(to, name)),
+            None => Ok(card),
+        });
         match (question, place.find(&cards, name, true)) {
             (Err(why), Err(_)) => return Err(Failure::Told(why)),
             (question, goal) => open.extend(question.into_iter().chain(goal)),
@@ -159,7 +190,11 @@ pub fn wait_for_cards(
 }
 
 /// That there is an answer, and how to read it. What it says is not here, so that nobody acts on this line.
+/// `None` also if a program reads it itself.
 fn answered(engine: &Engine, card: &Card) -> Option<Event> {
+    if card.to.is_some() {
+        return None;
+    }
     let at = card.waiting_answer()?.at;
     let goal = card.goal.as_deref();
     let name = &card.name;
@@ -264,7 +299,7 @@ impl Position {
     ) -> Vec<Event> {
         let now = now();
         let mut open = cards.all();
-        open.retain(|card| place.has(card));
+        open.retain(|card| place.has(card) && card.to.is_none());
         let mut told = BTreeMap::new();
         let mut events = Vec::new();
         for card in &open {

@@ -175,8 +175,6 @@ fn invariants_hold_in_random_sequences() {
         let count = seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
-    // Two workers have to meet a limit, although nobody starts once the first one has.
-    assert!(seen.contains_key("OVER FOR OTHERS"));
     for &reason in SHUT {
         let count = seen.get(reason).copied().unwrap_or(0);
         assert!(count >= 3, "{reason}: only {count} times");
@@ -455,16 +453,9 @@ impl Witness {
                 }
             }
         }
-        let limits = |queue: &Queue, over: bool| {
-            let goals = queue.goals().iter().map(|g| g.get("usage_limit"));
-            let goals = goals.filter(|limit| !limit.is_null() && (limit["over"] == true) == over);
-            goals.count()
-        };
-        if limits(after, false) > limits(before, false) {
+        let limits = |queue: &Queue| queue.goals().iter().filter(|g| is_limited(g)).count();
+        if limits(after) > limits(before) {
             *self.seen.entry("A USAGE LIMIT".into()).or_default() += 1;
-        }
-        if limits(after, true) > limits(before, true) {
-            *self.seen.entry("OVER FOR OTHERS".into()).or_default() += 1;
         }
         if matches!(
             event,

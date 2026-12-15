@@ -205,7 +205,14 @@ impl Scene {
         Daemon(start(command, &said))
     }
 
-    /// The same for a test that sends it signals, see [`spawn_with_usual_signals`]
+    /// Start `wait`. It ends with the test at the latest.
+    #[track_caller]
+    pub fn wait_in_background(&self) -> Daemon {
+        let said = File::create(self.stage.stub.join("wait.said")).unwrap();
+        Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
     #[track_caller]
     pub fn daemon_with_usual_signals(&self) -> Daemon {
         let (mut command, said) = self.run_in_background();
@@ -513,14 +520,35 @@ exec git \"$@\"",
     /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open.
     #[track_caller]
     pub fn transcript(&self, id: &str) {
+        self.records(id, "{}");
+    }
+
+    /// The worker of a goal has met a usage limit that ends in so many seconds, if the agent says when. It is idle then.
+    #[track_caller]
+    pub fn meets_limit(&self, id: &str, ends_in: Option<u32>) {
+        let quota = ends_in.map(|secs| {
+            format!(r#"quotaLimits: {{status: "rejected", resetsAt: ((now | floor) + {secs}), rateLimitType: "five_hour"}},"#)
+        });
+        let quota = quota.unwrap_or_default();
+        self.records(
+            id,
+            &format!(r#"{{isApiErrorMessage: true, {quota} error: "rate_limit", apiErrorStatus: 429}}"#),
+        );
+        self.stage.agent(&format!("pf-{id}"), "idle 99");
+    }
+
+    /// Write a transcript for the worker of a goal, with one record of its agent from now that has `more` in it.
+    #[track_caller]
+    fn records(&self, id: &str, more: &str) {
         let goal = self.goal(id);
         let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
         let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let record = r#"{type: "assistant", timestamp: (now | floor | todate),
             message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
+        let record = format!("{record} + {more}");
         let mut jq = Command::new("jq");
         jq.args(["-cn", "--arg", "id", id, "--arg", "token"]);
-        jq.args([token.as_str().unwrap(), record]);
+        jq.args([token.as_str().unwrap(), &record]);
         let (code, said) = self.said(jq);
         assert_eq!(code, Some(0), "jq: {said}");
         let projects = self.stage.dir.join("projects");
@@ -598,6 +626,42 @@ exec git \"$@\"",
         self.stage.end_agent(&format!("pf-{id}"));
     }
 
+    /// The program of the agent is being replaced, so whatever starts it gets an error, or it is whole again.
+    pub fn agent_is_whole(&self, yes: bool) {
+        let broken = self.stage.stub.join("broken");
+        if yes {
+            fs::remove_file(broken).unwrap();
+        } else {
+            write(&broken, "");
+        }
+    }
+
+    /// The time has come for the other attempt to start the agent of a goal.
+    pub fn minute_passes(&self, id: &str) {
+        let mut failed = self.goal(id)["failed_start"].clone();
+        let at = failed["again_at"].as_i64().expect("it waits for nothing");
+        failed["again_at"] = (at - 60).into();
+        self.edit(id, "failed_start", failed);
+    }
+
+    /// The time has come for a goal that waits for the end of a usage limit. Its record is from a while ago then.
+    pub fn limit_ends(&self, id: &str) {
+        let mut limit = self.goal(id)["usage_limit"].clone();
+        let again_at = limit["again_at"].as_i64().expect("it waits for nothing");
+        for key in ["since", "at", "until", "again_at"] {
+            if let Some(time) = limit[key].as_i64() {
+                limit[key] = (time - (again_at - limit["since"].as_i64().unwrap()).max(0)).into();
+            }
+        }
+        self.edit(id, "usage_limit", limit);
+    }
+
+    /// How often the agent of a goal was started, also in vain
+    pub fn starts(&self, id: &str) -> usize {
+        let call = format!("agent start pf-{id} ");
+        self.stage.count("calls.log", &call)
+    }
+
     /// From now on, the terminal answers every question with an error, or it answers again.
     pub fn terminal_answers(&self, yes: bool) {
         let silence = self.stage.stub.join("unreachable");
@@ -636,6 +700,15 @@ exec git \"$@\"",
         let stub = &self.stage.stub;
         write(&stub.join("agents").join(name), "working 1");
         write(&stub.join("pane").join(name), pane);
+    }
+
+    /// The agent of a goal is ready in its pane of Herdr, long after it was started
+    pub fn agent_arrives(&self, id: &str, pane: &str) {
+        let (stub, name) = (&self.stage.stub, format!("pf-{id}"));
+        write(&stub.join("cwd").join(&name), self.dir().to_str().unwrap());
+        write(&stub.join("out").join(&name), "");
+        write(&stub.join("pane").join(&name), pane);
+        write(&stub.join("agents").join(&name), "idle 1");
     }
 
     /// In Herdr, an agent that a person has started in this directory. It is idle.
@@ -858,7 +931,7 @@ impl Drop for Daemon {
 }
 
 /// The executable that cargo has built for these tests, or the one that a person names, as for `tests/run.sh`
-fn under_test() -> PathBuf {
+pub fn under_test() -> PathBuf {
     named("PEFLEET_UNDER_TEST").unwrap_or_else(executable)
 }
 

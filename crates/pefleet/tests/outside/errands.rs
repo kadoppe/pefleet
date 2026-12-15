@@ -96,6 +96,48 @@ fn a_new_worker_that_ends_too_is_the_last_one() {
     });
 }
 
+/// How the log says that a start failed for a reason that may pass
+const ANOTHER: &str = "that may pass, so there is another attempt";
+
+#[test]
+fn a_new_worker_that_cannot_start_for_a_moment_is_started_again() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set(NEW_WORKER, "1");
+        lost_at_its_gate(s);
+        finds(s, "ci:1");
+        s.agent_is_whole(false);
+        s.run("tick");
+        assert!(s.log().contains(ANOTHER), "{}", s.log());
+        assert!(s.run("list").contains("another attempt in "));
+        s.agent_is_whole(true);
+        s.behave("a", "working");
+        s.minute_passes("a");
+        s.run("tick");
+        let goal = s.goal("a");
+        assert!(goal["errand"]["sent_at"].is_number(), "{}", s.log());
+        assert!(goal["failed_start"].is_null());
+    });
+}
+
+/// Nobody could approve the gate until the next daemon.
+#[test]
+fn a_daemon_that_ends_gives_up_an_errand_whose_worker_waits_to_start_again() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set(NEW_WORKER, "1");
+        lost_at_its_gate(s);
+        finds(s, "ci:1");
+        s.agent_is_whole(false);
+        let mut daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.run("stop");
+        s.wait_until("the daemon ends", || !daemon.is_running());
+        assert!(s.goal("a")["errand"].is_null(), "{}", s.log());
+        s.run("approve a");
+    });
+}
+
 #[test]
 fn no_new_worker_starts_beside_uncommitted_changes() {
     play_on_one_terminal(|s| {

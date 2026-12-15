@@ -62,6 +62,15 @@ pub struct Errand {
     pub request: Request,
 }
 
+/// The start of a worker that has failed for a reason that may pass. It stays with the goal until the worker is there, or
+/// nobody starts it any more. As long as it is there, the next failure is the last one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedStart {
+    /// When the other attempt may begin. `None` once it has
+    pub again_at: Option<Time>,
+    pub why: String,
+}
+
 /// Where the checks of a goal are, between the declaration of its worker and the last answer. This is a record next
 /// to the status, because the program can outlive whatever a person does to the goal. It stays until the program
 /// has really ended, and keeps what the goal held until then.

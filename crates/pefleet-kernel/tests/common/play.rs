@@ -27,6 +27,8 @@ pub struct Player {
     calm: bool,
     /// Does everything work out from now on?
     good: bool,
+    /// Have the agents reached their usage limit?
+    limited: bool,
 }
 
 /// One event, and what came of it
@@ -81,6 +83,7 @@ impl Player {
             places,
             calm,
             good: false,
+            limited: false,
         };
         player.set_places();
         player
@@ -106,23 +109,17 @@ impl Player {
         !self.good && self.rng.chance(percent)
     }
 
-    /// What the model has said last. Seldom a limit, or nothing else would happen. But if one goal has met it, the next
-    /// one often does too.
+    /// What the model has said last. A usage limit is for all workers, and lasts for a while.
     fn said(&mut self) -> Option<Said> {
-        let at = self.now - self.rng.below(60) as i64;
-        let goals = self.queue.goals().iter();
-        let many = goals.filter(|g| !g.get("usage_limit").is_null()).count() > 0;
-        match self.rng.below(12) {
-            _ if many && self.rng.chance(75) => Some(Said::Limit { at, until: None }),
-            _ if many => Some(Said::Answer { at }),
-            0..2 => {
-                let until = at - 100 + self.rng.below(5000) as i64;
-                let until = self.rng.chance(60).then_some(until);
-                Some(Said::Limit { at, until })
-            }
-            2..5 => Some(Said::Answer { at }),
-            _ => None,
+        let turns = if self.limited { 10 } else { 20 };
+        self.limited ^= self.rng.chance(turns);
+        let at = self.now - self.rng.below(30) as i64;
+        if self.limited {
+            let until = at - 100 + self.rng.below(1000) as i64;
+            let until = self.rng.chance(30).then_some(until);
+            return Some(Said::Limit { at, until });
         }
+        self.rng.chance(70).then_some(Said::Answer { at })
     }
 
     fn token(&mut self) -> String {
@@ -374,6 +371,7 @@ impl Player {
                         goal,
                         seen,
                         reason: "no room".into(),
+                        may_pass: self.rng.chance(50),
                     },
                 }
             }
