@@ -20,13 +20,14 @@ fail() { echo "rex: $1" >&2; exit 1; }
 [ ! -f "$STUB/unreachable" ] || fail "the server does not answer"
 
 # Options come before "--", in any order
-words=(); block=""; cwd=""
+words=(); block=""; cwd=""; session=""
 all=("$@"); i=0
 while [ "$i" -lt "${#all[@]}" ]; do
   case "${all[$i]}" in
     --) break ;;
     -b) i=$((i + 1)); block="${all[$i]}" ;;
-    -s|--cwd) [ "${all[$i]}" = "-s" ] || cwd="${all[$((i + 1))]}"; i=$((i + 1)) ;;
+    -s) i=$((i + 1)); session="${all[$i]}" ;;
+    --cwd) i=$((i + 1)); cwd="${all[$i]}" ;;
     -*) ;;
     *) words+=("${all[$i]}") ;;
   esac
@@ -41,7 +42,9 @@ case "${words[*]:0:1}" in
     [ "$1" = --autostart=false ] || fail "this would start a server"
     [ ! -f "$STUB/down" ] || { echo "rex: no server is running" >&2; exit 4; }
     sessions=""
-    for f in "$STUB"/blocks/*; do [ ! -f "$f" ] || sessions="$sessions,{\"id\":\"session:${f##*:}\"}"; done
+    for f in "$STUB"/blocks/*; do
+      [ ! -f "$f" ] || sessions="$sessions,{\"session_id\":\"session:${f##*:}\",\"label\":\"pefleet:$(sed 's/^pf-//' "$f")\"}"
+    done
     echo "{\"sessions\":[${sessions#,}]}" ;;
   new)
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
@@ -54,17 +57,20 @@ case "${words[*]:0:1}" in
     [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || fail "not killed"
     rm -f "$STUB/blocks/block:${words[1]#session:}" ;;
   block)
-    case "${words[2]}" in
-      process)
+    case "${words[1]} ${words[2]:-}" in
+      "ls ")
+        [ -f "$STUB/blocks/block:${session#session:}" ] || { echo "Error: session target \"$session\" not found" >&2; exit 3; }
+        echo "{\"blocks\":[{\"block_id\":\"block:${session#session:}\",\"creator_name\":\"com.superlogical.terminal\"}]}" ;;
+      "call process")
         if [ -f "$STUB/agents/$name" ]; then
-          echo "{\"last_exit\":null,\"child\":{\"pid\":100},\"foreground\":$(pid=$(cat "$STUB/procinfo/$block" 2>/dev/null) && echo "{\"pid\":$pid}" || echo null)}"
+          echo "{\"last_exit\":null,\"child\":{\"pid\":100,\"cwd\":\"$(cat "$STUB/panes/$block")\"},\"foreground\":$(pid=$(cat "$STUB/procinfo/$block" 2>/dev/null) && echo "{\"pid\":$pid}" || echo null)}"
         else echo '{"last_exit":{"exit_code":1}}'; fi ;;
-      program_status)
+      "call program_status")
         if [ -f "$STUB/agents/$name" ] && [ ! -f "$STUB/mute/$name" ]; then
           read -r st seq < "$STUB/agents/$name"
           echo "{\"records\":[{\"state\":\"$st\",\"updated_at\":\"t$seq\"}]}"
         else echo '{"records":[]}'; fi ;;
-      *) fail "unsupported method: ${words[2]}" ;;
+      *) fail "unsupported: ${words[*]}" ;;
     esac ;;
   window)
     # Without this variable, the real one renames a window that somebody else may be looking at.

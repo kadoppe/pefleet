@@ -26,7 +26,7 @@ use super::terminals::{Kind, Needs};
 use super::{
     LaunchSpec, Limits, Look, Namesake, NoAnswer, Obstacle, Opening, Place, Presence, Probe,
     SendAnswer, StartError, Status, Terminal, Worker, beginning, desktop, last_lines, not_found,
-    too_late, too_late_to_tell,
+    too_late, too_late_to_tell, top,
 };
 
 const SILENT: &str = "Orca does not answer";
@@ -227,14 +227,6 @@ fn quoted(text: &str) -> Result<String, String> {
 fn path(path: &Path) -> Result<String, String> {
     let text = path.to_str();
     quoted(text.ok_or_else(|| format!("the path is not UTF-8: {}", path.display()))?)
-}
-
-/// The top of the checkout that this is in. Orca only knows those, and by the path that git has for them. Outside of a
-/// repository it is the directory itself, because Orca can have plain directories too.
-fn top(dir: &Path) -> PathBuf {
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.into());
-    let top = dir.ancestors().find(|dir| dir.join(".git").exists());
-    top.map_or_else(|| dir.clone(), PathBuf::from)
 }
 
 /// How Orca is told which worktree is meant

@@ -19,8 +19,8 @@ use super::reports::{self, Launch, Reports};
 use super::terminals::{Kind, Needs};
 use super::{
     LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
-    StartError, Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
-    too_late, too_late_to_tell,
+    StartError, Status, Terminal, Worker, beginning, desktop, in_the_way, last_lines, last_words,
+    not_found, too_late, too_late_to_tell, top,
 };
 
 /// The first version that takes `*` in `update-environment`. An older one would not say so, and the worker would
@@ -206,15 +206,9 @@ impl Tmux {
         self.program.finish(&args, &self.limits.question());
     }
 
-    /// The pane with the mark of a launch. The directory may have another beginning than now, if `PEFLEET_HOME` was
-    /// moved.
-    fn find(&self, address: &Address, goal: Option<&str>) -> Result<Option<Pane>, NoAnswer> {
-        let format = "#{pane_id}|#{pane_pid}|#{pane_dead}|#{@pefleet}";
-        let args = self.args(address.server, &["list-panes", "-a", "-F", format]);
-        let wanted = match goal {
-            Some(goal) => Path::new("workers").join(goal).join(address.launch),
-            None => address.launch.into(),
-        };
+    /// What tmux says about each pane, one per line. `None` if there is no server.
+    fn panes(&self, server: &str, format: &str) -> Result<Option<String>, NoAnswer> {
+        let args = self.args(server, &["list-panes", "-a", "-F", format]);
         let said = self.program.outputs(&args, &self.limits.question());
         if said.end != End::Exited(0) {
             let why = text(&said.err);
@@ -226,6 +220,37 @@ impl Tmux {
             // A server without any pane ends. So the answer has been lost, for example because the disk is full.
             return Err(NoAnswer);
         }
+        Ok(Some(panes))
+    }
+
+    /// The pane of an agent in this checkout that was started for a goal with the same ID. Queues can share a server, so
+    /// the mark alone does not say that it is in the way.
+    fn stray(&self, opening: &Opening) -> Result<Option<String>, NoAnswer> {
+        let format = "#{pane_dead}|#{pane_id}|#{@pefleet}|#{pane_start_path}";
+        let Some(panes) = self.panes(&self.server, format)? else {
+            return Ok(None);
+        };
+        let ours = top(opening.dir);
+        let launches = format!("/workers/{}/", goal(&opening.old));
+        Ok(panes.lines().find_map(|line| {
+            let (pane, rest) = line.strip_prefix("0|")?.split_once('|')?;
+            // Both paths can have a `|`, but the name of a launch has none.
+            let (_, dir) = rest.split_once(&launches)?.1.split_once('|')?;
+            (top(Path::new(dir)) == ours).then(|| pane.into())
+        }))
+    }
+
+    /// The pane with the mark of a launch. The directory may have another beginning than now, if `PEFLEET_HOME` was
+    /// moved.
+    fn find(&self, address: &Address, goal: Option<&str>) -> Result<Option<Pane>, NoAnswer> {
+        let format = "#{pane_id}|#{pane_pid}|#{pane_dead}|#{@pefleet}";
+        let wanted = match goal {
+            Some(goal) => Path::new("workers").join(goal).join(address.launch),
+            None => address.launch.into(),
+        };
+        let Some(panes) = self.panes(address.server, format)? else {
+            return Ok(None);
+        };
         Ok(panes.lines().find_map(|line| {
             let mut fields = line.splitn(4, '|').map(String::from);
             let pane = Pane {
@@ -370,6 +395,11 @@ impl Terminal for Tmux {
             return Err(too_late("tmux", self.limits.question));
         }
         Tmux::check_version(&version)?;
+        if let Some(pane) = self.stray(opening).map_err(|NoAnswer| SILENT)? {
+            let (name, server) = (opening.old.name, &self.server);
+            let who = format!("the agent {name} in the pane {pane} of the server {server}");
+            return Err(in_the_way(&who, opening.dir));
+        }
         // The session of an agent that has ended is kept for its last words. Nobody needs it once a new one starts.
         let old = match Address::of(opening.old.place) {
             Some(address) => {
@@ -396,8 +426,8 @@ impl Terminal for Tmux {
         let command: Vec<String> = command.iter().map(|word| argument(word)).collect();
         let mut attempt = 1;
         loop {
-            // An old worker may still be there, after `rm` for example. IDs have no "_", so this is not the name of
-            // the session of another goal.
+            // An old worker may still be there in another checkout, after `rm` for example. IDs have no "_", so this is
+            // not the name of the session of another goal.
             let session = match attempt {
                 1 => name.to_string(),
                 n => format!("{name}_{n}"),
