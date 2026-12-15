@@ -24,7 +24,7 @@ use pefleet_kernel::{
 use crate::checks::{Held, Locks};
 use crate::drivers::delivery::{Delivery, Pace, deliver};
 use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
-use crate::engine::{Engine, Failure, Refused, Settled, now, say};
+use crate::engine::{Engine, Failure, Fault, Refused, Settled, Trouble, now, say};
 use crate::extension::{self, Job};
 use crate::facts::{self, Handle};
 use crate::files;
@@ -41,7 +41,7 @@ pub enum Halt {
     Refused(Refusal),
     /// The queue could not be read or written, or is damaged, so nothing was decided. For an answer, this process has also given up
     /// waiting (see [`Engine::ask`]).
-    NoQueue(String),
+    NoQueue(Fault),
     /// Everything else
     Crash(String),
 }
@@ -57,14 +57,15 @@ impl From<String> for Halt {
 impl From<Refused> for Halt {
     fn from(refused: Refused) -> Self {
         match refused {
+            Refused::NoQueue(fault) => Halt::NoQueue(fault),
+            Refused::Unreadable(why) => Halt::NoQueue(Fault::new(Trouble::Read, why)),
             Refused::Kernel(refusal) if refusal.kind == Kind::Stale => {
                 Halt::Overtaken(refusal.text)
             }
             Refused::Kernel(refusal) if refusal.kind == Kind::Damaged => {
-                Halt::NoQueue(refusal.text)
+                Halt::NoQueue(Fault::new(Trouble::Damaged, refusal.text))
             }
             Refused::Kernel(refusal) => Halt::Refused(refusal),
-            Refused::NoQueue(why) | Refused::Unreadable(why) => Halt::NoQueue(why),
             Refused::Failure(Failure::Told(why) | Failure::Lines(why)) => Halt::Crash(why),
             Refused::Failure(other) => Halt::Crash(format!("{other:?}")),
         }
@@ -172,9 +173,9 @@ impl Engine {
         loop {
             let queue = match self.read() {
                 Ok(queue) => queue,
-                Err(Refused::NoQueue(why)) if event(&known).is_answer() => {
-                    if !self.outlast(&why) {
-                        return Err(Halt::NoQueue(why));
+                Err(Refused::NoQueue(fault)) if event(&known).is_answer() => {
+                    if !self.outlast(&fault) {
+                        return Err(Halt::NoQueue(fault));
                     }
                     (known, asked) = Default::default();
                     continue;
@@ -199,7 +200,7 @@ impl Engine {
                 },
                 Err(refusal) => Refused::Kernel(refusal),
             };
-            if event.is_answer() && refused.outage().is_some_and(|why| self.outlast(why)) {
+            if event.is_answer() && refused.outage().is_some_and(|fault| self.outlast(&fault)) {
                 (known, asked) = Default::default();
                 continue;
             }
@@ -560,7 +561,7 @@ impl Engine {
         let event = Event::Learned { goal, fact };
         let settled = loop {
             match self.settle(&event, &mut |_| Ok(())) {
-                Err(refused) if refused.outage().is_some_and(|why| self.outlast(why)) => {}
+                Err(refused) if refused.outage().is_some_and(|fault| self.outlast(&fault)) => {}
                 settled => break settled?,
             }
         };
@@ -750,8 +751,12 @@ impl Engine {
                 self.log(&line);
                 return false;
             }
-            Err(Halt::NoQueue(why)) if !self.settings.stopped() && self.tell_outage(&why) => {}
-            Err(Halt::Refused(Refusal { text, .. }) | Halt::NoQueue(text) | Halt::Crash(text)) => {
+            Err(Halt::NoQueue(fault)) if !self.settings.stopped() && self.tell_outage(&fault) => {}
+            Err(
+                Halt::Refused(Refusal { text, .. })
+                | Halt::NoQueue(Fault { why: text, .. })
+                | Halt::Crash(text),
+            ) => {
                 let why = one_line(&text);
                 self.log(&format!("ERROR {what} crashed: {}", why.trim_end()));
             }

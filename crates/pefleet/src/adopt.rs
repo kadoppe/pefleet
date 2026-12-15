@@ -607,7 +607,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 
     // From here on, nobody else can change the queue. The terminal and git are asked under the lock too, with a time
     // limit.
-    let lock = engine.store.lock()?;
+    let lock = engine.lock()?;
     let queue = lock.read()?;
     if queue.goal(wish.id).is_none() {
         unused(settings, wish.id)?;
