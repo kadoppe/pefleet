@@ -8,7 +8,7 @@
      "id": "1", "keys": {"yes": false, "no": false, "options": [], "text": true, "back": false}, "answered": null,
      "card": {"name": "search", "goal": "search", "from": "web", "by": "claude:1", "asked_at": 1797251000,
       "title": "Let search include tags?",
-      "about": "The search only looks at the text of a page, so nobody finds one by its tag. You asked for this on Monday.\n\nＷｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌａｎｋｓ、ａｓｉｎｏｔｈｅｒｌａｎｇｕａｇｅｓ。「Ｔｈｅｙｂｒｅａｋａｎｙｗｈｅｒｅ」。 Without SEARCH_TAGS, all is as before.",
+      "about": "The search only looks at the text of a page, so nobody finds one by its tag. You asked for this on Monday.\n\nＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。「ＬＩＮＥ」ｎｏ１２３４５ｍｏＮＥＸＴｎｉＳＴＡＹｓｕｒｕ。 Without SEARCH_TAGS, all is as before.",
       "decide": "1. May this go onto main?\n2. May the setting be on from the start?\n\nAfter a yes, it lands at once.",
       "recommend": "Yes to both. I read the diff, and the tests pass with the setting on and off.",
       "unsure": "Nobody has tried it on a site with more than 10,000 pages. If something gets slow, it is the first search.",

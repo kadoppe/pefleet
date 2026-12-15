@@ -148,6 +148,80 @@ fn the_place_stays_open_if_the_worktree_stays() {
     });
 }
 
+/// A worker that has its goal done and commits nothing but its own file, although there are others
+#[track_caller]
+fn gets_done_with_only_its_own_file(s: &Scene, id: &str) {
+    let worktree = s.worktree(id);
+    fs::write(worktree.join(format!("{id}.txt")), "").unwrap();
+    let worktree = worktree.display();
+    s.git(&format!("-C '{worktree}' add {id}.txt"));
+    s.git(&format!("-C '{worktree}' commit -q -m {id}"));
+    s.run("tick");
+    assert_eq!(s.status(id), "done");
+}
+
+/// The setup copies skills for the agent, and git does not ignore them.
+#[test]
+fn files_that_the_setup_has_left_do_not_keep_a_worktree() {
+    play_on_one_terminal(|s| {
+        // Otherwise nobody gets done beside these files.
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        let skills = "mkdir -p .agent/skills && echo one > .agent/skills/one.md";
+        s.set("PEFLEET_WORKTREE_SETUP", skills);
+        s.set("PEFLEET_WATCH_SECS", "0");
+        // As in `merged`
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.repository();
+        for id in ["a", "b", "c", "d"] {
+            s.run(&format!("add {id} 'goal {id}'"));
+            s.behave(id, "done");
+            s.run("tick");
+            gets_done_with_only_its_own_file(s, id);
+        }
+        let skills = |id: &str| s.worktree(id).join(".agent/skills");
+        assert!(skills("a").join("one.md").exists());
+        fs::write(skills("c").join("one.md"), "changed").unwrap();
+        fs::write(skills("d").join("two.md"), "added").unwrap();
+
+        s.run("clean a");
+        assert!(!s.worktree("a").exists());
+        for id in ["b", "c", "d"] {
+            s.git(&format!("merge -q --no-edit pefleet/{id}"));
+        }
+        s.run("tick");
+        has_gone(s, "b");
+        for id in ["c", "d"] {
+            is_whole(s, id);
+            let said = s.refused(&format!("clean {id}"));
+            assert!(said.contains("uncommitted or untracked files"), "{said}");
+            assert!(skills(id).join("one.md").exists());
+        }
+    });
+}
+
+/// The second run finds what the first one has left.
+#[test]
+fn files_of_a_setup_that_had_to_run_twice_do_not_keep_a_worktree() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        let fixed = s.home().join("fixed");
+        let setup = format!("echo one > skill.md; test -e '{}'", fixed.display());
+        s.set("PEFLEET_WORKTREE_SETUP", &setup);
+        s.run("add a A");
+        s.behave("a", "done");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        fs::write(fixed, "").unwrap();
+        s.run("continue a");
+        s.run("tick");
+        gets_done_with_only_its_own_file(s, "a");
+        assert!(s.worktree("a").join("skill.md").exists());
+        s.run("clean a");
+        assert!(!s.worktree("a").exists());
+    });
+}
+
 #[test]
 fn a_goal_that_was_cleaned_up_stays_in_the_history() {
     play(|s| {

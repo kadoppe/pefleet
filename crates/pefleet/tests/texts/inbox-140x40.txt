@@ -8,8 +8,8 @@
  NEEDS YOU                                   │   The search only looks at the text of a page, so nobody finds one by its tag. You asked
  release-0-12                   card      1d │   for this on Monday.
  web/help-typo                  gate      5m │
-                                             │   Ｗｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌａｎｋｓ、ａｓｉｎｏｔｈｅｒｌａｎｇｕａｇ
-                                             │   ｅｓ。「Ｔｈｅｙｂｒｅａｋａｎｙｗｈｅｒｅ」。 Without SEARCH_TAGS, all is as before.
+                                             │   ＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。「ＬＩＮＥ」ｎｏ
+                                             │   １２３４５ｍｏＮＥＸＴｎｉＳＴＡＹｓｕｒｕ。 Without SEARCH_TAGS, all is as before.
                                              │
                                              │ DECIDE
                                              │   1. May this go onto main?

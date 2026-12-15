@@ -15,8 +15,8 @@
    The search only looks at the text of a page, so nobody finds one by its tag.
    You asked for this on Monday.
 
-   Ｗｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌａｎｋｓ、ａｓｉｎｏｔｈｅｒｌ
-   ａｎｇｕａｇｅｓ。「Ｔｈｅｙｂｒｅａｋａｎｙｗｈｅｒｅ」。 Without
+   ＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。
+   「ＬＩＮＥ」ｎｏ１２３４５ｍｏＮＥＸＴｎｉＳＴＡＹｓｕｒｕ。 Without
    SEARCH_TAGS, all is as before.
 
  DECIDE

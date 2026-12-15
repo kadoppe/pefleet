@@ -9,8 +9,34 @@ use crate::screen::{Grid, Key};
 const OBJECTS: &str = include_str!("../../../tests/texts/inbox.json");
 const NOW: i64 = 1797258000;
 
+/// The hiragana that small letters stand for: those that no rule for the end of a line names
+const HIRAGANA: &str = "\u{3042}\u{3046}\u{304b}\u{304c}\u{304f}\u{3050}\u{3053}\u{3055}\u{3056}\u{3059}\u{305a}\u{305d}\u{305f}\u{3060}\u{3064}\u{3065}\u{3066}\u{3067}\u{3068}\u{3069}\u{306a}\u{306b}\u{306c}\u{306e}\u{306f}\u{307b}";
+
+/// The files have full-width Latin in place of Japanese: capital letters for kanji, digits for katakana, and small letters
+/// for hiragana. Each has its own, so that a picture can be translated back.
+fn japanese(ch: char) -> char {
+    let nth = |first: char| ch as u32 - first as u32;
+    let other = match ch {
+        'Ａ'..='Ｚ' => char::from_u32(0x4e00 + nth('Ａ')),
+        '０'..='９' => char::from_u32(0x30ab + nth('０')),
+        'ａ'..='ｚ' => HIRAGANA.chars().nth(nth('ａ') as usize),
+        _ => None,
+    };
+    other.unwrap_or(ch)
+}
+
+fn in_japanese(text: &str) -> String {
+    text.chars().map(japanese).collect()
+}
+
+fn in_latin(text: &str) -> String {
+    let letters = || ('Ａ'..='Ｚ').chain('０'..='９').chain('ａ'..='ｚ');
+    let back = |ch| letters().find(|letter| japanese(*letter) == ch);
+    text.chars().map(|ch| back(ch).unwrap_or(ch)).collect()
+}
+
 fn objects() -> Vec<Value> {
-    serde_json::from_str(OBJECTS).unwrap()
+    serde_json::from_str(&in_japanese(OBJECTS)).unwrap()
 }
 
 struct View {
@@ -117,9 +143,10 @@ impl View {
 
 #[track_caller]
 fn assert_picture(name: &str, text: &str, expected: &str) {
+    let text = in_latin(text);
     if text != expected {
         let path = std::env::temp_dir().join(format!("pefleet-{name}"));
-        std::fs::write(&path, text).unwrap();
+        std::fs::write(&path, &text).unwrap();
         let path = path.display();
         panic!("{name} is different. It is now:\n{text}\nalso in {path}");
     }
