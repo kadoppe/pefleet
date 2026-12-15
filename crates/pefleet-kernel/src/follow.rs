@@ -4,7 +4,7 @@
 
 use crate::config::Config;
 use crate::json::{self, get, int, items};
-use crate::queue::{Goal, Queue};
+use crate::queue::{Goal, Queue, is_about_card};
 use crate::rules::strings;
 use crate::status::{Status, Time};
 use serde::{Deserialize, Serialize};
@@ -156,13 +156,13 @@ impl Goal {
     }
 
     /// Who has the next move. `None` without a follower, and for a goal that is not at a gate whose conditions have
-    /// answered
+    /// answered. An errand for a card does not change it.
     pub fn turn(&self, config: &Config) -> Option<Turn> {
         let at_gate = matches!(self.status(), Status::Gate { .. }) && !self.asks_conditions();
         if !config.follows || !at_gate {
             return None;
         }
-        if self.has_errand() {
+        if self.has_repair() {
             return Some(Turn::Worker);
         }
         if !self.is_followed() {
@@ -184,13 +184,13 @@ impl Goal {
     /// not helped, or a later step wants somebody to look again. An errand goes before these.
     pub fn waits_elsewhere(&self, config: &Config, now: Time) -> Option<Turn> {
         let turn = self.turn(config)?;
-        if turn == Turn::Worker && !self.has_errand() && !self.may_get_errand(config, now) {
+        if turn == Turn::Worker && !self.has_repair() && !self.may_get_errand(config, now) {
             return None;
         }
         let watching = self.get("watching").as_object();
         let mut found = watching.into_iter().flat_map(|found| found.values());
         let has_note = found.any(|about| !get(about, "note").is_null());
-        let needs_person = !self.has_errand() && (has_note || self.look_again().is_some());
+        let needs_person = !self.has_repair() && (has_note || self.look_again().is_some());
         (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
     }
 
@@ -199,6 +199,7 @@ impl Goal {
     fn may_get_errand(&self, config: &Config, now: Time) -> bool {
         let moved = self.next_move(config).map(|known| known.since);
         let errands = items(self.get("errands")).iter();
+        let errands = errands.filter(|errand| !is_about_card(errand));
         let ended = errands.filter_map(|errand| get(errand, "ended_at").as_i64());
         // It is set with each look, and an errand that waits for a resource stays there only as long as somebody looks.
         let waited = *self.get("errand_wait") == true;

@@ -203,6 +203,18 @@ pub enum Event {
         uncommitted: Option<usize>,
     },
 
+    /// There may be room to have the card written that somebody has asked for.
+    WriteCard {
+        goal: String,
+        seen: Stamp,
+        /// Is there a card by now that nobody wants to be replaced?
+        has_card: bool,
+        facts: Facts,
+        token: Token,
+        /// The PID of the caller
+        sender: u32,
+    },
+
     // --- People ---
     /// A command needs `seen`, unless there is no such goal. A verdict needs `stop`, and nothing compares its `seen`.
     Approve {
@@ -253,6 +265,15 @@ pub enum Event {
     /// A person wants to decide at every gate of this goal.
     AskPerson {
         goal: String,
+    },
+    /// The goal is at a gate without a card, and its worker is to write one. `seen` is needed unless there is no such goal.
+    AskCard {
+        goal: String,
+        #[serde(default)]
+        seen: Option<Stamp>,
+        /// Also if there is one about older work
+        #[serde(default)]
+        again: bool,
     },
     Finish {
         goal: String,
@@ -380,6 +401,7 @@ impl Event {
             Event::Continue { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
+            | Event::AskCard { .. }
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
@@ -404,6 +426,7 @@ impl Event {
             | Event::CheckAnswered { .. }
             | Event::CheckOver { .. }
             | Event::Look { .. }
+            | Event::WriteCard { .. }
             | Event::WatchAnswered { .. }
             | Event::AskConditions { .. }
             | Event::ConditionsAnswered { .. }
@@ -654,12 +677,14 @@ impl Event {
             | Event::Observed { .. }
             | Event::StartCheck { .. }
             | Event::Look { .. }
+            | Event::WriteCard { .. }
             | Event::AskConditions { .. }
             | Event::Approve { .. }
             | Event::Reject { .. }
             | Event::Continue { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
+            | Event::AskCard { .. }
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }

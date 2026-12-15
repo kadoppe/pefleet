@@ -127,6 +127,9 @@ fn invariants_hold_in_random_sequences() {
         "ask_conditions",
         "conditions_answered",
         "ask_person",
+        "ask_card",
+        "write_card",
+        "A CARD",
         "OPEN",
         "MERGED",
         "a late answer",
@@ -662,6 +665,33 @@ impl Witness {
                     }
                 }
                 assert!(failed <= 1, "one new worker after the other");
+            }
+
+            // 15. While its worker writes a card, a goal is at its gate and has what it would have there anyway. What was
+            //     asked for at one stop is not there at the next.
+            if goal.writes_card() {
+                assert!(at_gate && goal.check_run().is_none(), "a card errand works");
+                let kept = match goal.keeps_at_gate() {
+                    true => goal.needs_after_work(),
+                    false => Vec::new(),
+                };
+                assert_eq!(goal.holds_by_status(config.park_holds), kept);
+            }
+            let wrote = before.is_some_and(|b| b.writes_card()) && !goal.has_errand();
+            if let Some(before) = before.filter(|_| wrote && at_gate) {
+                for key in [
+                    "gate_since",
+                    "reached",
+                    "warnings",
+                    "watching",
+                    "errand_wait",
+                ] {
+                    assert_eq!(before.get(key), goal.get(key), "{key} after a card");
+                }
+                self.saw("A CARD");
+            }
+            for key in ["card_wish", "card_failed"] {
+                assert!(at_gate || goal.get(key).is_null(), "a stale {key}");
             }
 
             // Nothing that the kernel does not know gets lost.

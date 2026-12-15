@@ -90,6 +90,12 @@ impl Work<'_> {
         };
         if goal.has_errand() {
             let watcher = json::text(get(goal.get("errand"), "watcher"));
+            let what = match goal.writes_card() {
+                true => "is writing the card for this gate".into(),
+                false => {
+                    format!("is on an errand from {watcher}, which may still change the result")
+                }
+            };
             return Err(Refusal {
                 // A verdict from outside is kept until the errand has ended.
                 kind: match by.kind() {
@@ -97,7 +103,7 @@ impl Work<'_> {
                     By::Person | By::Conditions | By::Follower => Kind::No,
                 },
                 text: format!(
-                    "the worker of {id} is on an errand from {watcher}, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
+                    "the worker of {id} {what}. Approve when it has ended (see list), or reject to cancel it"
                 ),
             });
         }
@@ -562,6 +568,7 @@ impl Work<'_> {
                 "look",
             ]);
             g.del_in("adopted", "note");
+            g.forget_card();
             if status == "done" {
                 g.del(&["urgent_at"]);
                 g.drop_instructions(None);

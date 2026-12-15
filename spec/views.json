@@ -2111,5 +2111,49 @@
     },
     "turn": {"a": null},
     "waits_elsewhere": {"a": null}
+  },
+  {
+    "name": "an errand for a card checks and pushes nothing, whatever the gate and the steps before it allow",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "timeout_min": 90, "token": "t1", "started_at": 9900, "steps": [{"name": "one", "prompt": "do one", "push": true, "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}], "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t1", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sent_at": 9900}}
+      ]
+    },
+    "duty": {"a": {"name": "look", "artifacts": [], "checks": [], "timeout_min": 90, "push": false, "any_branch": false}}
+  },
+  {
+    "name": "an errand for a card holds nothing, and the goal still waits for a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "timeout_min": 90, "token": "t1", "started_at": 9900, "steps": [{"name": "one", "prompt": "do one", "push": true, "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}], "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t1", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sent_at": 9900}},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "claimable": ["b"],
+    "for_person": {"a": ["gate", 1000]}
+  },
+  {
+    "name": "an errand for a card changes nothing about who has the next move",
+    "config": {"follows": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "timeout_min": 90, "token": "t1", "started_at": 9900, "steps": [{"name": "one", "prompt": "do one", "push": true, "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}], "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t1", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sent_at": 9900}, "next_move": {"next": "others", "text": "in review", "since": 5000, "at": 9990, "gate_since": 1000, "told": []}}
+      ]
+    },
+    "turn": {"a": "others"},
+    "waits_elsewhere": {"a": "others"}
+  },
+  {
+    "name": "a card that is asked for gets on without a person, until it is written or a person hears why not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "timeout_min": 90, "token": "t1", "started_at": 9900, "steps": [{"name": "one", "prompt": "do one", "push": true, "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}], "card_wish": {"at": 9000}}
+      ]
+    },
+    "outlook": {"busy": 1, "waiting_for_a_person": 1, "summary": "gate=1"}
   }
 ]

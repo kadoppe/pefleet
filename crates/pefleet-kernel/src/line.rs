@@ -63,7 +63,8 @@ impl Goal {
         let stopped = match self.status() {
             // Its conditions answer without a person.
             Status::Gate { .. } if self.asks_conditions() => false,
-            Status::Gate { errand: None, .. } | Status::Park { .. } => true,
+            Status::Gate { .. } => !self.has_repair(),
+            Status::Park { .. } => true,
             _ => false,
         };
         stopped || self.has_stuck_check()

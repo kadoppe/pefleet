@@ -1,5 +1,6 @@
 //! What each event does to the queue, and what has to be done after that.
 
+mod cards;
 mod change;
 mod check;
 mod conditions;
@@ -147,6 +148,23 @@ pub fn decide(
             };
             work.watch_answered(&turn, *answer, message)?
         }
+        Event::WriteCard {
+            goal,
+            seen,
+            has_card,
+            facts,
+            token,
+            sender,
+        } => {
+            work.unmoved(goal, seen)?;
+            work.write_card(&cards::Turn {
+                id: goal,
+                has_card: *has_card,
+                facts,
+                token,
+                sender: *sender,
+            })?
+        }
         Event::AskConditions {
             goal,
             seen,
@@ -206,6 +224,10 @@ pub fn decide(
             checks,
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::AskPerson { goal } => work.ask_person(goal)?,
+        Event::AskCard { goal, seen, again } => {
+            work.unmoved_for_person(goal, seen.as_ref())?;
+            work.ask_card(goal, *again)?
+        }
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal, commit } => work.reset(goal, commit)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
@@ -422,6 +444,10 @@ impl Work<'_> {
     fn give_up(&mut self, id: &str, reason: &str, by_check: bool) {
         let now = self.now;
         self.update(id, Goal::cancel_check);
+        if self.goal(id).writes_card() {
+            self.update(id, |g| g.end_errand("failed", Some(reason), now));
+            return self.card_failed(id, reason);
+        }
         if self.goal(id).has_errand() {
             self.update(id, |g| {
                 let watcher = crate::json::text(crate::json::get(g.get("errand"), "watcher"));
@@ -491,6 +517,9 @@ impl Work<'_> {
     /// The worker has met everything its current request demands.
     fn complete(&mut self, id: &str, commit: &str) {
         let now = self.now;
+        if self.goal(id).writes_card() {
+            return self.card_written(id, commit);
+        }
         if self.goal(id).has_errand() {
             // The goal stays at its gate, now with the commit that contains the fix.
             self.update(id, |g| {

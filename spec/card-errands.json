@@ -1,0 +1,246 @@
+[
+  {
+    "name": "somebody asks for a card by name: one about older work is replaced too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_card", "goal": "a", "again": true},
+    "change": {"a": {"set": {"card_wish": {"at": 10000, "again": true}}}},
+    "do": [{"log": "INFO a: a card was asked for"}],
+    "own": true
+  },
+  {
+    "name": "asked for already: nothing is sent twice",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "ask_card", "goal": "a"},
+    "do": [{"reply": "a: its card has been asked for already"}]
+  },
+  {
+    "name": "asked for again after it has failed: the old reason goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_failed": {"at": 9000, "why": "x"}}
+      ]
+    },
+    "event": {"type": "ask_card", "goal": "a"},
+    "change": {"a": {"set": {"card_wish": {"at": 10000}}, "unset": ["card_failed"]}},
+    "do": [{"log": "INFO a: a card was asked for"}]
+  },
+  {
+    "name": "the settings allow no errands",
+    "config": {"max_errands": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_card", "goal": "a"},
+    "refuse": {"kind": "no", "text": "PEFLEET_MAX_ERRANDS is 0, so no worker gets an errand"}
+  },
+  {
+    "name": "the worker is free: it gets the errand. What the gate warns of and when its watchers looked stay as they are",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "card"}]}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (card): Write the card for the gate look"}, {"send": {"goal": "a", "what": "errand", "text": "Write the card for the gate look"}}],
+    "own": false
+  },
+  {
+    "name": "the errand needs no resources: another goal has those of the last step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "t9", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "card"}]}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (card): Write the card for the gate look"}, {"send": {"goal": "a", "what": "errand", "text": "Write the card for the gate look"}}]
+  },
+  {
+    "name": "as many errands as allowed are under way: the wish waits",
+    "config": {"max_errands": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}},
+        {"id": "b", "prompt": "do b", "status": "gate", "step": 0, "steps": [{"name": "look", "type": "gate"}], "token": "t9", "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990}, "errands": [{"key": "k"}]}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "do": []
+  },
+  {
+    "name": "somebody has written one in the meantime",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": true, "facts": {}, "token": "t2", "sender": 77},
+    "change": {"a": {"unset": ["card_wish"]}},
+    "do": [{"log": "INFO a: there is a card by now, so its worker writes none"}]
+  },
+  {
+    "name": "the worker is busy: the next round tries again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "working", "record": "none"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"card_wish": {"at": 9000, "tried_at": 10000}}}},
+    "do": []
+  },
+  {
+    "name": "the worker has been busy for longer than a request may take",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 1000, "tried_at": 6000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "working", "record": "none"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"card_failed": {"at": 10000, "why": "its worker is busy, for 1h06m now"}}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no card: its worker is busy, for 1h06m now"}, {"notify": {"title": "pefleet: no card for a", "body": "its worker is busy, for 1h06m now"}}]
+  },
+  {
+    "name": "the worker is at a dialog: nobody can type there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "blocked"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"card_failed": {"at": 10000, "why": "the agent is waiting for an approval or an answer"}}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no card: the agent is waiting for an approval or an answer"}, {"notify": {"title": "pefleet: no card for a", "body": "the agent is waiting for an approval or an answer"}}]
+  },
+  {
+    "name": "the worker is gone, and the settings allow no new one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "gone"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"card_failed": {"at": 10000, "why": "its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one"}}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no card: its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one"}, {"notify": {"title": "pefleet: no card for a", "body": "its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one"}}]
+  },
+  {
+    "name": "the worker is gone, and a new one may start",
+    "config": {"errand_new_worker": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "gone", "uncommitted": 0, "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null, "launched_at": null}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "card", "new_worker": true}], "new_worker": true}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (card): Write the card for the gate look"}, {"log": "INFO a: its worker is gone, so a new one starts for this errand"}, {"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a new worker would describe what is not finished",
+    "config": {"errand_new_worker": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "gone", "uncommitted": 2}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"card_failed": {"at": 10000, "why": "its worker is gone, and its worktree has uncommitted changes (2). Commit or remove them, and then ask again"}}, "unset": ["card_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no card: its worker is gone, and its worktree has uncommitted changes (2). Commit or remove them, and then ask again"}, {"notify": {"title": "pefleet: no card for a", "body": "its worker is gone, and its worktree has uncommitted changes (2). Commit or remove them, and then ask again"}}]
+  },
+  {
+    "name": "git does not answer: the next round tries again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "idle", "record": "none", "commit": "", "git_silent": true}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"card_wish": {"at": 9000, "tried_at": 10000}}}},
+    "do": []
+  },
+  {
+    "name": "the card is there: no check runs, and the goal is where it was",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card"}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}, "token": "t3"},
+    "change": {"a": {"set": {"errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card", "result": "done", "ended_at": 10000}]}, "unset": ["errand", "nudges"]}},
+    "do": [{"log": "ERRAND a: done"}]
+  },
+  {
+    "name": "the branch has moved meanwhile: a person hears of it, and the goal has arrived nowhere",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card"}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "def"}, "token": "t3"},
+    "change": {"a": {"set": {"errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card", "result": "done", "ended_at": 10000}]}, "unset": ["errand", "nudges"]}},
+    "do": [{"log": "ERRAND a: done"}, {"log": "WARN a: its branch has moved from abc to def while its worker wrote the card, which should change nothing. Look at what is new before you approve"}, {"notify": {"title": "pefleet: the work of a has changed", "body": "its branch has moved from abc to def while its worker wrote the card, which should change nothing. Look at what is new before you approve"}}]
+  },
+  {
+    "name": "a second declaration without a card: the errand has failed, and no watcher gets a note",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 1, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card"}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": ["there is no card for the gate look"], "commit": "abc"}, "token": "t3"},
+    "change": {"a": {"set": {"errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card", "result": "failed", "ended_at": 10000, "why": "declared completion without meeting the conditions: there is no card for the gate look "}], "card_failed": {"at": 10000, "why": "declared completion without meeting the conditions: there is no card for the gate look "}}, "unset": ["errand", "nudges"]}},
+    "do": [{"log": "ERRAND a: failed: no card: declared completion without meeting the conditions: there is no card for the gate look "}, {"notify": {"title": "pefleet: no card for a", "body": "declared completion without meeting the conditions: there is no card for the gate look "}}]
+  },
+  {
+    "name": "a person cannot approve while the card is being written",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Write the card for the gate look", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card"}]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "the worker of a is writing the card for this gate. Approve when it has ended (see list), or reject to cancel it"}
+  },
+  {
+    "name": "approved while the card is only asked for: nobody needs it any more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "change": {"a": {"set": {"status": "waiting", "step": 2, "reserved": false, "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}], "reached": {"look": {"at": 1000, "commit": "abc"}, "two": {"at": 10000, "commit": "abc"}}}, "unset": ["gate_since", "card_wish", "watched_at"]}},
+    "do": [{"log": "APPROVE a: approved 2/3 look"}, {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}]
+  }
+]

@@ -505,6 +505,18 @@ impl Player {
                 }
                 _ => {}
             }
+            let blocked = !self.queue.card_blockers(goal, &self.config).is_empty();
+            let asking = goal.asks_conditions() || goal.has_errand();
+            if goal.card_wished().is_some() && !asking && !blocked {
+                can.push(Event::WriteCard {
+                    goal: id.clone(),
+                    seen: seen.clone(),
+                    has_card: false,
+                    facts: facts.clone(),
+                    token: token.clone(),
+                    sender: 1,
+                });
+            }
             if let Some(check) = check.filter(|check| check.phase == Phase::Running) {
                 if check.stuck {
                     continue; // until a person ends it
@@ -659,6 +671,14 @@ impl Player {
                     arrived: None,
                 }
             }
+            _ if goal.card_wished().is_some() && self.rng.chance(60) => Event::WriteCard {
+                goal: id,
+                seen,
+                has_card: self.rng.chance(10),
+                facts,
+                token,
+                sender: 1,
+            },
             Status::Done { .. } if !goal.get("cleaned_at").is_null() && self.rng.chance(80) => {
                 Event::Retire { goal: id, seen }
             }
@@ -747,6 +767,13 @@ impl Player {
         let token = self.token();
         if self.rng.chance(8) {
             return Some(Event::AskPerson { goal: id });
+        }
+        if matches!(goal.status(), Status::Gate { .. }) && self.rng.chance(15) {
+            return Some(Event::AskCard {
+                goal: id,
+                seen: Some(goal.stamp()),
+                again: self.rng.chance(50),
+            });
         }
         Some(match goal.status() {
             Status::Gate { .. } if self.rng.chance(80) => match self.rng.below(5) {
@@ -1083,6 +1110,7 @@ impl Player {
         let (Event::Observed { facts, .. }
         | Event::Look { facts, .. }
         | Event::WatchAnswered { facts, .. }
+        | Event::WriteCard { facts, .. }
         | Event::StartCheck { facts, .. }
         | Event::AskConditions { facts, .. }
         | Event::CheckAnswered { facts, .. }
@@ -1094,7 +1122,8 @@ impl Player {
             Need::Worker if self.good => facts.worker = Some(Worker::Idle),
             // At a gate, the worker waits for long, and gets lost more often than while it works.
             Need::Worker
-                if matches!(event_kind, "look" | "watch_answered") && self.rng.chance(40) =>
+                if matches!(event_kind, "look" | "watch_answered" | "write_card")
+                    && self.rng.chance(40) =>
             {
                 facts.worker = Some(Worker::Gone);
             }

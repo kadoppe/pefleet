@@ -314,6 +314,20 @@ impl Goal {
     pub fn duty(&self) -> Duty {
         let none = json!([]);
         let gate = self.watch_gate();
+        if self.writes_card() {
+            // It only reads, so there is nothing to check or to push.
+            return Duty {
+                name: gate
+                    .as_ref()
+                    .map_or(&Value::Null, |g| g.get("name"))
+                    .clone(),
+                artifacts: none.clone(),
+                checks: none.clone(),
+                timeout_min: self.get("timeout_min").clone(),
+                push: false,
+                any_branch: self.may_stray(),
+            };
+        }
         if self.has_errand() {
             let gate = |key| gate.as_ref().map_or(&Value::Null, |g| g.get(key));
             return Duty {
@@ -396,7 +410,7 @@ impl Goal {
     }
     /// The same without the program of a check. This is what is left when that has ended.
     pub fn holds_by_status(&self, park_holds: bool) -> Vec<String> {
-        if self.has_errand() {
+        if self.has_repair() {
             return self.needs_after_work();
         }
         match self.status() {
@@ -618,9 +632,13 @@ impl Goal {
             errand.get("watcher").cloned().unwrap_or_default(),
             errand.get("at").cloned().unwrap_or_default(),
         );
+        let kind = errand.get("kind").cloned();
         self.set("errand", errand);
         self.object("errand").insert("sent_at".into(), Value::Null);
         let mut entry = json!({"key": key, "watcher": watcher, "gate": gate, "at": at});
+        if let Some(kind) = kind {
+            entry["kind"] = kind;
+        }
         if new_worker {
             let errand = self.object("errand");
             errand.insert("launched_at".into(), Value::Null);
@@ -631,14 +649,13 @@ impl Goal {
         self.set("token", token);
         self.set("started_at", at);
         self.set("nudges", 0);
+        self.del(&["idle_since", "nudged_at", "command_wait", "check_state"]);
+        if self.writes_card() {
+            // The work stays as it is, so what checks and watchers have found is still true.
+            return self.del(&["card_wish", "card_failed"]);
+        }
         self.drop_warnings(&gate);
-        self.del(&[
-            "idle_since",
-            "nudged_at",
-            "command_wait",
-            "check_state",
-            "errand_wait",
-        ]);
+        self.del(&["errand_wait"]);
         self.del_in("watching", &text(&watcher));
     }
 
@@ -656,7 +673,9 @@ impl Goal {
                 }
             }
         }
-        self.set("watched_at", now);
+        if self.has_repair() {
+            self.set("watched_at", now);
+        }
         self.del(&[
             "errand",
             "nudges",
@@ -736,6 +755,12 @@ impl Goal {
     /// What the watchers found is about one stop.
     pub(crate) fn leave_stop(&mut self) {
         self.del(&["watching", "watched_at", "errand_wait", "next_move"]);
+        self.forget_card();
+    }
+
+    /// Nobody needs a card for this stop any more.
+    pub(crate) fn forget_card(&mut self) {
+        self.del(&["card_wish", "card_failed"]);
     }
 
     /// Wait for the turn to resume. `kept` is what the goal held until now, `taken` what it cannot have.
@@ -887,19 +912,24 @@ impl Queue {
         self.goals().iter().filter(|g| g.has_errand()).count()
     }
 
-    /// What keeps an errand from starting now
+    /// What keeps an errand for a card from starting now. It needs no resources, because it only reads.
+    pub fn card_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
+        let full = self.open_errands() >= config.max_errands;
+        let limit = full.then_some("limit");
+        let check = goal.running_check().map(|_| "check");
+        limit.into_iter().chain(check).collect()
+    }
+
+    /// What keeps an errand that repairs something from starting now
     pub fn errand_blockers(&self, goal: &Goal, config: &Config) -> Vec<String> {
         let held = self.held_from(goal, config);
-        let full = self.open_errands() >= config.max_errands;
-        let limit = full.then(|| "limit".to_string());
-        let check = goal.running_check().map(|_| "check".to_string());
+        let general = self.card_blockers(goal, config).into_iter();
         let taken = goal
             .needs_after_work()
             .into_iter()
             .filter(|r| held.contains(r));
-        limit
-            .into_iter()
-            .chain(check)
+        general
+            .map(String::from)
             .chain(taken.map(|r| format!("res:{r}")))
             .collect()
     }
@@ -1047,6 +1077,7 @@ impl Queue {
             g.push("approvals", approval);
             g.del(&["gate_since", "released", "conditions", "look", "next_move"]);
             g.del_in("adopted", "note");
+            g.forget_card();
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -1245,6 +1276,11 @@ impl Queue {
         // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
         let left = |g: &&Goal| g.check_run().is_some() && !g.is_active() && !g.has_errand();
         let checks = self.goals().iter().filter(left).count();
+        // An errand for a card begins, or a person hears why not.
+        let wishes = self.goals().iter();
+        let wishes = wishes
+            .filter(|g| g.card_wished().is_some() && !g.has_errand())
+            .count();
         names.sort();
         let groups = names.chunk_by(|a, b| a == b);
         let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
@@ -1253,6 +1289,7 @@ impl Queue {
                 // There can be room on the disk again without a person.
                 + self.with_room().claimable(config).len()
                 + self.open_errands()
+                + wishes
                 + checks
                 + asking
                 + returning,
@@ -1264,7 +1301,7 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals, errands, checks and conditions that get on without a person, also parked goals that go back to their
+    /// Goals, errands, also those for a card that have not begun, checks and conditions that get on without a person, also parked goals that go back to their
     /// gate
     pub busy: usize,
     /// The other goals at a gate, and the other parked ones
@@ -1285,7 +1322,7 @@ impl Goal {
     /// Is something going on that ends without a person, and not only a wait?
     fn is_at_work(&self) -> bool {
         let check = self.running_check().is_some_and(|check| !check.stuck);
-        self.is_active() || self.has_errand() || check
+        self.is_active() || self.has_repair() || check
     }
     pub(crate) fn status_text(&self) -> String {
         text(self.get("status"))

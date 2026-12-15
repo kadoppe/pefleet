@@ -1403,6 +1403,22 @@
         "done, check cancelled"
       ],
       "do": [{"reply": "a does not wait for b"}]
+    },
+    {
+      "event": {"type": "ask_card"},
+      "states": ["gate", "gate, conditions due", "gate+errand", "gate+errand, launching", "gate+errand, check queued", "gate+errand, check running", "gate, check cancelled"],
+      "change": {"a": {"set": {"card_wish": {"at": 10000}}}},
+      "do": [{"log": "INFO a: a card was asked for"}]
+    },
+    {
+      "event": {"type": "ask_card"},
+      "states": ["pending", "waiting", "launching", "running", "park", "done", "done+errand", "running, check queued", "running, check later", "running, check running", "waiting, check cancelled", "park, check cancelled", "park, check of accept", "done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a is not waiting at a gate, so it needs no card now"}
+    },
+    {
+      "event": {"type": "write_card", "has_card": false, "facts": {}, "token": "t2", "sender": 77},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate, conditions due", "gate+errand", "gate+errand, launching", "park", "done", "done+errand", "running, check queued", "running, check later", "running, check running", "gate+errand, check queued", "gate+errand, check running", "waiting, check cancelled", "gate, check cancelled", "park, check cancelled", "park, check of accept", "done, check cancelled"],
+      "refuse": {"kind": "stale"}
     }
   ]
 }
