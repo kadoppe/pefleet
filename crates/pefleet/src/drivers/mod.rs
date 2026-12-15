@@ -474,6 +474,12 @@ pub trait Terminal: Send + Sync {
         Ok(None)
     }
 
+    /// The agent that [`Terminal::state`] finds, if only its name fits and not the place of the worker. Somebody else can
+    /// have started it. `None` if it is in that place, or if there is none.
+    fn namesake(&self, _worker: &Worker) -> Result<Option<Namesake>, NoAnswer> {
+        Ok(None)
+    }
+
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;
 
@@ -502,6 +508,15 @@ pub trait Terminal: Send + Sync {
     fn handover(&self) -> Option<&dyn Handover> {
         None
     }
+}
+
+/// See [`Terminal::namesake`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Namesake {
+    /// Where a person finds it, to follow its name
+    pub place: String,
+    /// Where it works, as far as the terminal knows. Its program and its shell can be in different directories.
+    pub dirs: Vec<PathBuf>,
 }
 
 /// A target is the name or the pane of an agent.
@@ -982,6 +997,23 @@ fn found(value: &serde_json::Value, pointer: &str) -> Option<String> {
 fn beginning(answer: &str) -> String {
     let bytes = &answer.as_bytes()[..answer.len().min(200)];
     String::from_utf8_lossy(bytes).trim_end_matches('\n').into()
+}
+
+/// The top of the checkout that this is in, by the path that git has for it. Outside of a repository it is the directory
+/// itself.
+fn top(dir: &Path) -> PathBuf {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.into());
+    let top = dir.ancestors().find(|dir| dir.join(".git").exists());
+    top.map_or_else(|| dir.clone(), PathBuf::from)
+}
+
+/// Why no agent starts here. Rex and tmux find a worker only by its place, so they notice one that is left from a removed
+/// goal with the same ID only when they are about to open another place.
+fn in_the_way(who: &str, dir: &Path) -> String {
+    format!(
+        "{who} already works in {}, and pefleet does not know it as the worker of this goal. It may be from a removed goal with the same ID, from another queue, or from a start of this goal that got no answer. If nobody needs it, close it. A parked goal then needs continue",
+        top(dir).display()
+    )
 }
 
 /// The last lines of a worker that has ended, for a message.

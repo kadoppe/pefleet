@@ -68,6 +68,59 @@ pub fn presence(settings: &Settings, goal: &Goal) -> Presence {
     terminal.map_or(Presence::NoAnswer, |t| t.state(&Handle::of(goal).worker()))
 }
 
+/// For an agent that [`presence`] has found: does it belong to the goal as it is now? If not, says which agent is in the
+/// way, and it must neither get a request nor a second one beside it.
+///
+/// A terminal can find an agent by the name that follows from the ID of the goal. After `rm`, another goal can get that ID,
+/// and another queue can have it too. What a launch or `adopt` has written down tells them apart: the place of the
+/// worker, and where it works. A person can have moved the agent, so one of the two is enough.
+pub fn intruder(settings: &Settings, goal: &Goal) -> Result<Option<String>, NoAnswer> {
+    let terminal = terminal(settings, goal).ok_or(NoAnswer)?;
+    let handle = Handle::of(goal);
+    let Some(found) = terminal.namesake(&handle.worker())? else {
+        return Ok(None);
+    };
+    // Without a worktree, other goals work in the same directory, so it counts only if this one had a worker.
+    let had_worker = handle.place.pane.is_some() || handle.place.workspace.is_some();
+    let workdir = goal.text("workdir").filter(|_| had_worker);
+    if let Some(own) = goal.text("worktree").or(workdir) {
+        // If nobody knows where the agent works, it is taken for the one that was started here.
+        let mut dirs = found.dirs.iter();
+        if found.dirs.is_empty() || dirs.any(|dir| is_in(dir, Path::new(own))) {
+            return Ok(None);
+        }
+    }
+    let dir = found.dirs.first();
+    let dir = dir.map_or(String::new(), |dir| format!(" ({})", dir.display()));
+    let who = format!("the agent {} {}{dir}", handle.name, found.place);
+    // `clean` leaves an agent that was taken over running, and forgets where it was.
+    let was_taken_over = !get(goal.get("adopted"), "agent").is_null();
+    Ok(Some(
+        match was_taken_over && goal.text("worktree").is_none() {
+            true => format!(
+                "{who} is still there, but its worktree was removed. Close it or give it another name"
+            ),
+            false => format!(
+                "{who} does not belong to this goal. It may be from a removed goal with the same ID, or from another queue. If nobody needs it, close it"
+            ),
+        },
+    ))
+}
+
+/// What a person does after that. At a gate, where an errand has failed, there is nothing to continue.
+pub fn then_continue(settings: &Settings, goal: &Goal, why: &str) -> String {
+    if goal.has_errand() {
+        return why.into();
+    }
+    let command = settings.command(&format!("continue {}", goal.id()));
+    format!("{why}, then: {command}")
+}
+
+fn is_in(dir: &Path, place: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    real(dir).starts_with(real(place))
+}
+
 /// The reason why nobody can work on this goal, if its terminal does not exist
 pub fn without_terminal(settings: &Settings, goal: &Goal) -> Option<String> {
     let name = backend(settings, goal);

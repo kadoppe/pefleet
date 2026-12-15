@@ -3,6 +3,7 @@
 //! A block is addressed by its id, because labels need not be unique. A full id also names its
 //! session, so the worker is still found after a person moves it to another session.
 
+use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -14,8 +15,8 @@ use super::program::{End, Program, text};
 use super::terminals::{Kind, Needs};
 use super::{
     AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe,
-    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, last_lines,
-    last_words, not_found, raw, too_late, too_late_to_tell, with_version,
+    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, in_the_way, json,
+    last_lines, last_words, not_found, raw, too_late, too_late_to_tell, top, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -80,18 +81,96 @@ impl Rex {
 
     /// `None` if there is no block.
     fn lives(&self, worker: &Worker) -> Result<Option<bool>, NoAnswer> {
-        let Some(answer) = self.call(worker, "process")? else {
-            return Ok(None);
-        };
-        let null = |field| answer.get(field).is_none_or(Value::is_null);
-        match answer.as_object() {
-            Some(fields) if !fields.is_empty() => Ok(Some(!null("child") && null("last_exit"))),
-            _ => Err(NoAnswer),
+        let answer = self.call(worker, "process")?;
+        answer.map(|answer| runs(&answer)).transpose()
+    }
+
+    /// An agent in this checkout that was started for a goal with the same ID, by its session. Every queue of the user
+    /// has its workers on the same server, so the label alone says nothing.
+    fn stray(&self, opening: &Opening) -> Result<Option<String>, NoAnswer> {
+        let question = self.limits.question();
+        let said = self
+            .program
+            .outputs(&[START_NOTHING, "ls", "--json"], &question);
+        match said.end {
+            End::Exited(0) => {}
+            // Where no server runs, no agent does. And a version that does not know these words cannot be asked.
+            NO_SERVER | UNKNOWN_WORDS => return Ok(None),
+            _ => return Err(NoAnswer),
         }
+        let ours = top(opening.dir);
+        for session in entries(&said.out, "sessions")? {
+            if session["label"] != opening.label {
+                continue;
+            }
+            let id = session["session_id"].as_str().ok_or(NoAnswer)?;
+            let said = self
+                .program
+                .outputs(&["block", "ls", "-s", id, "--json"], &question);
+            let blocks = match said.end {
+                End::Exited(0) => entries(&said.out, "blocks")?,
+                // It has been closed meanwhile.
+                NO_BLOCK => continue,
+                _ => return Err(NoAnswer),
+            };
+            for block in blocks {
+                // Only terminals have processes.
+                let creator = block["creator_name"].as_str();
+                if creator.is_some_and(|creator| creator != "com.superlogical.terminal") {
+                    continue;
+                }
+                let block = block["block_id"].as_str().ok_or(NoAnswer)?;
+                // What a person has opened beside the worker of this goal is no agent that nobody knows.
+                let old = opening.old.place;
+                if old.workspace() == Some(id) && old.pane() != Some(block) {
+                    continue;
+                }
+                let place = Place {
+                    pane: Some(block.into()),
+                    workspace: None,
+                };
+                let worker = Worker {
+                    name: opening.old.name,
+                    place: &place,
+                };
+                let Some(answer) = self.call(&worker, "process")? else {
+                    continue;
+                };
+                if !runs(&answer)? {
+                    continue;
+                }
+                let dirs = ["/child/cwd", "/foreground/cwd"];
+                let mut dirs = dirs.iter().filter_map(|dir| found(&answer, dir)).peekable();
+                // If Rex cannot tell where it works, a person has to look.
+                if dirs.peek().is_none() || dirs.any(|dir| top(Path::new(&dir)) == ours) {
+                    return Ok(Some(id.into()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn alive(&self, worker: &Worker) -> Result<bool, NoAnswer> {
         Ok(self.lives(worker)? == Some(true))
+    }
+}
+
+/// Does the program of a block still run, by the answer about its process?
+fn runs(answer: &Value) -> Result<bool, NoAnswer> {
+    let null = |field| answer.get(field).is_none_or(Value::is_null);
+    match answer.as_object() {
+        Some(fields) if !fields.is_empty() => Ok(!null("child") && null("last_exit")),
+        _ => Err(NoAnswer),
+    }
+}
+
+/// A list in an answer. Without any entry, it may be null.
+fn entries(answer: &[u8], list: &str) -> Result<Vec<Value>, NoAnswer> {
+    let answer: Value = serde_json::from_slice(answer).map_err(|_| NoAnswer)?;
+    match answer.get(list) {
+        Some(Value::Array(entries)) => Ok(entries.clone()),
+        Some(Value::Null) => Ok(Vec::new()),
+        _ => Err(NoAnswer),
     }
 }
 
@@ -130,6 +209,10 @@ impl Terminal for Rex {
     }
 
     fn open(&self, opening: &Opening) -> Result<Place, String> {
+        if let Some(session) = self.stray(opening).map_err(|NoAnswer| SILENT)? {
+            let who = format!("the agent {} in the session {session}", opening.old.name);
+            return Err(in_the_way(&who, opening.dir));
+        }
         // --keep-open leaves the session of an agent that has exited. Nobody needs it once a new one
         // starts. Only an agent that Rex says has ended is closed, never one that it just does not find.
         if let Some(old) = &opening.old.place.workspace

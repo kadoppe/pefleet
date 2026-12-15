@@ -463,6 +463,17 @@ impl Engine {
             settings: &self.settings,
             git: &git,
         };
+        // A launch and `continue` have just asked this. Everything else comes long after that, and the worker can have ended
+        // and somebody else can have its name.
+        if !matches!(what, What::Step | What::ResumedStep | What::CarryOn) {
+            let why = match facts::intruder(&self.settings, goal) {
+                Ok(why) => why.map(|why| facts::then_continue(&self.settings, goal, &why)),
+                Err(NoAnswer) => Some(facts::why_silent(&self.settings, goal)),
+            };
+            if let Some(why) = why {
+                return self.answer(queue, id, &|_| failed(&why));
+            }
+        }
         let prompt = requests.prompt(goal, what, text);
         // Only now, so that nothing can come between the answer and the reading of the files. The other requests use
         // none.

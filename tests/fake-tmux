@@ -108,7 +108,7 @@ target() { # target <arguments>: put what comes after -t into TARGET
 }
 
 run() {
-  local command="$1" to pane pid dead found=""; shift
+  local command="$1" to pane pid dead mark found=""; shift
   target "$@"; to="$TARGET"
   case "$command" in
     set-option)
@@ -133,7 +133,11 @@ run() {
         # Without remain-on-exit, the pane goes away with the agent
         [ "$dead" = 0 ] || { first_line "$STUB/tmux/$pane/remains" && [ "$LINE" = on ]; } || continue
         pid="900${pane#%}"; ! first_line "$STUB/procinfo/$pane" || pid="$LINE"
-        first_line "$STUB/tmux/$pane/mark"; echo "$pane|$pid|$dead|$LINE"
+        first_line "$STUB/tmux/$pane/mark"; mark="$LINE"
+        case "$*" in
+          *pane_start_path*) first_line "$STUB/panes/$pane"; echo "$dead|$pane|$mark|$LINE" ;;
+          *) echo "$pane|$pid|$dead|$mark" ;;
+        esac
       done
       [ -n "$found" ] || fail "no server running" ;;
     load-buffer) cat > "$STUB/buffer" ;;

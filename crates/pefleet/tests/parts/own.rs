@@ -309,9 +309,12 @@ fn accept_says_why_it_has_not_accepted() {
 fn continue_does_not_send_rules_from_the_repository() {
     let scene = Scene::new(&json!([{"name": "one", "prompt": "ONE"}]));
     scene.stage.agent("pf-a", "idle 1");
+    common::write(&scene.stage.stub.join("pane").join("pf-a"), "w1:p1");
     let mut goal = scene.goal();
     goal["status"] = "park".into();
     goal["workdir"] = goal["cwd"].clone();
+    // Without its place, the agent would not be the worker of this goal.
+    goal["pane"] = "w1:p1".into();
     scene.put(&json!([goal]));
     let mut command = scene.command(&["continue", "a", "go on"]);
     command.env("PEFLEET_HERDR", scene.herdr_after("agent get", "true"));

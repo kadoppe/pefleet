@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
-use crate::drivers::{self, Obstacle, Presence};
+use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
     CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
@@ -1218,17 +1218,28 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
             "{id}: {why}. The goal stays parked. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
         ));
     }
-    let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
-        Some(Presence::Alive { .. }) => true,
-        Some(Presence::Gone) | None => false,
-        // If it is there, the goal must not get a second one.
-        Some(Presence::NoAnswer) => {
-            return told(format!(
-                "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
-                facts::NO_ANSWER
-            ));
-        }
+    // If it is there, the goal must not get a second one.
+    let no_answer = || {
+        told(format!(
+            "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+            facts::NO_ANSWER
+        ))
     };
+    let mut alive = false;
+    if let Some(goal) = goal {
+        match facts::presence(&engine.settings, goal) {
+            Presence::Alive { .. } => match facts::intruder(&engine.settings, goal) {
+                Ok(None) => alive = true,
+                Ok(Some(why)) => {
+                    let why = facts::then_continue(&engine.settings, goal, &why);
+                    return told(format!("{id}: the goal stays parked, because {why}"));
+                }
+                Err(NoAnswer) => return no_answer(),
+            },
+            Presence::Gone => {}
+            Presence::NoAnswer => return no_answer(),
+        }
+    }
     let asked = engine.ask(Some(&id), &|known| Event::Continue {
         goal: id.clone(),
         text: text.clone(),

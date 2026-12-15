@@ -24,6 +24,18 @@ If the terminal does not answer, pefleet cannot know whether the worker is still
 
 If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. A goal that is about to start is parked. A [new worker for an errand](EXTENSIONS.md#if-the-worker-is-gone) does not start. If git cannot even be killed, the round hangs.
 
+## An agent that belongs to another goal
+
+A goal uses an agent that is already there only if it is its own: it is in the place that pefleet knows from the launch or from `adopt`, or it works in the worktree of the goal. You can move a worker to another place, and it stays the worker of its goal. Without worktrees, the directory of the goal counts instead once it has had a worker. Then pefleet cannot tell its worker from an agent with the same name that another queue has started in that directory.
+
+In Herdr and Orca, an agent with the right name can belong to somebody else: to a goal with the same ID that you have removed with `rm`, or in Herdr to a goal in another queue. pefleet types nothing into it and starts no second agent beside it. The goal is parked, and the reason names the agent, with its pane in Herdr and its process in Orca. `continue` refuses as long as the agent is there, and an errand fails.
+
+In Rex and tmux, pefleet knows a worker only by its place, so it does not take another agent for the worker. But before it starts a new one, it looks for an agent that was started for a goal with the same ID and works in the same checkout, which is the same worktree or, without worktrees, the same repository. If there is one, the goal is parked, or the errand fails, and the reason names the agent, with its session in Rex and its pane and server in tmux. An agent in another checkout does not matter. In Rex, a shell that you have opened in the session of a removed goal counts as well, because pefleet cannot tell the two apart. Without worktrees, so does the worker of another queue, if its goal has the same ID and works in the same repository. Until you close the old one, `list` says at a gate that the worker of the goal is gone, because the goal has none of its own. In Rex, this only finds a session that still has its label `pefleet:<id>`, and in tmux only an agent on the server that the settings name now.
+
+To close it in Rex, use `rex kill` with the session from the reason. In tmux, use `tmux -L <server> kill-pane -t <pane>`, with the pane in quotes.
+
+See what the agent is. If nobody needs it, close it, then use `continue`. If it works for another queue, leave it alone, remove the goal and add it with another ID. Do not just rename an agent that still works in the old worktree: a new goal in the same repository gets that worktree too.
+
 ## A worktree that is not whole
 
 Creating a worktree, merging into it, copying a directory into it and removing it may take 30 minutes each, because a large repository or a hook can need many. All other goals wait meanwhile. After that, git is stopped with everything it has started:

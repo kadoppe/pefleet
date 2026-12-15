@@ -1,9 +1,12 @@
 //! Goals with a worktree of their own
 
+use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::scene::{Scene, play, play_on_one_terminal};
+use serde_json::json;
+
+use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
 fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
@@ -549,5 +552,246 @@ fn nothing_can_wait_for_a_goal_that_has_left() {
         s.run("change c --not-after b");
         s.run("tidy");
         assert!(s.has_left("b"));
+    });
+}
+
+/// A goal was parked and removed, and its agent is still there. Then another one gets its ID, in another repository.
+fn add_again_beside_the_old_agent(s: &mut Scene) {
+    s.repository();
+    s.steps(&json!([
+        {"name": "impl", "prompt_file": "impl.md"},
+        {"name": "look", "type": "gate"},
+    ]));
+    s.run("add x 'The first'");
+    s.behave("x", "human");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("x"), "park");
+    s.run("rm x");
+    s.git("clone -q . ../other");
+    let old = s.worktree("x");
+    s.git(&format!("worktree remove '{}'", old.display()));
+
+    s.run("add x 'The second' --cwd ../other --base origin/main --steps-file steps.json");
+    s.behave("x", "working");
+    s.run("tick");
+    assert_eq!(s.status("x"), "park");
+}
+
+#[test]
+fn a_goal_does_not_take_over_the_agent_of_a_removed_one_with_its_id() {
+    for (terminal, place) in [("herdr", "in the pane w1:p1"), ("orca", "with the PID ")] {
+        play_only_on(terminal, |s| {
+            add_again_beside_the_old_agent(s);
+            let requests = s.prompts("x");
+            let reason = s.goal("x")["park_reason"].as_str().unwrap().to_string();
+            for part in ["the agent pf-x", place, "close it", "pefleet continue x"] {
+                assert!(reason.contains(part), "no {part:?} in: {reason}");
+            }
+
+            // Nothing is typed into it, and nothing starts beside it, whatever the person says.
+            let said = s.refused("continue x 'go on'");
+            assert!(said.contains("the agent pf-x"), "{said}");
+            s.run("reset x");
+            s.run("tick");
+            assert_eq!(s.status("x"), "park");
+            assert_eq!((s.prompts("x"), s.opened()), (requests, 1));
+            assert!(s.goal("x")["worktree"].is_null());
+
+            s.worker_exits("x");
+            s.run("continue x");
+            s.run("tick");
+            assert_eq!(s.status("x"), "running");
+            assert_eq!(s.opened(), 2);
+            let goal = s.goal("x");
+            let worktree = goal["worktree"].as_str().unwrap();
+            assert!(worktree.ends_with("other.worktrees/x"), "{worktree}");
+            assert!(
+                s.last_request("x")
+                    .contains(goal["base_commit"].as_str().unwrap())
+            );
+        });
+    }
+}
+
+/// `rm` keeps the worktree, so a goal that gets the same ID in the same repository would share it with the old agent. Rex
+/// and tmux find a worker only by its place, and the new goal has none.
+#[test]
+fn no_second_agent_starts_in_the_worktree_of_a_removed_goal() {
+    for (terminal, place) in [
+        ("rex", "the agent pf-x in the session session:1"),
+        ("tmux", "the agent pf-x in the pane %1 of the server "),
+    ] {
+        play_only_on(terminal, |s| {
+            s.repository();
+            s.run("add x 'The first'");
+            s.behave("x", "human");
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status("x"), "park");
+            s.run("rm x");
+
+            s.run("add x 'The second'");
+            s.behave("x", "working");
+            s.run("tick");
+            assert_eq!((s.opened(), s.prompts("x")), (1, 1));
+            assert_eq!(s.status("x"), "park");
+            let reason = s.goal("x")["park_reason"].as_str().unwrap().to_string();
+            for part in [place, "close it", "continue"] {
+                assert!(reason.contains(part), "no {part:?} in: {reason}");
+            }
+            assert!(s.run("list").contains(place));
+
+            // Whatever the person says
+            s.try_run("continue x 'go on'");
+            s.run("reset x");
+            s.run("tick");
+            assert_eq!(s.status("x"), "park");
+            assert_eq!((s.opened(), s.prompts("x")), (1, 1));
+
+            s.worker_exits("x");
+            s.run("continue x");
+            s.run("tick");
+            assert_eq!(s.status("x"), "running");
+            assert_eq!(s.prompts("x"), 2);
+        });
+    }
+}
+
+/// The same at a gate: the goal has no worker of its own, and an errand starts none beside the old agent.
+#[test]
+fn no_worker_for_an_errand_starts_beside_the_agent_of_a_removed_goal() {
+    for terminal in ["rex", "tmux"] {
+        play_only_on(terminal, |s| {
+            s.repository();
+            s.set("PEFLEET_WATCH_SECS", "0");
+            s.set("PEFLEET_ERRAND_NEW_WORKER", "1");
+            s.extension("ci", "printf 'k\\nFix it\\n'; exit 10");
+            s.steps(&json!([
+                {"name": "impl", "prompt": "I"},
+                {"name": "look", "type": "gate", "watch": ["ci"]},
+            ]));
+            s.run("add a A --steps-file steps.json");
+            s.behave("a", "human");
+            s.run("tick");
+            s.run("tick");
+            s.run("rm a");
+            s.run("add a A --steps-file steps.json");
+            s.edit("a", "step", json!(1));
+            s.edit("a", "status", json!("gate"));
+            let listed = s.run("list");
+            assert!(listed.contains("its worker is gone"), "{listed}");
+            s.run("tick");
+            assert_eq!((s.opened(), s.prompts("a")), (1, 1));
+            assert_eq!(s.goal("a")["errands"][0]["result"], "failed");
+            let said = "ERRAND a: failed: the agent pf-a in the ";
+            assert!(s.log().contains(said), "{}", s.log());
+        });
+    }
+}
+
+/// In another repository it does not disturb the old one. In Rex, it may also be that of another queue.
+#[test]
+fn an_agent_with_the_same_id_elsewhere_keeps_no_goal_from_starting() {
+    for terminal in ["rex", "tmux"] {
+        play_only_on(terminal, |s| {
+            s.repository();
+            s.run("add x 'The first'");
+            s.behave("x", "human");
+            s.run("tick");
+            s.run("tick");
+            s.run("rm x");
+            s.git("clone -q . ../other");
+            s.run("add x 'The second' --cwd ../other --base origin/main");
+            s.behave("x", "working");
+            s.run("tick");
+            assert_eq!((s.status("x").as_str(), s.prompts("x")), ("running", 2));
+        });
+    }
+}
+
+/// The worker of a goal at a gate is gone, and another queue has started one for a goal with the same ID.
+#[test]
+fn an_errand_does_not_go_to_the_agent_of_another_queue() {
+    play_only_on("herdr", |s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.extension("ci", "printf 'k\\nFix it\\n'; exit 10");
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "watch": ["ci"]},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.worker_exits("a");
+        s.agent_comes("pf-a", "w9:p1");
+        fs::write(s.stage.stub.join("cwd").join("pf-a"), "/somewhere/else").unwrap();
+        s.stage.agent("pf-a", "idle 1");
+        s.edit("a", "step", json!(1));
+        s.edit("a", "status", json!("gate"));
+        s.run("tick");
+        assert_eq!(s.prompts("a"), 1);
+        assert_eq!(s.goal("a")["errands"][0]["result"], "failed");
+        let said = "ERRAND a: failed: the agent pf-a in the pane w9:p1 (/somewhere/else)";
+        assert!(s.log().contains(said), "{}", s.log());
+    });
+}
+
+/// An agent belongs to its goal also after a person has moved it, with and without a worktree.
+#[test]
+fn a_worker_that_was_moved_gets_the_next_step() {
+    for worktrees in [true, false] {
+        play_only_on("herdr", |s| {
+            if worktrees {
+                s.repository();
+            }
+            s.steps(&json!([
+                {"name": "impl", "prompt": "I"},
+                {"name": "look", "type": "gate"},
+                {"name": "more", "prompt": "M"},
+            ]));
+            s.run("add a A --steps-file steps.json");
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status("a"), "gate");
+            s.agent_is_now("a", "pf-a", "w9:p1");
+            s.behave("a", "working");
+            s.run("approve a");
+            s.run("tick");
+            assert_eq!((s.status("a").as_str(), s.prompts("a")), ("running", 2));
+            assert_eq!(s.opened(), 1);
+
+            // The same name in another place is somebody else.
+            let cwd = s.stage.stub.join("cwd").join("pf-a");
+            fs::write(cwd, "/somewhere/else").unwrap();
+            s.edit("a", "status", json!("park"));
+            let said = s.refused("continue a");
+            assert!(said.contains("the pane w9:p1 (/somewhere/else)"), "{said}");
+            assert_eq!(s.prompts("a"), 2);
+        });
+    }
+}
+
+/// The same for a goal that is under way: its worker has ended, and nobody has noticed before the name was taken again.
+#[test]
+fn a_nudge_does_not_go_to_the_agent_of_another_queue() {
+    play_only_on("herdr", |s| {
+        s.repository();
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.worker_exits("a");
+        s.agent_comes("pf-a", "w9:p1");
+        fs::write(s.stage.stub.join("cwd").join("pf-a"), "/somewhere/else").unwrap();
+        s.stage.agent("pf-a", "idle 9");
+        // It has been idle for long enough.
+        s.edit("a", "idle_since", json!(1));
+        s.run("tick");
+        assert_eq!((s.status("a").as_str(), s.prompts("a")), ("park", 1));
+        let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        assert!(
+            reason.contains("the agent pf-a in the pane w9:p1"),
+            "{reason}"
+        );
     });
 }

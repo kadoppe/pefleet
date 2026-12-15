@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=255-751483063
+GENERAL_TESTS=241-1290030853
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -1061,7 +1061,7 @@ test_clean_keeps_commits_that_are_on_no_branch() {
 }
 
 # What a crash leaves after git has removed the worktree
-test_clean_finishes_a_removal_that_was_cut_off() {
+terminal_test_clean_finishes_a_removal_that_was_cut_off() {
   setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
   set_queue '.goals[0] |= (.cleaning = .workdir | del(.workdir))'; git worktree remove "$WT/a"
   has "$(p clean 2>&1)" "CLEAN a: removed the worktree $WT/a"
@@ -1478,7 +1478,7 @@ terminal_test_reject_rewinds_with_feedback_and_new_token() {
   eq gate "$(status a)" "after the rework the goal stops at the gate again"
 }
 
-test_stale_declaration_is_ignored_after_reject() {
+terminal_test_stale_declaration_is_ignored_after_reject() {
   add_gated a
   quiet p tick; quiet p tick
   behave a silent
@@ -1527,7 +1527,7 @@ terminal_test_continue_sends_step_and_feedback_that_never_arrived() {
   quiet p tick; eq gate "$(status a)"
 }
 
-test_continue_without_worker_restarts_the_same_step() {
+terminal_test_continue_without_worker_restarts_the_same_step() {
   add_gated a
   quiet p tick; quiet p tick; quiet p approve a
   behave a human
@@ -2144,7 +2144,7 @@ transcript_background() {
      else empty end)' > "$dir/session-$id.jsonl"
 }
 
-test_idle_worker_with_a_background_command_is_not_nudged() {
+terminal_test_idle_worker_with_a_background_command_is_not_nudged() {
   export PEFLEET_IDLE_GRACE_SECS=60
   quiet p add a "A"; behave a silent
   quiet p tick; age_start a
@@ -2325,7 +2325,7 @@ test_reached_commit_is_that_of_the_goals_branch() {
   eq "$(git rev-parse pefleet/a)" "$(field a .reached.g.commit)"
 }
 
-test_home_with_an_ampersand() {
+terminal_test_home_with_an_ampersand() {
   mkdir -p "$T/a & b"; export PEFLEET_HOME="$T/a & b/state"; p init >/dev/null; setup_repo
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}}]')"
   quiet p tick; mkdir -p "$PEFLEET_HOME/goals/a"; touch "$PEFLEET_HOME/goals/a/a.md"
@@ -2363,7 +2363,7 @@ prompts() { calls "^agent prompt pf-$1"; }
 notices() { cat "$STUB/notify.log" 2>/dev/null | grep -c -- "${1:-}" || true; }
 set_queue() { jq "$1" "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
 
-test_errand_fixes_what_a_watcher_found() {
+terminal_test_errand_fixes_what_a_watcher_found() {
   export PEFLEET_WATCH_SECS=0
   echo 'test -e fixed.txt || { printf "conflict:1\nMerge main\n\nIt conflicts in a.txt\n"; exit 10; }' | ci
   add_watched a; quiet p tick; behave a make:fixed.txt; echo 'Be brief.' | home_file rules/all.md
@@ -2504,7 +2504,7 @@ killed_while_sending() {
   ( set -m; PEFLEET_HERDR="$T/herdr" bash -c 'echo $$ > "$0/round.pid"; exec "$1" tick' "$T" "$PEFLEET" & wait $! ) >/dev/null 2>&1
 }
 
-test_process_that_is_killed_while_sending_an_errand() {
+herdr_test_process_that_is_killed_while_sending_an_errand() {
   killed_while_sending "kill -9 -- -\$(cat '$T/round.pid')"
   ok has_field a .errand; eq null "$(field a .errand.sent_at)"; ng quiet p approve a
   quiet p tick
@@ -2524,7 +2524,7 @@ test_run_does_not_end_during_an_errand() {
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
 }
 
-test_run_stays_for_a_watched_done_goal_while_its_worker_lives() {
+terminal_test_run_stays_for_a_watched_done_goal_while_its_worker_lives() {
   at_watched_gate a; quiet p approve a; export PEFLEET_WAIT_HUMAN=1
   start_run; sleep 2.5; ok kill -0 "$RUN_PID"; rm "$STUB/agents/pf-a"
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
@@ -2562,7 +2562,7 @@ errand_fails() {
   echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
 }
 terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_gone() { errand_fails gone; }
-test_errand_that_fails_leaves_the_goal_at_its_gate_silent() { errand_fails silent; }
+terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_silent() { errand_fails silent; }
 terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() { errand_fails nodeliver; }
 
 test_watcher_that_never_knows_bothers_nobody() {
@@ -2590,14 +2590,14 @@ test_person_is_notified_again_after_an_errand_and_at_another_stop() {
   eq gate "$(status a)"; eq 3 "$(notices 'needs a person')"
 }
 
-test_worker_that_only_looks_busy_is_watched_unless_its_agent_runs() {
+terminal_test_worker_that_only_looks_busy_is_watched_unless_its_agent_runs() {
   at_watched_gate a; local n; n=$(looks a); export PEFLEET_IDLE_GRACE_SECS=60
   age_start a; echo "working 50" > "$STUB/agents/pf-a"; transcript a 5; quiet p tick; eq "$n" "$(looks a)"
   transcript a 100; quiet p tick; eq $((n + 1)) "$(looks a)"
   echo "idle 51" > "$STUB/agents/pf-a"; transcript_agent a 100; quiet p tick; eq $((n + 1)) "$(looks a)"
 }
 
-test_worker_that_gets_busy_while_the_watcher_runs() {
+terminal_test_worker_that_gets_busy_while_the_watcher_runs() {
   at_watched_gate a
   echo "echo 'working 50' > '$STUB/agents/pf-a'; printf 'k\nFix it\n'; exit 10" | ci; quiet p tick
   eq 1 "$(prompts a)"; eq null "$(field a .errands)"; eq true "$(field a .errand_wait)"
@@ -2986,7 +2986,7 @@ herdr_test_adopted_agent_without_a_name_is_taken_by_its_pane() {
   quiet p tick; quiet p tick; eq 0 "$(opened)"; eq "4/5 split" "$(step x)"
 }
 
-test_adopted_goal_without_agent_starts_one_in_the_worktree() {
+terminal_test_adopted_goal_without_agent_starts_one_in_the_worktree() {
   existing_work; export PEFLEET_WORKTREE_SETUP="touch ran-setup"
   adopt review --worktree "$OLD" --cwd "$T/repo/sub" >/dev/null 2>&1
   eq "$OLD/sub" "$(field x .workdir)"; quiet p tick; eq 0 "$(opened)"
@@ -3131,7 +3131,7 @@ herdr_test_adopt_is_not_interrupted_between_rename_and_write() {
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }
 
-test_late_declaration_on_parked_goal_is_flagged_not_completed() {
+terminal_test_late_declaration_on_parked_goal_is_flagged_not_completed() {
   quiet p add a "A" --timeout-min 0; behave a working
   quiet p add b "B" --after a
   park_by_timeout a
@@ -3673,7 +3673,7 @@ test_tidy_notices_a_goal_that_starts_from_the_branch() {
   quiet p tidy; ok test -e "$T/happened"; eq "done" "$(status a)"; ok has_branch pefleet/a
 }
 
-test_tidy_notices_a_worker_that_starts_meanwhile() {
+terminal_test_tidy_notices_a_worker_that_starts_meanwhile() {
   finished a b; merged a; merged b; before_git "worktree remove" "echo 'working 50' > '$STUB/agents/pf-b'"
   quiet p tick; gone a; whole b "in main, its worker is working"
 }
