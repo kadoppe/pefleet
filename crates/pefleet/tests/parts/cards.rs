@@ -563,10 +563,24 @@ fn wait_tells_the_author_of_an_answer_at_once_and_others_later() {
     assert!(!wait("me", &[]).contains(ANSWER));
     let memory = scene.dir("web/.pefleet/wait.json");
     let mut known: Value = serde_json::from_str(&read(&memory)).unwrap();
-    let key = known["answers"].as_object().unwrap().keys().next().unwrap();
-    known["answers"] = json!({key.clone(): now - 601});
+    let key = known["answers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    known["answers"] = json!({key.clone(): now - 601, format!("{key} author"): now - 601});
     write(&memory, &known.to_string());
     assert!(wait("me", &[]).contains(ANSWER));
+
+    // The author hears of it at once, also if somebody else knows it already.
+    let others = json!({key.clone(): common::now()});
+    known["answers"] = others;
+    write(&memory, &known.to_string());
+    assert!(wait("me", &[]).contains(ANSWER));
+    assert!(!wait("me", &[]).contains(ANSWER));
+    assert!(!wait("other", &[]).contains(ANSWER));
 
     // Somebody else hears of it when the author has not come.
     let mut answers = scene.the_card()["answers"].clone();
@@ -622,4 +636,25 @@ fn a_session_without_a_queue_can_wait_for_its_own_card() {
     let said = scene.says("web", &wait);
     assert!(said.contains("answer: ask has an answer"), "{said}");
     assert!(!scene.dir("web/.pefleet/wait.json").exists());
+}
+
+#[test]
+fn an_answer_of_a_later_version_is_not_lost() {
+    let scene = Scene::new();
+    scene.says("web", &ASK);
+    scene.answer("later", "x", common::now());
+    let mut answers = scene.the_card()["answers"].clone();
+    answers[0]["more"] = json!(3);
+    scene.edit("answers", answers.clone());
+    for words in [&TAKE[..], &ASK] {
+        let refused = scene.run("web", words);
+        assert_eq!(refused.code, Some(1), "{}", refused.out);
+        assert!(!refused.err.contains("no open card"), "{}", refused.err);
+    }
+    assert_eq!(scene.the_card()["answers"][0]["more"], 3);
+    // What it knows, it uses, and it keeps the rest.
+    answers[0]["answer"] = json!("yes");
+    scene.edit("answers", answers);
+    scene.says("web", &TAKE);
+    assert_eq!(scene.the_card()["answers"][0]["more"], 3);
 }

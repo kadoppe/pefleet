@@ -172,6 +172,7 @@ impl Watcher {
                 let left = left.map(|card| {
                     let mut entry = alone(card, now);
                     let goal = queue.goal(&card.name);
+                    // Also if this is false, the key says that it is not the entry of the goal itself.
                     entry["moved_on"] = (card.fit(goal, None, None) == Fit::Over).into();
                     entry["fit"] = json!(Fit::Now);
                     entry
@@ -293,6 +294,7 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
             via: String::new(),
             taken_at: None,
             taken_by: None,
+            rest: Default::default(),
         };
         card.may_answer(&answer).is_ok()
     };

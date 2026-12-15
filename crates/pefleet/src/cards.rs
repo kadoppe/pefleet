@@ -133,8 +133,18 @@ impl Cards {
         let Ok(file) = File::open(self.dir.join(OPEN)) else {
             return false;
         };
-        let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
-        locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        let is_held = || {
+            let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
+            locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        };
+        // Another command that looks has it for a moment too, and a view keeps it.
+        (0..3).all(|_| {
+            let is_held = is_held();
+            if is_held {
+                thread::sleep(Duration::from_millis(10));
+            }
+            is_held
+        })
     }
 
     /// For whoever changes something. Two sessions can do that at the same moment, and tidying moves the cards of others.

@@ -212,18 +212,30 @@ fn a_text_typed_in_the_view_reaches_the_agent_and_its_report_comes_back() {
 
         send(&mut view, "a");
         view.wait_until_it_shows("To the agent, about");
-        send_later(&mut view, "\u{307e}\u{305a}CSV\u{3002}\nqyu \u{6b21}");
+        // What was sent is there again.
+        send_later(&mut view, "!");
         send_later(&mut view, "\r");
         view.wait_until_it_shows("Not read yet.");
         let answer = taken(s);
         assert_eq!(answer["answer"], "text", "{answer}");
         assert_eq!(
-            answer["text"], "\u{307e}\u{305a}CSV\u{3002}\nqyu \u{6b21}",
+            answer["text"], "\u{307e}\u{305a}CSV\u{3002}\nqyu \u{6b21}!",
             "{answer}"
         );
         let screen = view.wait_until_it_shows(" ago. Read ");
         assert!(!screen.contains("Not here"), "{screen}");
         assert!(!screen.contains("u take back"), "{screen}");
+        // Another question with the same name is as new as with another one.
+        let before = s.notices();
+        s.run("card release card.json --from notes");
+        s.run("card release card.json --from notes");
+        assert_eq!(s.notices(), before + 1);
+        view.wait_until_it_shows("y yes");
+        send(&mut view, "y");
+        view.wait_until_it_shows("Answer yes to");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        assert_eq!(taken(s)["answer"], "yes");
         s.run("card --close release --say 'CSV it is.'");
         let screen = view.wait_until_it_shows("CSV it is.");
         assert!(screen.contains(" DONE"), "{screen}");
@@ -257,6 +269,48 @@ fn keys_that_come_in_one_piece_answer_nothing() {
             s.refused("card --take release")
                 .contains("nobody has answered")
         );
+        // While somebody writes, only an enter that comes alone sends, and not right after the place has opened.
+        for parts in [&["one\rtwo\r"][..], &["\r\r"], &["one\r", "two\r"]] {
+            send(&mut view, "a");
+            view.wait_until_it_shows("To the agent, about");
+            thread::sleep(Duration::from_millis(500));
+            for part in parts {
+                send(&mut view, part);
+            }
+            thread::sleep(Duration::from_millis(500));
+            let refused = s.refused("card --take release");
+            assert!(refused.contains("nobody has answered"), "{parts:?}");
+            send(&mut view, "\x1b");
+            view.wait_until_it_shows("  y yes");
+        }
+        // A paste in pieces, of which one is only the end of a line
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "one");
+        send_later(&mut view, "\r");
+        thread::sleep(Duration::from_millis(5));
+        send(&mut view, "two");
+        view.wait_until_it_shows("two");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        send(&mut view, "\x1b");
+        view.wait_until_it_shows("  y yes");
+        // A long paste without marks. What is behind it presses no keys either.
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        thread::sleep(Duration::from_millis(500));
+        send(&mut view, &format!("{}n", "xxx\r".repeat(700)));
+        thread::sleep(Duration::from_millis(700));
+        let screen = view.wait_until_it_shows("To the agent, about");
+        assert!(!screen.contains("Answer no to"), "{screen}");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        send(&mut view, "\x1b");
+        view.wait_until_it_shows("  y yes");
         // Something has written over the view. That says nothing about the answer.
         send(&mut view, "y\x0c");
         view.wait_until_it_shows("Answer yes to");

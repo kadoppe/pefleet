@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use pefleet_kernel::cards::{Card, Fit, Stop, Text, is_name};
+use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, is_name};
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue};
@@ -126,7 +126,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return told(format!("{name} has moved on in the meantime"));
     }
     let before = locked.same(&card);
-    let is_first = before.is_none();
+    // After an answer, the same name is for another question.
+    let is_first = before
+        .as_ref()
+        .is_none_or(|before| !before.answers.is_empty());
     if let Some(before) = before {
         need_no_answer(engine, &before)?;
         if !before.answers.is_empty() {
@@ -212,6 +215,12 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
     let Some(last) = card.answers.last_mut() else {
         return told(format!("nobody has answered {name} yet"));
     };
+    if let Kind::Other(kind) = &last.answer {
+        return told(format!(
+            "this pefleet does not know the answer \"{}\". A later version has written it, so use that one",
+            harmless(kind).collect::<String>()
+        ));
+    }
     let is_mine = me.is_some() && last.taken_by == me;
     if let Some(at) = last.taken_at.filter(|_| !is_mine && !wish.again) {
         let who = match last.taken_by {
@@ -240,7 +249,11 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         .and_then(|()| out.flush())
         .map_err(|error| format!("cannot print the answer, so it still waits: {error}"))?;
     if is_new || !is_mine {
-        locked.write(&card)?;
+        locked.write(&card).map_err(|error| {
+            format!(
+                "{error}. So the answer above still counts as unread, and somebody else can get it or the person can take it back. Do not act on it, and try again"
+            )
+        })?;
     }
     if let Some(Fit::Changed | Fit::Over) = fit {
         complain(

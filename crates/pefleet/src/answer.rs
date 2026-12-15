@@ -35,6 +35,8 @@ pub enum Say<'a> {
 pub fn give(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
     let shown: Card = serde_json::from_value(entry["card"].clone())
         .map_err(|_| "There is no card that can be answered.".to_string())?;
+    // What was answered since then is not in the `id`.
+    let is_as_shown = |card: &Card| card.answers == shown.answers;
     let begun = Instant::now();
     let locked = cards.lock(|| begun.elapsed() > PATIENCE);
     let locked = locked.map_err(|why| match begun.elapsed() > PATIENCE {
@@ -49,6 +51,10 @@ pub fn give(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, 
     }
     let (answer, option, text) = match say {
         Say::Back => {
+            let at = |card: &Card| card.answers.last().map(|last| last.at);
+            if at(&card) != at(&shown) {
+                return Err("There is another answer now. Look at that first.".into());
+            }
             if card.waiting_answer().is_none() {
                 return Err(match card.answers.is_empty() {
                     true => "There is nothing to take back.".into(),
@@ -79,8 +85,14 @@ pub fn give(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, 
         via: via.into(),
         taken_at: None,
         taken_by: None,
+        rest: Default::default(),
     };
     card.may_answer(&answer)?;
+    // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
+    // the same for a second time.
+    if !is_as_shown(&card) {
+        return Err("Somebody has read an answer in the meantime. Look at that first.".into());
+    }
     let given = given(&answer);
     card.answers.push(answer);
     locked.write(&card)?;
@@ -125,5 +137,66 @@ fn run(editor: &str, file: &Path) -> Result<(), String> {
         false => Err(format!(
             "The editor \"{editor}\" has failed ({ended}), so the text is as it was."
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Given;
+    use serde_json::json;
+
+    /// The directory of a user with one open card, and what the view has of that
+    fn one_card(scratch: &Scratch) -> (Cards, Value) {
+        let given = Given {
+            environment: [("XDG_STATE_HOME".into(), scratch.path().into())].into(),
+            executable: "pefleet".into(),
+            arguments: Vec::new(),
+            dir: scratch.path().into(),
+        };
+        let cards = Cards::of(Some(&given)).unwrap();
+        let card = json!({"name": "ask", "goal": null, "home": null, "dir": "/somewhere", "from": "me", "by": null,
+            "asked_at": 5, "title": "T", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+            "stop": null, "commit": null, "files": ""});
+        let card: Card = serde_json::from_value(card).unwrap();
+        cards.lock(|| false).unwrap().write(&card).unwrap();
+        let shown = shown(&cards);
+        (cards, shown)
+    }
+
+    fn shown(cards: &Cards) -> Value {
+        json!({"card": cards.all()[0]})
+    }
+
+    fn take(cards: &Cards) {
+        let mut card = cards.all().remove(0);
+        card.answers.last_mut().unwrap().taken_at = Some(now());
+        cards.lock(|| false).unwrap().write(&card).unwrap();
+    }
+
+    #[test]
+    fn nobody_answers_without_having_seen_the_answer_before() {
+        let scratch = Scratch::new("test").unwrap();
+        let (cards, old) = one_card(&scratch);
+        give(&cards, &old, Say::No, "").unwrap();
+        let refused = give(&cards, &old, Say::Yes, "").unwrap_err();
+        assert!(refused.contains("already"), "{refused}");
+        let waiting = shown(&cards);
+        take(&cards);
+        // Neither the opposite nor the same once more
+        for say in [Say::Yes, Say::No, Say::Text("a")] {
+            let refused = give(&cards, &old, say, "").unwrap_err();
+            assert!(refused.contains("Look at that first"), "{refused}");
+        }
+        let late = give(&cards, &waiting, Say::Back, "").unwrap_err();
+        assert!(late.contains("Too late"), "{late}");
+        assert_eq!(cards.all()[0].answers.len(), 1);
+        // Whoever has seen it can say more.
+        give(&cards, &shown(&cards), Say::Text("a"), "").unwrap();
+        // This is not the answer that was on the screen.
+        let refused = give(&cards, &waiting, Say::Back, "").unwrap_err();
+        assert!(refused.contains("another answer"), "{refused}");
+        give(&cards, &shown(&cards), Say::Back, "").unwrap();
+        assert_eq!(cards.all()[0].answers.len(), 1);
     }
 }

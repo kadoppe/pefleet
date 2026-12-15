@@ -271,17 +271,21 @@ impl Position {
             let key = format!("{} {}", cards::key(card), answer.at);
             // If the clock was set back, nobody waits for it to catch up.
             let passed = |since: Time, secs| !(since..since + secs).contains(&now);
-            let before = self.answers.get(&key).copied();
+            // That others know it already tells the author nothing.
+            let own_key = format!("{key} author");
             let is_mine = me.is_some() && card.by.as_deref() == me;
-            let is_due = match before {
+            let before = |key: &String| self.answers.get(key).copied();
+            let is_due = match before(if is_mine { &own_key } else { &key }) {
                 Some(before) => passed(before, TELL_AGAIN),
                 None => is_mine || passed(answer.at, FOR_AUTHOR),
             };
             if is_due {
                 events.extend(answered(engine, card));
             }
-            if let Some(at) = before.filter(|_| !is_due).or(is_due.then_some(now)) {
-                told.insert(key, at);
+            for (key, is_told) in [(key, is_due), (own_key, is_due && is_mine)] {
+                if let Some(at) = is_told.then_some(now).or(before(&key)) {
+                    told.insert(key, at);
+                }
             }
         }
         // What is not waiting any more is forgotten.

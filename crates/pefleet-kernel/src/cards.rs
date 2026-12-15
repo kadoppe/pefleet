@@ -207,13 +207,16 @@ impl Stop {
 }
 
 /// What kind of answer a person has given
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Yes,
     No,
     Option,
     Text,
+    /// From a later version. Without this, nobody could read the card any more, and a new one would replace it.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// What the person has answered to a card
@@ -230,6 +233,9 @@ pub struct Answer {
     /// When an agent has read it, and which session that was, if that is known. From then on, it is used.
     pub taken_at: Option<Time>,
     pub taken_by: Option<String>,
+    /// What a later version has written
+    #[serde(flatten)]
+    pub rest: Map,
 }
 
 /// A card as it is kept

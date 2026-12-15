@@ -570,3 +570,60 @@ fn a_question_of_a_worker_says_so() {
             .contains("Written by the worker of web/filter, not by")
     );
 }
+
+#[test]
+fn a_question_ends_when_somebody_else_has_answered() {
+    let mut view = View::at_question((140, 40));
+    view.say("y", None);
+    view.question()["card"]["answers"] = json!([{"answer": "no", "at": NOW, "taken_at": NOW}]);
+    let text = view.text();
+    assert!(text.contains("There is an answer already."), "{text}");
+    assert_eq!(view.say("\r", None), []);
+}
+
+#[test]
+fn nothing_is_answered_while_the_terminal_shows_nothing() {
+    for begun in ["", "y", "atext"] {
+        let mut view = View::at_question((140, 40));
+        view.say(begun, None);
+        view.size = (30, 40);
+        view.draw();
+        assert_eq!(view.say("y\r", None), [], "{begun:?}");
+        // With room for one of the two, what is asked about is in view.
+        view.size = (50, 14);
+        let text = view.text();
+        if !begun.is_empty() {
+            assert!(text.contains("The last version is three"), "{text}");
+            assert_eq!(view.say("\r", None).len(), 1, "{begun:?}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_beside_its_own_goal_can_be_chosen() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    // The goal is on an errand, whose worker is at a dialog. So its card is not with it.
+    let mut left = view.entries(0)[0].clone();
+    left["moved_on"] = false.into();
+    left["rank"] = 3.into();
+    view.entries(0).push(left);
+    view.draw();
+    let mut places = Vec::new();
+    for _ in 0..4 {
+        view.say("j", None);
+        places.push(view.reader.at);
+    }
+    assert_eq!(places, [1, 2, 3, 4]);
+}
+
+#[test]
+fn a_text_that_was_taken_back_can_be_written_better() {
+    let mut view = View::at_question((140, 40));
+    view.question()["keys"]["back"] = true.into();
+    view.question()["answered"] =
+        json!({"state": "waiting", "given": {"answer": "text", "text": "long", "at": NOW}});
+    assert_eq!(view.say("u", None).len(), 1);
+    view.say("a", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "long"));
+}

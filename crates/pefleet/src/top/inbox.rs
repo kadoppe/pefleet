@@ -37,6 +37,8 @@ const UNREAD: i64 = 120;
 /// How long after a question has appeared no key counts. A text that is pasted or meant for another window can have an
 /// enter in it, and that must not answer anything.
 const GUARD: Duration = Duration::from_millis(300);
+/// How many milliseconds after an enter nothing may come, so that it sends a text
+const PIECE: u64 = 50;
 /// The most lines of a text that can be seen while somebody writes it
 const LINES: usize = 6;
 
@@ -151,7 +153,7 @@ fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>> {
                     "{place}\n{}\n{name}\n{}\n{}",
                     goal.is_empty(),
                     value["closed_at"],
-                    value["moved_on"] == true
+                    value["moved_on"].is_boolean()
                 ),
                 name: shown,
                 queue,
@@ -558,6 +560,13 @@ impl Reader {
                 self.mode = Mode::Look;
                 self.note = Some("The card has changed. Nothing was answered.".into());
             }
+            // Another view was faster, or this is the own answer from a moment ago.
+            (Mode::Ask(held, _), Some(at))
+                if entries[at].value["card"]["answers"] != held.value["card"]["answers"] =>
+            {
+                self.mode = Mode::Look;
+                self.note = Some("There is an answer already. Look at that first.".into());
+            }
             _ => {}
         }
         match found {
@@ -591,6 +600,10 @@ impl Reader {
         if matches!(self.mode, Mode::Look) {
             self.note = None;
             return self.look(key, entries);
+        }
+        // The terminal has become too small to show anything.
+        if !self.reads {
+            return Act::Nothing;
         }
         self.note = None;
         match &mut self.mode {
@@ -663,6 +676,8 @@ impl Reader {
     }
 
     fn answer(&mut self, key: char, entry: &Entry) -> Act {
+        // It stays in view if the terminal gets smaller meanwhile.
+        self.open = true;
         let say = match key {
             'y' if entry.offers("yes") => Say::Yes,
             'n' if entry.offers("no") => Say::No,
@@ -714,7 +729,17 @@ impl Reader {
                     mode => *mode = Mode::Look,
                 }
             }
-            Ok(_) if back => self.note = Some("Taken back.".into()),
+            Ok(_) if back => {
+                self.note = Some("Taken back.".into());
+                // To write it better, and not once more
+                if let Some(entry) = entries.get(self.at) {
+                    let given = &entry.value["answered"]["given"];
+                    if given["answer"] == "text" {
+                        let text = text_of(given, "text").into();
+                        self.drafts.entry(entry.key.clone()).or_insert(text);
+                    }
+                }
+            }
             Ok(given) => {
                 if let Mode::Write(held, _) = &self.mode {
                     self.drafts.remove(&held.key);
@@ -817,6 +842,7 @@ struct Look<'a> {
 fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
     let (width, height) = look.size;
     let mut grid = if width < small::LEAST.0 || height < small::LEAST.1 {
+        reader.reads = false;
         too_small(look.size)
     } else {
         let names = queue_names(objects);
@@ -1197,22 +1223,31 @@ fn show(
         let Some(mut keys) = keys else {
             return Ok(End::Left);
         };
+        let is_early = since.elapsed() < GUARD;
+        // A paste without marks can come in pieces, and one can end at the end of a line.
+        while matches!(reader.mode, Mode::Write(..)) && keys.last() == Some(&Key::Enter) {
+            match screen.keys(PIECE) {
+                Some(more) if more.is_empty() => break,
+                Some(more) => keys.extend(more),
+                None => return Ok(End::Left),
+            }
+        }
         // Ctrl-L, as elsewhere: something has written over the view. It has nothing to do with the other keys.
         let before = keys.len();
         keys.retain(|key| *key != Key::Char('\u{c}'));
         if keys.len() < before {
             screen.forget();
         }
-        let is_early = since.elapsed() < GUARD;
         if is_early && matches!(reader.mode, Mode::Ask(..)) {
             keys.retain(|key| *key == Key::Char('\u{3}'));
         }
         let names = queue_names(&objects);
         let entries = entries(&objects, &names);
-        let count = keys.len();
-        for (key, n) in keys.into_iter().zip(1..) {
+        // A person presses enter alone. Together with something else, it is from a paste.
+        let may_send = keys.len() == 1 && !is_early;
+        for key in keys {
             let mode = mem::discriminant(&reader.mode);
-            match reader.press(key, &entries, n == count && !is_early) {
+            match reader.press(key, &entries, may_send) {
                 Act::Nothing => {}
                 Act::Leave => return Ok(End::Left),
                 Act::Diff => {

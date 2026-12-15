@@ -8,5 +8,5 @@
 ### Changed
 
 - `pefleet inbox` has the keys of vim: `j`, `k`, `g`, `G`, Ctrl-D and Ctrl-U. The arrows still work.
-- What you paste into `pefleet top` or `pefleet inbox` no longer presses keys there.
+- What you paste into `pefleet top` or `pefleet inbox` no longer presses keys there, if the terminal marks what is pasted, as most do.
 - `pefleet card` does not replace or close a card with an answer that nobody has read.

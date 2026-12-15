@@ -271,7 +271,7 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 
 **Writing a text.** The lines at the bottom are for a few words, and enter sends them.
 
-- Ctrl-J or Alt-enter begins a new line. What you paste can have several lines and is never sent by itself.
+- Ctrl-J or Alt-enter begins a new line. What you paste can have several lines, and its line ends send nothing. Most terminals mark what is pasted. In one that does not, pefleet can only go by the time between keys.
 - Left and right, Ctrl-A, Ctrl-E, Ctrl-W and Ctrl-U do what they do in a shell. Up and down scroll the card.
 - Ctrl-G opens the text in your editor, from `VISUAL` or `EDITOR`, or else `vi`. When you leave it, the text is at the bottom again. Only enter sends it.
 - Esc closes the place and keeps what you have written until you leave `inbox`.

@@ -721,7 +721,9 @@ impl Screen {
         if !keys.is_empty() {
             return Some(keys);
         }
-        let pasting = self.typed.starts_with(PASTE);
+        // The mark itself can come in parts. No key begins like this and ends before it.
+        let pasting = self.typed.starts_with(PASTE)
+            || (self.typed.len() > 2 && PASTE.starts_with(&self.typed));
         if pasting && self.heard.elapsed() > REST {
             self.typed.clear();
         }
