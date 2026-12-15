@@ -305,6 +305,7 @@ impl Player {
                         goal,
                         seen,
                         reason: "no room".into(),
+                        may_pass: self.rng.chance(50),
                     },
                 }
             }

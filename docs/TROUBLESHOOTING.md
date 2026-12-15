@@ -26,10 +26,10 @@ If git does not answer a question within 60 seconds, the round goes on with the 
 
 ## An agent that does not start
 
-Some reasons pass by themselves, so pefleet waits for a minute (`PEFLEET_START_RETRY_SECS`) and tries once more before it parks the goal. The log has a line with `there is another attempt` and the reason. All other goals wait meanwhile, and once more for each goal that meets such a reason. These reasons may pass:
+Some reasons pass by themselves, so pefleet tries once more before it parks the goal, in the first round after a minute. The log has a line with `there is another attempt` and the reason, and `list` says when it is due. Until then the goal stays `launching` and keeps its slot and its resources, and the other goals go on. If the daemon stops meanwhile, the next one makes the attempt. An [errand](EXTENSIONS.md#if-the-worker-is-gone) that waits for its new worker fails then. These reasons may pass:
 
 - **The program of the agent is being replaced,** for example because Claude Code updates itself. pefleet sees that the file is another one than before the start, or that `claude --version` fails right after it.
-- **The terminal took too long or gave no answer in the middle of the start.** The agent may be there all the same. If it is, pefleet uses it and starts no other one. If nobody can tell, the goal is parked, and the log says `no other attempt`. It is also parked if the daemon stops during that minute.
+- **The terminal took too long or gave no answer in the middle of the start.** The agent may be there all the same. If it is, pefleet uses it and starts no other one. If nobody can tell, the goal is parked, and the log says `no other attempt`.
 
 Anything else parks the goal at once, such as a missing program, a wrong argument, a dialog, or an agent that runs and does not accept input in time. So does a terminal that does not answer before the start, or that was too slow to open the place of the worker, because nobody knows where the agent would be then. Remove the reason, then use `continue`.
 

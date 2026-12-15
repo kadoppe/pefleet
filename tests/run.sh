@@ -65,7 +65,7 @@ setup() {
   unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
-  export PEFLEET_START_RETRY_SECS=0 PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1
+  export PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1
   export PEFLEET_MAX_PARALLEL=2 PEFLEET_TIMEOUT_MIN=60 PEFLEET_PARK_HOLDS=1
   # Tests work without worktrees by default. Only the worktree tests turn them on, through setup_repo
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1

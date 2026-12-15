@@ -162,10 +162,7 @@ impl Reports {
             match end {
                 End::Exited(0) => StartError::Final(why),
                 // So it is while the program is being replaced. By the next question, that can be over.
-                _ => StartError::Passing {
-                    why,
-                    may_run: false,
-                },
+                _ => StartError::Passing(why),
             }
         })?;
         if version < OLDEST {

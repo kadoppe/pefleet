@@ -4,14 +4,22 @@ use super::{Done, Work, stale};
 use crate::effect::{Effect, Need, Refusal, What};
 use crate::event::Fact;
 use crate::json::{get, int, text};
+use crate::line::START_AGAIN_SECS;
 use crate::queue::Stamp;
 use crate::status::Status;
-use crate::text::agent_name;
+use crate::text::{agent_name, fmt_secs, one_line};
+use serde_json::json;
 
 impl Work<'_> {
     /// Pick one goal that can start or resume. Picking and marking are one decision: otherwise two processes
     /// could grab the same goal.
     pub fn start(&mut self) {
+        let again = self.queue.next_start_again(self.config, self.now);
+        if let Some(id) = again.map(|g| g.id().to_string()) {
+            self.update(&id, |g| g.del_in("failed_start", "again_at"));
+            self.effects.push(Effect::Launch { goal: id });
+            return;
+        }
         let next = self.queue.next_start(self.config);
         let Some(id) = next.map(|g| g.id().to_string()) else {
             return;
@@ -77,7 +85,8 @@ impl Work<'_> {
     /// Is the goal still being launched by whoever sends this answer?
     fn launching(&self, id: &str, seen: &Stamp) -> Done {
         self.unmoved(id, seen)?;
-        match self.goal(id).is_launching() {
+        let goal = self.goal(id);
+        match goal.is_launching() && !goal.waits_to_start_again() {
             true => Ok(()),
             false => Err(stale(id)),
         }
@@ -99,19 +108,49 @@ impl Work<'_> {
         Ok(())
     }
 
-    pub fn launch_failed(&mut self, id: &str, seen: &Stamp, reason: &str) -> Done {
+    /// If the reason may pass, there is one more attempt a while later. The goal keeps its slot until then: another one
+    /// in its place would most likely fail in the same way, and an agent that is only late takes it already.
+    pub fn launch_failed(&mut self, id: &str, seen: &Stamp, reason: &str, may_pass: bool) -> Done {
         self.launching(id, seen)?;
-        self.give_up(id, reason, false);
+        if !may_pass || self.goal(id).failed_start().is_some() {
+            self.give_up(id, reason, false);
+            return Ok(());
+        }
+        let again_at = self.now + START_AGAIN_SECS;
+        self.update(id, |g| {
+            let token = g.get("token").clone();
+            let record = json!({"token": token, "again_at": again_at, "why": reason});
+            g.set("failed_start", record);
+        });
+        self.log(format!(
+            "INFO {id}: the agent did not start, but that may pass, so there is another attempt in {}: {}",
+            fmt_secs(START_AGAIN_SECS),
+            one_line(reason).trim_end()
+        ));
         Ok(())
     }
 
     /// The goal is under way, so it waits for its turn and does not become pending again. It keeps its resources. An
-    /// errand has no turn to wait for, and its key is used up.
+    /// errand has no turn to wait for, and its key is used up. That also goes for one that waits for the other attempt.
+    ///
+    /// If this was the other attempt, the next one has to know that, because the first agent may still be coming.
     pub fn launch_put_off(&mut self, id: &str, seen: &Stamp) -> Done {
-        self.launching(id, seen)?;
+        self.unmoved(id, seen)?;
+        if !self.goal(id).errand_launching() {
+            self.launching(id, seen)?;
+        }
         if self.goal(id).errand_launching() {
             let why = "pefleet had to stop before it was sent";
             self.give_up(id, why, false);
+            return Ok(());
+        }
+        if self.goal(id).failed_start().is_some() {
+            let now = self.now;
+            self.update(id, |g| {
+                g.object("failed_start")
+                    .insert("again_at".into(), now.into());
+            });
+            self.log(format!("INFO {id}: the launch was put off"));
             return Ok(());
         }
         let (goal, park_holds) = (self.goal(id), self.config.park_holds);
@@ -197,6 +236,10 @@ impl Work<'_> {
     ) -> Done {
         self.unmoved(id, seen)?;
         let goal = self.goal(id);
+        // The last process had ended its attempt, and wrote down when the other one is due.
+        if goal.waits_to_start_again() {
+            return Ok(());
+        }
         if goal.status() == Status::Launching {
             let why = "the last launch was interrupted (the prompt may or may not have been sent)";
             self.give_up(id, why, false);

@@ -4,11 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pefleet_kernel::json::{get, items, text};
-use pefleet_kernel::text::one_line;
 use pefleet_kernel::{Event, Fact, Goal, Queue, Stamp};
 use serde_json::{Value, json};
 
-use crate::chain::{Chain, Halt, contain, goal_in, overtaken};
+use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout};
 use crate::drivers::{
     self, Build, Harness, NoAnswer, Opening, Predecessor, Presence, Probe, Reached, StartError,
@@ -25,6 +24,8 @@ impl Engine {
     ///
     /// If this process has to end, a step also waits for the next daemon. An errand does not, because nobody could
     /// approve the gate until then.
+    ///
+    /// A start that may work in a moment leaves the goal in `launching` too, with a record that a later round goes by.
     pub fn launch(&self, queue: Queue, id: &str) -> Chain<Queue> {
         let for_errand = queue.goal(id).is_some_and(Goal::errand_launching);
         let result = contain(|| self.launch_goal(queue, id));
@@ -47,7 +48,7 @@ impl Engine {
         answer
     }
 
-    fn put_off(&self, id: &str) -> Chain<Queue> {
+    pub(crate) fn put_off(&self, id: &str) -> Chain<Queue> {
         let queue = self.read_goal_at_last(id)?;
         let Some(seen) = launching(&queue, id) else {
             return Ok(queue);
@@ -67,10 +68,16 @@ impl Engine {
     }
 
     fn failed(&self, queue: Queue, id: &str, seen: &Stamp, reason: &str) -> Chain<Queue> {
+        let failure = Failed::for_good(reason);
+        self.not_launched(queue, id, seen, &failure)
+    }
+
+    fn not_launched(&self, queue: Queue, id: &str, seen: &Stamp, how: &Failed) -> Chain<Queue> {
         self.answer(queue, id, &|_| Event::LaunchFailed {
             goal: id.into(),
             seen: seen.clone(),
-            reason: reason.into(),
+            reason: how.why.clone(),
+            may_pass: how.may_pass,
         })
     }
 
@@ -87,11 +94,20 @@ impl Engine {
         if let Some(why) = facts::without_terminal(&self.settings, goal) {
             return self.failed(queue, id, &seen, &why);
         }
+        let first = goal.failed_start();
         match facts::presence(&self.settings, goal) {
             Presence::Alive { .. } => match facts::intruder(&self.settings, goal) {
                 Ok(None) => {
-                    let name = Handle::of(goal).name;
+                    let handle = Handle::of(goal);
+                    let name = &handle.name;
                     self.log(&format!("INFO {id}: reusing the existing agent {name}"));
+                    // It has come after its start had failed, and can be at its beginning.
+                    if first.is_some()
+                        && let Some(terminal) = facts::terminal(&self.settings, goal)
+                        && let Err(error) = terminal.wait_for_input(&handle.worker())
+                    {
+                        return self.failed(queue, id, &seen, &error.why());
+                    }
                 }
                 Ok(Some(why)) => {
                     let why = facts::then_continue(&self.settings, goal, &why);
@@ -100,10 +116,15 @@ impl Engine {
                 Err(NoAnswer) => return self.failed(queue, id, &seen, facts::NO_ANSWER),
             },
             // There may be a worker, and a second one must not start beside it.
-            Presence::NoAnswer => return self.failed(queue, id, &seen, facts::NO_ANSWER),
+            Presence::NoAnswer => {
+                let why = first.map_or(facts::NO_ANSWER.into(), |first| {
+                    self.no_other(id, &first.why)
+                });
+                return self.failed(queue, id, &seen, &why);
+            }
             Presence::Gone => match self.new_worker(queue, id, &mut seen, cwd)? {
                 (next, None) => queue = next,
-                (next, Some(why)) => return self.failed(next, id, &seen, &why),
+                (next, Some(how)) => return self.not_launched(next, id, &seen, &how),
             },
         }
         self.answer(queue, id, &|known| Event::Launched {
@@ -113,6 +134,14 @@ impl Engine {
         })
     }
 
+    /// Say that there is no second attempt. Gives back the reason for the person who has to look.
+    fn no_other(&self, id: &str, first: &str) -> String {
+        self.log(&format!(
+            "INFO {id}: no other attempt, because nobody can tell that no agent runs there"
+        ));
+        drivers::may_run_after(first)
+    }
+
     /// Prepare the place of a worker and start it. Returns the reason if that does not work.
     fn new_worker(
         &self,
@@ -120,7 +149,7 @@ impl Engine {
         id: &str,
         seen: &mut Stamp,
         cwd: PathBuf,
-    ) -> Chain<(Queue, Option<String>)> {
+    ) -> Chain<(Queue, Option<Failed>)> {
         let settings = &self.settings;
         let spec = spec(settings, &queue, goal_in(&queue, id)?, cwd);
         let workspace = settings.workspace();
@@ -129,7 +158,7 @@ impl Engine {
             Ok(prepared) => prepared,
             // It may have been cut off, which says nothing about the goal.
             Err(_) if settings.stopped() => return Err(Halt::Stopped),
-            Err(why) => return Ok((queue, Some(why))),
+            Err(why) => return Ok((queue, Some(Failed::for_good(&why)))),
         };
         if let Some(made) = &prepared.worktree {
             let fact = Fact::Worktree {
@@ -141,14 +170,14 @@ impl Engine {
             queue = self.learn(id, seen, fact)?;
             let (next, failure) = self.set_up(queue, id, seen, &prepared.dir)?;
             queue = next;
-            if failure.is_some() {
-                return Ok((queue, failure));
+            if let Some(why) = failure {
+                return Ok((queue, Some(Failed::for_good(&why))));
             }
         }
         let backend = facts::backend(settings, goal_in(&queue, id)?).to_string();
         let Some(terminal) = settings.terminal(&backend) else {
             let why = format!("there is no terminal called {backend}");
-            return Ok((queue, Some(why)));
+            return Ok((queue, Some(Failed::for_good(&why))));
         };
         let workdir = shown(&prepared.dir);
         queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
@@ -171,56 +200,28 @@ impl Engine {
             worktree: &made.path,
         });
         let pace = self.pace();
-        let mut launched = self.hear(id, &mut queue, seen, |tell| {
-            delivery::launch(&*terminal, &opening, checkout.as_ref(), &pace, tell)
+        let first = goal_in(&queue, id)?.failed_start();
+        let launched = self.hear(id, &mut queue, seen, |tell| {
+            let checkout = checkout.as_ref();
+            match &first {
+                None => delivery::launch(&*terminal, &opening, checkout, &pace, tell),
+                // The first agent may have come after all.
+                Some(first) => {
+                    let again = delivery::launch_again(&*terminal, &opening, checkout, &pace, tell);
+                    again.unwrap_or_else(|| Err(self.no_other(id, &first.why).into()))
+                }
+            }
         })?;
-        if let Err(error) = &launched
-            && self.may_pass(error, build.as_ref())
-        {
-            let why = error.clone().why();
-            let may_run = matches!(error, StartError::Passing { may_run: true, .. });
-            match self.wait_to_start_again(id, seen, &why) {
-                // The next launch would not know that an agent may be there, so a person has to look.
-                Err(Halt::Stopped) if may_run => {
-                    return Ok((queue, Some(drivers::may_run_after(&why))));
-                }
-                Err(Halt::Stopped) => {
-                    self.end(&format!("{id}: putting off the launch"), self.put_off(id));
-                    return Err(Halt::Stopped);
-                }
-                waited => waited?,
-            }
-            let goal = goal_in(&queue, id)?;
-            // Somebody else's agent can have come by the name meanwhile.
-            if let Ok(Some(why)) = facts::intruder(settings, goal) {
-                let why = facts::then_continue(settings, goal, &why);
-                return Ok((queue, Some(why)));
-            }
-            let old = Handle::of(goal);
-            let opening = Opening {
-                old: old.worker(),
-                ..opening
-            };
-            let again = self.hear(id, &mut queue, seen, |tell| {
-                let checkout = checkout.as_ref();
-                delivery::launch_again(&*terminal, &opening, checkout, &pace, tell).ok_or(())
-            })?;
-            match again {
-                Ok(again) => launched = again,
-                Err(()) => {
-                    self.log(&format!(
-                        "INFO {id}: no other attempt, because nobody can tell that no agent runs there"
-                    ));
-                    launched = Err(StartError::Final(drivers::may_run_after(&why)));
-                }
-            }
-        }
         // Also after a failure: then a person may have to answer a dialog there.
         let place = Handle::of(goal_in(&queue, id)?).place;
         if let Some(command) = terminal.how_to_look(&place) {
             self.log(&format!("INFO {id}: to look at the worker: {command}"));
         }
-        Ok((queue, launched.err().map(StartError::why)))
+        let failure = launched.err().map(|error| Failed {
+            may_pass: first.is_none() && self.may_pass(&error, build.as_ref()),
+            why: error.why(),
+        });
+        Ok((queue, failure))
     }
 
     /// Can the same start work in a moment? `build` is the program of the agent from before.
@@ -237,25 +238,6 @@ impl Engine {
             }
             StartError::Retry(_) | StartError::Final(_) => false,
         }
-    }
-
-    /// The round waits too, as it does for a slow start. A person may act on the goal meanwhile, or this process has to
-    /// end.
-    fn wait_to_start_again(&self, id: &str, seen: &Stamp, why: &str) -> Chain<()> {
-        const LOOK: Duration = Duration::from_secs(1);
-        let mut left = self.settings.start_retry;
-        self.log(&format!(
-            "INFO {id}: the agent did not start, but that may pass, so there is another attempt in {}s: {}",
-            left.as_secs(),
-            one_line(why)
-        ));
-        while !left.is_zero() && self.is_still(id, seen) && self.pause(left.min(LOOK)) {
-            left = left.saturating_sub(LOOK);
-        }
-        if !self.is_still(id, seen) {
-            return Err(overtaken(id));
-        }
-        self.need_own_home()
     }
 
     /// Let a driver work, and write down each fact at the moment it becomes true, so that a crash later does
@@ -297,6 +279,22 @@ impl Engine {
         match halt {
             Some(halt) => Err(halt),
             None => Ok(result),
+        }
+    }
+}
+
+/// Why a worker did not start
+struct Failed {
+    why: String,
+    /// Can the same start work in a moment?
+    may_pass: bool,
+}
+
+impl Failed {
+    fn for_good(why: &str) -> Self {
+        Failed {
+            why: why.into(),
+            may_pass: false,
         }
     }
 }

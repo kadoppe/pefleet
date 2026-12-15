@@ -210,10 +210,7 @@ impl Terminal for Rex {
 
     fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         // Nothing has been started yet.
-        let silent = |NoAnswer| StartError::Passing {
-            why: SILENT.into(),
-            may_run: false,
-        };
+        let silent = |NoAnswer| StartError::Passing(SILENT.into());
         if let Some(session) = self.stray(opening).map_err(silent)? {
             let who = format!("the agent {} in the session {session}", opening.old.name);
             return Err(in_the_way(&who, opening.dir).into());
@@ -249,10 +246,7 @@ impl Terminal for Rex {
 
     /// Wait until it reports that it accepts input.
     fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
-        let silent = |NoAnswer| StartError::Passing {
-            why: format!("cannot start the agent: {SILENT}"),
-            may_run: true,
-        };
+        let silent = |NoAnswer| StartError::Passing(format!("cannot start the agent: {SILENT}"));
         for round in 0..self.ready_secs {
             let answer = self.call(worker, "program_status").map_err(silent)?;
             let answer = answer.unwrap_or_default();

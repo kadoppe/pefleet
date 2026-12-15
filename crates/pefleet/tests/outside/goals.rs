@@ -4,7 +4,6 @@ use std::fs;
 
 use serde_json::json;
 
-use crate::common::write;
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
@@ -56,15 +55,24 @@ fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
 /// How the log says that a start failed for a reason that may pass
 const ANOTHER: &str = "that may pass, so there is another attempt";
 
-/// The program is whole again as soon as pefleet has asked it for its version, once before the start or once after it.
+/// The first round meets a program that is being replaced. No round waits for it.
 #[test]
-fn an_agent_whose_program_is_being_replaced_is_started_again() {
+fn an_agent_whose_program_is_being_replaced_is_started_again_after_a_minute() {
     play(|s| {
         s.run("add a A");
-        write(&s.stage.stub.join("broken"), "once");
+        s.agent_is_whole(false);
+        s.run("tick");
+        assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+        s.agent_is_whole(true);
+        let list = s.run("list");
+        assert!(list.contains("another attempt in "), "{list}");
+        // Too early for this one
+        s.run("tick");
+        assert_eq!((&*s.status("a"), s.prompts("a")), ("launching", 0));
+        s.minute_passes("a");
         s.run("tick");
         assert_eq!(s.status("a"), "running", "{}", s.log());
-        assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+        assert!(s.goal("a")["failed_start"].is_null());
         assert_eq!(s.prompts("a"), 1);
     });
 }
@@ -75,9 +83,27 @@ fn a_second_failure_of_the_start_parks_the_goal() {
         s.run("add a A");
         s.agent_is_whole(false);
         s.run("tick");
+        s.minute_passes("a");
+        s.run("tick");
         assert_eq!(s.status("a"), "park");
         assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
         assert_eq!(s.prompts("a"), 0);
+    });
+}
+
+#[test]
+fn other_goals_go_on_while_one_waits_to_start_again() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        let daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.agent_is_whole(true);
+        s.behave("b", "done");
+        s.run("add b B");
+        s.wait_until("the other goal is done", || s.status("b") == "done");
+        assert_eq!(s.status("a"), "launching", "{}", s.log());
+        drop(daemon);
     });
 }
 
@@ -99,6 +125,8 @@ fn no_second_agent_starts_beside_one_that_is_slow() {
         s.run("add a A");
         s.behave("a", "start-slow");
         s.run("tick");
+        s.minute_passes("a");
+        s.run("tick");
         assert_eq!(s.status("a"), "park");
         assert_eq!(s.starts("a"), 1, "{}", s.log());
         assert!(s.log().contains("no other attempt"), "{}", s.log());
@@ -106,61 +134,61 @@ fn no_second_agent_starts_beside_one_that_is_slow() {
         assert!(reason.contains("may be running all the same"), "{reason}");
     });
     play_only_on("herdr", |s| {
-        s.set("PEFLEET_START_RETRY_SECS", "5");
         s.run("add a A");
         s.behave("a", "start-slow");
-        let _daemon = s.daemon();
-        s.wait_until("the start fails", || s.log().contains(ANOTHER));
-        s.behave("a", "done");
+        s.run("tick");
         s.agent_arrives("a", "w1:p1");
-        s.wait_until("the goal is done", || s.status("a") == "done");
-        assert_eq!(s.starts("a"), 1, "{}", s.log());
+        s.behave("a", "working");
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!((s.starts("a"), s.prompts("a")), (1, 1), "{}", s.log());
     });
 }
 
 #[test]
 fn a_goal_that_a_person_takes_back_before_the_other_attempt_is_left_alone() {
     play_on_one_terminal(|s| {
-        s.set("PEFLEET_START_RETRY_SECS", "60");
         s.run("add a A");
         s.agent_is_whole(false);
-        let mut daemon = s.daemon();
-        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.run("tick");
         let starts = s.starts("a");
         s.run("done a");
-        s.wait_until("the daemon ends", || !daemon.is_running());
+        assert!(s.goal("a")["failed_start"].is_null());
+        s.run("tick");
         assert_eq!((&*s.status("a"), s.starts("a")), ("done", starts));
     });
 }
 
+/// A goal that is being launched when a daemon begins is parked otherwise, because nobody knows how far that got.
 #[test]
-fn a_daemon_that_ends_before_the_other_attempt_leaves_the_goal_to_the_next_one() {
+fn the_next_daemon_makes_the_other_attempt() {
     play_on_one_terminal(|s| {
-        s.set("PEFLEET_START_RETRY_SECS", "60");
         s.run("add a A");
         s.agent_is_whole(false);
         let mut daemon = s.daemon();
         s.wait_until("the start fails", || s.log().contains(ANOTHER));
         s.run("stop");
         s.wait_until("the daemon ends", || !daemon.is_running());
-        assert!(s.goal("a")["park_reason"].is_null(), "{}", s.log());
         s.agent_is_whole(true);
-        s.run("tick");
-        assert_eq!(s.status("a"), "running", "{}", s.log());
+        s.minute_passes("a");
+        let _next = s.daemon();
+        s.wait_until("the agent works", || s.status("a") == "running");
+        assert_eq!(s.prompts("a"), 1);
     });
 }
 
-/// The next daemon would hear from Herdr that there is no agent, and start the second one in another pane.
+/// The next daemon does not start the second one in another pane either.
 #[test]
-fn a_daemon_that_ends_while_an_agent_may_be_coming_parks_its_goal() {
+fn the_next_daemon_starts_no_agent_beside_one_that_may_be_coming() {
     play_only_on("herdr", |s| {
-        s.set("PEFLEET_START_RETRY_SECS", "60");
         s.run("add a A");
         s.behave("a", "start-slow");
         let mut daemon = s.daemon();
         s.wait_until("the start fails", || s.log().contains(ANOTHER));
         s.run("stop");
         s.wait_until("the daemon ends", || !daemon.is_running());
+        s.minute_passes("a");
         s.run("tick");
         assert_eq!((&*s.status("a"), s.starts("a")), ("park", 1));
     });

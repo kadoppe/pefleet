@@ -6,8 +6,7 @@
 #
 # State, under $STUB:
 #   claude-version        what --version prints
-#   broken                if this file exists, the program is being replaced, so --version fails. With the
-#                         word "once" in it, only the next time
+#   broken                if this file exists, the program is being replaced, so --version fails
 #   claude-login          what "auth status" does: yes (logged in, also without this file), no, unknown (as in a version
 #                         without this command), hang or nonsense. With "no", an apiKeyHelper in the settings of the working
 #                         directory still counts
@@ -32,7 +31,6 @@ esac
 case "$*" in
   --version)
     if [ -f "$STUB/broken" ]; then
-      [ "$(cat "$STUB/broken")" != once ] || rm "$STUB/broken"
       echo "error: the program is not complete" >&2; exit 1
     fi
     cat "$STUB/claude-version" 2>/dev/null || echo "2.1.346 (Claude Code)"; exit 0 ;;

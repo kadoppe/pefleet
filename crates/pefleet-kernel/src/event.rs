@@ -63,6 +63,9 @@ pub enum Event {
         goal: String,
         seen: Stamp,
         reason: String,
+        /// Can the same start work in a moment? Then there is one more attempt.
+        #[serde(default)]
+        may_pass: bool,
     },
     /// The launch ended before the prompt was sent, for a reason that says nothing about the goal. It can begin again.
     LaunchPutOff {

@@ -401,17 +401,11 @@ impl Terminal for Tmux {
         }
         let (end, version) = self.program.limited(&["-V"], &self.limits.question());
         if end == End::TimedOut {
-            return Err(StartError::Passing {
-                why: too_late("tmux", self.limits.question),
-                may_run: false,
-            });
+            return Err(StartError::Passing(too_late("tmux", self.limits.question)));
         }
         Tmux::check_version(&version)?;
         // Nothing has been started yet.
-        let silent = |NoAnswer| StartError::Passing {
-            why: SILENT.into(),
-            may_run: false,
-        };
+        let silent = |NoAnswer| StartError::Passing(SILENT.into());
         if let Some(pane) = self.stray(opening).map_err(silent)? {
             let (name, server) = (opening.old.name, &self.server);
             let who = format!("the agent {name} in the pane {pane} of the server {server}");
@@ -474,9 +468,8 @@ impl Terminal for Tmux {
     fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
         self.reports
             .wait_until_ready(self.ready_secs, self.second, || {
-                let pane = self.alive(worker).map_err(|NoAnswer| StartError::Passing {
-                    why: format!("cannot start the agent: {SILENT}"),
-                    may_run: true,
+                let pane = self.alive(worker).map_err(|NoAnswer| {
+                    StartError::Passing(format!("cannot start the agent: {SILENT}"))
                 })?;
                 let Some(pane) = pane else {
                     let words = last_lines(&self.read(worker).unwrap_or_default());

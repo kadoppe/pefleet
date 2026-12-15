@@ -55,7 +55,6 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_TRANSCRIPT", "1"),
     ("PEFLEET_TRANSCRIPT_TAIL", "200"),
     ("PEFLEET_VERIFY_SECS", "15"),
-    ("PEFLEET_START_RETRY_SECS", "60"),
     ("PEFLEET_READ_LINES", "400"),
     ("PEFLEET_PLACES", ""),
     ("PEFLEET_PARK_HOLDS", "1"),
@@ -501,8 +500,6 @@ pub struct Settings {
     /// How long it may take to create a worktree, and to remove one. Only tests want another one.
     pub worktree_limit: Duration,
     pub tick: Duration,
-    /// The time before another attempt to start an agent, if the first one failed for a reason that may pass
-    pub start_retry: Duration,
     pub wait_human: bool,
     /// Do rounds clean up after goals that are over?
     pub tidy: bool,
@@ -626,7 +623,6 @@ impl Settings {
             git_limit: git::LIMIT,
             worktree_limit: worktree::LIMIT,
             tick: read.seconds("PEFLEET_TICK_SECS")?,
-            start_retry: Duration::from_secs(read.count("PEFLEET_START_RETRY_SECS")?),
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
             tidy: read.on("PEFLEET_TIDY"),
             tracker: read.text("PEFLEET_TRACKER"),

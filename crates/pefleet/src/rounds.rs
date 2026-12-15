@@ -28,6 +28,11 @@ fn is_running(goal: &Goal) -> bool {
     matches!(goal.status(), Status::Running { .. })
 }
 
+/// Has a process begun to launch it, and not ended that?
+fn is_being_launched(goal: &Goal) -> bool {
+    goal.is_launching() && !goal.waits_to_start_again()
+}
+
 fn is_parked(goal: &Goal) -> bool {
     matches!(goal.status(), Status::Park { .. })
 }
@@ -348,10 +353,24 @@ impl Engine {
         if self.look().is_none() {
             return false;
         }
-        self.each(Goal::is_launching, "recovering the launch", |id| {
-            self.recover(id, Goal::is_launching)
+        self.each(is_being_launched, "recovering the launch", |id| {
+            self.recover(id, is_being_launched)
         });
         true
+    }
+
+    /// Nobody can approve the gate of a goal as long as it has an errand. So if the daemon is told to end, none stays that
+    /// waits for another attempt to start its worker. A goal that waits for that keeps it for the next daemon.
+    fn give_up_waiting_errands(&self) {
+        let Some(queue) = self.look() else {
+            return;
+        };
+        let waits = |goal: &&Goal| goal.errand_launching() && goal.waits_to_start_again();
+        for goal in queue.goals().iter().filter(waits) {
+            let id = goal.id();
+            let what = format!("{id}: giving up its errand");
+            self.end(&what, contain(|| self.put_off(id)));
+        }
     }
 
     fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
@@ -390,6 +409,7 @@ impl Engine {
             }
             if self.settings.stopped() {
                 self.tell_refusal();
+                self.give_up_waiting_errands();
                 return self.interrupted();
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
@@ -451,6 +471,7 @@ impl Engine {
             }
             // The next round, but not after a signal
             if !self.pause(self.settings.tick) {
+                self.give_up_waiting_errands();
                 return self.interrupted();
             }
         }

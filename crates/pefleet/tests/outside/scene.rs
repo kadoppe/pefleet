@@ -146,7 +146,6 @@ impl Scene {
             ("PEFLEET_WORKTREE", "0"),
             ("PEFLEET_REQUIRE_COMMIT", "1"),
             ("PEFLEET_VERIFY_SECS", "1"),
-            ("PEFLEET_START_RETRY_SECS", "0"),
             ("PEFLEET_IDLE_GRACE_SECS", "0"),
             ("PEFLEET_MAX_PARALLEL", "2"),
             ("PEFLEET_TIMEOUT_MIN", "60"),
@@ -607,6 +606,14 @@ exec git \"$@\"",
         } else {
             write(&broken, "");
         }
+    }
+
+    /// The time has come for the other attempt to start the agent of a goal.
+    pub fn minute_passes(&self, id: &str) {
+        let mut failed = self.goal(id)["failed_start"].clone();
+        let at = failed["again_at"].as_i64().expect("it waits for nothing");
+        failed["again_at"] = (at - 60).into();
+        self.edit(id, "failed_start", failed);
     }
 
     /// How often the agent of a goal was started, also in vain

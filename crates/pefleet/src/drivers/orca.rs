@@ -703,10 +703,7 @@ impl Terminal for Orca {
         // goal was removed and added again.
         let goal = goal(&opening.old);
         let found = self.agent_of(goal);
-        let found = found.map_err(|NoAnswer| StartError::Passing {
-            why: NO_PROCESSES.into(),
-            may_run: false,
-        })?;
+        let found = found.map_err(|NoAnswer| StartError::Passing(NO_PROCESSES.into()))?;
         if let Some(Found { pid, .. }) = found {
             return Err(still_runs(pid).into());
         }
@@ -752,7 +749,7 @@ impl Terminal for Orca {
                     Ok(None) => None,
                     Err(NoAnswer) => {
                         let why = format!("cannot start the agent: {SILENT}");
-                        return Err(StartError::Passing { why, may_run: true });
+                        return Err(StartError::Passing(why));
                     }
                 };
                 silent = 0;

@@ -362,10 +362,9 @@ impl Terminal for Herdr {
         if end == End::TimedOut {
             // The agent may be running, and another attempt would type into it.
             let why = too_late("Herdr", self.limits.change);
-            return Err(StartError::Passing {
-                why: format!("cannot start the agent: {why}"),
-                may_run: true,
-            });
+            return Err(StartError::Passing(format!(
+                "cannot start the agent: {why}"
+            )));
         }
         Err(match error_code(&out) {
             // The agent is up but sits at a dialog. Another attempt would type into that.
@@ -376,10 +375,9 @@ impl Terminal for Herdr {
                 let why = code.unwrap_or_else(|| beginning(&out));
                 match ended.contains(&&*why) {
                     // Something may be slow to start in there, and another attempt would type into it.
-                    true if self.is_free(pane) != Ok(true) => StartError::Passing {
-                        why: self.not_started(&why, worker),
-                        may_run: true,
-                    },
+                    true if self.is_free(pane) != Ok(true) => {
+                        StartError::Passing(self.not_started(&why, worker))
+                    }
                     true => StartError::Ended {
                         why: self.not_started(&why, worker),
                         at_once: true,
@@ -403,10 +401,7 @@ impl Terminal for Herdr {
                 self.ready_secs
             )),
             Ok(Reader::Unknown) => StartError::Final(WHO_READS.into()),
-            Err(NoAnswer) => StartError::Passing {
-                why: format!("cannot start the agent: {SILENT}"),
-                may_run: true,
-            },
+            Err(NoAnswer) => StartError::Passing(format!("cannot start the agent: {SILENT}")),
         })
     }
 
