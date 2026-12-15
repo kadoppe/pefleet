@@ -16,11 +16,15 @@ const GROWING: &[(&str, &str)] = &[
     ("crates/pefleet/src/options.rs", "REPEATABLE"),
     ("crates/pefleet/src/allow.rs", "GROUPS"),
     ("crates/pefleet/src/drivers/orca.rs", "NOT_FOR_WORKERS"),
+    ("crates/pefleet/src/drivers/orca.rs", "NOT_FOR_ORCA"),
+    ("crates/pefleet/src/drivers/reports.rs", "HOOKS"),
+    ("crates/pefleet/src/project.rs", "NAMES"),
     ("crates/pefleet-kernel/src/problems.rs", "KNOWN_KEYS"),
     ("crates/pefleet-kernel/tests/spec.rs", "STATES"),
     ("crates/pefleet-kernel/tests/spec.rs", "EVENTS"),
     ("crates/pefleet-kernel/tests/spec.rs", "COMMANDS"),
     ("crates/pefleet-kernel/tests/invariants.rs", "SHUT"),
+    ("crates/pefleet/tests/outside/scene.rs", "TERMINALS"),
 ];
 
 #[test]
@@ -42,33 +46,40 @@ fn a_list_that_grows_names_no_length_in_its_type() {
 
 #[test]
 fn an_array_names_its_length_and_a_slice_does_not() {
-    let text = "/// x\nconst A: [(&str, &str); 41] = [\nconst B: &[&str] = &[\npub(crate) const C: [&str; 3] = [\n";
+    let text = "/// x\nconst A: [(&str, &str); 41] = [\nconst B: &[&str] = &[\npub(crate) const C: [&str; 3] = [\npub(super) static D: [u8; N] = [\nconst E: &[[u8; 4]] = &[\n";
     assert_eq!(type_of(text, "A"), Some("[(&str, &str); 41]"));
     assert!(names_length(type_of(text, "A").unwrap()));
     assert!(!names_length(type_of(text, "B").unwrap()));
     assert!(names_length(type_of(text, "C").unwrap()));
-    assert_eq!(type_of(text, "D"), None);
+    assert!(names_length(type_of(text, "D").unwrap()));
+    assert!(!names_length(type_of(text, "E").unwrap()));
+    assert_eq!(type_of(text, "F"), None);
 }
 
-/// The type of a constant, between its name and the `=`
+/// The type of a constant or static, between its name and the `=`, whatever its visibility
 fn type_of<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    let start = format!("const {name}:");
     text.lines().find_map(|line| {
-        let line = line.trim_start();
-        let line = line
-            .strip_prefix("pub ")
-            .or_else(|| line.strip_prefix("pub(crate) "))
-            .unwrap_or(line);
-        let rest = line.strip_prefix(&start)?;
+        let mut words = line.trim_start();
+        if words.starts_with("pub") {
+            words = words.split_once(' ')?.1;
+        }
+        let rest = ["const ", "static "]
+            .iter()
+            .find_map(|kind| words.strip_prefix(kind))?
+            .strip_prefix(name)?
+            .strip_prefix(':')?;
         Some(rest.split_once(" =")?.0.trim())
     })
 }
 
-/// Whether a type ends in `; N]`, so that it says how many there are
+/// Whether a type ends in `; N]`, so that it says how many there are. `N` may be a number or the name of a constant.
 fn names_length(kind: &str) -> bool {
     let Some((_, end)) = kind.rsplit_once(';') else {
         return false;
     };
-    let digits = end.trim().trim_end_matches(']');
-    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+    let length = end.trim().strip_suffix(']').unwrap_or_default();
+    !length.is_empty()
+        && length
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

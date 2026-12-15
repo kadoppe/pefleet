@@ -64,7 +64,7 @@ const NOT_FOR_WORKERS: &[&str] = &[
 /// What the program of Orca must not get from pefleet. The first ones say which of its terminals calls, and Orca closes
 /// what one of its own workers has opened together with that worker. The others send the call to another machine.
 /// Which Orca on this machine is meant (`ORCA_USER_DATA_PATH`, `ORCA_CLI_COMMAND`) stays.
-const NOT_FOR_ORCA: [&str; 10] = [
+const NOT_FOR_ORCA: &[&str] = &[
     "ORCA_AGENT_SESSION_ID",
     "ORCA_PANE_KEY",
     "ORCA_TAB_ID",
@@ -91,7 +91,10 @@ fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
     let values = needs.values;
     let variable = |name: &str| needs.environment.get(OsStr::new(name)).cloned();
     let mut program = needs.program("PEFLEET_ORCA");
-    program.env = NOT_FOR_ORCA.map(|name| (name.into(), None)).into();
+    program.env = NOT_FOR_ORCA
+        .iter()
+        .map(|&name| (name.into(), None))
+        .collect();
     Ok(Box::new(Orca {
         program,
         reports: Reports {

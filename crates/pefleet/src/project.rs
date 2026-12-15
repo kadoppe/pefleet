@@ -302,7 +302,7 @@ pub fn names_below(dir: &Path, name: &str) -> Vec<String> {
 /// What a project may set of pefleet's own. It is a list of what is allowed, so a new setting stays with the person
 /// until somebody decides otherwise. None of these may give access, or say which program runs or where something is on
 /// the machine.
-const NAMES: [&str; 4] = [BASE, "PEFLEET_TIMEOUT_MIN", SETUP_LIMIT, EXTENSION_LIMIT];
+const NAMES: &[&str] = &[BASE, "PEFLEET_TIMEOUT_MIN", SETUP_LIMIT, EXTENSION_LIMIT];
 pub const BASE: &str = "PEFLEET_BASE";
 const SETUP_LIMIT: &str = "PEFLEET_SETUP_TIMEOUT_SECS";
 const EXTENSION_LIMIT: &str = "PEFLEET_EXTENSION_TIMEOUT_SECS";
