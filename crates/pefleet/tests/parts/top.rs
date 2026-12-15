@@ -108,7 +108,7 @@ fn it_refuses_what_it_cannot_show() {
     for (words, why) in [
         (
             &["top", "a"][..],
-            "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]",
+            "usage: top [--all | --everywhere | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]",
         ),
         (&["top"], "no queue at DIR/home/queue.json"),
         (&["top", "--from"], "without a value: --from"),

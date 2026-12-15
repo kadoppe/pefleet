@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
-use crate::common::write;
+use crate::common::{noted, write};
 use crate::scene::{Daemon, Scene, play_on_one_terminal};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
@@ -453,10 +453,13 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
             let home = top.join(project).join(".local/pefleet");
             fs::create_dir_all(&home).unwrap();
             fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
-            s.set("PEFLEET_HOME", home.to_str().unwrap());
-            // The daemon leaves the note by which the views find the queue, and ends.
-            s.run("run");
+            // The views find the queue by this.
+            noted(&s.stage, &home, &s.dir());
         }
+        s.set(
+            "PEFLEET_HOME",
+            top.join("wiki/.local/pefleet").to_str().unwrap(),
+        );
 
         let said = s.run("state --all");
         let names = said.lines().map(|line| {
@@ -472,8 +475,7 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
         let home = top.join("shop/.pefleet");
         fs::create_dir_all(&home).unwrap();
         fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
-        s.set("PEFLEET_HOME", home.to_str().unwrap());
-        s.run("run");
+        noted(&s.stage, &home, &s.dir());
         s.set("PEFLEET_HOME", "wiki/../shop/.local/pefleet");
         for (view, second) in [("inbox", "shop/.local/a"), ("top --all", "shop/.loc…/a")] {
             let (mut pty, mut view) = s.view(view);

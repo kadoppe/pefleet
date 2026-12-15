@@ -388,6 +388,19 @@ repository, in the main checkout, and every command finds it from everywhere.
 - **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
   place has to be set once.
 
+A view of all queues of a person needs a list of them. Each daemon writes down where its queue is. The view then
+runs the settings of each queue, because they say how to read it, and even where the file is. The daemon could
+write these values down too, and nobody would have to run a script of another project. But an older daemon has
+written none, and one that has not run since a change has old ones. The view would have to run the script after
+all, or hide a queue that needs the person.
+
+So the view should not be there by accident. Somebody who tries something names a new directory in the
+environment, and that is often an agent. Such a queue does not see the others, unless the person asks for all, and
+its daemon does not write it into the list. If it did, the first try of a daemon would end the separation, and the
+view of the person would run the settings of something that was only a trial. The price is that a real queue that is
+only ever named in the environment has to be started once without that. The cards need the same care, because
+they are in one place for all queues: a view that leaves out the queues alone would still show their cards.
+
 ### The starting point of the branch
 
 The branch of a goal is `pefleet/<goal ID>`. Its starting commit is decided in this order.

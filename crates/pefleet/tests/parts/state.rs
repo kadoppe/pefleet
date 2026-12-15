@@ -719,7 +719,7 @@ fn a_damaged_queue_has_a_problem_and_its_goals() {
 fn wrong_arguments_are_explained() {
     let stage = Stage::new();
     put(&stage, &json!([]));
-    let usage = "usage: state [--span 3h] [--work] [--all]";
+    let usage = "usage: state [--span 3h] [--work] [--all | --everywhere]";
     let span = "--span has to be a time such as 30m, 3h or 7d";
     for (words, why) in [
         (&["state", "a"][..], usage),

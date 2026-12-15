@@ -79,6 +79,13 @@ ln -s /bin/bash "$dir/bash"
 PATH="$dir:$PATH" tests/run.sh
 ```
 
+To try something by hand, use a new directory each time, for the queue and for what pefleet keeps for each user. Without the second variable, a card that you write shows up in your own `inbox`:
+
+```bash
+dir=$(mktemp -d)
+export PEFLEET_HOME="$dir/home" XDG_STATE_HOME="$dir/state"
+```
+
 While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/extensions.sh` and `tests/run.sh` without any arguments:
 
 ```bash

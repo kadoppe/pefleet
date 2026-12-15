@@ -341,14 +341,19 @@ fn over(card: &Card, at: Time) -> Value {
 }
 
 /// The cards that belong to none of the queues with these homes: those of directories without a queue, and of queues that
-/// this view does not know
-pub fn others(cards: &Cards, homes: &[String]) -> Value {
+/// this view does not know. With `only`, those of that home and no others, for a view that shows nothing else.
+pub fn others(cards: &Cards, homes: &[String], only: Option<&str>) -> Value {
+    let belongs = |card: &Card| match (&card.home, only) {
+        (Some(home), Some(only)) => home == only && !homes.contains(home),
+        (Some(home), None) => !homes.contains(home),
+        (None, _) => only.is_none(),
+    };
     let mut all = cards.all();
-    all.retain(|card| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
+    all.retain(&belongs);
     let now = now();
     let mut entries: Vec<Value> = all.iter().map(|card| alone(card, now)).collect();
     let mut closed = cards.closed_since(now - DONE);
-    closed.retain(|(_, card)| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
+    closed.retain(|(_, card)| belongs(card));
     entries.extend(closed.iter().map(|(at, card)| over(card, *at)));
     json!({"as_of": now, "queue": null, "no_daemon": false, "entries": entries})
 }

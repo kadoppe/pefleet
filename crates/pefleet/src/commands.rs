@@ -193,10 +193,9 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str =
-        "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
+    const USAGE: &str = "usage: top [--all | --everywhere | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
-    let (mut from, mut all, mut texts) = (None, false, true);
+    let (mut from, mut all, mut everywhere, mut texts) = (None, false, false, true);
     let mut wishes = top::Wishes::default();
     while let Some(option) = options.pop() {
         match option {
@@ -204,6 +203,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             "--ascii" => wishes.ascii = true,
             "--terminal-colors" => wishes.scheme = true,
             "--all" => all = true,
+            "--everywhere" => (all, everywhere) = (true, true),
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
             _ => return told(USAGE),
@@ -222,16 +222,18 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             if !all {
                 own?;
             }
-            let state = engine
-                .settings
-                .command(if all { "state --all" } else { "state" });
+            let state = engine.settings.command(match (all, everywhere) {
+                (_, true) => "state --everywhere",
+                (true, _) => "state --all",
+                _ => "state",
+            });
             if !top::has_terminal() {
                 return told(format!(
                     "top needs a terminal to show something in. For programs, this prints the same as JSON: {state}"
                 ));
             }
             match all {
-                true => top::From::Looks(eyes_for_all(engine, texts)?),
+                true => top::From::Looks(eyes_for_all(engine, texts, everywhere)?),
                 false => {
                     let mut watcher = state::Watcher::new(engine.settings, texts);
                     top::From::Look(Box::new(move |span| watcher.look(span)))
@@ -251,8 +253,11 @@ fn ended(view: Result<top::End, String>) -> Done {
 }
 
 /// One for each queue, that of this place first. All that can ask or say something happens before there is a view.
-fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
-    let others = other_queues(&engine);
+fn eyes_for_all(engine: Engine, texts: bool, everywhere: bool) -> Result<Vec<top::Eye>, Failure> {
+    let (others, only_own) = other_queues(&engine, everywhere, "top --everywhere");
+    if only_own {
+        need_queue(&engine)?;
+    }
     let own = need_queue(&engine).is_ok().then_some(engine.settings);
     let mut eyes = Vec::new();
     let is_own = own.is_some();
@@ -286,7 +291,11 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
 
 /// Everything that needs the person, from all queues. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
-    need_nothing("inbox", rest.len())?;
+    let everywhere = match rest {
+        [] => false,
+        ["--everywhere"] => true,
+        _ => return told("usage: inbox [--everywhere]"),
+    };
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
     let is_of_agent = engine.is_of_agent();
     let given = engine.settings.given.clone();
@@ -294,7 +303,13 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let git = engine.settings.git();
     let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
     // All that can ask or say something happens before there is a view.
-    let others = other_queues(&engine);
+    let (others, only_own) = other_queues(&engine, everywhere, "inbox --everywhere");
+    // Cards are in one place for all queues, so they would show what the list of queues does not.
+    let only = only_own.then(|| {
+        let home = queues::home_of(&engine.settings);
+        let home = home.unwrap_or_else(|_| engine.settings.home.clone());
+        home.to_string_lossy().into_owned()
+    });
     let own = need_queue(&engine).is_ok().then_some(engine.settings);
     let (mut eyes, mut homes) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
@@ -319,11 +334,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             look: Box::new(move |_| watcher.look()),
         });
     }
-    let all = cards()?;
+    let (all, only_home) = (cards()?, only.clone());
     eyes.push(top::Eye {
         name: String::new(),
         home: String::new(),
-        look: Box::new(move |_| inbox::others(&all, &homes)),
+        look: Box::new(move |_| inbox::others(&all, &homes, only_home.as_deref())),
     });
     if top::has_terminal() {
         let cards = cards()?;
@@ -349,7 +364,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             give: &give,
             edit: &edit,
         });
-        let _open = answering.and_then(|_| cards.hold_open());
+        let _open = answering.and_then(|_| cards.hold_open(only.as_deref()));
         return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
     }
     say(top::inbox::text(eyes)?.trim_end());
@@ -819,14 +834,15 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 /// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
 /// too, because a program that asks again and again has nothing else to show.
 fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work] [--all]";
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all | --everywhere]";
     let mut ask = state::Ask::default();
-    let mut all = false;
+    let (mut all, mut everywhere) = (false, false);
     let mut words = Options::of(words, USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--work" => ask.texts = true,
             "--all" => all = true,
+            "--everywhere" => (all, everywhere) = (true, true),
             "--span" => match state::span(words.value_of(word)?) {
                 Some(span) => ask.span = span,
                 None => return told("--span has to be a time such as 30m, 3h or 7d"),
@@ -840,12 +856,13 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         return problem.map_or(Ok(()), told);
     }
     let own = need_queue(engine).is_ok().then_some(&engine.settings);
+    let (others, _) = other_queues(engine, everywhere, "state --everywhere");
     // In one piece, so that whoever reads it from a file finds all queues or the old file.
     let mut lines = Vec::new();
     for (settings, is_own) in own
         .map(|own| (own, true))
         .into_iter()
-        .chain(other_queues(engine).iter().map(|other| (other, false)))
+        .chain(others.iter().map(|other| (other, false)))
     {
         // An object that says why it is empty is an answer too.
         let (found, _) = state_of(settings, &ask);
@@ -887,13 +904,24 @@ fn state_of(settings: &Settings, ask: &state::Ask) -> (Value, Option<String>) {
     (found, queue.err())
 }
 
-/// The queues of this user that a daemon has noted, without the one of this place
-fn other_queues(engine: &Engine) -> Vec<Settings> {
+/// The queues of this user that a daemon has noted, without the one of this place. From a scratch home there are none,
+/// unless the person wants them `everywhere`. The second value is true then, and the person hears that `to_see_all` shows
+/// them.
+fn other_queues(engine: &Engine, everywhere: bool, to_see_all: &str) -> (Vec<Settings>, bool) {
+    if !everywhere && queues::is_scratch(&engine.settings) {
+        if queues::is_any_noted(&engine.settings) {
+            let command = engine.settings.command(to_see_all);
+            complain(&format!(
+                "pefleet: PEFLEET_HOME names a queue that is not in the list of your queues, so only this one is shown. To see all: {command}"
+            ));
+        }
+        return (Vec::new(), true);
+    }
     let (others, refused) = queues::others(&engine.settings, daemon::kept);
     for why in refused {
         complain(&format!("pefleet: {why}"));
     }
-    others
+    (others, false)
 }
 
 /// Print what goals under way waited for in a period, and what may be worth a change. Or the numbers of two periods side

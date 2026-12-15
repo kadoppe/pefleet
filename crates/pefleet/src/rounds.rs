@@ -328,7 +328,9 @@ impl Engine {
         let (limit, places) = (config.max_parallel, &config.places);
         let version = env!("CARGO_PKG_VERSION");
         self.remember(&[history::run(now(), pid, version, limit, places)]);
-        if let Err(why) = queues::note(&self.settings) {
+        if queues::is_scratch(&self.settings) {
+            self.log("INFO PEFLEET_HOME names this queue, and it is not in the list of your queues, so `top --all` and `inbox` will not show it elsewhere. To have it there, start the daemon once without PEFLEET_HOME");
+        } else if let Err(why) = queues::note(&self.settings) {
             self.log(&format!(
                 "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"
             ));

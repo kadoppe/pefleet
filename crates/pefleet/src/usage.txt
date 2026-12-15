@@ -54,11 +54,12 @@ Usage: pefleet <command> [arguments]
                            show which gates opened without a person, the newest last, also those of goals that
                            were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
-  state [--span 3h] [--work] [--all]
+  state [--span 3h] [--work] [--all | --everywhere]
                            print everything about the queue as one JSON object, for programs that show it. --span
                            is how far back its history goes. --work adds what the workers use their tools for,
                            which can contain secrets. --all prints a line for each queue of yours that a daemon
-                           has run for, if one runs or goals are open
+                           has run for, if one runs or goals are open. If PEFLEET_HOME names a queue that is not
+                           in the list of those, it prints only this one, and --everywhere prints all
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
@@ -67,15 +68,16 @@ Usage: pefleet <command> [arguments]
                            change. Without --since, it is about the last 24 hours. --compare-since shows its
                            numbers beside those of an earlier period, which ends at --compare-until, or else where
                            the later one begins
-  top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]
+  top [--all | --everywhere | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]
                            show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
                            leaves out what the workers use their tools for, which can contain secrets. --still
                            leaves out what moves only for decoration. --ascii uses only characters that every
                            terminal has. --from shows what `state` has written to FILE.
-                           --all shows all queues as `state --all` does, and tab chooses one.
+                           --all and --everywhere show the same queues as with `state`, and tab chooses one.
                            --terminal-colors uses the colors that you have chosen for your terminal, as `inbox` does
-  inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
-                           card, and answer there. Without a terminal, it is printed once
+  inbox [--everywhere]     show everything in your queues that needs you, on the whole screen, with the text of its
+                           card, and answer there. Without a terminal, it is printed once. --everywhere is for a
+                           PEFLEET_HOME that is not in the list of your queues, as with `state`
   card --goal ID [--commit SHA] [--from TEXT] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. FILE is JSON, or - for the standard input. --commit is the one that you have

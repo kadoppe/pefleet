@@ -66,7 +66,7 @@ fi
 { mkdir -p "$DIR" && : > "$DIR/$MARK"; } || not_ready "cannot write into $DIR"
 DIR=$(cd "$DIR" && pwd -P)
 REPO="$DIR/repo"; WORKTREE="$DIR/repo.worktrees/$GOAL"; BRANCH="pefleet/$GOAL"
-# With this, git is not asked for another place, and no other queue is touched
+# With this, git is not asked for another place, and no other queue is touched. The daemon leaves no note about this one
 export PEFLEET_HOME="$REPO/.pefleet"
 QUEUE="$PEFLEET_HOME/queue.json"; LOG="$PEFLEET_HOME/pefleet.log"
 
@@ -193,15 +193,6 @@ close_repository() {
   return "$again"
 }
 
-# Each daemon leaves a note about its queue, for `pefleet top --all`
-forget_queue() {
-  local note state="$HOME/.local/state"
-  case "${XDG_STATE_HOME:-}" in /*) state="$XDG_STATE_HOME" ;; esac
-  for note in "$state"/pefleet/queues/*.json; do
-    [ ! -f "$note" ] || ! jq -e --arg home "$PEFLEET_HOME" '.home == $home' "$note" >/dev/null 2>&1 || rm -f "$note"
-  done
-}
-
 # A new repository with one commit. Its settings let the agent do what the goal needs, and nothing else.
 new_repository() {
   rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt" "${DIR:?}/answer.txt"
@@ -218,7 +209,6 @@ if [ -e "$QUEUE" ]; then
   close_worker || not_ready "something of an earlier run is still there. Close its worker in $TERMINAL, remove $DIR/repo and $DIR/repo.worktrees, and try again"
 fi
 close_repository || [ "$TERMINAL" != herdr ] || not_ready "a workspace of an earlier run may still be there"
-forget_queue
 new_repository || not_ready "cannot make a repository in $DIR"
 
 steps="$DIR/steps.json"
@@ -284,7 +274,6 @@ finish() {
     say "" "The worker could not be closed. Close it in $TERMINAL: $(goal agent) (its place: $(goal workspace))"
   fi
   [ "$failed" -ne 0 ] && [ -n "$keep" ] || close_repository
-  forget_queue
   if [ "$failed" -ne 0 ]; then
     say "" "The last lines of the log:"; tail -n 8 "$LOG" 2>/dev/null | sed 's/^/  /'
     say "" "The log and the notes are in $PEFLEET_HOME until the next run."

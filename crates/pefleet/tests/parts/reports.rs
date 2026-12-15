@@ -93,6 +93,7 @@ fn hook_says_nothing_and_brings_nothing_back() {
         // A broken setting is nothing to tell the agent about.
         command
             .env("PEFLEET_STALL_SECS", "nonsense")
+            .env("XDG_STATE_HOME", dir.join("state-home"))
             .stdin(input)
             .output()
             .unwrap()

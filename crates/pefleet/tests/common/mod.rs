@@ -606,6 +606,19 @@ pub fn repository(path: &Path) {
     commit(path, "sub/keep.txt");
 }
 
+/// The note about a queue that its daemon has left, for one that was started with `PEFLEET_HOME`. The name of the file is
+/// the same in every version: FNV-1a of the home.
+pub fn noted(stage: &Stage, home: &Path, dir: &Path) {
+    let home = home.canonicalize().unwrap();
+    let home = home.to_str().unwrap();
+    let hash = home.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    let file = format!("state-home/pefleet/queues/{hash:016x}.json");
+    let note = serde_json::json!({"home": home, "dir": dir, "PEFLEET_HOME": home});
+    write(&stage.dir.join(file), &format!("{note}\n"));
+}
+
 /// What a process is started with in a directory of its own, to load the settings without starting one
 pub struct Start {
     pub dir: Temp,
