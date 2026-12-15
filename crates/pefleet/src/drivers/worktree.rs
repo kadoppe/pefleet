@@ -431,14 +431,10 @@ impl Worktrees {
                 Some(current) => current == branch || spec.may_stray,
                 None => false,
             };
-            if usable {
-                return Ok(Way::Reuse);
-            }
-            let current = current.as_deref().unwrap_or("detached");
-            return in_the_way(
-                format!("the existing worktree is on another branch: {wt} ({current})"),
-                "switch it to the branch of the goal, or remove it with `git worktree remove`",
-            );
+            return Ok(match usable {
+                true => Way::Reuse,
+                false => self.way_back(spec, place, current),
+            });
         }
         if place.exists() {
             return in_the_way(
@@ -457,6 +453,99 @@ impl Worktrees {
             );
         }
         Ok(Way::Create)
+    }
+
+    /// The worktree is not on the branch of the goal, and has to be. Can it be switched without taking anything from
+    /// somebody?
+    fn way_back(&self, spec: &WorkspaceSpec, place: &Path, current: Option<String>) -> Way {
+        let (wt, branch) = (place.display(), &spec.branch);
+        let on = current.as_deref().unwrap_or("detached");
+        let on = format!("the existing worktree is on another branch: {wt} ({on})");
+        let switch = format!("switch it to {branch}, or remove it with `git worktree remove`");
+        let (why, repair) = match current {
+            None => (
+                on,
+                format!(
+                    "see whether a branch has the commit that is checked out there, then {switch}"
+                ),
+            ),
+            Some(from) if !spec.other_branches.contains(&from) => (
+                format!("{on}. No step of the goal is known to have ended there"),
+                format!("see who uses it, then {switch}"),
+            ),
+            Some(_) if self.repo(place).branch_tip(branch).is_none() => (
+                format!("{on}, and there is no branch {branch} any more"),
+                "create that branch again, or remove the goal".into(),
+            ),
+            Some(from) => match self.repo(place).changes() {
+                Some(0) => {
+                    let worktrees = self.repo(place).worktrees();
+                    let mut holders = worktrees.iter();
+                    let holder = holders.find(|known| known.branch.as_ref() == Some(branch));
+                    let Some(holder) = holder else {
+                        return Way::Back { from };
+                    };
+                    let holder = holder.path.display();
+                    (
+                        format!("{on}, and {branch} is in use in {holder}"),
+                        format!("switch to another branch in {holder}"),
+                    )
+                }
+                // After a switch that was cut off, they are no work of anybody.
+                Some(changes) => (
+                    format!("{on}, with uncommitted changes: {changes}"),
+                    format!(
+                        "commit them there, or remove them if `git diff {branch}` shows that they are only what a switch \
+                         to {branch} has left behind"
+                    ),
+                ),
+                None => (
+                    format!("{on}, and git does not say whether everything is committed there"),
+                    "see what `git status` says there".into(),
+                ),
+            },
+        };
+        Way::Elsewhere(Obstacle { why, repair })
+    }
+
+    /// Switch a worktree without uncommitted changes to the branch of its goal. If somebody changes a file at this very
+    /// moment, git keeps that change or refuses.
+    fn switch_back(&self, place: &Path, from: &str, branch: &str) -> Result<(), String> {
+        // An ignored file can be in the way of one that the other branch has, and git would overwrite it.
+        let switch = [
+            "switch",
+            "-q",
+            "--no-guess",
+            "--no-overwrite-ignore",
+            branch,
+        ];
+        // Being told to end does not cut it off, because half a switch is work for a person.
+        let why = match self.change(place, &switch, None) {
+            Ok(()) => return Ok(()),
+            // Only a hook has failed, after the switch.
+            Err(Failed::Refused(_))
+                if self.repo(place).current_branch().as_deref() == Some(branch) =>
+            {
+                return Ok(());
+            }
+            // The last line alone can be no more than "Aborting". The files that are in the way come before it.
+            Err(Failed::Refused(said)) => {
+                let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
+                let lines: Vec<&str> = lines.collect();
+                let rest = lines.len().saturating_sub(10);
+                let first = lines[..lines.len() - rest].join(" ");
+                match rest {
+                    0 => first,
+                    _ => format!("{first} (and {rest} more lines)"),
+                }
+            }
+            Err(Failed::CutOff(why)) => why,
+        };
+        let wt = place.display();
+        Err(format!(
+            "cannot switch the worktree {wt} from {from} back to {branch}: {why}. To go on, put that right there, \
+             without losing a file that you need, then use continue"
+        ))
     }
 
     /// Does the start need a commit that merges the results of several goals?
@@ -486,7 +575,8 @@ impl Worktrees {
         };
         match way {
             Err(obstacle) => return (Look::Obstacle(obstacle), true),
-            Ok(Way::Reuse) => return (Look::Fine(START.into()), true),
+            Ok(Way::Elsewhere(obstacle)) => return (Look::Obstacle(obstacle), true),
+            Ok(Way::Reuse | Way::Back { .. }) => return (Look::Fine(START.into()), true),
             Ok(Way::Anew) => {
                 let look = match self.removable(main, &place) {
                     Ok(()) => Look::Fine(START.into()),
@@ -1193,6 +1283,17 @@ impl Worktrees {
                 tell(Fact::Log(Level::Info, text));
                 false
             }
+            Way::Back { from } => {
+                self.switch_back(&place, &from, branch)?;
+                let text = format!(
+                    "reusing the existing worktree {wt}, switched back from {from} to {branch}"
+                );
+                tell(Fact::Log(Level::Info, text));
+                false
+            }
+            Way::Elsewhere(Obstacle { why, repair }) => {
+                return Err(format!("{why}. To go on, {repair}, then use continue"));
+            }
             Way::Continue => {
                 self.continue_branch(spec, &top, &place, tell)?;
                 true
@@ -1472,6 +1573,12 @@ fn own_base(spec: &WorkspaceSpec) -> Option<&str> {
 enum Way {
     /// It is there already.
     Reuse,
+    /// It is there, on another branch that the goal has worked on, with nothing uncommitted.
+    Back {
+        from: String,
+    },
+    /// It is there, on another branch, and only a person can tell what that means.
+    Elsewhere(Obstacle),
     /// Its branch is.
     Continue,
     Create,

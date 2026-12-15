@@ -106,6 +106,7 @@ const REPEATABLE: &[&str] = &[
     "--artifact",
     "--copy",
     "--asked",
+    "--card",
 ];
 
 /// The options whose value is made of options itself. They are for another program, so they can look like any of ours.

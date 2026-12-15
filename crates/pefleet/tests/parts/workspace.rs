@@ -176,11 +176,80 @@ fn worktree_on_another_branch() {
         "the existing worktree is on another branch: {}",
         wt.display()
     );
-    assert_eq!(f.prepare(&spec).0, Err(format!("{text} (elsewhere)")));
+    let refused = |spec: &WorkspaceSpec, why: &str| {
+        let error = f.prepare(spec).0.unwrap_err();
+        assert!(error.starts_with(&format!("{text} {why}")), "{error}");
+        assert!(error.ends_with(", then use continue"), "{error}");
+        assert!(matches!(f.foresee(spec).start, Look::Obstacle(_)));
+    };
+    refused(&spec, "(elsewhere). No step of the goal");
     spec.may_stray = true;
     assert!(f.prepare(&spec).0.is_ok());
     run_git(&wt, &["switch", "-q", "--detach"]);
-    assert_eq!(f.prepare(&spec).0, Err(format!("{text} (detached)")));
+    spec.other_branches = vec!["elsewhere".into()];
+    refused(&spec, "(detached). To go on, see whether");
+}
+
+#[test]
+fn worktree_on_another_branch_of_the_goal() {
+    let f = fixture();
+    let mut spec = f.spec("a");
+    f.prepare(&spec).0.unwrap();
+    let wt = f.root.join("a");
+    let on = || run_git(&wt, &["branch", "--show-current"]);
+    spec.other_branches = vec!["part".into()];
+    run_git(&wt, &["switch", "-q", "-c", "part"]);
+
+    // Where it may be, it stays, and looking changes nothing.
+    spec.may_stray = true;
+    f.prepare(&spec).0.unwrap();
+    spec.may_stray = false;
+    assert!(matches!(f.foresee(&spec).start, Look::Fine(_)));
+    assert_eq!(on(), "part");
+
+    // Settings do not hide what is not committed.
+    run_git(&wt, &["config", "status.showUntrackedFiles", "no"]);
+    write(&wt.join("draft"), "");
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("with uncommitted changes: 1"), "{error}");
+    fs::remove_file(wt.join("draft")).unwrap();
+
+    // An ignored file that the branch of the goal has too. git would overwrite it without a word.
+    run_git(&wt, &["switch", "-q", "pefleet/a"]);
+    commit_text(&wt, "notes", "committed");
+    run_git(&wt, &["switch", "-q", "part"]);
+    commit_text(&wt, ".gitignore", "notes\n");
+    write(&wt.join("notes"), "mine");
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.starts_with("cannot switch the worktree"), "{error}");
+    assert!(error.contains("overwritten by checkout: notes "), "{error}");
+    assert!(error.ends_with("then use continue"), "{error}");
+    assert_eq!(
+        (on().as_str(), read(&wt.join("notes")).as_str()),
+        ("part", "mine")
+    );
+    fs::remove_file(wt.join("notes")).unwrap();
+
+    // Somebody looks at the branch of the goal in the meantime.
+    run_git(&f.repo, &["switch", "-q", "pefleet/a"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("pefleet/a is in use in"), "{error}");
+    assert!(matches!(f.foresee(&spec).start, Look::Obstacle(_)));
+    run_git(&f.repo, &["switch", "-q", "main"]);
+
+    // A hook that fails after the switch does not undo it.
+    script(
+        &f.repo.join(".git/hooks/post-checkout"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    let (prepared, facts) = f.prepare(&spec);
+    assert!(!prepared.unwrap().worktree.unwrap().fresh);
+    assert_eq!(on(), "pefleet/a");
+    let text = format!(
+        "reusing the existing worktree {}, switched back from part to pefleet/a",
+        wt.display()
+    );
+    assert_eq!(facts[0], info(&text));
 }
 
 #[test]

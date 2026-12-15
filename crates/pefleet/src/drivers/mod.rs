@@ -677,6 +677,11 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    /// The same for the session with this record
+    fn asker_of(&self, _session: &Path) -> Option<String> {
+        None
+    }
+
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
@@ -926,6 +931,8 @@ pub struct WorkspaceSpec {
     pub recorded: Option<PathBuf>,
     /// The worktree may be on another branch by now.
     pub may_stray: bool,
+    /// Where else the goal has worked. If the worktree is still on one of these and must not be, it is switched back.
+    pub other_branches: Vec<String>,
     /// The branch was there before the goal, so it is never created.
     pub adopted: bool,
     pub base: Option<String>,

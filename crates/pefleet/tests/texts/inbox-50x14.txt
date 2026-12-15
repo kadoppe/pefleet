@@ -11,7 +11,7 @@
 
 
 
- ↑↓ choose   enter read   d diff   q quit
+ j/k choose   enter read   d diff   q quit
  pefleet inbox   4 need you, 2 first        23:41
  ! api: no daemon is running
  Let search include tags?
@@ -25,4 +25,4 @@
 
    Ｗｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌ
    ａｎｋｓ、ａｓｉｎｏｔｈｅｒｌａｎｇｕａｇｅ
- esc back   space more   d diff   q quit
+ esc back   j/k choose   a write   q quit

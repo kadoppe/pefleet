@@ -1,34 +1,57 @@
-//! The cards of this user: what a person has to decide, for all queues and for questions that belong to none. Only the
-//! command `card` writes them. Whether a card is still about its goal is a question for the kernel.
+//! The cards of this user: what a person has to decide, for all queues and for questions that belong to none. The command
+//! `card` writes them, and `inbox` adds the answers of the person. Whether a card is still about its goal, and which
+//! answers it can have, are questions for the kernel.
 //!
 //! Everything in here is private, so nobody else can read it.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::Time;
-use pefleet_kernel::cards::Card;
+use pefleet_kernel::cards::{Answer, Card, Fit, Text};
+use pefleet_kernel::json::Map;
+use pefleet_kernel::{Queue, Time};
 
 use crate::flock::flock;
 use crate::queues::{self, fingerprint};
-use crate::settings::Given;
+use crate::settings::{Given, Settings};
 
 /// How long a card stays that is over, in seconds
 const KEPT: i64 = 30 * 86400;
+/// How long an answer counts after somebody has taken it, in seconds. If nobody has closed the card by then, they have
+/// forgotten it, and the question is open again.
+const TAKEN: i64 = 86400;
 /// How long another command may keep the lock
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Locked by each view that takes answers. There is nothing in it.
+const OPEN: &str = ".open";
 
 pub struct Cards {
     dir: PathBuf,
 }
 
+/// What tells this text from any other one, also from an earlier one of the same name. An answer is for one of them.
+pub fn id(card: &Card) -> String {
+    let mut card = serde_json::to_value(card).unwrap_or_default();
+    if let Some(card) = card.as_object_mut() {
+        for key in ["answers", "report", "from", "by"] {
+            card.shift_remove(key);
+        }
+    }
+    fingerprint(card.to_string().as_bytes())
+}
+
+/// Is this answer still what a card is about? If not, the person is asked again.
+pub fn counts(answer: &Answer, now: Time) -> bool {
+    answer.taken_at.is_none_or(|at| now - at < TAKEN)
+}
+
 /// The name of the file of a card without its ending. Two projects can have the same names in them.
-fn key(card: &Card) -> String {
+pub fn key(card: &Card) -> String {
     let place = card.home.as_deref().or(card.dir.as_deref());
     let kind = if card.goal.is_some() { "goal" } else { "card" };
     let hash = fingerprint(place.unwrap_or_default().as_bytes());
@@ -57,16 +80,79 @@ impl Cards {
         cards
     }
 
+    /// The open card with the same name and place as this one
+    pub fn same(&self, card: &Card) -> Option<Card> {
+        read(&self.path(&key(card)))
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.json"))
+    }
+
+    /// Those that were closed with a report after this time, and when
+    pub fn closed_since(&self, since: Time) -> Vec<(Time, Card)> {
+        let files = fs::read_dir(self.dir.join("closed"));
+        let files = files.into_iter().flatten().flatten();
+        let cards = files.filter_map(|file| {
+            // The time is in the name, so most files are not opened.
+            let at = closed_at(&file.file_name().to_string_lossy()).filter(|at| *at > since)?;
+            let card = read(&file.path())?;
+            card.report.is_some().then_some((at, card))
+        });
+        cards.collect()
+    }
+
+    fn create_dirs(&self) -> Result<(), String> {
+        let mut private = DirBuilder::new();
+        private.recursive(true).mode(0o700);
+        private
+            .create(self.dir.join("closed"))
+            // Somebody may have made it before, for everybody.
+            .and_then(|()| fs::set_permissions(&self.dir, Permissions::from_mode(0o700)))
+            .map_err(|error| self.failed(error))
+    }
+
+    fn failed(&self, error: io::Error) -> String {
+        format!("cannot write into {}: {error}", self.dir.display())
+    }
+
+    /// Say that a view is open in which the person can answer, for as long as the file exists that this returns. The system
+    /// ends it too, however the view ends. `None` if that does not work, and then `card` says that there is none.
+    pub fn hold_open(&self) -> Option<File> {
+        self.create_dirs().ok()?;
+        let mut file = OpenOptions::new();
+        let file = file.create(true).append(true).mode(0o600);
+        let file = file.open(self.dir.join(OPEN)).ok()?;
+        // Whoever looks has it for a moment only.
+        flock(&file, libc::LOCK_SH).ok()?;
+        Some(file)
+    }
+
+    /// Is there such a view? That does not mean that somebody looks at it.
+    pub fn is_one_open(&self) -> bool {
+        let Ok(file) = File::open(self.dir.join(OPEN)) else {
+            return false;
+        };
+        let is_held = || {
+            let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
+            locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        };
+        // Another command that looks has it for a moment too, and a view keeps it.
+        (0..3).all(|_| {
+            let is_held = is_held();
+            if is_held {
+                thread::sleep(Duration::from_millis(10));
+            }
+            is_held
+        })
+    }
+
     /// For whoever changes something. Two sessions can do that at the same moment, and tidying moves the cards of others.
     /// Whoever only looks does not wait for this, because each file is there as a whole.
     /// Nobody keeps it for long, so waiting ends after a while, or once `stopped` says so.
     pub fn lock(&self, stopped: impl Fn() -> bool) -> Result<Locked<'_>, String> {
-        let failed = |error| format!("cannot write into {}: {error}", self.dir.display());
-        let mut private = DirBuilder::new();
-        private.recursive(true).mode(0o700);
-        private.create(self.dir.join("closed")).map_err(failed)?;
-        // Somebody may have made it before, for everybody.
-        fs::set_permissions(&self.dir, Permissions::from_mode(0o700)).map_err(failed)?;
+        let failed = |error| self.failed(error);
+        self.create_dirs()?;
         let mut file = OpenOptions::new();
         let file = file.create(true).append(true).mode(0o600);
         let file = file.open(self.dir.join(".lock")).map_err(failed)?;
@@ -98,6 +184,12 @@ fn read(file: &Path) -> Option<Card> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
+/// When the card in a file with this name was closed
+fn closed_at(name: &str) -> Option<Time> {
+    let (_, at) = name.strip_suffix(".json")?.rsplit_once('.')?;
+    at.parse().ok()
+}
+
 /// The cards, while nobody else changes them. The system gives the lock back, however this process ends.
 pub struct Locked<'a> {
     cards: &'a Cards,
@@ -105,13 +197,9 @@ pub struct Locked<'a> {
 }
 
 impl Locked<'_> {
-    fn path(&self, key: &str) -> PathBuf {
-        self.cards.dir.join(format!("{key}.json"))
-    }
-
     /// The open card with the same name and place as this one
     pub fn same(&self, card: &Card) -> Option<Card> {
-        read(&self.path(&key(card)))
+        self.cards.same(card)
     }
 
     /// Whoever reads the file sees the old card or the new one.
@@ -123,43 +211,159 @@ impl Locked<'_> {
             let mut file = OpenOptions::new();
             let file = file.create(true).write(true).truncate(true).mode(0o600);
             file.open(&new)?.write_all(format!("{text}\n").as_bytes())?;
-            fs::rename(&new, self.path(&key))
+            fs::rename(&new, self.cards.path(&key))
         };
         write().map_err(|error| {
             let _ = fs::remove_file(&new);
-            format!("cannot write {}: {error}", self.path(&key).display())
+            format!("cannot write {}: {error}", self.cards.path(&key).display())
         })
     }
 
-    /// Take a card away from those that are open. The time is in its new name, so that tidying knows it.
-    pub fn close(&self, card: &Card, now: Time) -> Result<(), String> {
+    /// Take a card away from those that are open. The time is in its new name, so that tidying knows it. With a report, the
+    /// person sees it for another while.
+    pub fn close(&self, card: &Card, report: Option<&str>, now: Time) -> Result<(), String> {
+        if let Some(report) = report {
+            self.write(&Card {
+                report: Some(report.into()),
+                ..card.clone()
+            })?;
+        }
         let key = key(card);
         let closed = self.cards.dir.join("closed");
         let to = closed.join(format!("{key}.{now}.json"));
-        fs::rename(self.path(&key), to)
-            .map_err(|error| format!("cannot move {}: {error}", self.path(&key).display()))
+        fs::rename(self.cards.path(&key), to)
+            .map_err(|error| format!("cannot move {}: {error}", self.cards.path(&key).display()))
     }
 
     /// Close what is over, and forget what has been closed for long. `is_over` is asked about every open card. One whose
-    /// queue or directory does not exist any more goes when it is as old as that. This is only tidying, so nothing depends on
-    /// whether it works.
+    /// queue or directory does not exist any more goes when it is as old as that. One with an answer stays also when it is
+    /// over: somebody may still read that, or say what they have done. This is only tidying, so nothing depends on whether
+    /// it works.
     pub fn tidy(&self, is_over: impl Fn(&Card) -> bool, now: Time) {
         for card in self.cards.all() {
             let is_old = now - card.asked_at > KEPT;
-            if is_over(&card) || (is_old && place_is_gone(&card)) {
-                let _ = self.close(&card, now);
+            let answer = card.answers.last();
+            let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT);
+            if (is_over(&card) && !is_needed) || (is_old && place_is_gone(&card)) {
+                let _ = self.close(&card, None, now);
             }
         }
         let closed = fs::read_dir(self.cards.dir.join("closed"));
         for file in closed.into_iter().flatten().flatten() {
-            let name = file.file_name().to_string_lossy().into_owned();
-            let at = name.strip_suffix(".json").and_then(|name| {
-                let (_, at) = name.rsplit_once('.')?;
-                at.parse::<Time>().ok()
-            });
+            let at = closed_at(&file.file_name().to_string_lossy());
             if at.is_some_and(|at| now - at > KEPT) {
                 let _ = fs::remove_file(file.path());
             }
+        }
+    }
+}
+
+/// Where a card belongs: to the queue that is found from here, or else to this directory
+pub struct Place {
+    pub home: Option<String>,
+    pub dir: Option<String>,
+    /// This directory, whether or not there is a queue
+    here: Option<String>,
+    /// What people call it
+    pub called: String,
+}
+
+impl Place {
+    pub fn of(settings: &Settings) -> Result<Place, String> {
+        let utf8 = |path: &Path| {
+            let text = path.to_str().map(String::from);
+            text.ok_or_else(|| format!("{} is not UTF-8", path.display()))
+        };
+        let here = settings.here.canonicalize();
+        if settings.queue.is_file() {
+            let home = queues::home_of(settings);
+            let home =
+                home.map_err(|error| format!("cannot find {}: {error}", settings.home.display()))?;
+            return Ok(Place {
+                home: Some(utf8(&home)?),
+                dir: None,
+                here: here.ok().and_then(|here| utf8(&here).ok()),
+                called: settings.project_name().into(),
+            });
+        }
+        let here = here.map_err(|error| format!("cannot find the current directory: {error}"))?;
+        let called = here.file_name().unwrap_or(here.as_os_str());
+        let dir = Some(utf8(&here)?);
+        Ok(Place {
+            home: None,
+            called: called.to_string_lossy().into_owned(),
+            here: dir.clone(),
+            dir,
+        })
+    }
+
+    /// A card of this place without anything in it
+    pub fn card(&self, name: &str, about_goal: bool, now: Time) -> Card {
+        let nothing = String::new;
+        Card {
+            name: name.into(),
+            text: Text {
+                title: nothing(),
+                about: nothing(),
+                decide: nothing(),
+                recommend: nothing(),
+                unsure: nothing(),
+                blocks: None,
+                more: Vec::new(),
+                options: Vec::new(),
+            },
+            goal: about_goal.then(|| name.into()),
+            stop: None,
+            commit: None,
+            files: None,
+            home: self.home.clone(),
+            dir: self.dir.clone(),
+            from: nothing(),
+            by: None,
+            asked_at: now,
+            worker: None,
+            answers: Vec::new(),
+            report: None,
+            rest: Map::new(),
+        }
+    }
+
+    pub fn has(&self, card: &Card) -> bool {
+        card.home == self.home && card.dir == self.dir
+    }
+
+    /// The open card of this name that somebody means who is here
+    pub fn find(&self, cards: &Cards, name: &str, about_goal: bool) -> Result<Card, String> {
+        let same = |other: &Card| other.name == name && other.goal.is_some() == about_goal;
+        let others = || cards.all().into_iter().filter(same);
+        // A question can be from before there was a queue here, or from a place to which nobody can go any more.
+        let is_here = |other: &Card| other.dir.is_some() && other.dir == self.here;
+        let card = cards.same(&self.card(name, about_goal, 0));
+        let card = card.or_else(|| others().find(|other| is_here(other) || place_is_gone(other)));
+        card.ok_or_else(|| {
+            let what = if about_goal { "about " } else { "" };
+            let other = others().next().and_then(|other| other.home.or(other.dir));
+            let other = other.map(|place| format!(". There is one in {place}"));
+            format!(
+                "there is no open card {what}{name} {}{}",
+                self.in_words(),
+                other.unwrap_or_default()
+            )
+        })
+    }
+
+    /// Nobody knows this of another queue without its settings.
+    pub fn is_over(&self, card: &Card, queue: Option<&Queue>) -> bool {
+        let Some(queue) = queue.filter(|_| self.has(card)) else {
+            return false;
+        };
+        card.fit(queue.goal(&card.name), None, None) == Fit::Over
+    }
+
+    pub fn in_words(&self) -> &'static str {
+        match self.home {
+            Some(_) => "in this queue",
+            None => "in this directory",
         }
     }
 }

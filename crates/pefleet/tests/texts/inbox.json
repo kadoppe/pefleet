@@ -5,6 +5,7 @@
      "needs_person": {"why": "gate", "since": 1797250800, "text": "Read the diff", "gate": "await-review", "commit": "3f2a9c1"},
      "holds_up": ["filter", "suggest", "docs"], "commands": ["pefleet approve search"], "look": null,
      "diff": ["git", "-C", "/home/ada/web.worktrees/search", "diff", "main...pefleet/search"], "fit": "now",
+     "id": "1", "keys": {"yes": false, "no": false, "options": [], "text": true, "back": false}, "answered": null,
      "card": {"name": "search", "goal": "search", "from": "web", "by": "claude:1", "asked_at": 1797251000,
       "title": "Let search include tags?",
       "about": "The search only looks at the text of a page, so nobody finds one by its tag. You asked for this on Monday.\n\nＷｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌａｎｋｓ、ａｓｉｎｏｔｈｅｒｌａｎｇｕａｇｅｓ。「Ｔｈｅｙｂｒｅａｋａｎｙｗｈｅｒｅ」。 Without SEARCH_TAGS, all is as before.",
@@ -25,6 +26,7 @@
   {"as_of": 1797258000, "queue": null, "no_daemon": false,
    "entries": [
     {"name": "release-0-12", "goal": null, "place": "/home/ada/notes", "rank": 2, "since": 1797171600, "needs_person": null, "fit": "now",
+     "id": "2", "keys": {"yes": true, "no": true, "options": [], "text": true, "back": false}, "answered": null,
      "card": {"name": "release-0-12", "goal": null, "from": "notes", "by": null, "asked_at": 1797171600,
       "title": "Release 0.12 this week?", "about": "The last version is three weeks old.", "decide": "This week, or wait for the next one?",
       "recommend": "This week.", "unsure": "Nobody has tried it on Linux.", "blocks": null, "more": []}}

@@ -30,6 +30,7 @@ pefleet reject search - < review.txt
 - The text is kept until a worker has it, and not for one that takes over from that worker later. It is like [that of `continue`](TROUBLESHOOTING.md#dealing-with-a-parked-goal) in this. If you reject the goal before that, it stays for its step, and the next approval says so.
 - The feedback is saved in the queue and goes into the next request to the worker.
 - A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
+- If the work was [split into several branches](PIPELINES.md#a-split-goal-that-goes-back), it goes on on the branch of the goal, and the others stay.
 - The goal goes through all steps after that point again, including the gates.
 - `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
 

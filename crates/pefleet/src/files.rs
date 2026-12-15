@@ -459,6 +459,35 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// A `segments.json` that is longer is none.
+const MOST_SEGMENTS: u64 = 1 << 20;
+
+/// The branches beside its own that a goal has worked on: those that the queue knows, and those that its worker names in
+/// `segments.json`, the file about a split that the shipped pipelines use. A worker writes that file, so a broken one
+/// names none, and what it says is no proof that there is such a branch.
+pub fn other_branches(settings: &Settings, goal: &Goal) -> Vec<String> {
+    let segments = || {
+        let path = goal_state_path(settings, goal.id()).ok()?;
+        let path = path.join("segments.json");
+        // Not a pipe, for which this would wait
+        let about = fs::metadata(&path).ok()?;
+        if !about.is_file() || about.len() > MOST_SEGMENTS {
+            return None;
+        }
+        serde_json::from_slice::<Value>(&fs::read(&path).ok()?).ok()
+    };
+    let segments = segments().unwrap_or_default();
+    let segments = items(get(&segments, "segments")).iter();
+    let segments = segments.filter_map(|segment| get(segment, "branch").as_str());
+    let mut all: Vec<String> = Vec::new();
+    for branch in goal.other_branches().chain(segments.map(String::from)) {
+        if goal.text("branch") != Some(&branch) && !all.contains(&branch) {
+            all.push(branch);
+        }
+    }
+    all
+}
+
 /// What is left of a goal in the directory with its files, after it has left the queue
 enum Left {
     Nothing,
