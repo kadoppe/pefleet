@@ -68,6 +68,49 @@ pub struct Text {
     pub yes: Option<usize>,
 }
 
+/// The other form of what an author writes: each text begins on a line of its own with its key and a colon, and goes on
+/// until the next key. Claude Code refuses to run a command with JSON in it, whatever it has been allowed, and this has no
+/// braces and needs no escapes. `None` if it does not begin with a key. The second line of a key says that it was there before.
+pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
+    let keys = REQUIRED.map(|(key, _)| key);
+    let key_of = |line: &str| {
+        let (key, rest) = line.split_once(':')?;
+        let mut known = keys.into_iter().chain(["blocks", "more", "options", "yes"]);
+        Some((known.find(|known| *known == key)?, rest.trim().to_string()))
+    };
+    let mut texts: Vec<(&str, String)> = Vec::new();
+    for line in written.trim().lines() {
+        match key_of(line) {
+            Some((key, _)) if texts.iter().any(|(other, _)| *other == key) => {
+                return Some(Err(format!("{key} is there twice")));
+            }
+            Some(text) => texts.push(text),
+            None => {
+                let (_, text) = texts.last_mut()?;
+                text.push('\n');
+                text.push_str(line);
+            }
+        }
+    }
+    let values = texts.into_iter().map(|(key, text)| {
+        let value = match key {
+            "more" | "options" => {
+                let lines = text.lines().map(str::trim);
+                let lines = lines.map(|line| line.strip_prefix("- ").unwrap_or(line));
+                lines.filter(|line| !line.is_empty()).collect()
+            }
+            // A number. What is none is refused where the keys are checked.
+            "yes" => text
+                .trim()
+                .parse()
+                .map_or_else(|_| text.trim().into(), |yes: u64| yes.into()),
+            _ => Value::from(text.trim()),
+        };
+        (key.to_string(), value)
+    });
+    Some(Ok(Value::Object(values.collect())))
+}
+
 impl Text {
     /// Read what an author has written. If something is missing, this says what belongs there, with a line for each.
     pub fn read(written: &Value, about_goal: bool) -> Result<Text, String> {
@@ -195,13 +238,17 @@ pub fn is_program(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
 }
 
-/// Where a goal has stopped for a person
+/// Where a goal has stopped for a person, or will stop next
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Stop {
     /// `gate` or `park`
     pub why: String,
     pub gate: Option<String>,
     pub since: Option<Time>,
+    /// Only if the card was written before the goal got to the gate: when the step before it began. Nobody knew `since`
+    /// then. Each time the goal comes to a gate, it has another one, and a fix for a check does not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Time>,
 }
 
 impl Stop {
@@ -217,13 +264,43 @@ impl Stop {
                 why: "gate".into(),
                 gate: goal.cur_step().map(|gate| gate.name()),
                 since,
+                after: None,
             }),
             Status::Park { .. } => Some(Stop {
                 why: "park".into(),
                 gate: None,
                 since: goal.time("parked_at"),
+                after: None,
             }),
             _ => None,
+        }
+    }
+
+    /// The gate after the step that the worker is at. It can write the card for that one before it declares completion, so
+    /// that the card is there when the goal arrives.
+    pub fn ahead(goal: &Goal) -> Option<Stop> {
+        if !matches!(goal.status(), Status::Running { .. }) {
+            return None;
+        }
+        Some(Stop {
+            why: "gate".into(),
+            gate: Some(goal.next_gate()?.name()),
+            since: None,
+            after: Some(goal.time("step_started_at")?),
+        })
+    }
+
+    /// Is the goal at this stop, or still on its way to it?
+    fn holds_for(&self, goal: &Goal) -> bool {
+        let Some(after) = self.after else {
+            return Stop::of(goal).as_ref() == Some(self);
+        };
+        match goal.status() {
+            Status::Gate { .. } => {
+                goal.time("step_started_at") == Some(after)
+                    && goal.cur_step().map(|gate| gate.name()) == self.gate
+            }
+            _ => Stop::ahead(goal).as_ref() == Some(self),
         }
     }
 }
@@ -328,7 +405,8 @@ impl Card {
                 false => Fit::Now,
             };
         }
-        if self.stop.is_none() || goal.and_then(Stop::of) != self.stop {
+        let stop = self.stop.as_ref();
+        if !stop.is_some_and(|stop| goal.is_some_and(|goal| stop.holds_for(goal))) {
             return Fit::Over;
         }
         let differs = |then: &Option<String>, now: Option<&str>| {

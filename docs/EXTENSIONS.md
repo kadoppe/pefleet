@@ -255,7 +255,7 @@ Checks and watchers get these variables, and every `PEFLEET_*` setting, includin
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
 | `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand. At a gate, so for a watcher or a [condition](GATES.md#conditions-of-your-own), the step is the gate, but the time is still that of the last work step, or empty if there was none. It is not the `since` that a [verdict](GATES.md#gate-verdicts-from-other-tools) needs: take that from `pefleet gates` |
 | `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one that was approved. Empty for the first step |
-| `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools), `conditions`, or `follower` for a gate that opened [after the merge](OPERATING.md#gates-that-open-after-the-merge). Empty before the first one |
+| `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) and for a yes of the person in [`inbox`](OPERATING.md#yes-and-no-at-a-gate), `conditions`, or `follower` for a gate that opened [after the merge](OPERATING.md#gates-that-open-after-the-merge). Empty before the first one |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |
 | `PEFLEET_PROGRAM` | The path of the pefleet that runs this. Call this one, because another version can be in the `PATH`. Trackers and followers get it too |
 
@@ -345,7 +345,7 @@ An extension can ask you something in [`pefleet inbox`](OPERATING.md#everything-
 ```bash
 #!/usr/bin/env bash
 # Watcher: asks before it deletes the preview of a goal.
-# pefleet-needs: jq pefleet>=0.13
+# pefleet-needs: jq pefleet>=0.14
 # pefleet-changes: asks a person, and deletes the preview
 name=preview-$(cksum <<<"$PEFLEET_GOAL_ID $PEFLEET_GOAL_BASE" | cut -d' ' -f1)  # of its own for each goal
 waits() { echo "A question about the preview waits in pefleet inbox."; exit 20; }

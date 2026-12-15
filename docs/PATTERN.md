@@ -1597,6 +1597,19 @@ only say where the branch was when the card was written, and not that somebody h
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
 
+The worker of the step before a gate writes the first card, because it knows the work best, and often nobody else is
+there to write one. It does so before it declares completion. Until then the goal is not at the gate, so nobody sees the gate
+first and its card later, and pefleet never has to wait for a card, which could hide a goal. Nobody knows the time of arrival
+yet, so such a card names the time at which the step before the gate began. A rejection begins the step anew, and the old card is over.
+The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
+recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
+
+pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
+It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
+The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
+would need another permission. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
+if it is allowed. Both were tried with Claude Code 2.1.347.
+
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
 
@@ -1608,6 +1621,19 @@ The person can answer where they read the card. The answer goes into the card, a
 does not carry it out: a question can be about anything, and only the one who has asked knows what follows from a
 yes. Nothing is typed into the chat of the agent either, because pefleet cannot see whether something else has the
 keys there.
+
+A yes or no at a gate is the exception. What follows from it is known, so it goes to pefleet, as a verdict like one
+from outside, and no agent decides in between. It works when no session runs, such as in the night. The view does not
+change the queue itself, because it is open for days and can be older than the pefleet that writes the queue by now.
+The form of a verdict is promised.
+
+Such a yes lands work, and a key is quicker than a thought. So the view remembers what it has shown: the stop, the
+card, the commit, and the files that the last step had to write. All of that is looked up again when the person
+confirms, and any difference is a refusal with its reason. The commit and a fingerprint of the files go into the
+verdict, so the round compares them once more. That matters because a watcher can send the worker on an errand after
+the yes, which waits until the errand has ended. Without a daemon nobody can answer, because the file would lie there
+until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
+compares only the stop, since more work does not make it wrong.
 
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
