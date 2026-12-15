@@ -162,7 +162,7 @@ and at least one of these:
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
 | `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
 | `turn` | For each goal named that is at a gate: who has the next move, if `follows` of `config` is set: `person`, `merge`, `others`, `worker`, or `unknown` before the first answer of the follower. Otherwise `null` |
-| `waits_elsewhere` | For each goal named: `others` or `worker` if `turn` says so and nothing else needs a person, such as the note of a watcher. Otherwise `null` |
+| `waits_elsewhere` | For each goal named: `others` or `worker` if `turn` says so and nothing else needs a person, such as the note of a watcher. `worker` also needs an errand, or a chance of one: not more than three times `watch_secs` have passed since the move, the last errand, or the last look at an errand that waits. Otherwise `null` |
 | `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step with its placeholders replaced |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |

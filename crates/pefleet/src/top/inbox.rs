@@ -531,10 +531,11 @@ fn how_many(
         format!("{need} · {word}: {why}"),
         format!("{short} · {word}: {why}"),
         format!("{short} · {all} {word}"),
+        format!("{short} +{all}"),
     ];
     let mut forms = forms.into_iter();
     let fits = forms.find(|form| columns(form) <= room);
-    fits.unwrap_or_else(|| format!("{short} +{all}"))
+    fits.unwrap_or_else(|| format!("{all} {word}"))
 }
 
 fn how_many_need(entries: &[Entry], problems: &[(String, bool)]) -> String {
@@ -633,6 +634,8 @@ struct Reader {
     can_answer: bool,
     /// Is also in the list what waits for somebody else?
     shows_all: bool,
+    /// What the person has just answered, or taken back an answer to. It stays until they go elsewhere.
+    kept: Option<String>,
     mode: Mode,
     /// What the person has to hear, until the next key
     note: Option<String>,
@@ -649,8 +652,11 @@ impl Reader {
             Mode::Look => None,
             Mode::Ask(held, _) | Mode::Write(held, _) => Some(&held.key),
         };
-        let is_shown =
-            |entry: &Entry| !entry.waits_elsewhere() || self.shows_all || held == Some(&entry.key);
+        let is_shown = |entry: &Entry| {
+            !entry.waits_elsewhere()
+                || self.shows_all
+                || [held, self.kept.as_ref()].contains(&Some(&entry.key))
+        };
         let (shown, hidden) = all.into_iter().partition(is_shown);
         Entries { shown, hidden }
     }
@@ -779,6 +785,7 @@ impl Reader {
         };
         if to != self.at {
             self.chosen = Some(entries[to].key.clone());
+            self.kept = None;
             self.top = 0;
             self.settle(all);
         }
@@ -795,6 +802,7 @@ impl Reader {
             Key::Escape => self.open = false,
             Key::Char('h') if all.elsewhere() != (0, 0) => {
                 self.shows_all = !self.shows_all;
+                self.kept = None;
                 // The person hides it, so nobody has to say that it is gone.
                 let chosen = entries.get(self.at);
                 if !self.shows_all && chosen.is_some_and(Entry::waits_elsewhere) {
@@ -855,6 +863,12 @@ impl Reader {
                 give(&held.value, Say::Text(text.trim()))
             }
         };
+        if result.is_ok() {
+            self.kept = match &self.mode {
+                Mode::Ask(held, _) | Mode::Write(held, _) => Some(held.key.clone()),
+                Mode::Look => self.chosen.clone(),
+            };
+        }
         match result {
             Err(why) => {
                 self.note = Some(why);

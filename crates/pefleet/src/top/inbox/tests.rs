@@ -464,6 +464,11 @@ fn the_count_of_what_is_hidden_fits_into_the_top_line() {
         let first = text.lines().next().unwrap();
         assert!(first.contains(expected), "{first}");
     }
+    let mut view = View::new((40, 10));
+    view.objects.truncate(1);
+    goes_to(&mut view.entries(0)[0], "others");
+    goes_to(&mut view.entries(0)[1], "worker");
+    assert!(view.text().contains("pefleet inbox   2 hidden "));
     let mut view = View::new((100, 30));
     view.objects.truncate(1);
     goes_to(&mut view.entries(0)[0], "worker");
@@ -504,6 +509,10 @@ fn a_chosen_entry_that_goes_to_others_says_so_and_is_new_when_it_comes_back() {
     assert!(text.contains("Still here"), "{text}");
     assert_eq!(view.chosen(), "web/search");
     assert_eq!(view.say("\r", None), [own("search", "Text(\"h\")")]);
+    // The queue does not know of the answer yet, and u must not mean another entry.
+    assert_eq!(view.chosen(), "web/search");
+    view.say("k", None);
+    assert!(!view.text().contains("web/search"));
 }
 
 #[test]

@@ -1972,7 +1972,7 @@
     }
   },
   {
-    "name": "who has the next move at a gate, as the follower has said about this stop. An errand goes before that. What a watcher or a later step has for a person, the follower does not know",
+    "name": "who has the next move at a gate, as the follower has said about this stop. An errand goes before that. What a watcher or a later step has for a person, the follower does not know. A worker that gets no errand for three times watch_secs will not get one",
     "config": {"follows": true},
     "now": 10000,
     "queue": {
@@ -2032,12 +2032,31 @@
             "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
             "next_move": {"next": "worker", "text": "t", "url": null, "since": 9100, "at": 9900, "told": [], "gate_since": 9000},
             "errand_wait": true},
+          {"id": "late", "prompt": "do it", "status": "gate", "step": 1, "gate_since": 9000,
+            "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
+            "next_move": {"next": "worker", "text": "t", "url": null, "since": 9099, "at": 9900, "told": [], "gate_since": 9000}},
+          {"id": "late-after-errand", "prompt": "do it", "status": "gate", "step": 1, "gate_since": 9000,
+            "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
+            "next_move": {"next": "worker", "text": "t", "url": null, "since": 9099, "at": 9900, "told": [], "gate_since": 9000},
+            "errands": [{"watcher": "w/ci", "key": "k", "result": "done", "ended_at": 9950}]},
+          {"id": "late-waits", "prompt": "do it", "status": "gate", "step": 1, "gate_since": 9000,
+            "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
+            "next_move": {"next": "worker", "text": "t", "url": null, "since": 9099, "at": 9900, "told": [], "gate_since": 9000},
+            "errand_wait": true, "watched_at": 9950},
+          {"id": "late-waits-unseen", "prompt": "do it", "status": "gate", "step": 1, "gate_since": 9000,
+            "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
+            "next_move": {"next": "worker", "text": "t", "url": null, "since": 9099, "at": 9900, "told": [], "gate_since": 9000},
+            "errand_wait": true, "watched_at": 9050},
           {"id": "runs", "prompt": "do it", "status": "running", "step": 1, "gate_since": 9000,
             "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
             "next_move": {"next": "others", "text": "t", "url": null, "since": 9100, "at": 9900, "told": [], "gate_since": 9000}}
       ]
     },
     "turn": {
+      "late": "worker",
+      "late-after-errand": "worker",
+      "late-waits": "worker",
+      "late-waits-unseen": "worker",
       "you": "person",
       "merge": "merge",
       "over": "person",
@@ -2057,6 +2076,10 @@
       "errand-again": "worker"
     },
     "waits_elsewhere": {
+      "late": null,
+      "late-after-errand": "worker",
+      "late-waits": "worker",
+      "late-waits-unseen": null,
       "you": null,
       "merge": null,
       "over": null,

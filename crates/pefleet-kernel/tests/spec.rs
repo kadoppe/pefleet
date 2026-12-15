@@ -323,7 +323,7 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("turn of {id}"), expected.clone(), answer));
     }
     for (id, expected) in &case.waits_elsewhere {
-        let answer = json!(goal(id).waits_elsewhere(&case.config));
+        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
         answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {

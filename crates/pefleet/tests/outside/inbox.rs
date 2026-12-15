@@ -484,6 +484,13 @@ fn a_gate_that_waits_for_others_is_hidden_and_counted_also_with_a_card() {
         assert!(shown.starts_with(first), "{shown}");
 
         // The answer stays, and the list says that it may be wrong.
+        let mut old = s.goal("a")["next_move"].clone();
+        old["at"] = 5.into();
+        s.edit("a", "next_move", old);
+        let shown = s.run("inbox");
+        assert!(shown.starts_with(first), "{shown}");
+        let why = "who has the next move is as of ";
+        assert!(shown.contains(why), "{shown}");
         write(&s.home().join("says"), "no JSON");
         s.run("tick");
         let shown = s.run("inbox");
@@ -528,6 +535,8 @@ fn a_gate_that_waits_for_its_worker_is_hidden_until_a_watcher_asks_for_the_perso
         s.set("PEFLEET_FOLLOW", "follow/x");
         says(s, "worker", "#12 conflicts with its base", &[]);
         s.run("tick");
+        // With 0, there is no time in which an errand could still come.
+        s.set("PEFLEET_WATCH_SECS", "600");
         let first = "nothing needs you · hidden: 1 waits for a worker\n";
         let shown = s.run("inbox");
         assert!(shown.starts_with(first), "{shown}");
@@ -536,6 +545,19 @@ fn a_gate_that_waits_for_its_worker_is_hidden_until_a_watcher_asks_for_the_perso
             format!("a · worker: #12 conflicts with its base · {PULL}\n")
         );
 
+        // Nobody has sent the worker anything for long. It can be at a dialog, or the watcher does not mind.
+        let known = s.goal("a")["next_move"].clone();
+        let mut old = known.clone();
+        old["since"] = 5.into();
+        s.edit("a", "next_move", old);
+        let shown = s.run("inbox");
+        assert!(shown.starts_with("1 needs you\n"), "{shown}");
+        let why = "#12 conflicts with its base. Its worker could repair it, but is not at it, for ";
+        assert!(shown.contains(why), "{shown}");
+        s.edit("a", "next_move", known);
+        assert!(s.run("inbox").starts_with(first));
+
+        s.set("PEFLEET_WATCH_SECS", "0");
         // The follower goes on saying that it is up to the worker, but the watcher knows more.
         s.extension("w/ci", "echo 'the login has expired'; exit 20");
         s.run("tick");

@@ -233,7 +233,7 @@ fn why_doubtful(
 }
 
 /// Who has the next move at the gate, for the view. `null` if nobody has said it
-fn next(settings: &Settings, goal: &Goal) -> Value {
+fn next(settings: &Settings, goal: &Goal, is_elsewhere: bool) -> Value {
     let turn = goal.turn(&settings.kernel);
     if turn.is_some() && goal.has_errand() {
         return json!({"who": turn, "text": "Its worker is on an errand."});
@@ -241,6 +241,10 @@ fn next(settings: &Settings, goal: &Goal) -> Value {
     let mut next = next_move(goal, &settings.kernel);
     if next.is_object() {
         next["who"] = json!(turn);
+        if turn == Some(Turn::Worker) && !is_elsewhere {
+            let said = text(&next["text"]);
+            next["text"] = format!("{said}. Its worker could repair it, but is not at it").into();
+        }
     }
     next
 }
@@ -264,7 +268,7 @@ fn of_queue(
     let mut entries = Vec::new();
     for goal in queue.goals() {
         let id = goal.id();
-        let elsewhere = goal.waits_elsewhere(&settings.kernel);
+        let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
         let needs = match elsewhere {
             // Also during an errand, so that nothing is missing in the count
             Some(_) => need(settings, queue, goal),
@@ -297,7 +301,7 @@ fn of_queue(
                 Some(_) => FOR_OTHERS,
                 None => cards::rank(goal, !holds_up.is_empty()),
             },
-            "next": if needs["why"] == "gate" { next(settings, goal) } else { Value::Null },
+            "next": if needs["why"] == "gate" { next(settings, goal, elsewhere.is_some()) } else { Value::Null },
             "since": needs["since"],
             "needs_person": needs,
             "holds_up": holds_up,

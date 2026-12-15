@@ -3,7 +3,7 @@
 //! what the queue keeps of it. The rules are in `decide/follow.rs`.
 
 use crate::config::Config;
-use crate::json::{self, get, int};
+use crate::json::{self, get, int, items};
 use crate::queue::{Goal, Queue};
 use crate::rules::strings;
 use crate::status::{Status, Time};
@@ -182,13 +182,29 @@ impl Goal {
     /// Who else has the next move at the gate, `Others` or `Worker`. `None` if that is not sure, and also if pefleet
     /// itself has something for a person, which the follower does not know: a watcher has asked for them, its errand has
     /// not helped, or a later step wants somebody to look again. An errand goes before these.
-    pub fn waits_elsewhere(&self, config: &Config) -> Option<Turn> {
+    pub fn waits_elsewhere(&self, config: &Config, now: Time) -> Option<Turn> {
         let turn = self.turn(config)?;
+        if turn == Turn::Worker && !self.has_errand() && !self.may_get_errand(config, now) {
+            return None;
+        }
         let watching = self.get("watching").as_object();
         let mut found = watching.into_iter().flat_map(|found| found.values());
         let has_note = found.any(|about| !get(about, "note").is_null());
         let needs_person = !self.has_errand() && (has_note || self.look_again().is_some());
         (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
+    }
+
+    /// Can it still be that a watcher sends the worker what the follower has seen? Not if that has not happened for long.
+    /// The worker can be at a dialog, its terminal can be silent, no daemon may run, or the watchers see it differently.
+    fn may_get_errand(&self, config: &Config, now: Time) -> bool {
+        let moved = self.next_move(config).map(|known| known.since);
+        let errands = items(self.get("errands")).iter();
+        let ended = errands.filter_map(|errand| get(errand, "ended_at").as_i64());
+        // It is set with each look, and an errand that waits for a resource stays there only as long as somebody looks.
+        let waited = *self.get("errand_wait") == true;
+        let waited = waited.then(|| self.int("watched_at"));
+        let last = moved.into_iter().chain(ended).chain(waited).max();
+        last.is_some_and(|last| now - last <= 3 * config.watch_secs)
     }
 
     /// The news that a person has heard of at this stop
