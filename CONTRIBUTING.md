@@ -28,8 +28,9 @@ cargo test -p pefleet-kernel
 cargo test -p pefleet --test parts terminals::
 cargo test -p pefleet --test parts lock
 
-# The whole program from outside, as far as these tests are in Rust
+# The whole program from outside, as far as these tests are in Rust, or only those with "park" in their name
 cargo test -p pefleet --test outside
+cargo test -p pefleet --test outside park
 
 # The scripts in extensions/, which need no pefleet
 tests/extensions.sh
@@ -94,13 +95,18 @@ The tests in which the machine sleeps give pefleet another clock with a library,
 
 All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it.
 
-GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
+GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list.
+
+**To try something out in a copy of the repository,** make the copy below `target/scratch/` with `git clone`, and build there too. git ignores that directory, and it goes away with the worktree. Do not use `cp`: the copy of a worktree has no repository of its own, so git in it would work on yours.
+
+**Never use `pkill` or `killall`,** and end only processes that you started, by their PID. macOS takes options after the pattern as more patterns, and one such call ended programs all over a machine.
 
 ## What a change needs
 
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.
+  - A driver or a stand-in for a terminal: also run `tests/run.sh --all-on` with the name of that terminal, before the review. Without the option, the general tests run on one terminal only.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What pefleet does with a goal from round to round, if neither the terminal nor what a command prints is the subject: `crates/pefleet/tests/parts/stories.rs`. It looks like a test from outside and costs a quarter of the CPU time, because nothing starts pefleet or a stand-in for a terminal. Its top says what does not work there.
@@ -201,6 +207,7 @@ The repository is public. Keep names of companies and private projects, internal
 - Before you write a name such as `herdr` or `claude` outside of its driver, look for the trait that should answer the question.
 - Each `unsafe` has a comment that says why it is sound.
 - Shell scripts run with bash 3.2: no associative arrays, no `${var,,}`, no `mapfile`.
+- A path for `rm` that begins with a variable is written `"${VAR:?}"/...`, so that an empty variable cannot remove the wrong directory.
 
 **Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one should name the file, the exit code, and where the output is. The shipped ones are also examples, so write them so that others can learn from them.
 
