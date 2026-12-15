@@ -1,5 +1,6 @@
 //! `pefleet card` and `pefleet inbox`, next to a queue that moves
 
+use std::fs;
 use std::io::Write;
 use std::thread;
 use std::time::Duration;
@@ -244,7 +245,7 @@ fn a_text_typed_in_the_view_reaches_the_agent_and_its_report_comes_back() {
         assert_eq!(taken(s)["answer"], "yes");
         s.run("card --close release --say 'CSV it is.'");
         let screen = view.wait_until_it_shows("CSV it is.");
-        assert!(screen.contains(" DONE"), "{screen}");
+        assert!(screen.contains(" CLOSED WITH A REPORT"), "{screen}");
         assert!(screen.contains("nothing needs you"), "{screen}");
     });
 }
@@ -423,7 +424,7 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         assert_eq!(answer["text"], "Why so?", "{answer}");
         assert_eq!(answer["fit"], "over", "{answer}");
         s.run("card --close --goal search --say 'It was only a question.'");
-        view.wait_until_it_shows(" DONE");
+        view.wait_until_it_shows(" CLOSED WITH A REPORT");
     });
 }
 
@@ -436,5 +437,55 @@ fn the_agent_hears_in_which_language_the_person_reads() {
         let set = s.run("card --language");
         assert_eq!(set, "Write cards in Brazilian Portuguese.\n");
         assert!(s.refused("card --language card.json").contains("usage: "));
+    });
+}
+
+#[test]
+fn a_queue_has_the_name_of_its_project_in_every_view() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.edit("a", "status", Value::from("park"));
+        s.edit("a", "parked_at", Value::from(5));
+        s.edit("a", "park_reason", Value::from("which format counts?"));
+        // Two projects, both with their queue in a directory of the same name
+        let top = s.stage.dir.to_path_buf();
+        for project in ["shop", "wiki"] {
+            let home = top.join(project).join(".local/pefleet");
+            fs::create_dir_all(&home).unwrap();
+            fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
+            s.set("PEFLEET_HOME", home.to_str().unwrap());
+            // The daemon leaves the note by which the views find the queue, and ends.
+            s.run("run");
+        }
+
+        let said = s.run("state --all");
+        let names = said.lines().map(|line| {
+            let object: Value = serde_json::from_str(line).unwrap();
+            object["queue"]["name"].as_str().unwrap().to_string()
+        });
+        assert_eq!(names.collect::<Vec<_>>(), ["wiki", "shop"]);
+        let shown = s.run("inbox");
+        for name in ["\nwiki/a · ", "\nshop/a · "] {
+            assert!(shown.contains(name), "no {name:?} in\n{shown}");
+        }
+        // A second queue in one of them, and a path that is not the shortest
+        let home = top.join("shop/.pefleet");
+        fs::create_dir_all(&home).unwrap();
+        fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        s.run("run");
+        s.set("PEFLEET_HOME", "wiki/../shop/.local/pefleet");
+        for (view, second) in [("inbox", "shop/.local/a"), ("top --all", "shop/.loc…/a")] {
+            let (mut pty, mut view) = s.view(view);
+            let screen = pty.wait_until_it_shows("shop/a");
+            for name in ["wiki/a", second] {
+                assert!(screen.contains(name), "no {name:?} in\n{screen}");
+            }
+            assert!(!screen.contains("pefleet/a"), "{screen}");
+            assert!(screen.contains("NEEDS YOU"), "{screen}");
+            assert!(!screen.contains("THE OTHERS"), "{screen}");
+            pty.keys.write_all(b"q").unwrap();
+            assert_eq!(view.ends(), Some(0));
+        }
     });
 }

@@ -340,6 +340,32 @@ fn the_project_has_the_name_of_its_directory() {
     assert_eq!(name("linked", None), "pefleet: repo");
 }
 
+/// The name in the views. A session keeps another one there, because the project can have a second queue in `.pefleet`.
+#[test]
+fn a_project_has_the_name_of_the_directory_above_its_hidden_home() {
+    let mut start = scene();
+    let top = start.dir.to_path_buf();
+    for home in ["repo/.pefleet", "repo/.local/pefleet", ".dotfiles/.pefleet"] {
+        queue(&top.join(home));
+    }
+    symlink("repo/.pefleet", top.join(".link")).unwrap();
+    for (home, project, session) in [
+        ("repo/.pefleet", "repo", "repo"),
+        ("repo/.local/pefleet", "repo", "pefleet"),
+        ("repo/.state", "repo", ".state"),
+        ("notes/pefleet", "pefleet", "pefleet"),
+        (".dotfiles/.pefleet", ".dotfiles", ".dotfiles"),
+        (".link", "repo", "repo"),
+    ] {
+        let given = top.join(home);
+        let environment = &mut start.given.environment;
+        environment.insert("PEFLEET_HOME".into(), given.into());
+        let settings = at(&mut start, "linked").settings;
+        assert_eq!(settings.project_name(), project, "{home}");
+        assert_eq!(settings.session_name(), format!("pefleet: {session}"));
+    }
+}
+
 #[test]
 fn a_git_that_does_not_know_is_no_reason_to_guess() {
     let mut start = scene();

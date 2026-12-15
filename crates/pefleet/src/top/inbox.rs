@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::all::{in_queue, names};
+use super::all::{in_queue, whole_names};
 use super::field::{Field, Typed};
 use super::full::{AMBER, BG, DIM, GREEN, INK, MID, RED, ago};
 use super::object::{diff, list, number, text as text_of, words};
@@ -30,6 +30,8 @@ const BOTH: (usize, usize) = (60, 16);
 /// The most columns of the list beside the text, and of the text. Longer lines are hard to read.
 const LIST: usize = 46;
 const TEXT: usize = 90;
+/// The fewest columns that the name of a goal keeps behind that of its queue
+const LEAST_OF_NAME: usize = 4;
 /// After how many seconds without a look the view says how old a queue is
 const OLD: i64 = 60;
 /// After how many seconds the view says that nobody has read an answer
@@ -115,6 +117,17 @@ impl Entry<'_> {
         words(&self.value["keys"], "options")
     }
 
+    /// The name for the list, in this many columns. That of the queue is there as a whole or not at all, because half of
+    /// one says nothing. The text of the entry always has it.
+    fn label(&self, room: usize) -> String {
+        let own = text_of(self.value, "name");
+        let queue = self.name.strip_suffix(own).unwrap_or_default();
+        if queue.is_empty() || columns(queue) + columns(own).min(LEAST_OF_NAME) <= room {
+            return cut(&self.name, room);
+        }
+        cut(&format!("…/{own}"), room)
+    }
+
     fn other(&self, goal: &str) -> String {
         match self.queue {
             Some(queue) => in_queue(queue, goal),
@@ -182,7 +195,7 @@ fn queue_names(objects: &[&Value]) -> Vec<String> {
     let queues: Vec<&Value> = queues
         .filter(|object| object["queue"].is_object())
         .collect();
-    names(&queues)
+    whole_names(&queues)
 }
 
 // --- What an entry says -----------------------------------------------------------
@@ -1065,10 +1078,10 @@ fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
             }
             lines.push(Line::Title(match entry.rank {
                 0 => "QUICK DECISIONS",
-                1 => "HOLDS UP OTHERS",
-                3 => "ANSWERED",
-                4 => "DONE",
-                _ => "THE OTHERS",
+                1 => "NEEDS YOU FIRST",
+                3 => "YOU HAVE ANSWERED",
+                4 => "CLOSED WITH A REPORT",
+                _ => "NEEDS YOU",
             }));
             rank = Some(entry.rank);
         }
@@ -1140,7 +1153,7 @@ fn put_entry(
         grid.put(room + 1, y, &waiting, Style::bold(INK));
     }
     let mark = if reader.is_new(entry) { " new" } else { "" };
-    let name = cut(&entry.name, room.saturating_sub(x + 1 + columns(mark)));
+    let name = entry.label(room.saturating_sub(x + 1 + columns(mark)));
     let style = if is_chosen {
         Style::bold(INK)
     } else {
