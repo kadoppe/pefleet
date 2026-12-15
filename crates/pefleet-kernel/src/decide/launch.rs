@@ -65,7 +65,7 @@ impl Work<'_> {
             Fact::Place { workdir, backend } => {
                 g.set("workdir", workdir.as_str());
                 g.set("backend", backend.as_str());
-                // A worker starts only once the agent that was taken over is gone. This one is for pefleet to close.
+                // A worker starts only once the terminal knows no agent with its name. This one is for pefleet to close.
                 g.del_in("adopted", "agent");
             }
             Fact::Opened { pane, workspace } => {

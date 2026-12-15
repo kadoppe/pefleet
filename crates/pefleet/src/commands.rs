@@ -1445,33 +1445,39 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     if agent.is_null() || !goal.get("workspace").is_null() {
         return None;
     }
-    let why = match facts::presence(settings, goal) {
-        Presence::Gone => return None,
-        Presence::Alive { .. } => "so it keeps running",
-        // It may be there, and then the person has to know this.
-        Presence::NoAnswer => {
-            "so pefleet does not end it. The terminal does not say whether it still runs"
-        }
-    };
+    let presence = facts::presence(settings, goal);
+    if presence == Presence::Gone {
+        return None;
+    }
     let name = agent_name(goal.id());
     let terminal = settings.terminal(facts::backend(settings, goal))?;
     let handover = terminal.handover()?;
-    // The agent of another queue can have this name by now, and nobody must close that one by mistake.
-    let pane = handover.find(&name).ok().and_then(|agent| agent.pane);
-    let same = pane.filter(|pane| get(agent, "pane") == pane.as_str());
-    let end = match same {
-        Some(pane) => format!(": {}", handover.end(&pane)),
-        None => format!(", close its pane in {}", handover.title()),
+    let how = tidy::taken_over(goal);
+    let found = match presence {
+        Presence::Alive { .. } => handover.find(&name).ok().and_then(|agent| agent.pane),
+        _ => None,
     };
+    let Some(pane) = found else {
+        // It may be there, and then the person has to know this.
+        return Some(format!(
+            "The agent {name} was {how}, so pefleet does not end it. {} does not say whether it still runs. If it does and nobody needs it, close its pane",
+            handover.title()
+        ));
+    };
+    // A person can have moved it. But the agent of another queue can have this name by now, and nobody must end that one.
+    if get(agent, "pane") != pane.as_str() {
+        return Some(format!(
+            "This goal was {how}. An agent called {name} is in the pane {pane} now, where it was not then. It can be the same one or that of another queue, so look at it before you close its pane or rename it"
+        ));
+    }
     let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
-    let undo = handover.undo(&name, old.as_deref());
     let what = match old {
         Some(_) => "To give it its old name back",
         None => "To take its name away",
     };
-    let how = tidy::taken_over(goal);
+    let (end, undo) = (handover.end(&pane), handover.undo(&name, old.as_deref()));
     Some(format!(
-        "The agent {name} was {how}, {why}\n  To end it if nobody needs it{end}\n  {what}: {undo}"
+        "The agent {name} was {how}, so it keeps running\n  To end it if nobody needs it: {end}\n  {what}: {undo}"
     ))
 }
 

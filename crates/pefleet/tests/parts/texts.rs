@@ -1417,7 +1417,7 @@ fn how_an_agent_gets_its_old_name_back() {
     let mut moved = goal("moved", json!({"name": "old"}));
     moved["workspace"] = "w1".into();
     let goals = json!([
-        goal("named", json!({"name": "old"})),
+        goal("named", json!({"name": "old", "pane": "block:named"})),
         goal("unnamed", json!({"name": null, "pane": "block:unnamed"})),
         goal("gone", json!({"name": "old"})),
         moved

@@ -88,7 +88,11 @@ pub fn taken_over(goal: &Goal) -> String {
     if let Some(at) = get(adopted, "at").as_i64() {
         how += &format!(" at {}", local_time(at));
     }
-    let agent = get(adopted, "agent");
+    // With a workspace, pefleet has started another worker since. An older version has left the agent there all the same.
+    let agent = match goal.text("workspace") {
+        Some(_) => &serde_json::Value::Null,
+        None => get(adopted, "agent"),
+    };
     let known = |key| get(agent, key).as_str().filter(|text| !text.is_empty());
     match (known("name"), known("pane")) {
         (Some(name), _) => how += &format!(", with the agent {name}"),
@@ -107,7 +111,7 @@ fn left_to_a_person(settings: &Settings, goal: &Goal) -> Verdict {
         true => String::new(),
         false => {
             let name = agent_name(goal.id());
-            format!(" (this does not end the agent {name}, but says how to)")
+            format!(" (if the agent {name} still runs, this does not end it, but says how to)")
         }
     };
     let how = taken_over(goal);

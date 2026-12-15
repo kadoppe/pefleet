@@ -715,10 +715,16 @@ impl Engine {
             return Ok(());
         }
         match facts::presence(&self.settings, goal) {
-            Presence::Alive { .. } => Err(
+            Presence::Alive { .. } => {}
+            Presence::Gone | Presence::NoAnswer => return Ok(()),
+        }
+        match facts::intruder(&self.settings, goal) {
+            Ok(None) => Err(
                 "its worker still runs, and pefleet does not know its place. End it first".into(),
             ),
-            Presence::Gone | Presence::NoAnswer => Ok(()),
+            // It has the same name, but works elsewhere, for example for another queue.
+            Ok(Some(_)) => Ok(()),
+            Err(NoAnswer) => Err(facts::why_silent(&self.settings, goal)),
         }
     }
 

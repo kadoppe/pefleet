@@ -852,7 +852,7 @@ fn whoever_took_an_agent_over_hears_when_and_how_to_end_it() {
             let said = s.run(command);
             for part in [
                 how.as_str(),
-                "pefleet clean x (this does not end the agent pf-x, but says how to)",
+                "pefleet clean x (if the agent pf-x still runs, this does not end it, but says how to)",
             ] {
                 assert!(said.contains(part), "no {part:?} in: {said}");
             }
@@ -879,10 +879,12 @@ fn nobody_is_told_to_close_a_pane_that_was_not_taken_over() {
         s.agent_is_now("x", "pf-x", "w7:p1");
         let said = s.run("clean x");
         assert!(
-            said.contains("if nobody needs it, close its pane in Herdr\n"),
+            said.contains("An agent called pf-x is in the pane w7:p1 now"),
             "{said}"
         );
-        assert!(!said.contains("pane close"), "{said}");
+        for part in ["keeps running", "pane close", "agent rename"] {
+            assert!(!said.contains(part), "{part:?} in: {said}");
+        }
 
         s.terminal_answers(false);
         let said = s.run("rm x");
@@ -934,5 +936,18 @@ fn cleaning_up_leaves_work_that_was_taken_over_to_a_person() {
         assert!(s.has_left("x") && s.has_branch("old"));
         let kept = "the branch old is kept: pefleet did not create it";
         assert!(s.log().contains(kept), "{}", s.log());
+    });
+}
+
+/// Nobody has worked for this goal. Herdr finds an agent by its name, and this one works for another queue.
+#[test]
+fn an_agent_elsewhere_does_not_keep_a_worktree_that_was_taken_over() {
+    play_only_on("herdr", |s| {
+        take_over(s, "");
+        s.run("approve x");
+        s.agent_of_a_person("pf-x", "w50:p1", "..");
+        s.run("clean x");
+        assert!(!s.dir().join("../old").exists());
+        assert_eq!(s.asked_to_close(), 0);
     });
 }
