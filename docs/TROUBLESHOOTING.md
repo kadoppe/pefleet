@@ -24,6 +24,17 @@ If the terminal does not answer, pefleet cannot know whether the worker is still
 
 If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. A goal that is about to start is parked. A [new worker for an errand](EXTENSIONS.md#if-the-worker-is-gone) does not start. If git cannot even be killed, the round hangs.
 
+## An agent that does not start
+
+Some reasons pass by themselves, so pefleet waits for a minute (`PEFLEET_START_RETRY_SECS`) and tries once more before it parks the goal. The log has a line with `there is another attempt` and the reason. All other goals wait meanwhile. These reasons may pass:
+
+- **The program of the agent is being replaced,** for example because Claude Code updates itself. pefleet sees that the file is another one than before the start, or that `claude --version` fails right after it.
+- **A time limit is over, or the terminal did not answer.** The agent may be there all the same. If it is, pefleet uses it and starts no other one. If nobody can tell, the goal is parked, and the log says `no other attempt`.
+
+Anything else parks the goal at once, such as a missing program, a wrong argument or a dialog. So does a terminal that was too slow to open the place of the worker, because nobody knows where the agent would be then. Remove the reason, then use `continue`.
+
+pefleet looks at the program that it finds in its own `PATH`. If your terminal starts another one, an update of that one can go unnoticed.
+
 ## An agent that belongs to another goal
 
 A goal uses an agent that is already there only if it is its own: it is in the place that pefleet knows from the launch or from `adopt`, or it works in the worktree of the goal. You can move a worker to another place, and it stays the worker of its goal. Without worktrees, the directory of the goal counts instead once it has had a worker. Then pefleet cannot tell its worker from an agent with the same name that another queue has started in that directory.

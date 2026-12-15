@@ -14,9 +14,9 @@ use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe,
-    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, in_the_way, json,
-    last_lines, last_words, not_found, raw, too_late, too_late_to_tell, top, with_version,
+    AT_A_DIALOG, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Status, Terminal, Worker, beginning, found, in_the_way, json, last_lines,
+    last_words, not_found, raw, too_late, too_late_to_tell, top, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -208,16 +208,18 @@ impl Terminal for Rex {
         }
     }
 
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
-        if let Some(session) = self.stray(opening).map_err(|NoAnswer| SILENT)? {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
+        // Nothing has been started yet.
+        let silent = |NoAnswer| StartError::Unclear(SILENT.into());
+        if let Some(session) = self.stray(opening).map_err(silent)? {
             let who = format!("the agent {} in the session {session}", opening.old.name);
-            return Err(in_the_way(&who, opening.dir));
+            return Err(in_the_way(&who, opening.dir).into());
         }
         // --keep-open leaves the session of an agent that has exited. Nobody needs it once a new one
         // starts. Only an agent that Rex says has ended is closed, never one that it just does not find.
         if let Some(old) = &opening.old.place.workspace
             && old.starts_with("session:")
-            && self.lives(&opening.old).map_err(|NoAnswer| SILENT)? == Some(false)
+            && self.lives(&opening.old).map_err(silent)? == Some(false)
         {
             self.program.finish(&["kill", old], &self.limits.question());
         }
@@ -232,9 +234,9 @@ impl Terminal for Rex {
         if pane.is_none() {
             if end == End::TimedOut {
                 let why = too_late_to_tell("Rex", self.limits.change);
-                return Err(format!("cannot create a Rex session: {why}"));
+                return Err(format!("cannot create a Rex session: {why}").into());
             }
-            return Err(format!("cannot create a Rex session: {}", beginning(&out)));
+            return Err(format!("cannot create a Rex session: {}", beginning(&out)).into());
         }
         Ok(Place {
             pane,
@@ -242,9 +244,9 @@ impl Terminal for Rex {
         })
     }
 
-    /// The agent is already running. Wait until it reports that it accepts input.
-    fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
-        let silent = |NoAnswer| StartError::Final(format!("cannot start the agent: {SILENT}"));
+    /// Wait until it reports that it accepts input.
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
+        let silent = |NoAnswer| StartError::Unclear(format!("cannot start the agent: {SILENT}"));
         for round in 0..self.ready_secs {
             let answer = self.call(worker, "program_status").map_err(silent)?;
             let answer = answer.unwrap_or_default();
@@ -255,13 +257,14 @@ impl Terminal for Rex {
             }
             if round > 0 && !self.alive(worker).map_err(silent)? {
                 let words = last_lines(&self.read(worker).unwrap_or_default());
-                return Err(StartError::Final(format!(
-                    "cannot start the agent: {words}"
-                )));
+                return Err(StartError::Ended {
+                    why: format!("cannot start the agent: {words}"),
+                    at_once: false,
+                });
             }
             sleep(self.second);
         }
-        Err(StartError::Final(format!(
+        Err(StartError::Unclear(format!(
             "the agent did not accept input within {}s",
             self.ready_secs
         )))

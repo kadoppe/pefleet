@@ -24,6 +24,7 @@ pub mod worktree;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -119,10 +120,57 @@ pub enum Presence {
 /// Why an agent did not start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartError {
-    /// Worth another attempt.
+    /// Worth another attempt at once.
     Retry(String),
     /// Do not touch it again. Another attempt could type into a dialog.
     Final(String),
+    /// The agent has ended, or could not even be called. Only its program tells whether that may pass, see
+    /// [`Harness::is_in_flux`].
+    Ended {
+        why: String,
+        /// Worth another attempt at once, like [`StartError::Retry`]?
+        at_once: bool,
+    },
+    /// A time limit is over, or the terminal did not answer. That may pass, but the agent may be there all the same.
+    Unclear(String),
+}
+
+impl StartError {
+    pub fn why(self) -> String {
+        match self {
+            StartError::Retry(why)
+            | StartError::Final(why)
+            | StartError::Ended { why, .. }
+            | StartError::Unclear(why) => why,
+        }
+    }
+}
+
+/// Most of what keeps a place from being opened does not pass by itself.
+impl From<String> for StartError {
+    fn from(why: String) -> Self {
+        StartError::Final(why)
+    }
+}
+
+/// The file of a program, to notice that another one has taken its place
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Build {
+    /// With links resolved
+    path: PathBuf,
+    /// The device, the number and the size of the file, and when it was changed, in seconds and nanoseconds
+    file: (u64, u64, u64, i64, i64),
+}
+
+impl Build {
+    /// `None` if there is no such program.
+    fn of(program: &Program) -> Option<Self> {
+        let path = program.find()?.canonicalize().ok()?;
+        let about = path.metadata().ok()?;
+        let changed = (about.mtime(), about.mtime_nsec());
+        let file = (about.dev(), about.ino(), about.size(), changed.0, changed.1);
+        Some(Build { path, file })
+    }
 }
 
 /// What a driver may use to ask its tool something without leaving a trace.
@@ -438,15 +486,27 @@ pub trait Terminal: Send + Sync {
     }
 
     /// Open a place without taking the focus.
-    fn open(&self, opening: &Opening) -> Result<Place, String>;
+    fn open(&self, opening: &Opening) -> Result<Place, StartError>;
+
+    /// A place for another attempt, after one in the old place of `opening` has failed and its agent is gone. It fails if
+    /// something may still run there.
+    fn open_again(&self, opening: &Opening) -> Result<Place, StartError> {
+        self.open(opening)
+    }
 
     /// Show the place under its repository. Only the display depends on this.
     fn file_under(&self, _label: &str, _repo: &Path, _worktree: &Path) -> Result<(), String> {
         Ok(())
     }
 
-    /// Start the agent in its place, and wait until it accepts input.
-    fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError>;
+    /// Start the agent in its place, and wait until it accepts input. In most terminals, it runs since the place was
+    /// opened.
+    fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
+        self.wait_for_input(worker)
+    }
+
+    /// Wait until an agent that runs already accepts input. Starts nothing.
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError>;
 
     fn state(&self, worker: &Worker) -> Presence;
 
@@ -627,6 +687,13 @@ pub trait Harness: Send + Sync {
 
     /// The arguments of the setting, and after them those of the goal, so that these win.
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
+
+    /// The program of the agent as it is now. `None` if it cannot be found.
+    fn build(&self) -> Option<Build>;
+
+    /// Is the program of the agent being replaced, so that an agent that has just ended may start in a moment? `before` is
+    /// what [`Harness::build`] said before the start. Starts no session.
+    fn is_in_flux(&self, before: Option<&Build>, probe: &Probe) -> bool;
 
     /// The record of the session that was given the request with this token. `known` is one that was
     /// found for the same token before.

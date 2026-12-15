@@ -146,6 +146,7 @@ impl Scene {
             ("PEFLEET_WORKTREE", "0"),
             ("PEFLEET_REQUIRE_COMMIT", "1"),
             ("PEFLEET_VERIFY_SECS", "1"),
+            ("PEFLEET_START_RETRY_SECS", "0"),
             ("PEFLEET_IDLE_GRACE_SECS", "0"),
             ("PEFLEET_MAX_PARALLEL", "2"),
             ("PEFLEET_TIMEOUT_MIN", "60"),
@@ -598,6 +599,22 @@ exec git \"$@\"",
         self.stage.end_agent(&format!("pf-{id}"));
     }
 
+    /// The program of the agent is being replaced, so whatever starts it gets an error, or it is whole again.
+    pub fn agent_is_whole(&self, yes: bool) {
+        let broken = self.stage.stub.join("broken");
+        if yes {
+            fs::remove_file(broken).unwrap();
+        } else {
+            write(&broken, "");
+        }
+    }
+
+    /// How often the agent of a goal was started, also in vain
+    pub fn starts(&self, id: &str) -> usize {
+        let call = format!("agent start pf-{id} ");
+        self.stage.count("calls.log", &call)
+    }
+
     /// From now on, the terminal answers every question with an error, or it answers again.
     pub fn terminal_answers(&self, yes: bool) {
         let silence = self.stage.stub.join("unreachable");
@@ -636,6 +653,15 @@ exec git \"$@\"",
         let stub = &self.stage.stub;
         write(&stub.join("agents").join(name), "working 1");
         write(&stub.join("pane").join(name), pane);
+    }
+
+    /// The agent of a goal is ready in its pane of Herdr, long after it was started
+    pub fn agent_arrives(&self, id: &str, pane: &str) {
+        let (stub, name) = (&self.stage.stub, format!("pf-{id}"));
+        write(&stub.join("cwd").join(&name), self.dir().to_str().unwrap());
+        write(&stub.join("out").join(&name), "");
+        write(&stub.join("pane").join(&name), pane);
+        write(&stub.join("agents").join(&name), "idle 1");
     }
 
     /// What the stand-in for Herdr was asked so far

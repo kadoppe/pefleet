@@ -125,11 +125,11 @@ impl Reports {
         &self,
         rounds: u32,
         second: Duration,
-        mut look: impl FnMut() -> Result<Look, String>,
+        mut look: impl FnMut() -> Result<Look, StartError>,
     ) -> Result<(), StartError> {
         let mut trouble = "nobody has looked".to_string();
         for _ in 0..rounds {
-            let look = look().map_err(StartError::Final)?;
+            let look = look()?;
             if look.status() == Status::Idle {
                 return Ok(());
             }
@@ -139,13 +139,13 @@ impl Reports {
             trouble = look.trouble();
             sleep(second);
         }
-        Err(StartError::Final(format!(
+        Err(StartError::Unclear(format!(
             "the agent did not accept input within {rounds}s: {trouble}"
         )))
     }
 
     /// Refuse an agent that is too old. `dir` is for its answer.
-    fn check_version(&self, agent: &Path, dir: &Path) -> Result<(), String> {
+    fn check_version(&self, agent: &Path, dir: &Path) -> Result<(), StartError> {
         let shown = agent.display();
         let program = Program {
             path: agent.into(),
@@ -156,14 +156,20 @@ impl Reports {
         let answer = String::from_utf8_lossy(&answer);
         let version = version(&answer).ok_or_else(|| {
             let answer = beginning(&answer);
-            format!("cannot tell the version of Claude Code: {shown} --version says \"{answer}\"")
+            StartError::Ended {
+                why: format!(
+                    "cannot tell the version of Claude Code: {shown} --version says \"{answer}\""
+                ),
+                at_once: false,
+            }
         })?;
         if version < OLDEST {
             let [found, oldest] =
                 [version, OLDEST].map(|version| version.map(|n| n.to_string()).join("."));
             return Err(format!(
                 "Claude Code {found} is too old for workers in this terminal ({shown}). It has to be {oldest} or newer"
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -196,10 +202,11 @@ impl Reports {
     }
 
     /// Find the agent, and make the directory for a new start of it.
-    pub fn prepare(&self, goal: &str, kind: &str) -> Result<(PathBuf, Launch), String> {
-        let agent = self
-            .search(kind)
-            .ok_or_else(|| format!("cannot find the agent in PATH: {kind}"))?;
+    pub fn prepare(&self, goal: &str, kind: &str) -> Result<(PathBuf, Launch), StartError> {
+        let agent = self.search(kind).ok_or_else(|| StartError::Ended {
+            why: format!("cannot find the agent in PATH: {kind}"),
+            at_once: false,
+        })?;
         let failed = |error| format!("cannot prepare the reports of the agent: {error}");
         let dir = self.workers.join(goal);
         private(true).create(&dir).map_err(failed)?;
@@ -213,12 +220,12 @@ impl Reports {
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                     sleep(Duration::from_millis(1));
                 }
-                Err(error) => return Err(failed(error)),
+                Err(error) => return Err(failed(error).into()),
             }
         };
         let launch = Launch { dir };
         self.check_version(&agent, &launch.dir)
-            .and_then(|()| self.write_files(&launch, &agent).map_err(failed))
+            .and_then(|()| Ok(self.write_files(&launch, &agent).map_err(failed)?))
             .inspect_err(|_| launch.remove())?;
         Ok((agent, launch))
     }

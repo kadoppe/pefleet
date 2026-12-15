@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::plain::Plain;
 use common::{Stage, info, pace, read, root, script, warn, write};
-use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
+use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch, launch_again};
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::orca::Orca;
 use pefleet::drivers::program::Program;
@@ -18,8 +18,8 @@ use pefleet::drivers::reports;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::tmux::{Tmux, foreign_variables, server_for};
 use pefleet::drivers::{
-    Fact, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, Status,
-    Terminal, Worker, notify,
+    Fact, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Status, Terminal, Worker, notify,
 };
 
 use serde_json::json;
@@ -67,6 +67,27 @@ fn start_in(t: &dyn Terminal, dir: &Path, old: &Place) -> (Result<Place, String>
     };
     let mut facts = Vec::new();
     let place = launch(t, &opening, None, &pace(), &mut |fact| facts.push(fact));
+    (place.map_err(StartError::why), facts)
+}
+
+/// Try once more after a start that has left the worker in this place.
+fn start_again(
+    t: &dyn Terminal,
+    stage: &Stage,
+    old: &Place,
+) -> (Option<Result<Place, StartError>>, Vec<Fact>) {
+    let spec = LaunchSpec {
+        kind: "claude".into(),
+        args: vec![],
+    };
+    let opening = Opening {
+        label: "pefleet:a",
+        dir: &stage.dir,
+        old: at(old),
+        launch: &spec,
+    };
+    let mut facts = Vec::new();
+    let place = launch_again(t, &opening, None, &pace(), &mut |fact| facts.push(fact));
     (place, facts)
 }
 
@@ -158,6 +179,60 @@ fn agent_that_does_not_start(kind: Kind) {
     };
     assert_eq!(why, text);
     assert_eq!(stage.count("calls.log", "agent start"), attempts);
+}
+
+/// The place in which a failed start has left the worker
+fn place_in(facts: &[Fact]) -> Place {
+    let mut places = facts.iter().filter_map(|fact| match fact {
+        Fact::Place(place) => Some(place.clone()),
+        _ => None,
+    });
+    places.next_back().expect("no place was opened")
+}
+
+fn agent_that_has_ended_is_started_once_more(kind: Kind) {
+    let stage = Stage::new();
+    stage.behave(NAME, "start-ends");
+    let t = terminal(kind, &stage);
+    let (failed, facts) = start(&*t, &stage, &NOWHERE);
+    assert!(failed.is_err());
+    let old = place_in(&facts);
+    let before = stage.count("calls.log", "agent start");
+    let (again, facts) = start_again(&*t, &stage, &old);
+    assert!(
+        matches!(again, Some(Err(StartError::Ended { .. }))),
+        "{again:?}"
+    );
+    assert_eq!(stage.count("calls.log", "agent start"), before + 1);
+
+    // Herdr has a shell for it in the old pane. Elsewhere the place ends with the agent.
+    assert_eq!(facts.is_empty(), kind == Kind::Herdr);
+    let old = if facts.is_empty() {
+        old
+    } else {
+        place_in(&facts)
+    };
+
+    stage.behave(NAME, "done");
+    let place = start_again(&*t, &stage, &old).0.unwrap().unwrap();
+    assert_eq!(status(&*t, &place), Some(Status::Idle));
+}
+
+fn agent_that_has_come_after_all_is_used(kind: Kind) {
+    let stage = Stage::new();
+    let t = terminal(kind, &stage);
+    let place = start(&*t, &stage, &NOWHERE).0.unwrap();
+    let (again, facts) = start_again(&*t, &stage, &place);
+    assert_eq!((again, facts), (Some(Ok(place)), vec![]));
+    assert_eq!(stage.count("calls.log", "agent start"), 1);
+}
+
+fn nothing_is_started_again_without_an_answer(kind: Kind) {
+    let stage = Stage::new();
+    let place = start(&*terminal(kind, &stage), &stage, &NOWHERE).0.unwrap();
+    let t = troubled(kind, &stage, "*", "exit 9");
+    assert_eq!(start_again(&*t, &stage, &place), (None, vec![]));
+    assert_eq!(stage.count("calls.log", "agent start"), 1);
 }
 
 fn no_place_for_the_worker(kind: Kind) {
@@ -404,6 +479,7 @@ macro_rules! for_terminals_with_reports {
 // Not the one between two attempts, because there is only one.
 for_terminals_with_reports! {
     worker_gets_a_prompt gone_worker dialog_at_the_start agent_that_does_not_start no_place_for_the_worker
+    agent_that_has_ended_is_started_once_more agent_that_has_come_after_all_is_used nothing_is_started_again_without_an_answer
     nothing_is_typed_into_a_dialog prompt_that_does_not_arrive
     terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
     request_that_is_not_typed_in_time
@@ -417,6 +493,7 @@ macro_rules! for_both_terminals {
 }
 for_both_terminals! {
     worker_gets_a_prompt gone_worker dialog_at_the_start agent_that_does_not_start no_place_for_the_worker
+    agent_that_has_ended_is_started_once_more agent_that_has_come_after_all_is_used nothing_is_started_again_without_an_answer
     nothing_is_typed_into_a_dialog prompt_that_does_not_arrive person_acts_between_the_attempts
     terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
     request_that_is_not_typed_in_time
@@ -642,6 +719,21 @@ fn herdr_agent_that_ends_before_it_reads_has_not_started() {
         assert_eq!(place, Err(why));
         assert_eq!(stage.count("calls.log", "agent start"), attempts);
     }
+}
+
+/// Herdr knows no agent, and yet one may be on its way in the pane.
+#[test]
+fn herdr_starts_nothing_again_where_something_runs() {
+    let stage = Stage::new();
+    stage.behave(NAME, "start-slow");
+    let herdr = stage.herdr();
+    let (failed, facts) = start(&herdr, &stage, &NOWHERE);
+    assert_eq!(failed, Err("cannot start the agent: timeout".into()));
+    assert_eq!(stage.count("calls.log", "agent start"), 1);
+    let (again, told) = start_again(&herdr, &stage, &place_in(&facts));
+    assert_eq!(again, None);
+    assert_eq!(told, [info("something else runs in its pane")]);
+    assert_eq!(stage.count("calls.log", "agent start"), 1);
 }
 
 #[test]
@@ -1596,6 +1688,7 @@ fn open_in_orca(orca: &Orca, dir: &Path, args: &[&str]) -> Result<Place, String>
         old: at(&NOWHERE),
         launch: &spec,
     })
+    .map_err(StartError::why)
 }
 
 /// The line that Orca would type into a shell

@@ -24,6 +24,8 @@
 #                    on. worktree open makes one for the repository itself, r1 and so on, unless one is open there, and that stays
 #   closed.log       the places of workers that were really closed, one per line. The stand-ins for the other terminals write it too
 #   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
+#   broken           if this file exists, the program of the agent is being replaced: whatever is started ends with an error.
+#                    fake-claude knows it too
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
 #   no-tab-rename    if this file exists, tab rename fails
@@ -46,6 +48,7 @@
 #   start-blocked stop at a dialog
 #   start-fail    the shell of the pane is not ready
 #   start-ends    end with an error before Herdr takes it for ready
+#   start-slow    Herdr gives up, but the agent is still on its way: something runs in the pane
 #   start-late    the start succeeds, but the agent does not read yet, and then it ends with an error. See fake-stty
 #
 # The suite starts this thousands of times, so the common calls start as few processes as possible.
@@ -162,15 +165,21 @@ case "${1:-} ${2:-}" in
     name="$3"; pane=""; shift 3
     while [ $# -gt 0 ]; do case "$1" in --pane) pane="$2"; shift 2 ;; *) shift ;; esac; done
     [[ "$name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || err invalid_agent_name
+    ends() { # what is left of an agent that has ended with an error: its last words and, in Herdr, the shell
+      printf '%s\n' "repo on main" "❯ claude" "error: $1" "repo on main" "❯" > "$STUB/screen/$pane"
+      case "$pane" in w*:*) mkdir -p "$STUB/procinfo"; echo 50 > "$STUB/procinfo/$pane" ;; esac
+    }
+    [ ! -f "$STUB/broken" ] || { ends "the program is not complete"; err timeout; }
     case "$(behavior "$name")" in
       start-fail) err pane_not_available ;;
-      start-ends) printf '%s\n' "repo on main" "❯ claude" "error: argument 'auto' is invalid" "repo on main" "❯" > "$STUB/screen/$pane"
-        err timeout ;;
-      start-late) printf '%s\n' "repo on main" "❯ claude" "error: argument 'auto' is invalid" "repo on main" "❯" > "$STUB/screen/$pane"
+      start-ends) ends "argument 'auto' is invalid"; err timeout ;;
+      start-slow) err timeout ;;
+      start-late) ends "argument 'auto' is invalid"
         echo 1 > "$STUB/unread"; echo "$name" > "$STUB/ends" ;;
       start-blocked) echo "blocked 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"; err agent_not_ready ;;
     esac
     cat "$STUB/panes/$pane" > "$STUB/cwd/$name"; echo "$pane" > "$STUB/pane/$name"
+    if first_line "$STUB/procinfo/$pane" && [ "$LINE" = 50 ]; then rm "$STUB/procinfo/$pane"; fi
     echo "idle 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"
     echo '{"result":{}}' ;;
   "agent prompt")

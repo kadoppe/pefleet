@@ -65,6 +65,7 @@ fn defaults_that_a_stage_replaces() {
         ("PEFLEET_STTY", "stty"),
         ("PEFLEET_NOTIFY", ""),
         ("PEFLEET_AGENT_ARGS", ""),
+        ("PEFLEET_START_RETRY_SECS", "60"),
         ("PEFLEET_REX_ENTER_DELAY", "1"),
         ("PEFLEET_ORCA", "orca"),
         ("PEFLEET_TMUX", "tmux"),

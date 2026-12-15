@@ -106,7 +106,7 @@ impl Known {
     }
 }
 
-fn overtaken(id: &str) -> Halt {
+pub fn overtaken(id: &str) -> Halt {
     Halt::Overtaken(format!(
         "INFO {id}: changed by a person in the meantime, leaving it as it is"
     ))
@@ -544,7 +544,7 @@ impl Engine {
     /// Is the goal where our last write left it? A queue that cannot be read does not say that somebody has
     /// changed the goal, and neither does a damaged value or a second goal with this ID, so go on. If that lasts, the
     /// next write waits.
-    fn is_still(&self, id: &str, seen: &Stamp) -> bool {
+    pub fn is_still(&self, id: &str, seen: &Stamp) -> bool {
         let Ok(queue) = self.store.read() else {
             return true;
         };

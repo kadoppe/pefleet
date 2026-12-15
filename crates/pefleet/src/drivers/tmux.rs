@@ -395,25 +395,27 @@ impl Terminal for Tmux {
         reports::unsuitable(launch).map(|why| format!("workers in tmux {why}"))
     }
 
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         if let Some(why) = self.refuses(opening.launch) {
-            return Err(why);
+            return Err(why.into());
         }
         let (end, version) = self.program.limited(&["-V"], &self.limits.question());
         if end == End::TimedOut {
-            return Err(too_late("tmux", self.limits.question));
+            return Err(StartError::Unclear(too_late("tmux", self.limits.question)));
         }
         Tmux::check_version(&version)?;
-        if let Some(pane) = self.stray(opening).map_err(|NoAnswer| SILENT)? {
+        // Nothing has been started yet.
+        let silent = |NoAnswer| StartError::Unclear(SILENT.into());
+        if let Some(pane) = self.stray(opening).map_err(silent)? {
             let (name, server) = (opening.old.name, &self.server);
             let who = format!("the agent {name} in the pane {pane} of the server {server}");
-            return Err(in_the_way(&who, opening.dir));
+            return Err(in_the_way(&who, opening.dir).into());
         }
         // The session of an agent that has ended is kept for its last words. Nobody needs it once a new one starts.
         let old = match Address::of(opening.old.place) {
             Some(address) => {
                 let pane = self.find(&address, Some(goal(&opening.old)));
-                let pane = pane.map_err(|NoAnswer| SILENT)?;
+                let pane = pane.map_err(silent)?;
                 pane.filter(|pane| pane.dead).map(|pane| (address, pane))
             }
             None => None,
@@ -451,27 +453,30 @@ impl Terminal for Tmux {
                 // Its reports stay, because the agent may be there.
                 Err((End::TimedOut, _)) => {
                     let why = too_late_to_tell("tmux", self.limits.change);
-                    return Err(format!("cannot create a tmux session: {why}"));
+                    return Err(format!("cannot create a tmux session: {why}").into());
                 }
                 Err((_, why)) if why.contains("duplicate session") && attempt < 9 => attempt += 1,
                 Err((_, why)) => {
                     launch.remove();
-                    return Err(format!("cannot create a tmux session: {}", beginning(&why)));
+                    return Err(format!("cannot create a tmux session: {}", beginning(&why)).into());
                 }
             }
         }
     }
 
     /// The agent is already running. Wait until both the hooks and the list say that it accepts input.
-    fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
         self.reports
             .wait_until_ready(self.ready_secs, self.second, || {
-                let pane = self
-                    .alive(worker)
-                    .map_err(|NoAnswer| format!("cannot start the agent: {SILENT}"))?;
+                let pane = self.alive(worker).map_err(|NoAnswer| {
+                    StartError::Unclear(format!("cannot start the agent: {SILENT}"))
+                })?;
                 let Some(pane) = pane else {
                     let words = last_lines(&self.read(worker).unwrap_or_default());
-                    return Err(format!("cannot start the agent: {words}"));
+                    return Err(StartError::Ended {
+                        why: format!("cannot start the agent: {words}"),
+                        at_once: false,
+                    });
                 };
                 Ok(self.reports.look(&pane.launch, &pane.pid))
             })

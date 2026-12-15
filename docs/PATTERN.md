@@ -796,9 +796,16 @@ The differences between the terminals stay inside the backend functions.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
   be ready yet, so a failed start is worth retrying. Herdr calls an agent ready if it shows nothing unusual
   for 3 seconds, so the driver also waits until the agent reads its terminal. Under Rex, the agent is the block's own
-  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+  command. If it exits at startup, there is nothing left to retry in at once.
   Orca types a line into a login shell, which may be any. So the line has only what all shells read in the
   same way, and the shell ends with the agent. Otherwise it would run the next request as commands.
+  Some failures pass by themselves, and a person who finds the goal parked would only type `continue`. So there is
+  one more attempt after a while, but only if there is a sign for that. An agent that has ended says why in words that
+  change with its versions, so nobody reads them. Its program is asked instead: is the file still the one from before
+  the start, and does it answer a harmless question? A wrong argument changes neither. After a time limit, the
+  agent may be there. So the terminal is asked again, an agent that has come is used, and where something may
+  still run, nothing is started. A second attempt that fails parks the goal, because then a third one would
+  probably not help.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.

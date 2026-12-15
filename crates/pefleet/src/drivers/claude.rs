@@ -24,8 +24,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Act, Background, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe, Request,
-    Running, last_words, not_found, version_in,
+    Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe,
+    Request, Running, last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -141,6 +141,24 @@ impl Harness for ClaudeCode {
             kind: self.kind.clone(),
             args: words.chain(own).map(String::from).collect(),
         }
+    }
+
+    fn build(&self) -> Option<Build> {
+        Build::of(&Program::new(&self.kind))
+    }
+
+    /// In the middle of an update, there can be a program that only says what is missing. It fails at this harmless
+    /// question too, and one that does not like its arguments answers it. The terminal has a `PATH` of its own, so this
+    /// can be about another program, but then it changes only how soon a goal is parked.
+    fn is_in_flux(&self, before: Option<&Build>, probe: &Probe) -> bool {
+        let now = self.build();
+        if now.as_ref() != before {
+            return true;
+        }
+        // Another agent is never run, see `look`.
+        now.is_some()
+            && self.is_claude()
+            && Program::new(&self.kind).finish(&["--version"], probe) != End::Exited(0)
     }
 
     /// Other sessions may have files in the same directory, so only one that contains the token

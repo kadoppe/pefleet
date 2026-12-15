@@ -4,7 +4,7 @@ use std::fs;
 
 use serde_json::json;
 
-use crate::scene::{Scene, play, play_on_one_terminal};
+use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
 fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
@@ -49,6 +49,104 @@ fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
         let reason = s.goal("a")["park_reason"].to_string();
         assert!(reason.contains("argument 'auto' is invalid"), "{reason}");
         assert_eq!(s.prompts("a"), 0);
+    });
+}
+
+/// How the log says that a start failed for a reason that may pass
+const ANOTHER: &str = "that may pass, so there is another attempt";
+
+#[test]
+fn an_agent_whose_program_is_being_replaced_is_started_again_a_little_later() {
+    play(|s| {
+        s.set("PEFLEET_START_RETRY_SECS", "5");
+        s.run("add a A");
+        s.agent_is_whole(false);
+        let _daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        assert_eq!(s.status("a"), "launching");
+        s.agent_is_whole(true);
+        s.wait_until("the goal is done", || s.status("a") == "done");
+        assert_eq!(s.prompts("a"), 1);
+        assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+    });
+}
+
+#[test]
+fn a_second_failure_of_the_start_parks_the_goal() {
+    play(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+        assert_eq!(s.prompts("a"), 0);
+    });
+}
+
+#[test]
+fn an_agent_that_refuses_its_arguments_is_not_started_again() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "start-ends");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert!(!s.log().contains(ANOTHER), "{}", s.log());
+    });
+}
+
+/// Herdr has given up, but the agent is on its way. Another one would be the second in the same worktree.
+#[test]
+fn no_second_agent_starts_beside_one_that_is_slow() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "start-slow");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.starts("a"), 1, "{}", s.log());
+        assert!(s.log().contains("no other attempt"), "{}", s.log());
+    });
+    play_only_on("herdr", |s| {
+        s.set("PEFLEET_START_RETRY_SECS", "5");
+        s.run("add a A");
+        s.behave("a", "start-slow");
+        let _daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.behave("a", "done");
+        s.agent_arrives("a", "w1:p1");
+        s.wait_until("the goal is done", || s.status("a") == "done");
+        assert_eq!(s.starts("a"), 1, "{}", s.log());
+    });
+}
+
+#[test]
+fn a_goal_that_a_person_takes_back_before_the_other_attempt_is_left_alone() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_START_RETRY_SECS", "60");
+        s.run("add a A");
+        s.agent_is_whole(false);
+        let mut daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        let starts = s.starts("a");
+        s.run("done a");
+        s.wait_until("the daemon ends", || !daemon.is_running());
+        assert_eq!((&*s.status("a"), s.starts("a")), ("done", starts));
+    });
+}
+
+#[test]
+fn a_daemon_that_ends_before_the_other_attempt_leaves_the_goal_to_the_next_one() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_START_RETRY_SECS", "60");
+        s.run("add a A");
+        s.agent_is_whole(false);
+        let mut daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.run("stop");
+        s.wait_until("the daemon ends", || !daemon.is_running());
+        assert!(s.goal("a")["park_reason"].is_null(), "{}", s.log());
+        s.agent_is_whole(true);
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
     });
 }
 

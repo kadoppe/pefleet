@@ -1,15 +1,18 @@
 //! Creating the worker of a goal if there is none, and giving it the current step.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use pefleet_kernel::json::{get, items, text};
+use pefleet_kernel::text::one_line;
 use pefleet_kernel::{Event, Fact, Goal, Queue, Stamp};
 use serde_json::{Value, json};
 
-use crate::chain::{Chain, Halt, contain, goal_in};
+use crate::chain::{Chain, Halt, contain, goal_in, overtaken};
 use crate::drivers::delivery::{self, Checkout};
 use crate::drivers::{
-    self, Harness, NoAnswer, Opening, Predecessor, Presence, Reached, WorkspaceSpec,
+    self, Build, Harness, NoAnswer, Opening, Predecessor, Presence, Probe, Reached, StartError,
+    WorkspaceSpec,
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
@@ -152,39 +155,105 @@ impl Engine {
 
         // The setup can take long, and the arguments of the agent are in the queue.
         self.need_own_home_to_launch(id)?;
-        let goal = goal_in(&queue, id)?;
-        let old = Handle::of(goal);
+        let harness = settings.harness();
+        let build = harness.build();
+        let label = format!("pefleet:{id}");
+        let launch = harness.launch(goal_in(&queue, id)?.text("agent_args"));
+        let old = Handle::of(goal_in(&queue, id)?);
         let opening = Opening {
-            label: &format!("pefleet:{id}"),
+            label: &label,
             dir: &prepared.dir,
             old: old.worker(),
-            launch: &settings.harness().launch(goal.text("agent_args")),
+            launch: &launch,
         };
         let checkout = prepared.worktree.as_ref().map(|made| Checkout {
             repo: &made.repo,
             worktree: &made.path,
         });
-        let launched = self.hear(id, &mut queue, seen, |tell| {
-            delivery::launch(&*terminal, &opening, checkout.as_ref(), &self.pace(), tell)
+        let pace = self.pace();
+        let mut launched = self.hear(id, &mut queue, seen, |tell| {
+            delivery::launch(&*terminal, &opening, checkout.as_ref(), &pace, tell)
         })?;
+        if let Err(error) = &launched
+            && self.may_pass(error, build.as_ref())
+        {
+            let why = error.clone().why();
+            self.wait_to_start_again(id, seen, &why)?;
+            let goal = goal_in(&queue, id)?;
+            // Somebody else's agent can have come by the name meanwhile.
+            let is_ours = facts::intruder(settings, goal) == Ok(None);
+            let old = Handle::of(goal);
+            let opening = Opening {
+                old: old.worker(),
+                ..opening
+            };
+            let again = match is_ours {
+                true => self.hear(id, &mut queue, seen, |tell| {
+                    let checkout = checkout.as_ref();
+                    delivery::launch_again(&*terminal, &opening, checkout, &pace, tell).ok_or(())
+                })?,
+                false => Err(()),
+            };
+            match again {
+                Ok(again) => launched = again,
+                Err(()) => self.log(&format!(
+                    "INFO {id}: no other attempt, because an agent may run there all the same"
+                )),
+            }
+        }
         // Also after a failure: then a person may have to answer a dialog there.
         let place = Handle::of(goal_in(&queue, id)?).place;
         if let Some(command) = terminal.how_to_look(&place) {
             self.log(&format!("INFO {id}: to look at the worker: {command}"));
         }
-        Ok((queue, launched.err()))
+        Ok((queue, launched.err().map(StartError::why)))
+    }
+
+    /// Can the same start work in a moment? `build` is the program of the agent from before.
+    fn may_pass(&self, error: &StartError, build: Option<&Build>) -> bool {
+        match error {
+            StartError::Unclear(_) => true,
+            StartError::Ended { .. } => {
+                let probe = Probe {
+                    scratch: &self.settings.home,
+                    limit: Duration::from_secs(10),
+                    stop: self.settings.stop,
+                };
+                self.settings.harness().is_in_flux(build, &probe)
+            }
+            StartError::Retry(_) | StartError::Final(_) => false,
+        }
+    }
+
+    /// The round waits too, as it does for a slow start. A person may act on the goal meanwhile, and if this process has to
+    /// end, the next daemon starts the goal.
+    fn wait_to_start_again(&self, id: &str, seen: &Stamp, why: &str) -> Chain<()> {
+        const LOOK: Duration = Duration::from_secs(1);
+        let mut left = self.settings.start_retry;
+        self.log(&format!(
+            "INFO {id}: the agent did not start, but that may pass, so there is another attempt in {}s: {}",
+            left.as_secs(),
+            one_line(why)
+        ));
+        while !left.is_zero() && self.is_still(id, seen) && self.pause(left.min(LOOK)) {
+            left = left.saturating_sub(LOOK);
+        }
+        if !self.is_still(id, seen) {
+            return Err(overtaken(id));
+        }
+        self.need_own_home_to_launch(id)
     }
 
     /// Let a driver work, and write down each fact at the moment it becomes true, so that a crash later does
     /// not lose it. The driver cannot be told to end in between. If somebody else has changed the goal
     /// meanwhile, the rest of its facts are still written.
-    fn hear<T>(
+    fn hear<T, E>(
         &self,
         id: &str,
         queue: &mut Queue,
         seen: &mut Stamp,
-        work: impl FnOnce(drivers::Tell) -> Result<T, String>,
-    ) -> Chain<Result<T, String>> {
+        work: impl FnOnce(drivers::Tell) -> Result<T, E>,
+    ) -> Chain<Result<T, E>> {
         let mut halt = None;
         let result = work(&mut |fact| {
             let fact = match fact {
