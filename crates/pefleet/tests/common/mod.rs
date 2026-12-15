@@ -500,6 +500,11 @@ impl Stage {
     /// A command that sees this stage and nothing of the pefleet that may run these tests: its
     /// environment names the real queue, and the tab of the terminal in which they run.
     pub fn command(&self, program: impl Into<OsString>, backend: &str) -> Command {
+        let mark = self.home().join(".sandbox");
+        if self.is_sandbox && self.queue().exists() && !mark.exists() {
+            // As `init` does. Many tests write a queue by themselves.
+            fs::write(mark, "").unwrap();
+        }
         let mut command = Command::new(program.into());
         for (name, _) in std::env::vars_os() {
             let of = |prefix| name.to_string_lossy().starts_with(prefix);

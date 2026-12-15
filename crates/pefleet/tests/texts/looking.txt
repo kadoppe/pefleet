@@ -5,7 +5,6 @@ $ pefleet next
 $ pefleet gates
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 
 === goals that wait
 $ pefleet list
@@ -24,7 +23,7 @@ k   pending    -        -      res:r             -
 l   pending    -        -      slot              -
 m   pending    -        -      res:r,turn:l      -
 n   pending    -        -      turn:l            -
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 e
 g
@@ -33,7 +32,6 @@ l
 $ pefleet gates
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 
 === gates
 $ pefleet list
@@ -47,7 +45,7 @@ sending  gate    2/2 review  ?      -           waiting for review for 3h12m; wo
 queued   gate    2/2 review  -      -           waiting for review for 3h12m; an errand waits for limit,res:r
 cleaned  done    2/2 review  -      -           -
 again    gate    2/2 review  -      -           waiting for review for 3h12m (without its resources): look again (c/land): it has changed; try it
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 {"goal":"plain","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
@@ -59,7 +57,6 @@ $ pefleet gates
 {"goal":"again","from":null,"gate":"review","since":SINCE,"note":"try it","hold":true,"quick_decision":false,"branch":"pefleet/again","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":{"check":"c/land","text":"it has changed"}}
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 
 === goals without their workers
 $ pefleet list
@@ -68,7 +65,7 @@ lost      gate    2/2 review  -      -           waiting for review for 3h12m; i
 failed    gate    2/2 review  -      -           waiting for review for 3h12m; not watched, because its worker is gone, and a new one has failed at this gate
 starting  gate    2/2 review  ?      -           waiting for review for 3h12m; a new worker starts for an errand from github/ci: fix
 done      done    2/2 review  -      -           not watched, because its worker is gone
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 {"goal":"lost","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":false,"branch":"pefleet/lost","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
@@ -76,7 +73,6 @@ $ pefleet gates
 {"goal":"starting","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":false,"branch":"pefleet/starting","worktree":null,"commit":null,"errand":true,"next_move":null,"conditions":null,"ask_person":false,"look":null}
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 
 === gates with a follower
 $ pefleet list
@@ -84,8 +80,8 @@ ID       STATUS  STEP        QUIET  WAITING-ON  NOTE
 yours    gate    2/2 review  -      you         alice wants changes on #12, for 2h05m: https://h.invalid/o/r/pull/12; review the pull request
 theirs   gate    2/2 review  -      others      1 of 3 merged; #15 waits for a review by bob, for 72h00m
 merge    gate    2/2 review  -      the merge   #18 can be merged, for 1h00m: https://h.invalid/o/r/pull/18
-over     gate    2/2 review  -      you         all 3 are merged, for 2h00m; approve it: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet approve over
-held     gate    2/2 review  -      you         #22 is merged, for 2h00m: https://h.invalid/o/r/pull/22; approve it: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet approve held (does not open by itself: a person wants to decide); review the pull request
+over     gate    2/2 review  -      you         all 3 are merged, for 2h00m; approve it: PEFLEET_HOME=DIR/home pefleet approve over
+held     gate    2/2 review  -      you         #22 is merged, for 2h00m: https://h.invalid/o/r/pull/22; approve it: PEFLEET_HOME=DIR/home pefleet approve held (does not open by itself: a person wants to decide); review the pull request
 fixing   gate    2/2 review  ?      its worker  waiting for review for 3h12m; working on an errand from github/ci: CI failed
 merged   gate    2/2 review  ?      its worker  #21 is merged, for 2h00m: https://h.invalid/o/r/pull/21; working on an errand from github/ci: CI failed
 asked    gate    2/2 review  -      ?           waiting for review for 3h12m: review the pull request
@@ -96,7 +92,7 @@ quick    gate    2/2 review  -      ?           waiting for a quick decision for
 not-now  gate    2/2 review  -      others      #23 waits for bob, for 2h05m
 ! 1 goal waits for a quick decision: quick
 ! 5 goals wait for you, 3 for others, 1 for the merge, 2 for their worker. The follower is broken: follow/x has no answer (exit code 1): oops
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 {"goal":"yours","from":null,"gate":"review","since":SINCE,"note":"review the pull request","hold":false,"quick_decision":false,"branch":"pefleet/yours","worktree":null,"commit":null,"errand":false,"next_move":{"next":"you","text":"alice wants changes on #12","url":"https://h.invalid/o/r/pull/12","since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
@@ -114,7 +110,6 @@ $ pefleet gates
 {"goal":"not-now","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":true,"branch":"pefleet/not-now","worktree":null,"commit":null,"errand":false,"next_move":{"next":"others","text":"#23 waits for bob","url":null,"since":TIME,"at":NOW},"conditions":null,"ask_person":false,"look":null}
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 
 === quick decisions
 $ pefleet list
@@ -129,7 +124,7 @@ trial-6  gate    2/2 review  -      -           waiting for a quick decision for
 again    gate    2/2 review  -      -           waiting for review for 3h12m: look again (c/land): it has changed; keep it?
 errand   gate    2/2 review  ?      -           waiting for a quick decision for 3h12m: keep it?
 ! 6 goals wait for a quick decision: trial-6, trial-5, trial-4, trial-3, trial-2 and 1 more
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 {"goal":"review","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":false,"branch":"pefleet/review","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
@@ -143,7 +138,6 @@ $ pefleet gates
 {"goal":"errand","from":null,"gate":"review","since":SINCE,"note":"keep it?","hold":false,"quick_decision":true,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true,"next_move":null,"conditions":null,"ask_person":false,"look":null}
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 
 === running goals
 $ pefleet list
@@ -155,10 +149,9 @@ d     running  -     1h30m  -           waiting for a command (in the background
 e     running  -     2h30m  -           waiting for the model
 none  running  -     ?      -           -
 asks  running  -     2h30m  -           at a dialog for 2h05m
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 $ pefleet check
 OK: DIR/home
-SANDBOX DIR
 

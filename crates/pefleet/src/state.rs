@@ -139,9 +139,7 @@ pub struct QueueFile {
 impl QueueFile {
     pub fn of(settings: &Settings) -> QueueFile {
         QueueFile {
-            store: Store {
-                path: settings.queue.clone(),
-            },
+            store: settings.store(),
             kept: Kept::new(Err(String::new())),
         }
     }

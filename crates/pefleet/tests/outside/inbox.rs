@@ -848,7 +848,9 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
         for project in ["shop", "wiki"] {
             let home = top.join(project).join(".local/pefleet");
             fs::create_dir_all(&home).unwrap();
-            fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
+            for file in ["queue.json", ".sandbox"] {
+                fs::copy(s.home().join(file), home.join(file)).unwrap();
+            }
             s.set("PEFLEET_HOME", home.to_str().unwrap());
             // The daemon leaves the note by which the views find the queue, and ends.
             s.run("run");
@@ -867,7 +869,9 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
         // A second queue in one of them, and a path that is not the shortest
         let home = top.join("shop/.pefleet");
         fs::create_dir_all(&home).unwrap();
-        fs::copy(s.home().join("queue.json"), home.join("queue.json")).unwrap();
+        for file in ["queue.json", ".sandbox"] {
+            fs::copy(s.home().join(file), home.join(file)).unwrap();
+        }
         s.set("PEFLEET_HOME", home.to_str().unwrap());
         s.run("run");
         s.set("PEFLEET_HOME", "wiki/../shop/.local/pefleet");

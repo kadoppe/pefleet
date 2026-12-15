@@ -157,9 +157,7 @@ struct Outage {
 
 impl Engine {
     pub fn new(settings: Settings) -> Self {
-        let store = Store {
-            path: settings.queue.clone(),
-        };
+        let store = settings.store();
         let home = settings.home.clone();
         let number = number_of(&home).ok();
         Engine {

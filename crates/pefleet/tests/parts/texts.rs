@@ -282,7 +282,7 @@ fn what_people_see_of_a_queue() {
         ("quick decisions", quick()),
         ("running goals", running()),
     ] {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         put(&stage, &goals);
         if title == "gates with a follower" {
             let queue = json!({"version": 1, "goals": goals,
@@ -1010,7 +1010,7 @@ fn what_times_says_about_tokens() {
 
 #[test]
 fn what_check_says_about_the_files_that_a_goal_names() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"});
     let mut second = goal("b");
     second["steps"] = json!([
@@ -1151,7 +1151,7 @@ fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
 
 #[test]
 fn what_decisions_say_and_write() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     run_git(&repo, &["branch", "pefleet/a"]);
@@ -1322,7 +1322,7 @@ fn what_change_says_and_writes() {
 
 #[test]
 fn what_change_says_about_steps() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let pipeline = |name: &str, steps: &Value| {
         let file = stage.home().join(format!("pipelines/{name}.json"));
         write(&file, &steps.to_string());
@@ -1418,7 +1418,7 @@ fn what_change_says_about_the_branch() {
 
 #[test]
 fn what_clean_says_and_does() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     let done = |id: &str, more: Value| {

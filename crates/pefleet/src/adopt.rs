@@ -235,6 +235,9 @@ fn find(settings: &Settings, git: &Program, wish: &Wish, at: usize) -> Result<Fo
         let Some(wt) = top_of_it.filter(|wt| is_listed(wt)) else {
             return told(format!("not a worktree of {}: {given}", main.display()));
         };
+        if let Some(sandbox) = settings.sandbox() {
+            sandbox.need("the worktree", &wt)?;
+        }
         let shown = wt.display();
         if wt == main {
             return told(format!(

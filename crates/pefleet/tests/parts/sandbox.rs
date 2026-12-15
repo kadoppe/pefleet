@@ -161,6 +161,8 @@ fn a_sandbox_leaves_everything_of_the_person_alone() {
     let kept = read(&scene.dir("box/notifications.log"));
     assert!(kept.contains("mine"), "{kept}");
     assert_eq!(files(&scene.dir("box/state/queues")).len(), 1);
+    // Files that are gone again were there.
+    assert!(scene.dir("box/tmp").is_dir());
 
     // Without the sandbox, all of that happens. Otherwise the test would see nothing.
     fs::create_dir(scene.dir("elsewhere")).unwrap();
@@ -226,6 +228,14 @@ fn what_leads_out_of_a_sandbox_is_refused() {
             "PEFLEET_HOME leads out of the sandbox",
         );
     }
+    // Questions to git need it.
+    let _ = fs::remove_dir_all(scene.dir("box/tmp"));
+    for name in ["state", "tmp", "notifications.log"] {
+        let link = scene.dir(&format!("box/{name}"));
+        symlink(scene.dir("person"), &link).unwrap();
+        scene.refuses(scene.in_box(&["init"]), "a file of pefleet leads out");
+        fs::remove_file(link).unwrap();
+    }
     scene.says(&["init"]);
     let conf = scene.dir("box/.pefleet/pefleet.conf");
     symlink(scene.dir("person/shop/.pefleet/pefleet.conf"), &conf).unwrap();
@@ -263,33 +273,73 @@ fn a_goal_of_a_sandbox_stays_in_there() {
         outside,
     );
 
-    // A worktree in here belongs to a repository that is not, and somebody can write a goal by hand.
-    let linked = scene.dir("box/linked");
-    common::run_git(
-        &scene.dir("person/shop"),
-        &["worktree", "add", "-q", linked.to_str().unwrap()],
-    );
-    let goals = json!([{"id": "linked", "prompt": "x", "status": "pending", "cwd": linked},
-        {"id": "by-hand", "prompt": "x", "status": "pending", "cwd": shop}]);
     write(
-        &scene.dir("box/.pefleet/queue.json"),
-        &json!({"version": 1, "goals": goals}).to_string(),
+        &scene.dir("box/steps.json"),
+        r#"[{"name": "impl", "prompt": "I"}]"#,
     );
+    // A worktree in here belongs to a repository that is not.
+    let linked = scene.dir("box/linked");
+    let words = ["worktree", "add", "-q", linked.to_str().unwrap()];
+    common::run_git(&scene.dir("person/shop"), &words);
+    let elsewhere = "the repository of the goal leads out";
+    let add = scene.in_box(&["add", "a", "A", "--cwd", "linked"]);
+    scene.succeeds(add);
     scene.says(&["run"]);
     let queue: Value = serde_json::from_str(&read(&scene.dir("box/.pefleet/queue.json"))).unwrap();
-    for (n, why) in [
-        "the repository of the goal leads out",
-        "the directory of the goal leads out",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let reason = queue["goals"][n]["park_reason"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{queue}"));
-        assert!(reason.contains(why), "{reason}");
-    }
+    let reason = queue["goals"][0]["park_reason"].as_str();
+    let reason = reason.unwrap_or_else(|| panic!("{queue}"));
+    assert!(reason.contains(elsewhere), "{reason}");
+    let words = [
+        "adopt",
+        "b",
+        "B",
+        "--steps-file",
+        "steps.json",
+        "--at",
+        "impl",
+        "--branch",
+        "linked",
+        "--cwd",
+        "linked",
+    ];
+    scene.refuses(scene.in_box(&words), elsewhere);
+    let mut allow = scene.command("person/shop", &["allow"]);
+    allow.env("PEFLEET_SANDBOX", scene.dir("box"));
+    scene.refuses(allow, "the project leads out of the sandbox");
     assert!(!scene.dir("person/shop.worktrees").exists());
+
+    // The other way round
+    repository(&scene.dir("box/own"));
+    let away = scene.dir("person/away");
+    let words = [
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "away",
+        away.to_str().unwrap(),
+    ];
+    common::run_git(&scene.dir("box/own"), &words);
+    let away = away.to_str().unwrap();
+    let words = [
+        "adopt",
+        "b",
+        "B",
+        "--steps-file",
+        "steps.json",
+        "--at",
+        "impl",
+        "--branch",
+        "away",
+        "--cwd",
+        "own",
+        "--worktree",
+        away,
+    ];
+    scene.refuses(
+        scene.in_box(&words),
+        "the worktree leads out of the sandbox",
+    );
 
     // A sandbox somewhere in a repository has nothing to do with that one.
     fs::create_dir_all(scene.dir("person/shop/target/try")).unwrap();
@@ -304,6 +354,71 @@ fn a_goal_of_a_sandbox_stays_in_there() {
     let said = inside(&["state"]);
     assert!(said.contains("not a git repository"), "{said}");
     assert!(!scene.dir("person/shop.worktrees").exists());
+}
+
+/// Somebody copies a queue to try something with it, or names the directory of a real one.
+#[test]
+fn a_real_queue_is_not_used_as_one_of_a_sandbox() {
+    let scene = Scene::new();
+    let shop = scene.dir("person/shop");
+    let mut command = scene.in_box(&["rm", "their-goal"]);
+    command.env("PEFLEET_SANDBOX", &shop).current_dir(&shop);
+    let real = read(&shop.join(".pefleet/queue.json"));
+    scene.refuses(command, "was not created in a sandbox");
+    assert_eq!(read(&shop.join(".pefleet/queue.json")), real);
+
+    // Also with the mark, no goal from elsewhere is touched: cleaning up would delete its worktree and its branch.
+    for key in ["cwd", "worktree", "workdir"] {
+        let mut goal = json!({"id": "a", "prompt": "x", "status": "done"});
+        goal[key] = shop.to_str().into();
+        write(&scene.dir("box/.pefleet/.sandbox"), "");
+        let queue = json!({"version": 1, "goals": [goal]}).to_string();
+        write(&scene.dir("box/.pefleet/queue.json"), &queue);
+        let why = format!("cannot use queue.json: a: {key} leads out of the sandbox DIR/box");
+        for words in [&["check"][..], &["tick"], &["clean", "a"], &["rm", "a"]] {
+            scene.refuses(scene.in_box(words), &why);
+        }
+        assert_eq!(read(&scene.dir("box/.pefleet/queue.json")), queue);
+    }
+}
+
+#[test]
+fn worktrees_can_be_in_a_relative_place_of_the_sandbox() {
+    let scene = Scene::new();
+    repository(&scene.dir("box/repo"));
+    scene.says(&["init"]);
+    scene.says(&["add", "a", "Do it", "--cwd", "repo"]);
+    let mut command = scene.in_box(&["tick"]);
+    command.env("PEFLEET_WORKTREE_ROOT", "trees");
+    scene.succeeds(command);
+    assert!(scene.dir("box/trees/a").is_dir());
+}
+
+/// What a sandbox does not say by itself: transcripts, files of a project where somebody happens to be, and the advice
+/// about notifications
+#[test]
+fn doctor_says_where_notifications_go_and_nothing_comes_from_a_project_elsewhere() {
+    let scene = Scene::new();
+    scene.says(&["init"]);
+    let said = outcome(&scene.0, scene.in_box(&["doctor"]), "");
+    let line = "This is the sandbox DIR/box. Notifications go into DIR/box/notifications.log\n";
+    assert!(said.out.contains(line), "{}", said.out);
+
+    let shown = scene.dir("person/shop/.pefleet-project/extensions/theirs");
+    fs::create_dir_all(shown.parent().unwrap()).unwrap();
+    script(&shown, "#!/bin/bash\necho \"$PEFLEET_TRANSCRIPT_ROOT\"\n");
+    let own = scene.dir("box/.pefleet/extensions/own");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    script(&own, "#!/bin/bash\necho \"at $PEFLEET_TRANSCRIPT_ROOT\"\n");
+    let from_shop = |words: &[&str]| {
+        let mut command = scene.command("person/shop", words);
+        command.env("PEFLEET_SANDBOX", scene.dir("box"));
+        command
+    };
+    let said = scene.succeeds(from_shop(&["list"]));
+    assert!(!said.contains("allow"), "{said}");
+    let said = scene.says(&["extension", "run", "own"]);
+    assert!(said.contains("at DIR/box/projects"), "{said}");
 }
 
 #[test]
@@ -381,6 +496,7 @@ fn queues_of_one_sandbox_see_each_other() {
     let scene = Scene::new();
     for (home, goal) in [("one", "first"), ("two", "second")] {
         scene.parked(&format!("box/{home}"), goal);
+        write(&scene.dir(&format!("box/{home}/.sandbox")), "");
         let mut command = scene.in_box(&["run"]);
         command.env("PEFLEET_HOME", home);
         scene.succeeds(command);
@@ -467,7 +583,7 @@ fn no_terminal_learns_of_the_sandbox() {
         let seen = scene.dir(&format!("{terminal}.seen"));
         let program = scene.dir(&format!("box/{terminal}"));
         let text = format!(
-            "#!/bin/bash\necho \"call ${{PEFLEET_SANDBOX+with it}}\" >> '{}'\nexec '{}' \"$@\"\n",
+            "#!/bin/bash\necho \"call ${{PEFLEET_SANDBOX+with it}}$GIT_CEILING_DIRECTORIES\" >> '{}'\nexec '{}' \"$@\"\n",
             seen.display(),
             common::root()
                 .join(format!("tests/fake-{terminal}"))
@@ -477,9 +593,11 @@ fn no_terminal_learns_of_the_sandbox() {
         scene.says(&["add", terminal, "Do it"]);
         let mut command = scene.in_box(&["tick"]);
         command.env("PEFLEET_BACKEND", terminal).env(name, program);
+        command.env("GIT_CEILING_DIRECTORIES", "/ours");
         let said = scene.succeeds(command);
         let seen = read(&seen);
         assert!(seen.contains("call"), "{terminal} was not asked: {said}");
-        assert!(!seen.contains("with it"), "{terminal}: {seen}");
+        let as_before = seen.lines().all(|line| line == "call /ours");
+        assert!(as_before, "{terminal}: {seen}");
     }
 }

@@ -226,17 +226,17 @@ pefleet init && pefleet inbox    # SANDBOX /tmp/try: queues outside of it are no
 
 | What | Where it is in a sandbox |
 |---|---|
-| The queue and the files beside it | `.pefleet` in the sandbox. git is not asked for another place. `PEFLEET_HOME` can name one, also for a second queue, but only in the sandbox |
+| The queue and the files beside it | `.pefleet` in the sandbox. git is not asked for another place. `PEFLEET_HOME` can name one, also for a second queue, but only in the sandbox. A queue that was not created in a sandbox is refused, also a copy |
 | What your queues share: the [list of queues](REPORTS.md#several-queues) and the [cards](OPERATING.md#writing-a-card) | `state` |
 | Notifications | lines in `notifications.log`. Only a program in `PEFLEET_NOTIFY` whose path is in the sandbox is called instead |
 | Temporary files of pefleet | `tmp` |
 | Transcripts of the agent | `projects`. `PEFLEET_TRANSCRIPT_ROOT` can name another place, also one outside |
 
-- **What leads out is refused,** and the message says what it is: one of the paths in the settings, or a goal in a repository outside. So clone a repository into the sandbox to try goals with it. A `pefleet.conf` from outside never runs.
+- **What leads out is refused,** and the message says what it is: one of the paths in the settings, or a goal in a repository outside. So clone a repository into the sandbox to try goals with it. A queue with a goal from outside is not used at all, because cleaning up would delete a branch there. A `pefleet.conf` from outside never runs.
 - **Name the terminal for the workers** with `PEFLEET_BACKEND`. Without it, `start`, `run`, `tick` and `adopt` are refused, because the terminal is the real one, also in a sandbox.
 - `inbox`, `top`, `check` and `doctor` say that you are in a sandbox, and commands to copy begin with the variable. It cannot be set in `pefleet.conf`.
-- **It is no protection.** It separates what pefleet itself reads and writes. A worker, a check or a setup command can do there what it can do everywhere. Workers do not get the variable. Their request names it in the command for [their card](OPERATING.md#writing-a-card), but a worker that calls pefleet in another way uses your real queues.
-- The variable must not be empty, and the directory cannot be one around the list of your real queues, such as your home directory.
+- **It is no protection.** It separates what pefleet itself reads and writes, and keeps its own calls of git out of a repository around the sandbox. A worker, a check or a setup command can do there what it can do everywhere. Workers do not get the variable. Their request names it in the command for [their card](OPERATING.md#writing-a-card), but a worker that calls pefleet in another way uses your real queues.
+- **Take a new directory.** The variable must not be empty, and the directory cannot be one around the list of your real queues. The main checkout of a repository with a real queue does not work either: pefleet refuses that queue.
 - An older pefleet ignores the variable. `pefleet help` names it if yours knows it.
 - To end it, stop its daemon with `pefleet stop`, `unset PEFLEET_SANDBOX` and delete the directory.
 

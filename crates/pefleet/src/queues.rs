@@ -122,6 +122,10 @@ impl Note {
     /// looks at the files again before each view of all queues. So here, git is asked about this one too.
     fn ask_git(&self, caller: &Given) -> Result<(), String> {
         let mut given = self.given(caller);
+        if let Some(sandbox) = Sandbox::of(caller)? {
+            let (name, value) = sandbox.for_git(None);
+            given.environment.insert(name, value);
+        }
         for name in ["PEFLEET_HOME", sandbox::NAME] {
             given.environment.remove(OsStr::new(name));
         }

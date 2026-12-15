@@ -22,7 +22,6 @@ use crate::engine::{Engine, Failure, Fault, Refused, local_time, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
-use crate::store::Store;
 
 /// What cleaning up can do for a goal now
 pub enum Verdict {
@@ -235,10 +234,7 @@ fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(Str
     if verdicts.is_empty() {
         return verdicts;
     }
-    let store = Store {
-        path: settings.queue.clone(),
-    };
-    match store.read() {
+    match settings.store().read() {
         Ok(later) => {
             for (id, verdict) in &mut verdicts {
                 let why = match later.goal(id) {

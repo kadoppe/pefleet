@@ -1649,6 +1649,11 @@ the person.
 For the same reason, what leads out of the sandbox is refused and not bent into it, and an empty value is refused too:
 it is what a shell gives for a misspelled name. A warning would come too late, because the file is written by then.
 
+`init` marks the queue of a sandbox. A queue without the mark is refused, because the directory that somebody names can
+be that of a real project, and a copy of a real queue has goals whose worktrees and branches are the real ones. Where
+the goals are is looked at each time the queue is read, and not only when one starts: cleaning up deletes more than
+starting does.
+
 It is no protection, and workers do not even get the variable. Only the command for their card names it. A terminal cannot be put into a directory either, so a
 sandbox has no default for it, and somebody has to name one.
 

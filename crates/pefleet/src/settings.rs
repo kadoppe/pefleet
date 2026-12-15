@@ -32,7 +32,9 @@ use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::sandbox::{self, Sandbox};
 use crate::scratch::temp_dir;
+use crate::store::{Refuses, Store};
 use crate::values::Values;
+use serde_json::Value;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
@@ -708,6 +710,7 @@ impl Settings {
                 sandbox.need(name, &self.cwd.join(path))?;
             }
         }
+        Sandbox::need_own_queue(&self.home, &self.queue)?;
         self.sandbox = Some(sandbox);
         Ok(())
     }
@@ -730,7 +733,8 @@ impl Settings {
         };
         let root = self.worktrees().root_of(&main);
         let inside = sandbox.need("the repository of the goal", &main);
-        let inside = inside.and_then(|()| sandbox.need("the directory for its worktrees", &root));
+        let inside = inside
+            .and_then(|()| sandbox.need("the directory for its worktrees", &self.cwd.join(&root)));
         inside.map_err(|why| format!("{why}. {CLONE}"))
     }
 
@@ -967,7 +971,24 @@ impl Settings {
     }
 
     pub fn git(&self) -> Program {
-        Program::new("git")
+        let mut git = Program::new("git");
+        if let Some(sandbox) = &self.sandbox {
+            let before = std::env::var_os("GIT_CEILING_DIRECTORIES");
+            let (name, value) = sandbox.for_git(before.as_deref());
+            git.env.push((name, Some(value)));
+        }
+        git
+    }
+
+    pub fn store(&self) -> Store {
+        let refuses = self.sandbox.clone().map(|sandbox| {
+            let cwd = self.cwd.clone();
+            Box::new(move |queue: &Value| sandbox.need_goals(queue, &cwd)) as Refuses
+        });
+        Store {
+            path: self.queue.clone(),
+            refuses,
+        }
     }
 
     /// For questions that a round waits for

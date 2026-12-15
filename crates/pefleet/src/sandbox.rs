@@ -8,6 +8,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::Value;
+
 use crate::drivers::program::quoted;
 use crate::queues;
 use crate::settings::Given;
@@ -55,29 +57,67 @@ impl Sandbox {
                 ordinary.display()
             ));
         }
+        // Nothing else asks about these. Somebody may have put links there.
+        for path in [
+            sandbox.state(),
+            sandbox.temporary(),
+            sandbox.notifications(),
+        ] {
+            sandbox.need("a file of pefleet", &path)?;
+        }
         Ok(Some(sandbox))
     }
 
-    /// Let this process and all that it starts be in the sandbox. Returns the variables that this changes.
-    pub fn enter(&self, given: &mut Given) -> Vec<(OsString, OsString)> {
-        let mut changes = vec![(NAME.into(), self.dir.clone().into_os_string())];
-        // The sandbox can be somewhere in a repository that has nothing to do with it.
-        let real = self.dir.canonicalize().ok();
-        if let Some(above) = real.as_deref().and_then(Path::parent) {
-            let before = given.variable(CEILINGS).cloned().unwrap_or_default();
-            let is_there = std::env::split_paths(&before).any(|dir| dir == above);
-            let before = Some(before).filter(|before| !before.is_empty());
-            let mut all = above.as_os_str().to_owned();
-            if let Some(before) = before {
-                all.push(":");
-                all.push(before);
-            }
-            if !is_there {
-                changes.push((CEILINGS.into(), all));
+    /// Let this process and all that it starts be in the sandbox. Returns the variable for that.
+    pub fn enter(&self, given: &mut Given) -> (&'static str, &Path) {
+        given.environment.insert(NAME.into(), self.dir().into());
+        (NAME, &self.dir)
+    }
+
+    /// What git gets, so that it finds no repository around the sandbox, which has nothing to do with it. Only git gets
+    /// this: a terminal could pass it on to places that are none of the sandbox.
+    pub fn for_git(&self, before: Option<&OsStr>) -> (OsString, OsString) {
+        let mut all = OsString::new();
+        if let Ok(real) = self.dir.canonicalize()
+            && let Some(above) = real.parent()
+        {
+            all.push(above);
+        }
+        if let Some(before) = before.filter(|before| !before.is_empty()) {
+            all.push(":");
+            all.push(before);
+        }
+        (CEILINGS.into(), all)
+    }
+
+    /// `init` leaves this file in the home of a queue that belongs to a sandbox.
+    pub fn mark(home: &Path) -> PathBuf {
+        home.join(".sandbox")
+    }
+
+    /// Fails if this queue was not made in a sandbox. Somebody can name the directory of a real one by mistake.
+    pub fn need_own_queue(home: &Path, queue: &Path) -> Result<(), String> {
+        if fs::symlink_metadata(queue).is_err() || Self::mark(home).exists() {
+            return Ok(());
+        }
+        Err(format!(
+            "the queue {} was not created in a sandbox, so it may be a real one, or a copy with goals that others work on. Name another directory in {NAME}, and create a queue there: pefleet init",
+            queue.display()
+        ))
+    }
+
+    /// Fails if a goal in this queue is elsewhere: cleaning up after it would delete a worktree and a branch there.
+    /// Relative paths start at `cwd`.
+    pub fn need_goals(&self, queue: &Value, cwd: &Path) -> Result<(), String> {
+        for goal in queue["goals"].as_array().into_iter().flatten() {
+            for key in ["cwd", "worktree", "workdir"] {
+                if let Some(dir) = goal[key].as_str().filter(|dir| !dir.is_empty()) {
+                    let id = goal["id"].as_str().unwrap_or("?");
+                    self.need(&format!("{id}: {key}"), &cwd.join(dir))?;
+                }
             }
         }
-        given.environment.extend(changes.iter().cloned());
-        changes
+        Ok(())
     }
 
     pub fn dir(&self) -> &Path {

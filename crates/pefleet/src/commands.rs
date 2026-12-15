@@ -27,9 +27,9 @@ use crate::options::{
     need_one_text, need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options,
     text_from, told, until_option, unused, with_terminals, with_text,
 };
+use crate::sandbox::Sandbox;
 use crate::screen;
 use crate::settings::Settings;
-use crate::store::Store;
 use crate::{
     adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, history,
     inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds,
@@ -440,6 +440,11 @@ fn init(engine: &Engine) -> Done {
     let cannot =
         |path: &Path, error| Failure::Told(format!("cannot create {}: {error}", path.display()));
     fs::create_dir_all(home).map_err(|error| cannot(home, error))?;
+    if engine.settings.sandbox().is_some() {
+        // First, because a queue without it is refused
+        let mark = Sandbox::mark(home);
+        fs::write(&mark, "").map_err(|error| cannot(&mark, error))?;
+    }
     let file = OpenOptions::new().write(true).create_new(true).open(path);
     let mut file = file.map_err(|error| match error.kind() {
         ErrorKind::AlreadyExists => Failure::Told(format!("already exists: {}", path.display())),
@@ -897,10 +902,7 @@ fn state_of(settings: &Settings, ask: &state::Ask) -> (Value, Option<String>) {
     });
     // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
     let queue = match settings.queue.is_file() {
-        true => Store {
-            path: settings.queue.clone(),
-        }
-        .read(),
+        true => settings.store().read(),
         false => Err(no_queue(settings)),
     };
     let daemon = daemon::running(&settings.home);

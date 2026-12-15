@@ -54,10 +54,9 @@ fn main() -> ExitCode {
     match Sandbox::of(&given) {
         Ok(None) => {}
         Ok(Some(sandbox)) => {
-            for (name, value) in sandbox.enter(&mut given) {
-                // SAFETY: as below, there is only this thread so far.
-                unsafe { std::env::set_var(name, value) }
-            }
+            let (name, value) = sandbox.enter(&mut given);
+            // SAFETY: as below, there is only this thread so far.
+            unsafe { std::env::set_var(name, value) }
             scratch::use_dir(sandbox.temporary());
         }
         Err(why) => return fail(Failure::Told(why)),
