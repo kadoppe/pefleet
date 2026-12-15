@@ -14,6 +14,7 @@ mod extensions;
 mod follow;
 mod gates;
 mod goals;
+mod inbox;
 mod issues;
 mod landing;
 mod orca;

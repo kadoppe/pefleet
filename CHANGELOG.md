@@ -4,6 +4,50 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-15
+
+### What you have to do
+
+- If you always have less than 5 GB of free disk space and do not mind, set `PEFLEET_MIN_FREE_GB=0` in `pefleet.conf`, or a lower limit. Otherwise no new goal starts any more.
+- If you want to keep the size at which the step `split` of `full-pr` divided the work, about 1000 changed lines with everything counted, write this into `$PEFLEET_HOME/rules/split.md`: ``Decide only by the size whether to split: up to about 1000 changed lines in `git diff --shortstat {{base}}...{{branch}}`, use a single segment. Above that, look for parts, whatever the change is.``
+- pefleet needs git 2.33 or later now to create worktrees. Ubuntu 22.04 and later and Debian 13 have it.
+
+### Added
+
+- `pefleet approve ID --tell "rename it first"` opens a gate and tells the worker something for its next step. The text can also come from a file with `--prompt-file`. It is kept until a worker has it, and if no step with a worker follows, nothing is approved. [Approving and rejecting](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#approving-and-rejecting) says more.
+- An example script that sends your comments in a review tool back to the worker. [`examples/crit-adapter.sh`](https://github.com/kadoppe/pefleet/blob/main/examples/crit-adapter.sh) opens [crit](https://crit.md) on the work of a goal at a gate, and turns your comments into a rejection with their paths and lines. An approval there opens the gate only if you ask for that. [Gate verdicts from other tools](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#gate-verdicts-from-other-tools) says more.
+- The example for [crit](https://crit.md) can show the work of a goal as a story, in chapters by subject. The rule [`examples/crit-story.md`](https://github.com/kadoppe/pefleet/blob/main/examples/crit-story.md) lets the worker write it before the gate, so nobody waits for it, and `examples/crit-adapter.sh` shows it only with the commits that it is about. [With a story](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#with-a-story) says how to set it up.
+- With less than 5 GB free on the disk of the queue or of the worktrees, no new goal starts, and you are notified once. Goals under way go on, and new ones start again by themselves when there is room. `list`, `top`, `doctor` and `wait` say why no goal starts. [Running a queue](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#when-little-disk-space-is-left) has the details.
+- `pefleet state` has the key `disk`, and `disk` as another `kind` in `waits_for`.
+- The plugin for Claude Code has a fifth skill, `give-feedback`. Say "What could pefleet do better?", and the agent looks at the records of your queue and at what you have typed in your sessions in this repository, and drafts issues for pefleet without private details. Nothing is filed before you have seen the exact text and said yes to it. It can run once a day, and leaves only drafts if nobody is there. [Feedback about pefleet](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#feedback-about-pefleet) says what it reads and how to set that up.
+- With `PEFLEET_ERRAND_NEW_WORKER=1`, a goal that waits at a gate is watched also if its worker is gone. If a watcher finds something to fix, such as a merge conflict or a failed CI, a new worker starts for the errand, and you are notified. This is off by default, because such a worker may push. "If the worker is gone" in `docs/EXTENSIONS.md` says when none starts.
+- `pefleet insights` names the three places where a goal waited for a person longest, at a gate or parked, with the time and whether it is still there. `--json` has all of them in `person.waits`.
+- `pefleet insights` has a line `READY` about goals that have not started although nothing that they come `after` is left: how many there are, and how long such goals waited while all slots were taken. `--json` has this in `not_started`. The numbers "in line" never counted these goals, and now say "under way in line".
+
+### Changed
+
+- The shipped request `land.md` lets the worker also do what a person has added with `approve --tell` or `continue`. A change outside of the files with conflicts still needs a second look before it lands.
+- pefleet starts fewer git processes. A round in which nothing happens, with goals that wait for their merge, starts less than half as many as before.
+- `pefleet insights` shows what it measured also if too few goals moved to say what to change. With so few, causes of waiting that are too small for a line otherwise have one too. Before, it only said that it cannot tell.
+- The example that [reviews a pull request of somebody else](https://github.com/kadoppe/pefleet/blob/main/docs/EXAMPLES.md#reviewing-a-pull-request-of-somebody-else) is easier to use. Its files are in [`examples/review-pr`](https://github.com/kadoppe/pefleet/tree/main/examples/review-pr) now. The agent also writes a summary for the author, and begins each comment with how much it matters. A check finds comments that GitHub would not take before you see them. A script sends the review for you, as a pending one that only you can see. It sends nothing if there are new commits, unless you want that, or if you have a pending review there already. If you have copied the example before, copy it again.
+- The step `split` of `full-pr` makes smaller pull requests. The guide is now about 500 changed lines, and no longer 1000, but tests, generated files and documents do not count. A smaller change is split too if it mixes concerns. A change that only deletes, moves or replaces mechanically stays in one, and so does one without a part that is safe to release on its own. [Shipped pipelines and checks](https://github.com/kadoppe/pefleet/blob/main/docs/PIPELINES.md#shipped-pipelines-and-checks) says more.
+- `pefleet run` ends with 0 after `pefleet stop`, and no longer with 130. So systemd with `Restart=on-failure`, or launchd with `SuccessfulExit` set to `false`, leaves it down. With launchd, this does not hold if a second `stop` had to cut off a busy daemon. After a signal from somebody else, such as Ctrl-C or `systemctl stop`, it is still 130. [Running a queue](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#the-daemon) says what that means for a service manager.
+- While pefleet prepares a worktree, it is locked (`git worktree lock`), until everything is merged and copied. If a goal builds on several others, its branch appears only after the merge, so a `post-checkout` hook runs twice: first without a branch, then with it.
+- If a `post-checkout` hook fails, the goal is parked as before, but `continue` no longer goes on with that worktree. It creates it again, and the hook has to succeed. If the hook has left files that git does not ignore, the reason asks you to delete the directory first.
+- `adopt` refuses a worktree that pefleet has not finished.
+
+### Fixed
+
+- A goal no longer counts as being on another branch when it is done, only because a tag has the same name as its branch.
+- In `pefleet top`, the panel QUEUE no longer writes over its right border when no goal is open. If the words need more room than it has, they take two lines. When every goal is done, the panel above says so, and no longer that all goals go on by themselves.
+- An option that stands where the value of another one is missing is refused, as in `pefleet add a TEXT --base --first`. Before, the goal got the base `--first` and was not put first. Only `--agent-args` still takes a value that looks like an option. For a file whose name begins with `-`, write `./` before it.
+- Names and other values from a pipeline are printed with their control characters escaped if `add`, `adopt`, `change`, `check` or the daemon finds something wrong with them. Such a name could change what the terminal shows, or look like another line.
+- `adopt` no longer waits for ever if git does not answer about the repository of a goal, for example on a network disk. After 60 seconds for a question, it changes nothing and says so. `change` leaves out what the branch will start from then. `doctor` waits 10 seconds for such a question, and lists the repository among the things to look at yourself. The first question of every command, where its queue is, still has no limit.
+- A goal goes on in its worktree although a tag has the same name as its branch. Before, it was parked with "the existing worktree is on another branch".
+- A tracker of your own may answer without reading its whole standard input. Before, `pefleet issues` and `pefleet add --from` sometimes said "has no answer (exit code 1)" then, although the answer was good and the exit code was 0.
+- A git that hangs while it creates or removes a worktree no longer holds up all goals for ever. After 30 minutes, it is stopped. A goal that was about to start is parked with the reason, and `continue` begins anew. The questions before that have a limit of 60 seconds.
+- If pefleet is stopped or killed while it prepares a worktree, the next launch no longer takes that one as it is, without the merges or the copied files. pefleet makes it anew if nothing in it would be lost, and otherwise says what to do. The same holds for a worktree whose removal was cut off.
+
 ## 0.10.0 - 2026-12-14
 
 ### What you have to do

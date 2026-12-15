@@ -32,7 +32,9 @@ const LAYERS: &[&[&str]] = &[
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
-    &["conf", "files", "place", "project", "queues", "settings"],
+    &[
+        "cards", "conf", "files", "place", "project", "queues", "settings",
+    ],
     // Facts: find out what the kernel asks for, without judging it
     &["checks", "extension", "facts", "request", "space"],
     // Orchestrator: carries out the decisions of the kernel
@@ -55,12 +57,13 @@ const LAYERS: &[&[&str]] = &[
     ],
     // Commands: what a person types and reads. First what other commands may use
     &[
-        "insights", "list", "opened", "options", "state", "times", "wait",
+        "inbox", "insights", "list", "opened", "options", "state", "times", "wait",
     ],
     &[
         "adopt",
         "allow",
         "author",
+        "card",
         "change",
         "doctor",
         "issues",

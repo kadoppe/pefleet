@@ -71,6 +71,16 @@ Usage: pefleet <command> [arguments]
                            leaves out what moves only for decoration. --ascii uses only characters that every
                            terminal has. --from shows what `state` has written to FILE.
                            --all shows all queues as `state --all` does, and tab chooses one
+  inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
+                           card. Changes nothing. Without a terminal, it is printed once
+  card --goal ID [--commit SHA] [--from TEXT] FILE
+                           write down what the person has to decide about a goal at a gate or a parked one, for
+                           `inbox`. FILE is JSON, or - for the standard input. --commit is the one that you have
+                           read, and is required if the goal has a branch. --from says where to answer
+  card <name> [--from TEXT] FILE
+                           the same for a question of your own
+  card --close <name> | --close --goal ID
+                           take a card away. One about a goal goes by itself when the goal moves on
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news

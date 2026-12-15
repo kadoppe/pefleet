@@ -23,7 +23,7 @@ use crate::common::{
 };
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
-const TERMINALS: [&str; 4] = ["herdr", "rex", "tmux", "orca"];
+const TERMINALS: &[&str] = &["herdr", "rex", "tmux", "orca"];
 
 const TICK_SECS: &str = "PEFLEET_TICK_SECS";
 
@@ -32,7 +32,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 /// Play a story on every terminal, on each with a queue of its own.
 pub fn play(story: impl Fn(&mut Scene) + Sync) {
-    play_on(&TERMINALS, &under_test(), &story);
+    play_on(TERMINALS, &under_test(), &story);
 }
 
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
@@ -230,10 +230,16 @@ impl Scene {
     /// Start `top` in a terminal of 150 x 44. It ends with the test at the latest.
     #[track_caller]
     pub fn top(&self) -> (Pty, Daemon) {
+        self.view("top")
+    }
+
+    /// The same with another view
+    #[track_caller]
+    pub fn view(&self, name: &str) -> (Pty, Daemon) {
         let pty = Pty::new();
-        let mut command = self.pefleet("top");
+        let mut command = self.pefleet(name);
         pty.give_to(&mut command);
-        command.stderr(File::create(self.stage.stub.join("top.said")).unwrap());
+        command.stderr(File::create(self.stage.stub.join(format!("{name}.said"))).unwrap());
         let top = Daemon(command.spawn().unwrap());
         (pty, top)
     }

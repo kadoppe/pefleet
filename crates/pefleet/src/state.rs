@@ -130,13 +130,41 @@ impl<T> Kept<T> {
     }
 }
 
+/// The queue, which is only read again when its file has changed
+pub struct QueueFile {
+    store: Store,
+    kept: Kept<Result<Queue, String>>,
+}
+
+impl QueueFile {
+    pub fn of(settings: &Settings) -> QueueFile {
+        QueueFile {
+            store: Store {
+                path: settings.queue.clone(),
+            },
+            kept: Kept::new(Err(String::new())),
+        }
+    }
+
+    /// The queue, or why it cannot be read
+    pub fn read(&mut self) -> Result<&Queue, &String> {
+        let store = &self.store;
+        self.kept.read_again(&store.path, || Some(store.read()));
+        // The next time, the same file may be readable, for example because a disk answers again.
+        if self.kept.content.is_err() {
+            self.kept.stamp = None;
+        }
+        self.kept.content.as_ref()
+    }
+}
+
 /// Looks at one queue again and again. Each look costs little, because what has not changed is not read again. The
 /// settings are those from the start, as for a daemon.
 pub struct Watcher {
     settings: Settings,
     texts: bool,
     past: Kept<Past>,
-    queue: Kept<Result<Queue, String>>,
+    queue: QueueFile,
     sessions: Sessions,
 }
 
@@ -144,10 +172,10 @@ impl Watcher {
     /// `texts` as in [`Ask`]
     pub fn new(settings: Settings, texts: bool) -> Watcher {
         Watcher {
+            queue: QueueFile::of(&settings),
             settings,
             texts,
             past: Kept::new(Past::default()),
-            queue: Kept::new(Err(String::new())),
             sessions: Sessions::default(),
         }
     }
@@ -159,17 +187,9 @@ impl Watcher {
         let path = history::path(&settings.home);
         self.past
             .read_again(&path, || history::since(&settings.home, 0).ok());
-        let store = Store {
-            path: settings.queue.clone(),
-        };
-        self.queue.read_again(&store.path, || Some(store.read()));
-        // The next time, the same file may be readable, for example because a disk answers again.
-        if self.queue.content.is_err() {
-            self.queue.stamp = None;
-        }
         object(
             settings,
-            self.queue.content.as_ref(),
+            self.queue.read(),
             &self.past.content,
             daemon::running(&settings.home),
             &mut self.sessions,
@@ -415,7 +435,7 @@ pub fn next_move(goal: &Goal, config: &Config) -> Value {
 
 /// What a person can type now to let a goal go on that waits for them. Only what needs nothing else from them, so
 /// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
-fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
+pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
     let id = goal.id();
     let words = match goal.status() {
         // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
@@ -440,7 +460,7 @@ fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) ->
 }
 
 /// The program and its arguments that show what the goal has changed. `null` if the queue does not say where that is
-fn diff(goal: &Goal) -> Option<[String; 5]> {
+pub fn diff(goal: &Goal) -> Option<[String; 5]> {
     let known = |key| goal.text(key).filter(|text| !text.is_empty());
     let (worktree, branch, target) = (known("worktree")?, known("branch")?, known("target")?);
     let between = format!("{target}...{branch}");
@@ -473,7 +493,7 @@ fn doing(goal: &Goal, work: &Work) -> Option<Value> {
 }
 
 /// What only a person can do for a goal. During an errand, that is at most to answer its worker.
-fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
+pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
     if goal.has_errand() && goal.at_dialog().is_none() {
         return None;
     }

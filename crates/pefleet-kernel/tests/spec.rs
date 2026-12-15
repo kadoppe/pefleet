@@ -166,6 +166,7 @@ fn rule_data() {
             "problems.json",
             "insights.json",
             "issues.json",
+            "cards.json",
         ]
         .contains(&name.as_str())
         {
@@ -418,6 +419,118 @@ fn an_issue_needs_all_of_its_keys() {
         less.remove(key);
         assert!(!read(&less), "without {key}");
     }
+}
+
+/// `cards.json`: what has to be in a card, whether it is still about its goal, and what goes first
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardData {
+    /// What an author writes, with nothing wrong in it
+    text: Map<String, Value>,
+    /// What pefleet adds
+    added: Map<String, Value>,
+    texts: Vec<CardText>,
+    fits: Vec<CardFit>,
+    ranks: Vec<CardRank>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardText {
+    name: String,
+    #[serde(default)]
+    goal: bool,
+    /// What differs from the text at the top. `null` takes a key away.
+    text: Map<String, Value>,
+    /// How each line of the refusal begins. Without one, the text is taken.
+    refuse: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardFit {
+    name: String,
+    #[serde(default)]
+    card: Map<String, Value>,
+    goal: Option<Value>,
+    tip: Option<String>,
+    files: Option<String>,
+    fit: cards::Fit,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardRank {
+    name: String,
+    goal: Option<Value>,
+    #[serde(default)]
+    holds_up: bool,
+    #[serde(default)]
+    card: Map<String, Value>,
+    rank: u8,
+}
+
+#[test]
+fn card_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/cards.json")).unwrap();
+    let file: CardData = serde_json::from_str(&text).expect("cards.json");
+    let with = |base: &Map<String, Value>, more: &Map<String, Value>| {
+        let mut all = base.clone();
+        all.extend(more.clone());
+        all.retain(|_, value| !value.is_null());
+        all
+    };
+    let card = |more: &Map<String, Value>| -> cards::Card {
+        let all = with(&with(&file.text, &file.added), more);
+        serde_json::from_value(all.into()).expect("a card")
+    };
+    let queue = |goal: &Value| Queue::from_json(json!({"goals": [goal]})).unwrap();
+    let mut wrong = Vec::new();
+    for case in &file.texts {
+        let written = with(&file.text, &case.text).into();
+        let refused = cards::Text::read(&written, case.goal).err();
+        let refused = refused.unwrap_or_default();
+        let lines: Vec<&str> = refused.lines().collect();
+        let same = lines.len() == case.refuse.len()
+            && lines
+                .iter()
+                .zip(&case.refuse)
+                .all(|(a, b)| a.starts_with(b));
+        if !same {
+            wrong.push(format!("{}: {lines:#?}", case.name));
+        }
+    }
+    for case in &file.fits {
+        let queue = case.goal.as_ref().map(queue);
+        let goal = queue.as_ref().map(|queue| &queue.goals()[0]);
+        let fit = card(&case.card).fit(goal, case.tip.as_deref(), case.files.as_deref());
+        if fit != case.fit {
+            wrong.push(format!("{}: {fit:?}", case.name));
+        }
+    }
+    for case in &file.ranks {
+        let rank = match &case.goal {
+            Some(goal) => cards::rank(&queue(goal).goals()[0], case.holds_up),
+            None => cards::rank_of_question(&card(&case.card)),
+        };
+        if rank != case.rank {
+            wrong.push(format!("{}: {rank}", case.name));
+        }
+    }
+    assert!(wrong.is_empty(), "cards.json:\n{}", wrong.join("\n\n"));
+}
+
+/// Characters are counted and not bytes: a wide one has three.
+#[test]
+fn a_card_has_room_for_a_text_in_any_language() {
+    let text = |title: usize, about: usize| {
+        let written = json!({"title": "Ａ".repeat(title), "about": "Ｂ".repeat(about), "decide": "d",
+            "recommend": "r", "unsure": "u"});
+        cards::Text::read(&written, false).is_ok()
+    };
+    assert!(text(100, 3897));
+    assert!(!text(100, 3898));
+    assert!(!text(101, 1));
 }
 
 /// `insights.json`: what a history means
@@ -719,7 +832,7 @@ fn refusal_json(refusal: &Refusal, expected: &Value) -> Value {
     actual
 }
 
-const STATES: [&str; 10] = [
+const STATES: &[&str] = &[
     "pending",
     "waiting",
     "launching",
@@ -732,7 +845,7 @@ const STATES: [&str; 10] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 30] = [
+const EVENTS: &[&str] = &[
     "learned",
     "launched",
     "launch_failed",
@@ -766,7 +879,7 @@ const EVENTS: [&str; 30] = [
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 11] = [
+const COMMANDS: &[&str] = &[
     "approve",
     "reject",
     "continue",
@@ -821,7 +934,7 @@ fn check_coverage(covered: &BTreeSet<(String, String)>) {
         events.iter().flat_map(pair).collect()
     };
     let mut missing = Vec::new();
-    for (event, state) in [pairs(&EVENTS, &STATES), pairs(&COMMANDS, &CHECKS)].concat() {
+    for (event, state) in [pairs(EVENTS, STATES), pairs(COMMANDS, &CHECKS)].concat() {
         if !covered.contains(&(event.into(), state.into())) {
             missing.push(format!("{event} of {state}"));
         }

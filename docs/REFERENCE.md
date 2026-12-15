@@ -18,6 +18,8 @@
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, and `--ascii` uses only characters that every terminal has. See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
+| `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card |
+| `card --goal ID [--commit SHA] [--from TEXT] FILE`, `card NAME [--from TEXT] FILE`, `card --close NAME`, `card --close --goal ID` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, or take it away |
 | `state [--span 3h] [--work] [--all]` | Print everything about the queue as one JSON object, or with `--all` one for each of [your queues](REPORTS.md#several-queues). See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
 | `insights [--since TIME] [--until TIME] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck) |

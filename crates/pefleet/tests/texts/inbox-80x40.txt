@@ -1,0 +1,40 @@
+ pefleet inbox   4 need you, 2 first                                      23:41
+ api: no daemon is running
+ HOLDS UP OTHERS
+▌web/search                                                3 wait  gate      2h
+ api/import                                                1 waits parked   14m
+
+ THE OTHERS
+ release-0-12                                                      card      1d
+ web/help-typo                                                     gate      5m
+────────────────────────────────────────────────────────────────────────────────
+ Let search include tags?
+ web/search · at await-review for 2h00 · by the session "web"
+
+ ABOUT
+   The search only looks at the text of a page, so nobody finds one by its tag.
+   You asked for this on Monday.
+
+   Ｗｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌａｎｋｓ、ａｓｉｎｏｔｈｅｒｌ
+   ａｎｇｕａｇｅｓ。「Ｔｈｅｙｂｒｅａｋａｎｙｗｈｅｒｅ」。 Without
+   SEARCH_TAGS, all is as before.
+
+ DECIDE
+   1. May this go onto main?
+   2. May the setting be on from the start?
+
+   After a yes, it lands at once.
+
+ RECOMMENDED
+   Yes to both. I read the diff, and the tests pass with the setting on and
+   off.
+
+ NOT SURE
+   Nobody has tried it on a site with more than 10,000 pages. If something gets
+   slow, it is the first search.
+
+ WAITING FOR THIS
+   web/filter, web/suggest, web/docs
+
+ MORE
+ ↑↓ choose   space more   d diff   q quit                      lines 1-29 of 32

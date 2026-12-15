@@ -51,6 +51,7 @@ These can still change. They get the promise once they have proved themselves.
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`, the keys `conditions`, `ask_person` and `look` of `gates`, and the event `opened`
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - [Trackers](ISSUES.md#another-tracker), and the key `from` in `gates` and of a goal in `state`
+- `card` and `inbox`, and the [form of a card](OPERATING.md#writing-a-card)
 - [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, what pefleet makes of it, the key `next_move` in `gates` and of a goal in `state`, and the event `next` of `wait`. Only the name of the setting `PEFLEET_FOLLOW` stays
 - The JSON of `insights`, `issues`, `opened` and `times --tokens`
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain

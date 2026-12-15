@@ -95,14 +95,9 @@ impl Grid {
     pub fn put(&mut self, x: usize, y: usize, text: &str, style: impl Into<Style>) -> usize {
         let Style { fg, bg, bold } = style.into();
         let mut x = x;
-        for ch in text.chars() {
-            // A text can come from anywhere, and nothing in it may steer the terminal.
-            let ch = if ch.is_control() { ' ' } else { ch };
-            let columns = width(ch);
-            if columns > 0 {
-                self.set(x, y, ch, fg, bg, bold);
-            }
-            x += columns;
+        for ch in harmless(text) {
+            self.set(x, y, ch, fg, bg, bold);
+            x += width(ch);
         }
         x
     }
@@ -125,6 +120,13 @@ impl Grid {
         }
         text
     }
+}
+
+/// The characters of a line, as they can be shown. A text can come from anywhere, and nothing in it may steer the terminal.
+pub fn harmless(text: &str) -> impl Iterator<Item = char> {
+    let shown = text.chars();
+    let shown = shown.map(|ch| if ch.is_control() { ' ' } else { ch });
+    shown.filter(|ch| width(*ch) > 0)
 }
 
 #[derive(Clone, Copy)]

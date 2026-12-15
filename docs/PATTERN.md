@@ -1542,6 +1542,32 @@ not widen any permission. But the feedback of a rejection ends up in the prompt 
 anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
 feedback.
 
+### Saying what a person has to decide
+
+A person who looks after several projects does not read along. When a goal reaches a gate, they have forgotten
+why it exists, and the chat in which an agent explained it has scrolled away. So what they have to decide is
+written down once, as a card: what it is about, what to decide, what the agent recommends, and what it has not
+checked. The last two are required, because a person can weigh a recommendation only if they know what it
+rests on.
+
+Nothing is ever decided by a card. The queue alone says which goals need a person, so a card that nobody wrote
+hides no goal, and one that stays behind keeps none in the list. That is also why cards are not in the queue:
+each would be an event there, and questions that are about no goal would have no place. They belong to the user
+and not to the project, because the person has one view for all projects.
+
+A card can become out of date in two ways. If the goal has left the stop that the card is about, the card is
+over. The stop is the gate and the time of arrival, as for a verdict from outside. If the goal is still there but
+the work is different, the card stays, with a warning. The work is the commit of the branch, and also the files
+that the last step had to write: a design often is on no branch, so a commit proves nothing about it. The author
+has to name the commit that they have read, and the command does not offer it to them. Otherwise it would
+only say where the branch was when the card was written, and not that somebody has looked at that.
+The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
+reading and writing goes unnoticed.
+
+Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
+settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
+hides what is over, and the next command for that queue tidies it away.
+
 ### The daemon while goals wait for a person
 
 There are two views on when the daemon should end: when no goal can move on automatically, or only

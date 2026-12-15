@@ -312,7 +312,7 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
 }
 
 /// Everything that a step can have. A new key has to be added here, or nobody can use it.
-pub(crate) const KNOWN_KEYS: [&str; 17] = [
+pub(crate) const KNOWN_KEYS: &[&str] = &[
     "name",
     "type",
     "prompt",
@@ -347,7 +347,7 @@ pub fn unknown_keys(steps: &Value) -> Vec<String> {
                 out.push(visible(&line));
             }
         };
-        look(step, &KNOWN_KEYS, "");
+        look(step, KNOWN_KEYS, "");
         look(get(step, "done_when"), &["artifacts"], " in done_when");
         for key in ["checks", "watch_checks"] {
             for check in items(get(step, key)) {
@@ -485,7 +485,7 @@ fn line(s: &str) -> &str {
 }
 
 /// `^[a-z][a-z0-9-]{0,MAX-1}$`
-fn is_id(s: &str, max: usize) -> bool {
+pub(crate) fn is_id(s: &str, max: usize) -> bool {
     let s = line(s);
     s.starts_with(|c: char| c.is_ascii_lowercase())
         && s.len() <= max
