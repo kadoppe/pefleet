@@ -64,13 +64,7 @@ Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME
 
 ### A card for the gate
 
-If a gate comes after a step, the request says so, and how the worker can write the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`. Whether it writes one is up to your request. The shipped ones ask for it, except for `land.md`. For a request of your own, add this sentence:
-
-```text
-If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.
-```
-
-It does no harm in a step without a gate after it. For no cards from workers, use copies of the shipped requests without the sentence. The worker needs [permission for the command and the file](OPERATING.md#writing-a-card).
+If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the ground rules, which stand at the end of every request, also of your own. So your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
 
 ### Shipped pipelines and checks
 

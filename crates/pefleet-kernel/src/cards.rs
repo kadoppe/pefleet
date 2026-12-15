@@ -63,6 +63,44 @@ pub struct Text {
     pub options: Vec<String>,
 }
 
+/// The other form of what an author writes: each text begins on a line of its own with its key and a colon, and goes on
+/// until the next key. Claude Code refuses to run a command with JSON in it, whatever it has been allowed, and this has no
+/// braces and needs no escapes. `None` if it does not begin with a key. The second line of a key says that it was there before.
+pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
+    let keys = REQUIRED.map(|(key, _)| key);
+    let key_of = |line: &str| {
+        let (key, rest) = line.split_once(':')?;
+        let mut known = keys.into_iter().chain(["blocks", "more", "options"]);
+        Some((known.find(|known| *known == key)?, rest.trim().to_string()))
+    };
+    let mut texts: Vec<(&str, String)> = Vec::new();
+    for line in written.trim().lines() {
+        match key_of(line) {
+            Some((key, _)) if texts.iter().any(|(other, _)| *other == key) => {
+                return Some(Err(format!("{key} is there twice")));
+            }
+            Some(text) => texts.push(text),
+            None => {
+                let (_, text) = texts.last_mut()?;
+                text.push('\n');
+                text.push_str(line);
+            }
+        }
+    }
+    let values = texts.into_iter().map(|(key, text)| {
+        let value = match key {
+            "more" | "options" => {
+                let lines = text.lines().map(str::trim);
+                let lines = lines.map(|line| line.strip_prefix("- ").unwrap_or(line));
+                lines.filter(|line| !line.is_empty()).collect()
+            }
+            _ => Value::from(text.trim()),
+        };
+        (key.to_string(), value)
+    });
+    Some(Ok(Value::Object(values.collect())))
+}
+
 impl Text {
     /// Read what an author has written. If something is missing, this says what belongs there, with a line for each.
     pub fn read(written: &Value, about_goal: bool) -> Result<Text, String> {

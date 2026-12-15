@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, is_name};
+use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, from_lines, is_name};
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue};
@@ -104,8 +104,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
     // git is asked, which does not get the signals for pefleet.
     engine.settings.stop.get_or_insert_with(stop::listen);
-    let written = serde_json::from_str::<Value>(&written);
-    let written = written.map_err(|error| format!("the card is not JSON: {error}"))?;
+    let written = match from_lines(&written) {
+        Some(read) => read?,
+        None => serde_json::from_str::<Value>(&written).map_err(|error| {
+            format!("the card is not JSON, and does not begin with a line such as \"title: ...\": {error}")
+        })?,
+    };
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
     let about = match wish.goal {
         Some(goal) => about_goal(engine, goal, wish.commit)?,

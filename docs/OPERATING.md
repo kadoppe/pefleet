@@ -311,11 +311,24 @@ pefleet card release-date card.json                     # a question that is abo
 pefleet card --close release-date --say "It is out."    # what came of the answer
 ```
 
+The same without JSON, for an agent that writes it into the command. Each text begins on a line of its own with its key, and goes on until the next key. `more` and `options` have one entry on each line:
+
+```bash
+pefleet card --goal search --commit 3f2a9c1 - <<'CARD'
+title: Let search include tags?
+about: People cannot find a page by its tag. You asked for this on Monday.
+decide: May this go onto main? After a yes, it lands at once.
+recommend: Yes. The tests pass with the setting on and off.
+unsure: Nobody has tried it on a site with more than 10,000 pages.
+CARD
+```
+
 - All of the keys are required except `more`, which has links and files, and `options`, with 2 to 6 answers to choose from. An option is one line of at most 100 characters. A card about a gate can have none.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
-- **The worker of the step before a gate writes the first card,** if [its request asks for one](PIPELINES.md#a-card-for-the-gate), before it declares completion. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same.
-- **The worker has to be allowed to run `pefleet card`.** If Claude Code asks you first, the goal stops [at a dialog](#a-worker-at-a-dialog). `Bash(pefleet card:*)` under `permissions.allow` in your settings for Claude Code allows it. It also writes the file `card.json` into the directory of the goal, `.pefleet/goals/<goal ID>`, which is outside of its worktree. If you name the state with `PEFLEET_HOME`, or the goal works in another repository than that of the queue, the command in the request begins with `PEFLEET_HOME=`, and as far as we know this entry does not cover it. Then allow the command as the request has it.
+- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one.
+- **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. With `PEFLEET_HOME`, or if the goal works in another repository than that of the queue, the command and the permission begin with `PEFLEET_HOME=`.
+- **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`.
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so.

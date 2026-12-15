@@ -1589,6 +1589,12 @@ yet, so such a card names the time at which the step before the gate began. A re
 The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
 recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
 
+pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
+It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
+The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
+would need another permission. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
+if it is allowed. Both were tried with Claude Code 2.1.347.
+
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
 

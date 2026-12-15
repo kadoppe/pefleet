@@ -14,6 +14,7 @@ use crate::drivers::{
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
 use crate::files;
+use crate::request::Requests;
 use crate::settings::Settings;
 
 impl Engine {
@@ -155,11 +156,18 @@ impl Engine {
         self.need_own_home_to_launch(id)?;
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
+        // At the gate, a person would have to allow this first, and the goal would stop before it gets there.
+        let git = settings.git_for_questions();
+        let requests = Requests {
+            settings,
+            git: &git,
+        };
+        let allowed = [requests.card_command(goal)];
         let opening = Opening {
             label: &format!("pefleet:{id}"),
             dir: &prepared.dir,
             old: old.worker(),
-            launch: &settings.harness().launch(goal.text("agent_args")),
+            launch: &settings.harness().launch(goal.text("agent_args"), &allowed),
         };
         let checkout = prepared.worktree.as_ref().map(|made| Checkout {
             repo: &made.repo,
@@ -222,7 +230,7 @@ impl Engine {
 /// Why the agent of a goal cannot run in its terminal, if that is known before the launch
 pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let launch = settings.harness().launch(goal.text("agent_args"));
+    let launch = settings.harness().launch(goal.text("agent_args"), &[]);
     let why = terminal.refuses(&launch)?;
     Some(format!("{}: {why}", goal.id()))
 }

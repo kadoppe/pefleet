@@ -1669,7 +1669,10 @@ fn what_a_worker_is_sent() {
 fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
     let mut scene = Scene::new();
     let goal = scene.goal(json!({"step": 2}));
-    let named = format!("Run `PEFLEET_HOME={}", scene.stage.home().display());
+    let named = format!(
+        "\nPEFLEET_HOME={} pefleet card --goal a ",
+        scene.stage.home().display()
+    );
     for (queue_of, finds) in [("repo", true), ("other", false)] {
         let dir = scene.stage.dir.join(queue_of);
         if !finds {
@@ -1677,23 +1680,9 @@ fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
         }
         scene.settings.cwd = dir;
         let request = scene.request(&goal, What::Step, "").unwrap();
-        assert_eq!(request.contains("Run `pefleet card --goal a "), finds);
+        assert_eq!(request.contains("\npefleet card --goal a "), finds);
         assert_eq!(request.contains(&named), !finds, "{request}");
     }
-}
-
-/// Which of them comes before a gate depends on the pipeline. Nothing comes before one after `land`.
-#[test]
-fn the_shipped_requests_ask_for_a_card() {
-    let sentence = "\nIf the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.\n";
-    let mut without = Vec::new();
-    for file in std::fs::read_dir(root().join("prompts")).unwrap() {
-        let path = file.unwrap().path();
-        if !read(&path).ends_with(sentence) {
-            without.push(path.file_name().unwrap().to_owned());
-        }
-    }
-    assert_eq!(without, ["land.md"]);
 }
 
 /// Claude Code 2.1.346 ran a request that began with `!` in a shell, with all its rules.

@@ -348,7 +348,7 @@ impl Requests<'_> {
             }
         }
         if let Some(gate) = goal.next_gate() {
-            lines.push(self.gate_rule(goal, &gate)?);
+            lines.push(self.gate_rule(goal, &gate));
         }
         if let Some(url) = get(goal.get("from"), "url").as_str() {
             lines.push(format!(
@@ -363,28 +363,28 @@ impl Requests<'_> {
         Ok(lines.join("\n"))
     }
 
-    /// A command that the worker can run where it is. In another repository than that of the queue, it has to name the
-    /// queue, also if git does not say which one this is.
-    fn command_for(&self, goal: &Goal, words: &str) -> String {
+    /// How the worker of a goal calls `card` where it is. It is allowed to run what begins exactly like this, so the request
+    /// and the launch both take it from here. In another repository than that of the queue, it has to name the queue, also
+    /// if git does not say which one this is.
+    pub fn card_command(&self, goal: &Goal) -> String {
         let settings = self.settings;
         let dir = alt(goal.get("worktree"), goal.get("cwd"));
         let dir = Path::new(dir.as_str().unwrap_or("."));
         let common = |dir| Repo { git: self.git, dir }.common();
-        let finds_queue = settings.given_home().is_some()
-            || match (common(dir), common(&settings.cwd)) {
-                (None, None) => dir == settings.cwd,
-                (its, ours) => its == ours,
-            };
-        if finds_queue {
-            return settings.command(words);
-        }
-        let home = program::quoted(&settings.cwd.join(&settings.home));
-        format!("PEFLEET_HOME={home} pefleet {words}")
+        let finds_queue = || match (common(dir), common(&settings.cwd)) {
+            (None, None) => dir == settings.cwd,
+            (its, ours) => its == ours,
+        };
+        let home = match settings.given_home() {
+            Some(home) => home.to_path_buf(),
+            None if finds_queue() => return "pefleet card".into(),
+            None => settings.cwd.join(&settings.home),
+        };
+        format!("PEFLEET_HOME={} pefleet card", in_double_quotes(&home))
     }
 
-    /// What a worker has to know about the gate after its step, and how it writes the card for it. Whether it writes one
-    /// is up to the request of the step.
-    fn gate_rule(&self, goal: &Goal, gate: &Step) -> Result<String, String> {
+    /// What a worker has to know about the gate after its step, and the card that it has to write for it
+    fn gate_rule(&self, goal: &Goal, gate: &Step) -> String {
         let id = goal.id();
         let then = match goal.step(goal.step_idx() + 2) {
             Some(next) if next.is_gate() => format!("it waits at the gate `{}`", next.name()),
@@ -392,21 +392,41 @@ impl Requests<'_> {
             None => "it is done".into(),
         };
         let note = gate_note(goal, gate, self.settings);
-        let file = files::goal_state(self.settings, id)?.join("card.json");
-        let file = program::quoted(&file);
         let (commit, which) = match goal.text("branch") {
             Some(branch) => (
                 " --commit SHA",
-                format!(" SHA is the commit that the branch {branch} is at."),
+                format!(
+                    "SHA is the commit that the branch {branch} is at. Write it out, and not as a command. "
+                ),
             ),
             None => ("", String::new()),
         };
-        let language = self.command_for(goal, "card --language");
-        let write = self.command_for(goal, &format!("card --goal {id}{commit} {file}"));
-        Ok(format!(
-            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} If the request for this step asks for a card, write it after your last commit and before you declare completion. It is for somebody who has forgotten all of this. Run `{language}` first. Then write one JSON object to {file}, with the texts `title` (the question, on one line of at most 100 characters), `about` (why this exists, who wanted it and what changes), `decide` (what the person has to decide, and what happens after a yes), `recommend` (what you would do, and why) and `unsure` (what you did not check, and what can go wrong), and if it helps `more`, a list of links and files. No secrets. Run `{write}`.{which} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
+        let card = self.card_command(goal);
+        format!(
+            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces and no secrets.
+
+{card} --goal {id}{commit} - <<'CARD'
+title: the question, on one line of at most 100 characters
+about: why this exists, who wanted it and what changes
+decide: what the person has to decide, and what happens after a yes
+recommend: what you would do, and why
+unsure: what you did not check, and what can go wrong
+more: links and files, each on a line of its own. Without any, leave this out
+CARD
+
+  {which}You may run these two commands without being asked, but only as they are here, with nothing before or after them. If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
             gate.name()
-        ))
+        )
+    }
+}
+
+/// A path for the shell. Orca takes no argument with a single quote, so this has one only if nothing else works.
+fn in_double_quotes(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let word = program::quoted(path);
+    match word.starts_with('\'') && !text.contains(['"', '$', '`', '\\', '!', '\'']) {
+        true => format!("\"{text}\""),
+        false => word,
     }
 }
 

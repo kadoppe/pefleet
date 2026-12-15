@@ -132,6 +132,24 @@ fn answer_in_the_file(s: &Scene) {
     edit_card(s, "answers", json!([answer]));
 }
 
+/// The worker does exactly what its request says, with texts of its own.
+fn do_as_the_request_says(s: &Scene, tip: &str) -> String {
+    let request = s.last_request("search");
+    let from = request.find("\nPEFLEET_HOME=").expect("a command");
+    let to = request.find("\nCARD\n").expect("its end");
+    let command = format!("{}\nCARD\n", &request[from..to]);
+    // It may run what begins like this, and nothing else.
+    let (allowed, _) = command.trim().split_once(" --goal ").unwrap();
+    let launch = format!("--allowedTools=Bash({allowed}:*)");
+    let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
+    assert!(calls.contains(&launch), "no {launch} in\n{calls}");
+    let command = command.replace("SHA", tip).replace(
+        "title: the question, on one line of at most 100 characters",
+        &format!("title: {TITLE}"),
+    );
+    s.run_script(&command, &[])
+}
+
 #[test]
 fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
     play_on_one_terminal(|s| {
@@ -139,7 +157,7 @@ fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
         let write_it = format!("card --goal search --commit {tip} card.json");
         s.set("CLAUDE_CODE_SESSION_ID", "worker");
         assert_eq!(
-            s.run(&write_it),
+            do_as_the_request_says(s, &tip),
             format!("card \"{TITLE}\" is ready for the gate look\n")
         );
         // Writing a card tidies away those that are over, and this one is not.

@@ -72,11 +72,11 @@ Say that the setup command and the list of files are untried until the first goa
 
 **Say what a worker may do,** in the language of the person and not only as a link:
 
-> **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. `/permissions` shows what is allowed, and in which mode sessions start.
+> **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. The one thing that it may allow by itself is its own command `pefleet card`, with which a worker writes down what you have to decide. `/permissions` shows what is allowed, and in which mode sessions start.
 
 Look for `PEFLEET_AGENT_ARGS` and `PEFLEET_AGENT_KIND` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Name what is set, because the first can switch off what the text says about asking, and with the second a worker may be another agent. A daemon that runs already may have been started with other values. Say that you change no permission unless they ask for it.
 
-Name what the chosen pipeline needs beyond editing and committing, such as running the tests, merging, pushing, writing to `STATE/goals`, or `pefleet card` if the requests in its steps ask for a card. Settings that are not committed may not reach a worker, and `doctor` says what to look at. Leave it at that. Only if the person asks for fewer questions, show the exact lines, the file and what each line allows, and write them after a yes. Never suggest switching the permission checks off.
+Name what the chosen pipeline needs beyond editing and committing, such as running the tests, merging, pushing, or writing to `STATE/goals`. Settings that are not committed may not reach a worker, and `doctor` says what to look at. Leave it at that. Only if the person asks for fewer questions, show the exact lines, the file and what each line allows, and write them after a yes. Never suggest switching the permission checks off.
 
 ## 5. Write
 
