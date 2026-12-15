@@ -614,6 +614,102 @@ fn a_goal_does_not_take_over_the_agent_of_a_removed_one_with_its_id() {
     }
 }
 
+/// `rm` keeps the worktree, so a goal that gets the same ID in the same repository would share it with the old agent. Rex
+/// and tmux find a worker only by its place, and the new goal has none.
+#[test]
+fn no_second_agent_starts_in_the_worktree_of_a_removed_goal() {
+    for (terminal, place) in [
+        ("rex", "the agent pf-x in the session session:1"),
+        ("tmux", "the agent pf-x in the pane %1 of the server "),
+    ] {
+        play_only_on(terminal, |s| {
+            s.repository();
+            s.run("add x 'The first'");
+            s.behave("x", "human");
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status("x"), "park");
+            s.run("rm x");
+
+            s.run("add x 'The second'");
+            s.behave("x", "working");
+            s.run("tick");
+            assert_eq!((s.opened(), s.prompts("x")), (1, 1));
+            assert_eq!(s.status("x"), "park");
+            let reason = s.goal("x")["park_reason"].as_str().unwrap().to_string();
+            for part in [place, "close it", "continue"] {
+                assert!(reason.contains(part), "no {part:?} in: {reason}");
+            }
+            assert!(s.run("list").contains(place));
+
+            // Whatever the person says
+            s.try_run("continue x 'go on'");
+            s.run("reset x");
+            s.run("tick");
+            assert_eq!(s.status("x"), "park");
+            assert_eq!((s.opened(), s.prompts("x")), (1, 1));
+
+            s.worker_exits("x");
+            s.run("continue x");
+            s.run("tick");
+            assert_eq!(s.status("x"), "running");
+            assert_eq!(s.prompts("x"), 2);
+        });
+    }
+}
+
+/// The same at a gate: the goal has no worker of its own, and an errand starts none beside the old agent.
+#[test]
+fn no_worker_for_an_errand_starts_beside_the_agent_of_a_removed_goal() {
+    for terminal in ["rex", "tmux"] {
+        play_only_on(terminal, |s| {
+            s.repository();
+            s.set("PEFLEET_WATCH_SECS", "0");
+            s.set("PEFLEET_ERRAND_NEW_WORKER", "1");
+            s.extension("ci", "printf 'k\\nFix it\\n'; exit 10");
+            s.steps(&json!([
+                {"name": "impl", "prompt": "I"},
+                {"name": "look", "type": "gate", "watch": ["ci"]},
+            ]));
+            s.run("add a A --steps-file steps.json");
+            s.behave("a", "human");
+            s.run("tick");
+            s.run("tick");
+            s.run("rm a");
+            s.run("add a A --steps-file steps.json");
+            s.edit("a", "step", json!(1));
+            s.edit("a", "status", json!("gate"));
+            let listed = s.run("list");
+            assert!(listed.contains("its worker is gone"), "{listed}");
+            s.run("tick");
+            assert_eq!((s.opened(), s.prompts("a")), (1, 1));
+            assert_eq!(s.goal("a")["errands"][0]["result"], "failed");
+            let said = "ERRAND a: failed: the agent pf-a in the ";
+            assert!(s.log().contains(said), "{}", s.log());
+        });
+    }
+}
+
+/// In another repository it does not disturb the old one. In Rex, it may also be that of another queue.
+#[test]
+fn an_agent_with_the_same_id_elsewhere_keeps_no_goal_from_starting() {
+    for terminal in ["rex", "tmux"] {
+        play_only_on(terminal, |s| {
+            s.repository();
+            s.run("add x 'The first'");
+            s.behave("x", "human");
+            s.run("tick");
+            s.run("tick");
+            s.run("rm x");
+            s.git("clone -q . ../other");
+            s.run("add x 'The second' --cwd ../other --base origin/main");
+            s.behave("x", "working");
+            s.run("tick");
+            assert_eq!((s.status("x").as_str(), s.prompts("x")), ("running", 2));
+        });
+    }
+}
+
 /// The worker of a goal at a gate is gone, and another queue has started one for a goal with the same ID.
 #[test]
 fn an_errand_does_not_go_to_the_agent_of_another_queue() {

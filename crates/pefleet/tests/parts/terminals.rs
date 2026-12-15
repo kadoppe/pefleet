@@ -51,13 +51,17 @@ fn terminal(kind: Kind, stage: &Stage) -> Box<dyn Terminal> {
 
 /// Start the worker pf-a, and give back its place and what was told.
 fn start(t: &dyn Terminal, stage: &Stage, old: &Place) -> (Result<Place, String>, Vec<Fact>) {
+    start_in(t, &stage.dir, old)
+}
+
+fn start_in(t: &dyn Terminal, dir: &Path, old: &Place) -> (Result<Place, String>, Vec<Fact>) {
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec!["--model".into(), "opus".into()],
     };
     let opening = Opening {
         label: "pefleet:a",
-        dir: &stage.dir,
+        dir,
         old: at(old),
         launch: &spec,
     };
@@ -171,12 +175,12 @@ fn no_place_for_the_worker(kind: Kind) {
         Kind::Rex => {
             let mut rex = stage.rex();
             rex.program = broken;
-            (Box::new(rex), "cannot create a Rex session: no server")
+            (Box::new(rex), "Rex does not answer")
         }
         Kind::Tmux => {
             let mut tmux = stage.tmux();
             tmux.program = broken;
-            (Box::new(tmux), "cannot create a tmux session: no server")
+            (Box::new(tmux), "tmux does not answer")
         }
         Kind::Orca => {
             let mut orca = stage.orca();
@@ -348,7 +352,7 @@ fn agent_that_is_not_started_in_time(kind: Kind) {
             "cannot start the agent: Rex does not answer",
         ),
         Kind::Tmux => (
-            "list-panes*",
+            "list-panes*pane_pid*",
             "cannot start the agent: tmux does not answer",
         ),
         Kind::Orca => (
@@ -874,6 +878,7 @@ fn rex_agent_without_a_report_counts_as_blocked() {
     let place = start(&rex, &stage, &NOWHERE).0.unwrap();
     write(&stage.stub.join("mute").join(NAME), "");
     assert_eq!(status(&rex, &place), Some(Status::Blocked));
+    assert!(rex.close(place.workspace.as_ref().unwrap()));
     let why = start(&rex, &stage, &NOWHERE).0;
     assert_eq!(why, Err("the agent did not accept input within 3s".into()));
 }
@@ -883,7 +888,8 @@ fn rex_session_of_a_dead_worker_is_closed() {
     let stage = Stage::new();
     let rex = stage.rex();
     let first = start(&rex, &stage, &NOWHERE).0.unwrap();
-    start(&rex, &stage, &first).0.unwrap();
+    let why = start(&rex, &stage, &first).0.unwrap_err();
+    assert!(why.contains("pf-a in the session session:1"), "{why}");
     assert_eq!(stage.count("rex-calls.log", "kill"), 0, "it is alive");
     stage.end_agent(NAME);
     start(&rex, &stage, &first).0.unwrap();
@@ -958,6 +964,115 @@ fn rex_reads_the_last_lines() {
     write(&stage.stub.join("out").join(NAME), "one\ntwo\nthree\n\n");
     rex.read_lines = 3;
     assert_eq!(rex.read(&at(&place)).unwrap(), "two\nthree");
+}
+
+/// Whatever Rex says about other sessions, a new agent starts only if none is in the way.
+#[test]
+fn rex_looks_for_another_agent_in_the_same_checkout() {
+    let session = "'block ls'*";
+    let process = "'block call'*process";
+    let says = |answer: &str| format!("echo '{answer}'; exit 0");
+    let opens = |calls: &str, trouble: &str| {
+        let stage = Stage::new();
+        start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+        let t = troubled(Kind::Rex, &stage, calls, trouble);
+        let below = stage.dir.join("below");
+        fs::create_dir(&below).unwrap();
+        fs::create_dir(stage.dir.join(".git")).unwrap();
+        let found = start_in(&*t, &below, &NOWHERE).0;
+        assert_eq!(found.is_ok(), stage.count("rex-calls.log", "new ") == 2);
+        found.map(drop)
+    };
+    let in_the_way = |found: Result<(), String>| found.unwrap_err().contains("session:1");
+    assert!(in_the_way(opens("none", "")), "in the same checkout");
+    let nowhere = says(r#"{"child":{"pid":1},"foreground":null,"last_exit":null}"#);
+    assert!(in_the_way(opens(process, &nowhere)), "nobody knows where");
+
+    // It has ended, or is gone, or is somewhere else.
+    let ended = says(r#"{"child":null,"last_exit":{"exit_code":1}}"#);
+    let far = says(r#"{"child":{"cwd":"/"},"last_exit":null}"#);
+    for (calls, trouble) in [
+        (process, &*ended),
+        (process, &far),
+        (session, "exit 3"),
+        (session, &says(r#"{"blocks":null}"#)),
+        (
+            session,
+            &says(r#"{"blocks":[{"block_id":"block:1","creator_name":"web"}]}"#),
+        ),
+        // No server, and a version that does not know the question
+        ("*' ls --json'", "exit 4"),
+        ("*' ls --json'", "exit 2"),
+    ] {
+        assert_eq!(opens(calls, trouble), Ok(()), "{calls} {trouble}");
+    }
+    for (calls, trouble) in [
+        ("*' ls --json'", "exit 1"),
+        ("*' ls --json'", "echo '{}'; exit 0"),
+        (session, "exit 1"),
+        (session, "echo garbage; exit 0"),
+        (process, "exit 1"),
+    ] {
+        let silent = Err("Rex does not answer".into());
+        assert_eq!(opens(calls, trouble), silent, "{calls} {trouble}");
+    }
+}
+
+/// A person has split the session of the worker, and the worker has ended.
+#[test]
+fn rex_takes_no_shell_beside_the_old_worker_for_an_agent() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    stage.end_agent(NAME);
+    let blocks = r#"{"blocks":[{"block_id":"block:1"},{"block_id":"block:9"}]}"#;
+    let shell = r#"{"child":{"pid":1},"last_exit":null}"#;
+    let both =
+        format!("echo '{blocks}'; exit 0 ;; 'block call -s block:9'*) echo '{shell}'; exit 0");
+    let t = troubled(Kind::Rex, &stage, "'block ls'*", &both);
+    let why = start(&*t, &stage, &NOWHERE).0.unwrap_err();
+    assert!(why.contains("session:1"), "another goal cannot tell: {why}");
+    start(&*t, &stage, &first).0.unwrap();
+    assert_eq!(stage.count("rex-calls.log", "kill session:1"), 1);
+}
+
+#[test]
+fn a_session_that_cannot_be_opened_says_why() {
+    for (kind, calls, expected) in [
+        (Kind::Rex, "'new '*", "cannot create a Rex session: no room"),
+        (
+            Kind::Tmux,
+            "*new-session*",
+            "cannot create a tmux session: no room",
+        ),
+    ] {
+        let stage = Stage::new();
+        let t = troubled(kind, &stage, calls, "echo 'no room' >&2; exit 1");
+        assert_eq!(start(&*t, &stage, &NOWHERE).0, Err(expected.into()));
+    }
+}
+
+/// The configuration file can let a server stay without any pane.
+#[test]
+fn tmux_starts_the_first_worker_on_an_empty_server() {
+    let stage = Stage::new();
+    let empty = "[ -e \"$STUB/n\" ] || { echo 'no current target' >&2; exit 1; }";
+    let t = troubled(Kind::Tmux, &stage, "list-panes*", empty);
+    start(&*t, &stage, &NOWHERE).0.unwrap();
+}
+
+/// The queue can be below a directory that looks like the one for the launches of another goal.
+#[test]
+fn tmux_reads_the_goal_of_a_pane_from_the_end_of_its_mark() {
+    for (mark, is_in_the_way) in [
+        ("/src/workers/a/home/workers/b/17-1", false),
+        ("/src/workers/a/home/workers/a/17-1", true),
+    ] {
+        let stage = Stage::new();
+        let pane = format!("echo '0|%7|{mark}|{}'; exit 0", stage.dir.display());
+        let t = troubled(Kind::Tmux, &stage, "list-panes*pane_start_path*", &pane);
+        let found = start(&*t, &stage, &NOWHERE).0;
+        assert_eq!(found.is_err(), is_in_the_way, "{mark}: {found:?}");
+    }
 }
 
 #[test]
@@ -1054,7 +1169,7 @@ fn tmux_does_not_start_what_cannot_work() {
         let expected = expected.replace("CLAUDE", &program(&stage));
         let found = start(&stage.tmux(), &stage, &NOWHERE);
         assert_eq!(found, (Err(expected), vec![]));
-        assert_eq!(stage.count("tmux-calls.log", ""), 0);
+        assert_eq!(stage.count("tmux-calls.log", "new-session"), 0);
         let left = fs::read_dir(stage.home().join("workers/a"));
         assert_eq!(left.map_or(0, Iterator::count), 0);
     }
@@ -1337,7 +1452,12 @@ fn tmux_worker_is_not_mistaken_for_another_one() {
 fn tmux_gives_a_new_worker_another_session_if_the_old_one_is_there() {
     let stage = Stage::new();
     let (tmux, first) = in_tmux(&stage);
-    let second = start(&tmux, &stage, &NOWHERE).0.unwrap();
+    let why = start(&tmux, &stage, &NOWHERE).0.unwrap_err();
+    assert!(why.contains("pf-a in the pane %1 of"), "{why}");
+    // It is not in the way of one that works elsewhere.
+    let elsewhere = stage.dir.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let second = start_in(&tmux, &elsewhere, &NOWHERE).0.unwrap();
     let command = tmux.how_to_look(&second).unwrap();
     assert!(command.ends_with(" attach -t '=pf-a_2'"), "{command}");
     assert!(tmux.close(second.workspace.as_ref().unwrap()));
@@ -1363,7 +1483,7 @@ fn tmux_keeps_two_queues_with_the_same_goal_apart() {
             other.server = server_for(&home);
             assert_ne!(other.server, tmux.server);
         }
-        let theirs = start(&other, &stage, &NOWHERE).0.unwrap();
+        let theirs = start_in(&other, &home, &NOWHERE).0.unwrap();
         assert!(other.close(theirs.workspace.as_ref().unwrap()));
         assert_eq!(status(&tmux, &place), Some(Status::Idle));
     }

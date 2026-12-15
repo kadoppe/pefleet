@@ -999,6 +999,23 @@ fn beginning(answer: &str) -> String {
     String::from_utf8_lossy(bytes).trim_end_matches('\n').into()
 }
 
+/// The top of the checkout that this is in, by the path that git has for it. Outside of a repository it is the directory
+/// itself.
+fn top(dir: &Path) -> PathBuf {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.into());
+    let top = dir.ancestors().find(|dir| dir.join(".git").exists());
+    top.map_or_else(|| dir.clone(), PathBuf::from)
+}
+
+/// Why no agent starts here. Rex and tmux find a worker only by its place, so they notice one that is left from a removed
+/// goal with the same ID only when they are about to open another place.
+fn in_the_way(who: &str, dir: &Path) -> String {
+    format!(
+        "{who} already works in {}, and pefleet does not know it as the worker of this goal. It may be from a removed goal with the same ID, from another queue, or from a start of this goal that got no answer. If nobody needs it, close it. A parked goal then needs continue",
+        top(dir).display()
+    )
+}
+
 /// The last lines of a worker that has ended, for a message.
 fn last_lines(output: &str) -> String {
     let lines: Vec<&str> = output

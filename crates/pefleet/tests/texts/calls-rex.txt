@@ -10,6 +10,7 @@ $ pefleet tick
 ! TIME DONE a
 
 === rex-calls.log
+--autostart=false ls --json
 new pefleet:a --cwd DIR/repo.worktrees/a --keep-open --json -- claude --model opus
 block call -s block:1 -b block:1 program_status
 block call -s block:1 -b block:1 program_status
