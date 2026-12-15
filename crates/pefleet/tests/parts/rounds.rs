@@ -150,7 +150,7 @@ fn obstacle(home: &Path) -> PathBuf {
     home.join(format!("queue.json.tmp.{}", process::id()))
 }
 
-/// The same, and after one of its calls for a launch, something happens to the queue.
+/// A [`Trap`], and after one of its calls for a launch, something happens to the queue.
 struct Full {
     trap: Trap,
     after: &'static str,
@@ -529,7 +529,9 @@ const AFTER_SEND: Terminals = |settings, backend| full_after(settings, backend, 
 fn tick_in_outage(stage: &Stage, engine: &Arc<Engine>, then: impl FnOnce()) {
     let round = begin_round(engine);
     wait_until_told(stage, &round);
-    sleep(Duration::from_millis(500));
+    // It tries again every 100 ms. This ends between two tries, because pefleet does not notice a home that is replaced
+    // in the middle of one.
+    sleep(Duration::from_millis(450));
     let waits = !round.is_finished();
     assert!(waits, "the round did not wait\n{}", log(stage));
     then();
@@ -927,8 +929,8 @@ fn a_launch_ends_next_to_a_damaged_goal() {
         })
     };
     let (engine, _) = impatient(&stage, terminals);
-    engine.tick();
-    engine.tick();
+    tick(&stage, &engine);
+    tick(&stage, &engine);
     let log = log(&stage);
     assert_eq!(goal(&stage, "a")["status"], "running", "{log}");
     assert_eq!(goal(&stage, "b")["status"], "pending");
@@ -936,7 +938,8 @@ fn a_launch_ends_next_to_a_damaged_goal() {
     assert!(!log.contains("can be used again"), "{log}");
 }
 
-/// pefleet looks a second time after a second. A repair that took longer says nothing about it.
+/// pefleet looks a second time after a second, `SECOND_LOOK` in `engine.rs`. If the repair took longer, what it does says
+/// nothing about that.
 struct Late;
 
 /// Break the queue, and repair it a moment later. [`repaired_in_time`] says how that went.
@@ -947,11 +950,14 @@ fn break_for_a_moment(home: &Path, damage: fn(&Path)) {
     damage(&home);
     thread::spawn(move || {
         sleep(Duration::from_millis(200));
-        write(&file, &whole);
+        // In one go, so that nobody finds a part of it. If the test has failed, the home is gone, and stays so.
+        let new = home.join("whole");
+        std::fs::write(&new, &whole)?;
+        std::fs::rename(&new, &file)?;
         if start.elapsed() >= Duration::from_secs(1) {
-            write(&home.join("late"), "");
+            std::fs::write(home.join("late"), "")?;
         }
-        write(&home.join("repaired"), "");
+        std::fs::write(home.join("repaired"), "")
     });
 }
 
