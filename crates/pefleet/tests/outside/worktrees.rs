@@ -614,6 +614,32 @@ fn a_goal_does_not_take_over_the_agent_of_a_removed_one_with_its_id() {
     }
 }
 
+/// `reset` does not end the worker. The goal begins again with it, whether it is busy or not.
+#[test]
+fn no_second_agent_starts_after_a_reset_while_the_old_worker_lives() {
+    play(|s| {
+        s.repository();
+        for (id, behavior, before) in [("busy", "working", "running"), ("idle", "human", "park")] {
+            s.run(&format!("add {id} 'Do it'"));
+            s.behave(id, behavior);
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status(id), before);
+            let places = s.opened();
+
+            s.run(&format!("reset {id}"));
+            assert_eq!(s.status(id), "pending");
+            s.behave(id, "working");
+            s.run("tick");
+            // Whatever terminal it is, its stand-in starts the agent with this call.
+            let starts = format!("agent start pf-{id} ");
+            assert_eq!(s.stage.count("calls.log", &starts), 1);
+            assert_eq!(s.opened(), places);
+            assert_eq!((s.status(id).as_str(), s.prompts(id)), ("running", 2));
+        }
+    });
+}
+
 /// `rm` keeps the worktree, so a goal that gets the same ID in the same repository would share it with the old agent. Rex
 /// and tmux find a worker only by its place, and the new goal has none.
 #[test]
