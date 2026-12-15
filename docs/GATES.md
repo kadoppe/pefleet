@@ -147,7 +147,7 @@ If conditions did not agree, the notification, the log and `list` say why.
 
 ## Gate verdicts from other tools
 
-A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool.
+A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool. Your own `y` and `n` in [`pefleet inbox`](OPERATING.md#yes-and-no-at-a-gate) are such files too, with the source `inbox`.
 
 1. Read which gates are waiting. `gates` prints one JSON object per line:
 

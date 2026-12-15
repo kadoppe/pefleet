@@ -37,7 +37,7 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 - `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
 - It reads the answer of the command, and tells you which goals have been passed or wait longer.
 - It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again` only if you have said so. It does not set the label that accepts an issue.
-- It gives no answer in [`pefleet inbox`](#answering), and writes nothing into the directory of the cards itself. An answer of yours is only what `pefleet card --take` prints.
+- It gives no answer in [`pefleet inbox`](#answering), and writes nothing into the directory of the cards or of the [verdicts](GATES.md#gate-verdicts-from-other-tools) itself. An answer of yours is only what `pefleet card --take` prints.
 - Workers do not change the queue, unless their goal says so.
 
 If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
@@ -260,14 +260,14 @@ The text is a **card**, which the agent that looks after the queue writes [with 
 
 #### Answering
 
-What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it.
+What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) goes to pefleet, and no agent is needed for that.
 
 | Key | What it does |
 |---|---|
-| `y`, `n` | Yes or no |
+| `y`, `n` | Yes or no. At a gate, `n` asks what has to change |
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no |
 | `a` | Write a text |
-| `u` | Take the answer back, as long as nobody has read it |
+| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
 
 After yes, no and an option, pefleet asks once more. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
 
@@ -279,11 +279,27 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 - Esc closes the place and keeps what you have written until you leave `inbox`.
 - Input methods, such as those for Japanese, work here. Everywhere else, letters are keys, so switch to plain letters first.
 
-**At a gate, only a text goes to the agent.** Say yes or no in the chat, or with `pefleet approve` and `pefleet reject`.
-
 **What becomes of it.** The entry moves to ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under DONE for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
 
-**Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards, as it can also run `pefleet approve`.
+##### Yes and no at a gate
+
+`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and the gate stays shut.
+
+**A yes is only for what you have seen:** the commit in the line below the title, and the files that the last step had to write, such as a design. When you press enter, pefleet looks again. It approves nothing, and says why, if
+
+- there is another commit, or one of these files is different
+- the card is another one by now, or is about other work
+- the goal has left this gate, or its worker is on an errand
+- git does not answer within 5 seconds
+- no daemon is running, because then nobody would apply the answer
+
+A no needs only the same gate and a daemon, because sending work back is right also if there is more of it by now.
+
+- If the work changes while you read, `y` stops working until you have looked again: press `d` for the diff, or choose the entry anew with `j`, `k`, `g` or `G`.
+- The next round of the daemon applies the answer. If there is another commit by then, it does not count. The entry says so, and you can answer again. A change of the other files after your enter goes unnoticed, so do not edit a design that you have just approved.
+- To go back to another step, or to say yes and [tell the worker something](GATES.md#approving-and-rejecting), use the commands, or `a` to let the agent do it.
+
+**Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards and that of the verdicts, as it can also run `pefleet approve`.
 
 - The view says "Answered in another inbox ... Not here" for each answer that it has not taken itself, also after you have started it again.
 - If the worker of a goal has written a card, the card says so. Whoever writes one can avoid that.

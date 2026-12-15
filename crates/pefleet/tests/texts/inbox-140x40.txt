@@ -2,7 +2,7 @@
  ! api: no daemon is running
                                              │
  HOLDS UP OTHERS                             │ Let search include tags?
-▌web/search             3 wait  gate      2h │ web/search · at await-review for 2h00 · by the session "web"
+▌web/search             3 wait  gate      2h │ web/search · at await-review for 2h00 · 3f2a9c1 · by the session "web"
  api/import             1 waits parked   14m │
                                              │ ABOUT
  THE OTHERS                                  │   The search only looks at the text of a page, so nobody finds one by its tag. You asked
@@ -33,8 +33,8 @@
                                              │ HOW
                                              │   pefleet approve search
                                              │
-                                             │ Or say yes or no in the chat of "web": search
+                                             │ Answer here, or in the chat of "web": search
                                              │
                                              │
                                              │
- j/k choose   a write   d diff   q quit
+ j/k choose   y yes   n no   a write   d diff   q quit

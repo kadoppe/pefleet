@@ -39,6 +39,10 @@ const UNREAD: i64 = 120;
 const GUARD: Duration = Duration::from_millis(300);
 /// How many milliseconds after an enter nothing may come, so that it sends a text
 const PIECE: u64 = 50;
+/// For a terminal in which nobody can answer
+const LOCKED: &str = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
+/// Why there is no yes to a goal at a gate for the moment
+const CHANGED: &str = "The work has changed while you were reading, so look at it again. y works after d for the diff, or after j, k, g or G.";
 /// The most lines of a text that can be seen while somebody writes it
 const LINES: usize = 6;
 
@@ -47,6 +51,8 @@ const LINES: usize = 6;
 pub enum Say<'a> {
     Yes,
     No,
+    /// No at a gate, and what has to change
+    Reject(&'a str),
     /// From 1 on
     Option(usize),
     Text(&'a str),
@@ -109,6 +115,29 @@ impl Entry<'_> {
     /// Does this entry offer that key now?
     fn offers(&self, key: &str) -> bool {
         self.value["keys"][key] == true
+    }
+
+    /// Does a yes or no go to pefleet, and not to an agent?
+    fn is_for_pefleet(&self) -> bool {
+        self.value["verdict"].is_object()
+    }
+
+    /// What the person says yes or no to, if it is a goal. It is another question once the goal has moved on.
+    fn stop(&self) -> (&Value, &Value) {
+        let needs = &self.value["needs_person"];
+        (&needs["gate"], &needs["since"])
+    }
+
+    /// The commit and the other files that a yes at a gate is for. `None` if nobody knows them at the moment
+    fn work(&self) -> Option<(&Value, &Value)> {
+        let work = (&self.value["commit"], &self.value["files"]);
+        work.0.is_string().then_some(work)
+    }
+
+    /// The commit as a person reads it, or nothing
+    fn commit(&self) -> &str {
+        let commit = text_of(self.value, "commit");
+        commit.get(..7).unwrap_or(commit)
     }
 
     fn options(&self) -> Vec<&str> {
@@ -230,8 +259,8 @@ enum Reading<'a> {
     Printed,
     /// In a terminal that an agent has opened
     Locked,
-    /// With the answers that this view has taken
-    Open(&'a [Value]),
+    /// With the answers that this view has taken, and whether the work has changed while the person was reading
+    Open(&'a [Value], bool),
 }
 
 /// All that there is to read about an entry. `now` is the time for how long it waits.
@@ -265,6 +294,11 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
             pages.warn(0, doubt);
         }
     }
+    let has_changed = matches!(reading, Reading::Open(_, true));
+    if has_changed && entry.is_for_pefleet() && value["fit"] != "changed" {
+        pages.rows.push(Vec::new());
+        pages.warn(0, CHANGED);
+    }
     if value["moved_on"] == true {
         pages.rows.push(Vec::new());
         pages.warn(0, "The goal has moved on.");
@@ -275,6 +309,9 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
             format!("Written by the worker of {worker}, not by whoever looks after the queue.");
         pages.rows.push(Vec::new());
         pages.warn(0, &text);
+    }
+    if value["refused"].is_object() {
+        put_refused(&mut pages, &value["refused"], now);
     }
     if value["answered"].is_object() {
         put_answer(&mut pages, entry, now, reading);
@@ -293,6 +330,10 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
             let nobody = "No card. Nobody has written what this is about or looked at it for you.";
             pages.heading("RECOMMENDED");
             pages.warn(2, nobody);
+        }
+        if entry.is_for_pefleet() && matches!(reading, Reading::Locked) {
+            pages.rows.push(Vec::new());
+            pages.put(0, LOCKED, INK);
         }
     }
     let waiting = words(value, "holds_up").into_iter();
@@ -313,21 +354,47 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
     pages.rows
 }
 
+/// What an answer says, whoever it is for
+fn in_short(given: &Value) -> String {
+    let text = text_of(given, "text");
+    match (text_of(given, "answer"), number(given, "option")) {
+        ("option", Some(n)) => format!("{n}  {text}"),
+        ("text", _) => text.into(),
+        (answer, _) if text.is_empty() => answer.into(),
+        (answer, _) => format!("{answer}: {text}"),
+    }
+}
+
+/// A yes or no at this gate that pefleet has not applied
+fn put_refused(pages: &mut Pages, refused: &Value, now: i64) {
+    let given = &refused["given"];
+    pages.part("THIS ANSWER DID NOT COUNT", &in_short(given), INK);
+    let at = ago(now - number(given, "at").unwrap_or(now));
+    pages.warn(2, &format!("{at} ago: {}", text_of(refused, "why")));
+}
+
 /// What the person has answered, and what has become of it
 fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     let answered = &entry.value["answered"];
     let given = &answered["given"];
     let before = |value: &Value| ago(now - value.as_i64().unwrap_or(now));
-    let text = match (text_of(given, "answer"), number(given, "option")) {
-        ("option", Some(n)) => format!("{n}  {}", text_of(given, "text")),
-        ("text", _) => text_of(given, "text").into(),
-        (answer, _) => answer.into(),
-    };
-    pages.part("YOUR ANSWER", &text, INK);
+    pages.part("YOUR ANSWER", &in_short(given), INK);
     let at = before(&given["at"]);
     let from = text_of(&entry.value["card"], "from");
+    let is_old = now - number(given, "at").unwrap_or(now) >= UNREAD;
     let (state, is_bad) = match text_of(answered, "state") {
-        "waiting" if now - number(given, "at").unwrap_or(now) >= UNREAD => (
+        "to_apply" | "applying" if answered["start"].is_string() => {
+            let start = text_of(answered, "start");
+            let text = format!("No daemon is running, so nobody applies this: {start}");
+            (text, true)
+        }
+        "to_apply" | "applying" if is_old => {
+            let text = format!("Not applied for {at}. pefleet.log says why.");
+            (text, true)
+        }
+        "to_apply" => (format!("{at} ago. The next round applies it."), false),
+        "applying" => (format!("{at} ago. pefleet is applying it."), false),
+        "waiting" if is_old => (
             format!(
                 "Nobody has read this for {at}. Is the session \"{from}\" still running? A new one starts with: pefleet orchestrate"
             ),
@@ -353,13 +420,17 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
         false => pages.put(2, &state, MID),
     }
     let is_own = match reading {
-        Reading::Open(own) => own.contains(given),
+        Reading::Open(own, _) => own.contains(given),
         // There is nothing to compare it with.
         _ => true,
     };
     if !is_own && given.is_object() {
         let via = text_of(given, "via");
-        let text = format!("Answered in another inbox ({via}). Not here.");
+        let via = match via {
+            "" => String::new(),
+            via => format!(" ({via})"),
+        };
+        let text = format!("Answered in another inbox{via}. Not here.");
         pages.warn(2, &text);
     }
     pages.part("WHAT CAME OF IT", text_of(answered, "report"), INK);
@@ -375,7 +446,7 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
         text_of(entry.value, "name"),
     );
     let chat = format!("in the chat of \"{from}\": {name}");
-    let offers_choice = entry.offers("yes") || !entry.options().is_empty();
+    let offers_choice = entry.offers("yes") || entry.offers("no") || !entry.options().is_empty();
     let is_gate = entry.why() == "gate";
     if is_gate {
         let how = words(entry.value, "commands").join("\n");
@@ -383,15 +454,16 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     }
     pages.rows.push(Vec::new());
     let text = match reading {
-        Reading::Open(_) if is_gate => format!("Or say yes or no {chat}"),
-        Reading::Open(_) if offers_choice => format!("Answer here, or {chat}"),
-        Reading::Open(_) if entry.value["keys"].is_object() => return,
+        Reading::Open(..) if offers_choice => format!("Answer here, or {chat}"),
+        Reading::Open(..) if is_gate && !entry.offers("back") => {
+            format!("Or say yes or no {chat}")
+        }
+        Reading::Open(..) if entry.value["keys"].is_object() => return,
         _ => format!("Answer {chat}"),
     };
     pages.put(0, &text, INK);
     if matches!(reading, Reading::Locked) {
-        let why = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
-        pages.put(0, why, INK);
+        pages.put(0, LOCKED, INK);
     }
 }
 
@@ -433,7 +505,11 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         };
         format!(" · by {session}\"{}\"", text_of(card, "from"))
     });
-    format!("{} · {how}{}", entry.name, by.unwrap_or_default())
+    let commit = match entry.commit() {
+        "" => String::new(),
+        commit => format!(" · {commit}"),
+    };
+    format!("{} · {how}{commit}{}", entry.name, by.unwrap_or_default())
 }
 
 /// What is wrong with the queues, as far as that keeps something away from the person
@@ -481,6 +557,8 @@ struct Held {
     value: Value,
     /// Is it not in the list any more?
     is_gone: bool,
+    /// Does the person write what has to change, and no text to an agent?
+    rejects: bool,
 }
 
 impl Held {
@@ -491,6 +569,24 @@ impl Held {
             queue: entry.queue.map(String::from),
             value: entry.value.clone(),
             is_gone: false,
+            rejects: false,
+        }
+    }
+
+    /// The same, for a no at a gate
+    fn to_reject(entry: &Entry) -> Held {
+        Held {
+            rejects: true,
+            ..Held::of(entry)
+        }
+    }
+
+    /// Where the text is kept that was not sent. One to an agent is none for the worker, and what has to change is about
+    /// one stop of the goal.
+    fn draft(&self) -> String {
+        match self.rejects {
+            true => format!("{}\n{:?}", self.key, self.entry().stop()),
+            false => self.key.clone(),
         }
     }
 
@@ -552,6 +648,10 @@ struct Reader {
     drafts: BTreeMap<String, String>,
     /// The answers that this view has taken
     given: Vec<Value>,
+    /// The chosen goal at a gate, and its work as it was when the person began to read
+    read: Option<(String, Value, Value)>,
+    /// Is the work another one by now? Then there is no yes until they have looked again.
+    has_changed: bool,
 }
 
 impl Reader {
@@ -564,7 +664,11 @@ impl Reader {
         let here = |key: &String| entries.iter().position(|entry| entry.key == *key);
         let found = self.chosen.as_ref().and_then(here);
         match (&mut self.mode, found) {
-            (Mode::Write(held, _), found) => held.is_gone = found.is_none(),
+            (Mode::Write(held, _), found) => {
+                let is_there =
+                    |at: usize| !held.rejects || entries[at].stop() == held.entry().stop();
+                held.is_gone = !found.is_some_and(is_there);
+            }
             (Mode::Ask(..), None) => {
                 self.mode = Mode::Look;
                 self.note = Some("It is not open any more. Nothing was answered.".into());
@@ -572,6 +676,25 @@ impl Reader {
             (Mode::Ask(held, _), Some(at)) if entries[at].value["id"] != held.value["id"] => {
                 self.mode = Mode::Look;
                 self.note = Some("The card has changed. Nothing was answered.".into());
+            }
+            (Mode::Ask(held, _), Some(at)) if entries[at].stop() != held.entry().stop() => {
+                self.mode = Mode::Look;
+                self.note = Some("It is not at this gate any more. Nothing was answered.".into());
+            }
+            (Mode::Ask(held, _), Some(at))
+                if held.entry().is_for_pefleet() && entries[at].work() != held.entry().work() =>
+            {
+                self.mode = Mode::Look;
+                self.note = Some(
+                    "The work has changed, or git does not answer any more. Nothing was approved."
+                        .into(),
+                );
+            }
+            (Mode::Ask(held, Say::Yes), Some(at))
+                if held.entry().is_for_pefleet() && !entries[at].offers("yes") =>
+            {
+                self.mode = Mode::Look;
+                self.note = Some("There is an answer already. Look at that first.".into());
             }
             // Another view was faster, or this is the own answer from a moment ago.
             (Mode::Ask(held, _), Some(at))
@@ -592,6 +715,33 @@ impl Reader {
             }
         }
         seen.extend(entries.get(self.at).map(Entry::news));
+        self.compare(entries.get(self.at));
+    }
+
+    /// Is the work of the chosen goal still the one that the person has begun to read?
+    fn compare(&mut self, entry: Option<&Entry>) {
+        let Some(entry) = entry.filter(|entry| entry.is_for_pefleet()) else {
+            self.forget_work();
+            return;
+        };
+        let stop = format!("{}\n{:?}", entry.key, entry.stop());
+        if self.read.as_ref().is_some_and(|(of, ..)| *of != stop) {
+            self.forget_work();
+        }
+        // While git is silent, nobody knows, and there is no yes anyway.
+        let Some((commit, files)) = entry.work() else {
+            return;
+        };
+        let (_, then, then_files) = self
+            .read
+            .get_or_insert_with(|| (stop, commit.clone(), files.clone()));
+        self.has_changed = (&*then, &*then_files) != (commit, files);
+    }
+
+    /// The person looks at it anew.
+    fn forget_work(&mut self) {
+        self.read = None;
+        self.has_changed = false;
     }
 
     fn is_new(&self, entry: &Entry) -> bool {
@@ -601,7 +751,7 @@ impl Reader {
 
     fn reading(&self) -> Reading<'_> {
         match self.can_answer {
-            true => Reading::Open(&self.given),
+            true => Reading::Open(&self.given, self.has_changed),
             false => Reading::Locked,
         }
     }
@@ -638,8 +788,8 @@ impl Reader {
                     Typed::Send => return Act::Give(false),
                     Typed::Close => {
                         match field.text() {
-                            text if text.trim().is_empty() => self.drafts.remove(&held.key),
-                            text => self.drafts.insert(held.key.clone(), text),
+                            text if text.trim().is_empty() => self.drafts.remove(&held.draft()),
+                            text => self.drafts.insert(held.draft(), text),
                         };
                         self.mode = Mode::Look;
                     }
@@ -659,6 +809,11 @@ impl Reader {
             Key::Char('G') => last,
             _ => self.at,
         };
+        // Also if there is no other entry to go to
+        if let Key::Up | Key::Down | Key::Char('j' | 'k' | 'g' | 'G') = key {
+            self.forget_work();
+            self.compare(entries.get(self.at));
+        }
         if to != self.at {
             self.chosen = Some(entries[to].key.clone());
             self.top = 0;
@@ -691,16 +846,26 @@ impl Reader {
     fn answer(&mut self, key: char, entry: &Entry) -> Act {
         // It stays in view if the terminal gets smaller meanwhile.
         self.open = true;
+        let is_for_pefleet = entry.is_for_pefleet();
         let say = match key {
-            'y' if entry.offers("yes") => Say::Yes,
-            'n' if entry.offers("no") => Say::No,
-            'u' if entry.offers("back") => return Act::Give(true),
-            'a' if entry.offers("text") => {
-                let draft = self.drafts.get(&entry.key);
-                let field = Field::new(draft.map(String::as_str).unwrap_or_default());
-                self.mode = Mode::Write(Held::of(entry), field);
+            'y' if entry.offers("yes") && self.has_changed => {
+                self.note = Some(CHANGED.into());
                 return Act::Nothing;
             }
+            'y' if entry.offers("yes") => Say::Yes,
+            'n' if entry.offers("no") && is_for_pefleet => {
+                return self.write(Held::to_reject(entry));
+            }
+            'n' if entry.offers("no") => Say::No,
+            // While an answer is there, that one is the reason.
+            'y' | 'n' if is_for_pefleet && !entry.offers("back") => {
+                let why = if key == 'y' { "not_yes" } else { "not_no" };
+                let why = text_of(&entry.value["verdict"], why);
+                self.note = (!why.is_empty()).then(|| why.into());
+                return Act::Nothing;
+            }
+            'u' if entry.offers("back") => return Act::Give(true),
+            'a' if entry.offers("text") => return self.write(Held::of(entry)),
             '1'..='9' => {
                 let number = key as usize - '0' as usize;
                 if number > entry.options().len() {
@@ -711,6 +876,14 @@ impl Reader {
             _ => return Act::Nothing,
         };
         self.mode = Mode::Ask(Held::of(entry), say);
+        Act::Nothing
+    }
+
+    /// Open the place to write, with what was there before.
+    fn write(&mut self, held: Held) -> Act {
+        let draft = self.drafts.get(&held.draft());
+        let field = Field::new(draft.map(String::as_str).unwrap_or_default());
+        self.mode = Mode::Write(held, field);
         Act::Nothing
     }
 
@@ -725,7 +898,13 @@ impl Reader {
             Mode::Ask(held, say) => give(&held.value, *say),
             Mode::Write(held, field) => {
                 let text = field.text();
-                give(&held.value, Say::Text(text.trim()))
+                let text = text.trim();
+                let say = if held.rejects {
+                    Say::Reject(text)
+                } else {
+                    Say::Text(text)
+                };
+                give(&held.value, say)
             }
         };
         match result {
@@ -735,8 +914,14 @@ impl Reader {
                 match &mut self.mode {
                     // The text stays, and the next enter is for the card as it is now.
                     Mode::Write(held, _) => {
-                        if let Some(entry) = now.filter(|entry| entry.key == held.key) {
+                        let same = |entry: &&Entry| {
+                            entry.key == held.key
+                                && (!held.rejects || entry.stop() == held.entry().stop())
+                        };
+                        if let Some(entry) = now.filter(same) {
+                            let rejects = held.rejects;
                             *held = Held::of(entry);
+                            held.rejects = rejects;
                         }
                     }
                     mode => *mode = Mode::Look,
@@ -747,19 +932,32 @@ impl Reader {
                 // To write it better, and not once more
                 if let Some(entry) = entries.get(self.at) {
                     let given = &entry.value["answered"]["given"];
-                    if given["answer"] == "text" {
+                    let held = match text_of(given, "answer") {
+                        "text" => Some(Held::of(entry)),
+                        "no" if entry.is_for_pefleet() => Some(Held::to_reject(entry)),
+                        _ => None,
+                    };
+                    if let Some(held) = held {
                         let text = text_of(given, "text").into();
-                        self.drafts.entry(entry.key.clone()).or_insert(text);
+                        self.drafts.entry(held.draft()).or_insert(text);
                     }
                 }
             }
             Ok(given) => {
+                let text = match &self.mode {
+                    Mode::Write(held, _) if held.rejects => {
+                        "Sent back with the next round. Until then, u takes it back."
+                    }
+                    Mode::Ask(held, _) if held.entry().is_for_pefleet() => {
+                        "Approved with the next round. Until then, u takes it back."
+                    }
+                    _ => "Sent. u takes it back until somebody has read it.",
+                };
                 if let Mode::Write(held, _) = &self.mode {
-                    self.drafts.remove(&held.key);
+                    self.drafts.remove(&held.draft());
                 }
                 self.given.push(given);
                 self.mode = Mode::Look;
-                let text = "Sent. u takes it back until somebody has read it.";
                 self.note = Some(text.into());
             }
         }
@@ -805,6 +1003,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 _ => "",
             };
             let question = match answer {
+                Say::Yes if entry.is_for_pefleet() => to_approve(&entry),
                 Say::Yes => format!("Answer yes to \"{title}\"?"),
                 Say::No => format!("Answer no to \"{title}\"?"),
                 Say::Option(n) => {
@@ -813,7 +1012,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     format!("Answer {n}, \"{option}\", to \"{title}\"?")
                 }
                 // Neither of the two is asked about.
-                Say::Text(_) | Say::Back => String::new(),
+                Say::Text(_) | Say::Reject(_) | Say::Back => String::new(),
             };
             say(
                 &format!("{changed}{question}"),
@@ -822,7 +1021,14 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
             );
         }
         Mode::Write(held, field) => {
-            let title = format!("To the agent, about \"{}\"", held.entry().title());
+            let entry = held.entry();
+            let title = match held.rejects {
+                true => {
+                    let back_to = text_of(&held.value["verdict"], "back_to");
+                    format!("Send {} back to {back_to}. What has to change?", entry.name)
+                }
+                false => format!("To the agent, about \"{}\"", entry.title()),
+            };
             let title = match note {
                 Some(note) => format!("! {note}"),
                 None if field.is_full() => "! 4000 characters at most".into(),
@@ -841,6 +1047,23 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
         }
     }
     prompt
+}
+
+/// What a yes at a gate does
+fn to_approve(entry: &Entry) -> String {
+    let name = &entry.name;
+    let commit = match entry.commit() {
+        "" => String::new(),
+        commit => format!(" at {commit}"),
+    };
+    let next = match text_of(&entry.value["verdict"], "next") {
+        "" => "Then it is done.".into(),
+        next => format!("Next: {next}."),
+    };
+    match entry.value["card"].is_object() {
+        true => format!("Approve {name}{commit}? {next}"),
+        false => format!("Nobody has looked at {name} for you. Approve it{commit}? {next}"),
+    }
 }
 
 /// Everything that decides the picture
@@ -1002,7 +1225,8 @@ fn help(entries: &[Entry], reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
     help.push((3, ("j/k", "choose")));
     help.extend(is_list.then_some((1, ("enter", "read"))));
     if let Some(entry) = chosen.filter(|_| reader.can_answer && reader.reads) {
-        help.extend(entry.offers("yes").then_some((2, ("y", "yes"))));
+        let has_yes = entry.offers("yes") && !reader.has_changed;
+        help.extend(has_yes.then_some((2, ("y", "yes"))));
         help.extend(entry.offers("no").then_some((2, ("n", "no"))));
         const PICK: [&str; 7] = ["", "1", "1-2", "1-3", "1-4", "1-5", "1-6"];
         let pick = PICK.get(entry.options().len());
@@ -1271,6 +1495,9 @@ fn show(
                         if lent.is_err() {
                             return Ok(why_gone(&screen));
                         }
+                        // If there is something new since the last picture, that is not what they have looked for.
+                        reader.forget_work();
+                        reader.compare(entries.get(reader.at));
                         // The other keys are from before the diff.
                         break;
                     }

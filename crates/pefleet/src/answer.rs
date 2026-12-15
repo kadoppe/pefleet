@@ -1,21 +1,31 @@
-//! What an answer of the person in `inbox` does. It goes into the card, where an agent finds it. The view only says which
-//! key was pressed, and everything that can be in the way is looked at here, at that moment.
+//! What an answer of the person in `inbox` does. It goes into the card, where an agent finds it. Only a yes or no at a gate
+//! goes to pefleet, as a verdict that the next round applies. The view only says which key was pressed, and everything that
+//! can be in the way is looked at here, at that moment.
 
 use std::fs;
 use std::path::Path;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::cards::{Answer, Card, Kind};
+use pefleet_kernel::cards::{Answer, Card, Fit, Kind, Stop};
+use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
-use crate::cards::{Cards, id};
+use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
-use crate::inbox::given;
+use crate::inbox::{given, given_at_gate};
 use crate::scratch::Scratch;
+use crate::settings::Settings;
+use crate::store::Store;
+use crate::verdicts::{self, At};
+use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
 const PATIENCE: Duration = Duration::from_secs(1);
+/// The same for git, which has to say where the work is before a yes counts
+const GIT_PATIENCE: Duration = Duration::from_secs(5);
 /// What is below this line in the file for the editor is only for reading.
 const END: &str = "------ >8 ------";
 
@@ -23,6 +33,8 @@ const END: &str = "------ >8 ------";
 pub enum Say<'a> {
     Yes,
     No,
+    /// No at a gate, and what has to change
+    Reject(&'a str),
     /// From 1 on
     Option(usize),
     Text(&'a str),
@@ -30,19 +42,195 @@ pub enum Say<'a> {
     Back,
 }
 
-/// Put an answer into the card of this entry, as it was on the screen. Returns it as the view has it, or why nothing has
-/// changed, for the person.
-pub fn give(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
+/// Where answers go: the cards, and each queue of the view with its home
+pub struct Places {
+    pub cards: Cards,
+    pub queues: Vec<(String, Arc<Settings>)>,
+}
+
+/// Answer this entry, as it was on the screen. Returns the answer as the view has it, or why nothing has changed, for the
+/// person.
+pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
+    if !entry["verdict"].is_object() {
+        return into_card(&places.cards, entry, say, via);
+    }
+    let gate = || AtGate::of(places, entry);
+    match say {
+        Say::Yes => gate()?.approve(),
+        Say::Reject(feedback) => gate()?.reject(feedback),
+        // It stands above what an agent has still to read.
+        Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
+        say => into_card(&places.cards, entry, say, via),
+    }
+}
+
+/// Keep others from changing cards, and from answering at a gate in another view.
+fn lock(cards: &Cards) -> Result<Locked<'_>, String> {
+    let begun = Instant::now();
+    let locked = cards.lock(|| begun.elapsed() > PATIENCE);
+    locked.map_err(|why| match begun.elapsed() > PATIENCE {
+        true => "Nothing was answered: somebody is changing the cards. Try again.".into(),
+        false => why,
+    })
+}
+
+/// A goal at a gate, as it was on the screen
+struct AtGate<'a> {
+    cards: &'a Cards,
+    home: &'a str,
+    settings: &'a Arc<Settings>,
+    entry: &'a Value,
+    at: At<'a>,
+}
+
+impl<'a> AtGate<'a> {
+    fn of(places: &'a Places, entry: &'a Value) -> Result<AtGate<'a>, String> {
+        let shown = &entry["verdict"];
+        let text = |value: &'a Value| value.as_str().unwrap_or_default();
+        let home = text(&shown["home"]);
+        let queue = places.queues.iter().find(|(other, _)| other == home);
+        let (_, settings) = queue.ok_or("This view does not know its queue.")?;
+        let since = shown["since"].as_i64();
+        Ok(AtGate {
+            cards: &places.cards,
+            home,
+            settings,
+            entry,
+            at: At {
+                goal: text(&entry["goal"]),
+                gate: text(&shown["gate"]),
+                since: since.ok_or("Nobody knows since when it waits.")?,
+            },
+        })
+    }
+
+    /// The goal, if an answer for this stop can still reach it. Without a daemon, the answer could lie there for days, and
+    /// then count for something that nobody remembers.
+    fn goal(&self) -> Result<Goal, String> {
+        if daemon::running(&self.settings.home).is_none() {
+            let start = self.settings.command("start");
+            return Err(format!(
+                "No daemon is running, so nothing was answered. Start one: {start}"
+            ));
+        }
+        let store = Store {
+            path: self.settings.queue.clone(),
+        };
+        let queue = store.read()?;
+        let goal = queue.goal(self.at.goal);
+        let is_there = |goal: &&Goal| {
+            matches!(goal.status(), Status::Gate { .. })
+                && goal.step_name() == self.at.gate
+                && Stop::of(goal).and_then(|stop| stop.since) == Some(self.at.since)
+        };
+        let goal = goal.filter(is_there);
+        goal.cloned()
+            .ok_or_else(|| "It is not at this gate any more. Nothing was answered.".into())
+    }
+
+    fn approve(&self) -> Result<Value, String> {
+        let no_errand = |goal: &Goal| match goal.has_errand() {
+            true => Err(
+                "Its worker is on an errand, which can still change the work. Nothing was approved.",
+            ),
+            false => Ok(()),
+        };
+        let goal = self.goal()?;
+        no_errand(&goal)?;
+        // Not under the lock, because git can take long.
+        let (tip, files) = self.work(&goal)?;
+        let seen = |key: &str| self.entry[key].as_str();
+        if seen("commit") != Some(&tip) || seen("files") != Some(&files) {
+            return Err(
+                "The work has changed since you have seen it. Nothing was approved. Look at it again."
+                    .into(),
+            );
+        }
+        // Without a commit, the verdict would count for whatever is on the branch by then.
+        let commit = Some(tip.as_str()).filter(|tip| !tip.is_empty());
+        if commit.is_none() && goal.text("branch").is_some() {
+            return Err("git does not find its branch. Nothing was approved.".into());
+        }
+        let _locked = lock(self.cards)?;
+        let goal = self.goal()?;
+        no_errand(&goal)?;
+        self.same_card(&goal, &tip, &files)?;
+        self.put(Ok(commit))
+    }
+
+    /// Sending work back is right also if there is more of it by now. So only the stop has to be the same.
+    fn reject(&self, feedback: &str) -> Result<Value, String> {
+        let feedback = feedback.trim();
+        if feedback.is_empty() {
+            return Err("Nothing is written yet. Its worker has to know what to change.".into());
+        }
+        let _locked = lock(self.cards)?;
+        self.goal()?;
+        self.put(Err(feedback))
+    }
+
+    fn put(&self, answer: Result<Option<&str>, &str>) -> Result<Value, String> {
+        let own = verdicts::put(&self.settings.verdicts, self.at, answer)?;
+        Ok(given_at_gate(&own))
+    }
+
+    /// This works without a daemon too.
+    fn take_back(&self) -> Result<Value, String> {
+        let given_at = self.entry["answered"]["given"]["at"].as_i64();
+        let _locked = lock(self.cards)?;
+        verdicts::take_back(
+            &self.settings.verdicts,
+            self.at,
+            given_at.unwrap_or_default(),
+        )?;
+        Ok(Value::Null)
+    }
+
+    /// The commit of the branch and the fingerprint of the files, as they are now
+    fn work(&self, goal: &Goal) -> Result<(String, String), String> {
+        let (to, answer) = mpsc::channel();
+        let (settings, goal) = (self.settings.clone(), goal.clone());
+        let look = move || {
+            let tip = facts::hear_branch_tip(&settings, &goal);
+            let _ = to.send(tip.map(|tip| (tip, facts::artifacts(&settings, &goal))));
+        };
+        // Signals are for the thread that has the terminal.
+        stop::without_signals(|| thread::spawn(look));
+        let silent = |_| "git does not answer, so nothing was approved. Try again.".to_string();
+        answer
+            .recv_timeout(GIT_PATIENCE)
+            .map_err(silent)?
+            .map_err(|why| {
+                format!("git does not say where the work is, so nothing was approved: {why}")
+            })
+    }
+
+    /// Is the card still the one that the person has read, and about this work? If there was none, there is still none.
+    fn same_card(&self, goal: &Goal, tip: &str, files: &str) -> Result<(), String> {
+        let mut cards = self.cards.all().into_iter();
+        let card = cards.find(|card| {
+            card.home.as_deref() == Some(self.home)
+                && card.goal.as_deref() == Some(goal.id())
+                && card.fit(Some(goal), None, None) != Fit::Over
+        });
+        let shown: Option<Card> = serde_json::from_value(self.entry["card"].clone()).ok();
+        if card.as_ref().map(id) != shown.as_ref().map(id) {
+            return Err("The card has changed. Read it, and answer again.".into());
+        }
+        match card.map(|card| card.fit(Some(goal), Some(tip), Some(files))) {
+            None | Some(Fit::Now) => Ok(()),
+            Some(_) => Err("The card is about other work. Nothing was approved.".into()),
+        }
+    }
+}
+
+/// Put an answer into the card of this entry, for an agent.
+fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
     let shown: Card = serde_json::from_value(entry["card"].clone())
         .map_err(|_| "There is no card that can be answered.".to_string())?;
     // What was answered since then is not in the `id`.
     let is_as_shown = |card: &Card| card.answers == shown.answers;
-    let begun = Instant::now();
-    let locked = cards.lock(|| begun.elapsed() > PATIENCE);
-    let locked = locked.map_err(|why| match begun.elapsed() > PATIENCE {
-        true => "Nothing was answered: somebody is changing the cards. Try again.".into(),
-        false => why,
-    })?;
+    let locked = lock(cards)?;
     let Some(mut card) = locked.same(&shown) else {
         return Err("It is not open any more.".into());
     };
@@ -67,6 +255,7 @@ pub fn give(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, 
         }
         Say::Yes => (Kind::Yes, None, ""),
         Say::No => (Kind::No, None, ""),
+        Say::Reject(_) => return Err("It is not at a gate.".into()),
         Say::Option(number) => {
             let options = &card.text.options;
             let option = number.checked_sub(1).and_then(|at| options.get(at));
@@ -107,7 +296,11 @@ pub fn edit(editor: &str, entry: &Value, text: &str) -> Result<String, String> {
     let card = &entry["card"];
     let part = |key: &str| card[key].as_str().unwrap_or_default().trim();
     let below = ["title", "about", "decide", "recommend", "unsure"].map(part);
-    let below = below.join("\n\n");
+    // A goal at a gate can have no card.
+    let below = match card.is_object() {
+        true => below.join("\n\n"),
+        false => entry["first_line"].as_str().unwrap_or_default().into(),
+    };
     let whole = format!(
         "{text}\n\n{END}\nOnly what is above that line is your answer. Nothing is sent yet when you leave the editor.\n\n{below}\n"
     );
@@ -178,25 +371,25 @@ mod tests {
     fn nobody_answers_without_having_seen_the_answer_before() {
         let scratch = Scratch::new("test").unwrap();
         let (cards, old) = one_card(&scratch);
-        give(&cards, &old, Say::No, "").unwrap();
-        let refused = give(&cards, &old, Say::Yes, "").unwrap_err();
+        into_card(&cards, &old, Say::No, "").unwrap();
+        let refused = into_card(&cards, &old, Say::Yes, "").unwrap_err();
         assert!(refused.contains("already"), "{refused}");
         let waiting = shown(&cards);
         take(&cards);
         // Neither the opposite nor the same once more
         for say in [Say::Yes, Say::No, Say::Text("a")] {
-            let refused = give(&cards, &old, say, "").unwrap_err();
+            let refused = into_card(&cards, &old, say, "").unwrap_err();
             assert!(refused.contains("Look at that first"), "{refused}");
         }
-        let late = give(&cards, &waiting, Say::Back, "").unwrap_err();
+        let late = into_card(&cards, &waiting, Say::Back, "").unwrap_err();
         assert!(late.contains("Too late"), "{late}");
         assert_eq!(cards.all()[0].answers.len(), 1);
         // Whoever has seen it can say more.
-        give(&cards, &shown(&cards), Say::Text("a"), "").unwrap();
+        into_card(&cards, &shown(&cards), Say::Text("a"), "").unwrap();
         // This is not the answer that was on the screen.
-        let refused = give(&cards, &waiting, Say::Back, "").unwrap_err();
+        let refused = into_card(&cards, &waiting, Say::Back, "").unwrap_err();
         assert!(refused.contains("another answer"), "{refused}");
-        give(&cards, &shown(&cards), Say::Back, "").unwrap();
+        into_card(&cards, &shown(&cards), Say::Back, "").unwrap();
         assert_eq!(cards.all()[0].answers.len(), 1);
     }
 }

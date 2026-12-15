@@ -222,7 +222,7 @@ fn a_text_without_enough_room_can_be_read_to_its_end() {
         text = view.press(Key::Char(' '));
     }
     assert!(
-        text.contains("Or say yes or no in the chat of \"web\": search"),
+        text.contains("Answer here, or in the chat of \"web\": search"),
         "{text}"
     );
     assert!(!text.contains("Let search include tags?"), "{text}");
@@ -381,8 +381,8 @@ fn the_keys_of_vim_move_and_those_that_answer_are_others() {
     assert_eq!(view.text(), top);
     assert_eq!(view.act(Key::Char('d')), Act::Diff);
     assert_eq!(view.act(Key::Char('q')), Act::Leave);
-    // At a gate, yes and no are not for the agent.
-    assert_eq!(view.say("y\rn\r1\ru", None), []);
+    // No options, and nothing to take back
+    assert_eq!(view.say("1\ru", None), []);
     let text = view.press(Key::Char('\u{ff4a}'));
     assert!(text.contains("without an input method"), "{text}");
 }
@@ -640,4 +640,153 @@ fn a_text_that_was_taken_back_can_be_written_better() {
     assert_eq!(view.say("u", None).len(), 1);
     view.say("a", None);
     assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "long"));
+}
+
+/// Give the work of the first goal at a gate another commit.
+fn new_commit(view: &mut View) {
+    view.entries(0)[0]["commit"] = "b".repeat(40).into();
+}
+
+#[test]
+fn at_a_gate_yes_names_the_commit_and_what_comes_next() {
+    let mut view = View::new((140, 40));
+    assert!(view.text().contains("for 2h00 \u{b7} 3f2a9c1 \u{b7} by"));
+    let text = view.press(Key::Char('y'));
+    assert!(
+        text.contains("Approve web/search at 3f2a9c1? Next: land."),
+        "{text}"
+    );
+    assert_eq!(view.say("\r", None), [own("search", "Yes")]);
+    assert!(view.text().contains("Approved with the next round."));
+    view.say("G", None);
+    assert_eq!(view.chosen(), "web/help-typo");
+    let text = view.press(Key::Char('y'));
+    let question =
+        "Nobody has looked at web/help-typo for you. Approve it at 77aa001? Then it is done.";
+    assert!(text.contains(question), "{text}");
+    assert_eq!(view.say("\r", None), [own("help-typo", "Yes")]);
+}
+
+#[test]
+fn at_a_gate_no_needs_a_text_which_is_not_the_one_for_the_agent() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    view.say("afor the agent\x1b", None);
+    let text = view.press(Key::Char('n'));
+    assert!(
+        text.contains("Send web/search back to impl. What has to change?")
+            && !text.contains("for the agent"),
+        "{text}"
+    );
+    view.say("all\x1b", None);
+    // A new commit does not matter here, but another stop does.
+    new_commit(&mut view);
+    let sent = own("search", "Reject(\"all\")");
+    assert_eq!(
+        view.say("n\r", Some("Not now.")),
+        std::slice::from_ref(&sent)
+    );
+    assert!(view.text().contains("Not now."));
+    assert_eq!(view.say("\r", None), [sent]);
+    assert_eq!(
+        view.say("a\r", None),
+        [own("search", "Text(\"for the agent\")")]
+    );
+
+    view.say("nsomething", None);
+    view.entries(0)[0]["needs_person"]["since"] = (NOW - 5).into();
+    assert_eq!(view.say("\r", None), []);
+    assert!(view.text().contains("so nothing was sent"));
+    view.say("\x1bn", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text().is_empty()));
+}
+
+#[test]
+fn work_that_changes_while_somebody_reads_gets_no_yes_until_they_look_again() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    view.say("y", None);
+    new_commit(&mut view);
+    assert!(view.text().contains("Nothing was approved."));
+    assert_eq!(view.say("\ry\r", None), []);
+    let text = view.text();
+    assert!(
+        text.contains("! The work has changed while you were reading")
+            && !text.contains("y yes")
+            && text.contains("n no"),
+        "{text}"
+    );
+    // While git is silent, nobody knows. After that, it is still the other commit.
+    let commit = view.entries(0)[0]["commit"].take();
+    view.draw();
+    view.entries(0)[0]["commit"] = commit;
+    assert_eq!(view.say("y\r", None), []);
+    assert_eq!(view.say("jky\r", None), [own("search", "Yes")]);
+    // A design is on no branch.
+    view.entries(0)[0]["files"] = "other".into();
+    view.draw();
+    assert_eq!(view.say("y\r", None), []);
+    // Also if there is nothing else in the list
+    view.entries(0).truncate(1);
+    view.entries(1).clear();
+    view.entries(2).clear();
+    view.draw();
+    assert_eq!(view.say("ky\r", None), [own("search", "Yes")]);
+}
+
+#[test]
+fn a_question_about_a_gate_ends_at_the_next_one() {
+    let mut view = View::new((140, 40));
+    view.say("Gy", None);
+    assert!(matches!(view.reader.mode, Mode::Ask(..)));
+    view.entries(0)[1]["needs_person"]["since"] = (NOW - 5).into();
+    let text = view.text();
+    assert!(text.contains("It is not at this gate any more."), "{text}");
+    assert_eq!(view.say("\r", None), []);
+}
+
+#[test]
+fn a_gate_says_what_became_of_the_answer_and_why_there_is_no_yes() {
+    let mut view = View::new((140, 40));
+    let given = json!({"answer": "no", "option": null, "text": "Faster", "at": NOW - 8, "via": ""});
+    let before = view.entries(0)[0].clone();
+    let entry = &mut view.entries(0)[0];
+    entry["keys"] = json!({"yes": false, "no": false, "options": [], "text": true, "back": true});
+    entry["answered"] = json!({"state": "to_apply", "given": given, "start": null});
+    let text = view.text();
+    for what in [
+        "no: Faster",
+        "8s ago. The next round applies it.",
+        "Answered in another inbox. Not here.",
+        "u take back",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    assert_eq!(view.say("y\rn\r", None), []);
+    assert!(matches!(view.reader.mode, Mode::Look));
+    assert_eq!(view.say("u", None), [own("search", "Back")]);
+    view.say("n", None);
+    view.entries(0)[0]["answered"]["start"] = "pefleet start".into();
+    let text = view.text();
+    assert!(
+        text.contains("! No daemon is running, so nobody applies this: pefleet start"),
+        "{text}"
+    );
+
+    view.entries(0)[0] = before;
+    let entry = &mut view.entries(0)[0];
+    entry["refused"] = json!({"given": given, "why": "the work has changed since"});
+    entry["keys"]["yes"] = false.into();
+    entry["verdict"]["not_yes"] = "git has not answered.".into();
+    let text = view.press(Key::Char('y'));
+    for what in [
+        "THIS ANSWER DID NOT COUNT",
+        "! 8s ago: the work has changed since",
+        "git has not answered.",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    // What was taken back is there again.
+    view.say("n", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "Faster"));
 }

@@ -67,7 +67,7 @@ This is what keeps it free of input and output:
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
 | `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
-| `verdicts.rs` | Verdicts on gates from other programs |
+| `verdicts.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox` |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `follow.rs` | Asking the follower who has the next move at the gates, and whether the workers of those goals are gone. When it is due, and what its answer means, is in `follow.rs` and `decide/follow.rs` of the kernel. `extension.rs` runs it, as it runs a tracker |
@@ -75,7 +75,7 @@ This is what keeps it free of input and output:
 | `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. This is only the file. What its lines say about the past is in `past.rs` of the kernel. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
 | `conf.rs` | A hint for a line of `pefleet.conf` without quotes, which runs a command and sets nothing. It looks at single lines, and never runs the file |
-| `cards.rs` | The cards of a user, with what a person has to decide: their files, who may change them, and where a name is looked up. The kernel's `cards.rs` says what belongs in one, whether it is still about its goal, and which answers fit it. `answer.rs`, a command, puts an answer into one, and `card.rs` reads it |
+| `cards.rs` | The cards of a user, with what a person has to decide: their files, who may change them, and where a name is looked up. The kernel's `cards.rs` says what belongs in one, whether it is still about its goal, and which answers fit it. `answer.rs`, a command, puts an answer into one, and `card.rs` reads it. A yes or no at a gate is none of these: `answer.rs` makes a verdict of it |
 | `queues.rs` | The notes about the queues of a user, and the settings of each of them |
 | `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |

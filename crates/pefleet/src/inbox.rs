@@ -21,6 +21,7 @@ use crate::cards::{Cards, counts, id};
 use crate::engine::now;
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, needs_person};
+use crate::verdicts::{At, Fate, Files, Own};
 use crate::{daemon, facts, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
@@ -45,27 +46,35 @@ struct Work {
     files: String,
 }
 
-/// The goal, the `id` of its card, and how the work is
+/// The goal, what its work was looked up for, and how the work is
 type Found = (String, String, Work);
 
-/// What is known about the work of the goals with a card. Another thread finds it out, because git can take long, and the
+/// What is known about the work of the goals at a gate or with a card. Another thread finds it out, because git can take long, and the
 /// list must not wait for that: a goal needs the person whether or not its card is still right.
 #[derive(Default)]
 struct Works {
-    /// For each goal, the `id` of the card for which somebody has looked, and what was found. An answer changes the card, but
-    /// not what it is about.
+    /// For each goal, what somebody has looked for, as [`about`] says it, and what was found
     known: BTreeMap<String, (String, Work)>,
     /// As long as a thread is at it
     answers: Option<Receiver<Found>>,
     has_asked: bool,
 }
 
+/// What somebody wants to know the work of a goal for: its card, or else its stop. An answer changes the card, but not its
+/// `id`.
+fn about(goal: &Goal, card: Option<&Card>) -> String {
+    match card {
+        Some(card) => id(card),
+        None => format!("{} {}", goal.id(), json!(Stop::of(goal))),
+    }
+}
+
 impl Works {
     /// Bring this up to date for these goals, as far as it goes within a moment.
-    fn learn(&mut self, settings: &Arc<Settings>, wanted: &[(&Goal, &Card)], now: Time) {
+    fn learn(&mut self, settings: &Arc<Settings>, wanted: &[(&Goal, Option<&Card>)], now: Time) {
         let wanted: Vec<(&Goal, String)> = wanted
             .iter()
-            .map(|(goal, card)| (*goal, id(card)))
+            .map(|(goal, card)| (*goal, about(goal, *card)))
             .collect();
         let is_wanted = |card: &String| wanted.iter().any(|(_, other)| other == card);
         self.known.retain(|_, (card, _)| is_wanted(card));
@@ -132,10 +141,10 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    pub fn new(settings: Settings, home: String, cards: Cards) -> Watcher {
+    pub fn new(settings: Arc<Settings>, home: String, cards: Cards) -> Watcher {
         Watcher {
             queue: QueueFile::of(&settings),
-            settings: Arc::new(settings),
+            settings,
             home,
             cards,
             works: Works::default(),
@@ -147,6 +156,13 @@ impl Watcher {
         let (settings, now) = (&self.settings, now());
         let mut own = self.cards.all();
         own.retain(|card| card.home.as_ref() == Some(&self.home));
+        let has_daemon = daemon::running(&settings.home).is_some();
+        // Before the queue, so that a goal whose answer was applied meanwhile does not look as if it had none.
+        let gates = Gates {
+            home: &self.home,
+            has_daemon,
+            files: Files::of(&settings.verdicts),
+        };
         let (problem, is_open, mut entries) = match self.queue.read() {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
@@ -162,7 +178,7 @@ impl Watcher {
                     Some((goal, card))
                 });
                 let cards: BTreeMap<&str, &Card> = cards.collect();
-                let mut entries = of_queue(settings, queue, &cards, &mut self.works, now);
+                let mut entries = of_queue(settings, queue, &cards, &mut self.works, &gates, now);
                 let left = cards.into_values().filter(|card| {
                     card.answers.last().is_some_and(|last| counts(last, now))
                         && !entries
@@ -193,10 +209,17 @@ impl Watcher {
             "as_of": now,
             "queue": {"name": settings.project_name(), "home": self.home, "problem": problem},
             // Without open goals, nobody needs one.
-            "no_daemon": is_open && daemon::running(&settings.home).is_none(),
+            "no_daemon": is_open && !has_daemon,
             "entries": entries,
         })
     }
+}
+
+/// What is the same for all gates of a queue
+struct Gates<'a> {
+    home: &'a str,
+    has_daemon: bool,
+    files: Files<'a>,
 }
 
 /// The goals of a queue that need a person, with their cards
@@ -205,15 +228,19 @@ fn of_queue(
     queue: &Queue,
     cards: &BTreeMap<&str, &Card>,
     works: &mut Works,
+    gates: &Gates,
     now: Time,
 ) -> Vec<Value> {
     let waits = queue.waits(&settings.kernel);
-    // A card for an earlier stop says nothing about this one, and then nobody has to ask git.
     let wanted = queue.goals().iter().filter_map(|goal| {
-        let card = cards.get(goal.id()).copied()?;
-        (card.fit(Some(goal), None, None) != Fit::Over).then_some((goal, card))
+        // A card for an earlier stop says nothing about this one.
+        let card = cards.get(goal.id()).copied();
+        let card = card.filter(|card| card.fit(Some(goal), None, None) != Fit::Over);
+        // Whoever says yes at a gate has to know to what.
+        let is_gate = matches!(goal.status(), Status::Gate { .. });
+        (card.is_some() || is_gate).then_some((goal, card))
     });
-    let wanted: Vec<(&Goal, &Card)> = wanted.collect();
+    let wanted: Vec<(&Goal, Option<&Card>)> = wanted.collect();
     works.learn(settings, &wanted, now);
     let mut entries = Vec::new();
     for goal in queue.goals() {
@@ -223,7 +250,7 @@ fn of_queue(
         };
         // The worker asks something itself then, and gets its answer where it asks.
         let card = wanted.iter().find(|(other, _)| other.id() == id);
-        let card = card.map(|(_, card)| *card);
+        let card = card.and_then(|(_, card)| *card);
         let card = card.filter(|_| needs["why"] != "dialog");
         let work = works.known.get(id).map(|(_, work)| work);
         let holds_up = waits.holds_up(id);
@@ -256,6 +283,9 @@ fn of_queue(
         });
         if let Some(card) = card {
             add_answer(&mut entry, card, now);
+        }
+        if entry["needs_person"]["why"] == "gate" {
+            add_verdict(&mut entry, settings, goal, work, gates);
         }
         entries.push(entry);
     }
@@ -320,6 +350,90 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
         entry["rank"] = ANSWERED.into();
         entry["since"] = last.at.into();
     }
+}
+
+/// Whether the person can say yes or no to a goal at a gate, for which work, and what has become of that. This goes to
+/// pefleet and not to an agent, so it has nothing to do with what is in the card.
+fn add_verdict(
+    entry: &mut Value,
+    settings: &Settings,
+    goal: &Goal,
+    work: Option<&Work>,
+    gates: &Gates,
+) {
+    let gate = goal.step_name();
+    let since = Stop::of(goal).and_then(|stop| stop.since);
+    let tip = work.and_then(|work| work.tip.as_deref());
+    let approve = settings.command(&format!("approve {}", goal.id()));
+    let not_yes = match tip {
+        _ if since.is_none() => Some(format!(
+            "Nobody knows since when it waits, so this works only with: {approve}"
+        )),
+        None => Some("git has not answered, so nobody knows which work this is about.".into()),
+        Some("") if goal.text("branch").is_some() => Some(format!(
+            "git does not find its branch, so there is no commit to approve. If that is right: {approve}"
+        )),
+        _ if entry["fit"] == json!(Fit::Changed) => Some(format!(
+            "The work has changed since the card was written. Ask for a new card, or read the work and use: {approve}"
+        )),
+        _ => None,
+    };
+    let back_to = goal.agent_idxs_before(goal.step_idx()).pop();
+    let back_to = back_to.and_then(|at| goal.step(at)).map(|step| step.name());
+    let not_no = match (since, &back_to) {
+        (None, _) => Some("Nobody knows since when it waits, so this works only with a command."),
+        (_, None) => Some("There is no step before this gate that could do it again."),
+        _ => None,
+    };
+    if !entry["keys"].is_object() {
+        entry["keys"] =
+            json!({"yes": false, "no": false, "options": [], "text": false, "back": false});
+    }
+    let at = since.map(|since| At {
+        goal: goal.id(),
+        gate: &gate,
+        since,
+    });
+    let waiting = at.and_then(|at| gates.files.waiting(at));
+    entry["keys"]["yes"] = (waiting.is_none() && not_yes.is_none()).into();
+    entry["keys"]["no"] = (waiting.is_none() && not_no.is_none()).into();
+    entry["commit"] = tip.into();
+    entry["files"] = work.map(|work| work.files.as_str()).into();
+    entry["verdict"] = json!({
+        "home": gates.home,
+        "gate": gate,
+        "since": since,
+        "next": goal.step(goal.step_idx() + 1).map(|step| step.name()),
+        "back_to": back_to,
+        "not_yes": not_yes,
+        "not_no": not_no,
+    });
+    if let Some((own, fate)) = waiting {
+        let can_go_back = fate == Fate::Waiting;
+        let start = (!gates.has_daemon).then(|| settings.command("start"));
+        entry["keys"]["back"] = can_go_back.into();
+        entry["rank"] = ANSWERED.into();
+        entry["since"] = own.at.into();
+        entry["answered"] = json!({
+            "state": if can_go_back { "to_apply" } else { "applying" },
+            "given": given_at_gate(&own),
+            "start": start,
+        });
+    } else if let Some((own, Fate::Ignored(why))) = at.and_then(|at| gates.files.ignored(at)) {
+        // It needs the person again, also if an agent has an answer for later.
+        let answered = entry["answered"]["given"]["at"].as_i64();
+        if answered.is_none_or(|at| at <= own.at) {
+            entry["rank"] = cards::rank(goal, entry["holds_up"] != json!([])).into();
+            entry["since"] = since.into();
+        }
+        entry["refused"] = json!({"given": given_at_gate(&own), "why": why});
+    }
+}
+
+/// A yes or no at a gate as the view has it, like [`given`]
+pub fn given_at_gate(own: &Own) -> Value {
+    let answer = if own.approves { Kind::Yes } else { Kind::No };
+    json!({"answer": answer, "option": null, "text": own.feedback, "at": own.at, "via": ""})
 }
 
 /// An answer as the view has it. It remembers those that it has taken itself, and compares them with this.
