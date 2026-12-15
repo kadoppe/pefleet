@@ -133,3 +133,6 @@ State lives in .pefleet at the top of the main checkout, from wherever in the re
 For another place: git config pefleet.home PATH, or PEFLEET_HOME in the environment. Outside of a repository
 it is ./.pefleet. `check` says which one is used. Settings come from pefleet.conf there, or from PEFLEET_*
 environment variables.
+
+To try something away from your queues, set PEFLEET_SANDBOX to a directory. The queue, the list of queues, cards and
+notifications are in there then, and pefleet refuses what leads out of it.

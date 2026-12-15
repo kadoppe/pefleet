@@ -31,7 +31,7 @@ You look for what pefleet could do better, and the person decides what its maint
 
 ## The notes
 
-They are in `pefleet/feedback` in the directory that `printenv XDG_STATE_HOME` prints, if that is an absolute path, and otherwise in `~/.local/state`. It is called NOTES here. If it is missing and somebody is there, create it with `mkdir -p -m 700`. `ls -R NOTES` lists them. **If you cannot read or write there,** you do not know what was declined or filed. Say so first in the report, and that nothing was kept.
+They are in `pefleet/feedback` in the directory that `printenv XDG_STATE_HOME` prints, if that is an absolute path, and otherwise in `~/.local/state`. If `pefleet check` prints a line `SANDBOX DIR`, they are in `DIR/state/feedback` instead. It is called NOTES here. If it is missing and somebody is there, create it with `mkdir -p -m 700`. `ls -R NOTES` lists them. **If you cannot read or write there,** you do not know what was declined or filed. Say so first in the report, and that nothing was kept.
 
 ```text
 NOTES/runs/<STATE with a - for everything but letters and digits>

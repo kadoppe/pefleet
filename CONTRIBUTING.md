@@ -96,6 +96,19 @@ All of this uses stand-ins, so it says nothing about a new version of a terminal
 
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
+### Trying it by hand
+
+Do that in a [sandbox](docs/REFERENCE.md#trying-things-in-a-sandbox), so that neither your queues nor your `inbox` notice it. Take a new directory for each try, and call the program that you have built by its full path, because an older one ignores the variable:
+
+```bash
+pefleet=$PWD/target/debug/pefleet
+mkdir -p target/scratch/try1 && cd target/scratch/try1
+export PEFLEET_SANDBOX=$PWD
+"$pefleet" init && "$pefleet" inbox
+```
+
+A sandbox does not replace the terminal. To start workers, name a stand-in from `tests/` in `PEFLEET_BACKEND` and the setting for its program, such as `PEFLEET_HERDR`. The tests run in sandboxes too. Those about what is outside of one use `Stage::outside()`, with a state directory of their own.
+
 ## What a change needs
 
 - **Tests that fail without it.** Try that for each new one.

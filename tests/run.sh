@@ -64,7 +64,7 @@ setup() {
   mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
   unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
-  export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
+  ln -s "$ROOT/tests/fake-notify" "$T/stand-in-notify"; export PEFLEET_NOTIFY="$T/stand-in-notify"
   export PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1
   export PEFLEET_MAX_PARALLEL=2 PEFLEET_TIMEOUT_MIN=60 PEFLEET_PARK_HOLDS=1
   # Tests work without worktrees by default. Only the worktree tests turn them on, through setup_repo
@@ -76,8 +76,9 @@ setup() {
   export PEFLEET_WAIT_HUMAN=0
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
-  # Daemons leave notes about their queues there, and the real ones are none of a test's business
-  export XDG_STATE_HOME="$T/state-home"
+  # What the queues of a person share is none of a test's business, so each test is a sandbox. The second one is for
+  # tests that leave it
+  export PEFLEET_SANDBOX="$T" XDG_STATE_HOME="$T/state-home"
   # The process list also comes only from a table the test writes
   export PEFLEET_PS="$ROOT/tests/fake-ps" PEFLEET_STTY="$ROOT/tests/fake-stty"
   mkdir -p "$STUB/behavior"
@@ -1325,7 +1326,7 @@ test_run_stays_at_gate_and_picks_up_approve() {
   ok wait_until is_status a gate
   sleep 2; ok kill -0 "$RUN_PID"
   eq gate "$(status a)" "the daemon keeps running while a goal waits at a gate"
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "RUN waiting"; has "$(cat "$PEFLEET_HOME/pefleet.log")" "Stop with: PEFLEET_HOME=$PEFLEET_HOME pefleet stop"
+  has "$(cat "$PEFLEET_HOME/pefleet.log")" "RUN waiting"; has "$(cat "$PEFLEET_HOME/pefleet.log")" "Stop with: PEFLEET_SANDBOX=$T pefleet stop"
   eq 1 "$(grep -c 'RUN waiting' "$PEFLEET_HOME/pefleet.log")" "the start of the wait is logged only once"
   quiet p approve a
   ok wait_until is_status b "done"
@@ -2969,7 +2970,7 @@ herdr_test_agent_of_a_cleaned_goal_gets_nothing_more() {
 herdr_test_adopted_agent_goes_on_after_approve() {
   with_agent; export PEFLEET_WORKTREE_SETUP="touch ran-setup"
   local out; out=$(adopt review --worktree "$OLD" --agent searcher 2>/dev/null)
-  has "$out" "Adopted x at 2/5 review (gate)"; has "$out" "To go back: PEFLEET_HOME=$PEFLEET_HOME pefleet rm x, then: herdr agent rename pf-x searcher"
+  has "$out" "Adopted x at 2/5 review (gate)"; has "$out" "To go back: PEFLEET_SANDBOX=$T pefleet rm x, then: herdr agent rename pf-x searcher"
   eq 0 "$(prompts x)"; ng test -e "$STUB/agents/searcher"
   eq "w90:p1 pf-x herdr $OLD null searcher" "$(field x '"\(.pane) \(.agent) \(.backend) \(.workdir) \(.workspace) \(.adopted.agent.name)"')"
   eq "$TIP" "$(p gates | jq -r .commit)"
@@ -3342,11 +3343,13 @@ test_suite_names_tests_that_take_long() {
 # A repository with a linked worktree $T/linked, and pefleet without PEFLEET_HOME. Only the helpers above use that
 # variable. The queue that every test begins with is above the repository, so it must never be used here.
 setup_unwrapped() {
+  # There is one place for a queue in a sandbox, and this is about finding it
+  unset PEFLEET_SANDBOX
   setup_repo; echo .pefleet/ > .gitignore; git add .gitignore; git commit -qm ignore
   git worktree add -q -b linked "$T/linked"; PEFLEET_HOME="$T/repo/.pefleet"
 }
 # Call pefleet in a directory below $T.
-in_dir() { local dir="$1"; shift; ( cd "$T/$dir" && exec env -u PEFLEET_HOME "$PEFLEET" "$@" ); }
+in_dir() { local dir="$1"; shift; ( cd "$T/$dir" && exec env -u PEFLEET_HOME -u PEFLEET_SANDBOX "$PEFLEET" "$@" ); }
 
 test_one_queue_for_the_whole_repository() {
   setup_unwrapped
@@ -3463,7 +3466,7 @@ test_tidy_takes_a_merged_goal_and_leaves_the_others() {
   has "$(log)" "TIDY a: deleted the branch pefleet/a (was $was, in main)"
   has "$(log)" "TIDY a: removed from the queue. Its notes are in $PEFLEET_HOME/goals/a"; eq 0 "$(log | grep -c KEEP)"
   # A person says that this one is over. Nothing proves that, so its branch stays
-  has "$(p clean b)" "What was cleaned leaves the queue in the next round (or now: PEFLEET_HOME=$PEFLEET_HOME pefleet tidy)"
+  has "$(p clean b)" "What was cleaned leaves the queue in the next round (or now: PEFLEET_SANDBOX=$T pefleet tidy)"
   quiet p tick; eq "" "$(status b)"; ok has_branch pefleet/b; ng test -e "$WT/b"
   has "$(log)" "TIDY b: the branch pefleet/b is kept: it is not in main. To delete it: git branch -D pefleet/b"
 }
@@ -3603,7 +3606,7 @@ test_tidy_keeps_a_file_that_is_not_its_own() {
 test_ids_of_goals_that_have_left() {
   existing_work; rm -f "$T/steps.json"; finished a; merged a; quiet p tick; gone a
   local out; out=$(p add a "again" 2>&1); eq "" "$(status a)"
-  has "$out" "a was finished before, and its notes are in $PEFLEET_HOME/goals/a. Use another ID, or delete them with: PEFLEET_HOME=$PEFLEET_HOME pefleet rm a"
+  has "$out" "a was finished before, and its notes are in $PEFLEET_HOME/goals/a. Use another ID, or delete them with: PEFLEET_SANDBOX=$T pefleet rm a"
   steps_file '[{"name": "impl", "prompt": "I"}]' > /dev/null
   out=$(p adopt a "A" --steps-file "$T/steps.json" --branch feature/x --at impl --worktree "$OLD" 2>&1); has "$out" "a was finished before"; eq "" "$(status a)"
   out=$(p add b "B" --after a 2>&1); eq "" "$(status b)"
@@ -3614,13 +3617,13 @@ test_ids_of_goals_that_have_left() {
 
 test_run_stays_until_local_work_is_merged() {
   export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; start_run
-  ok wait_until grep -q "not in their target branch yet: a. If they were squashed or rebased: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a" "$PEFLEET_HOME/pefleet.log"
+  ok wait_until grep -q "not in their target branch yet: a. If they were squashed or rebased: PEFLEET_SANDBOX=$T pefleet clean a" "$PEFLEET_HOME/pefleet.log"
   sleep 2; eq 1 "$(log | grep -c "not in their target")"; merged a; ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
 }
 
 test_run_stays_while_git_does_not_answer() {
   export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; mv "$T/repo/.git" "$T/aside"; start_run
-  ok wait_until grep -q "cannot be cleaned up yet: a (git does not list the branches of $T/repo). To take a goal out of the queue as it is: PEFLEET_HOME=$PEFLEET_HOME pefleet rm ID" "$PEFLEET_HOME/pefleet.log"
+  ok wait_until grep -q "cannot be cleaned up yet: a (git does not list the branches of $T/repo). To take a goal out of the queue as it is: PEFLEET_SANDBOX=$T pefleet rm ID" "$PEFLEET_HOME/pefleet.log"
   sleep 2; eq 1 "$(log | grep -c "cannot be cleaned up yet")"; mv "$T/aside" "$T/repo/.git"; merged a
   ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
 }
@@ -3630,7 +3633,7 @@ test_run_does_not_stay_for_work_that_was_pushed() {
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "pr", "prompt": "P", "push": true}]')"
   behave a commit:a.txt; start_run; ok wait_until is_status a "running"; ok wait_until test -e "$WT/a/a.txt"; behave a "done"
   ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"
-  has "$(log)" "TIDY not cleaned up, because pefleet does not see them in their target branch: a. If they are merged: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a"
+  has "$(log)" "TIDY not cleaned up, because pefleet does not see them in their target branch: a. If they are merged: PEFLEET_SANDBOX=$T pefleet clean a"
 }
 
 # Something happens right before git is called like this, once. $1: part of the arguments, $2: what happens

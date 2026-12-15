@@ -33,7 +33,7 @@ pub const KIND: Kind = Kind {
 fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
     let values = needs.values;
     Ok(Box::new(Rex {
-        program: needs.program("PEFLEET_REX"),
+        program: needs.terminal("PEFLEET_REX"),
         ps: needs.program("PEFLEET_PS"),
         limits: needs.limits(),
         read_lines: values.count("PEFLEET_READ_LINES")?,

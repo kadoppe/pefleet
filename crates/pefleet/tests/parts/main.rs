@@ -44,6 +44,7 @@ mod promised;
 mod queues;
 mod reports;
 mod rounds;
+mod sandbox;
 mod settings;
 mod side_by_side;
 mod space;

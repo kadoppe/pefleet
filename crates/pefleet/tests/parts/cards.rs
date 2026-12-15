@@ -22,7 +22,7 @@ struct Scene(Stage);
 impl Scene {
     /// Two projects, which have a goal of the same name at a gate
     fn new() -> Scene {
-        let scene = Scene(Stage::new());
+        let scene = Scene(Stage::outside());
         for name in ["web", "infra"] {
             repository(&scene.dir(name));
             scene.gate_since(name, 900);

@@ -5,6 +5,25 @@ use std::io::ErrorKind;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::OnceLock;
+
+static OWN: OnceLock<PathBuf> = OnceLock::new();
+
+/// From now on, this process keeps its short-lived files in this directory. It is for the whole process, like the current
+/// directory, because not everybody who needs such a file knows the settings.
+pub fn use_dir(dir: PathBuf) {
+    let _ = OWN.set(dir);
+}
+
+/// Where short-lived files go: as the system says, unless [`use_dir`] has named another place
+pub fn temp_dir() -> PathBuf {
+    let Some(dir) = OWN.get() else {
+        return std::env::temp_dir();
+    };
+    // If this fails, so does whatever needs the directory, and says why.
+    let _ = DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    dir.clone()
+}
 
 /// It goes away with this, unless somebody keeps it.
 pub struct Scratch {
@@ -18,7 +37,7 @@ impl Scratch {
         let failed = |path: &Path, error| Err(format!("cannot create {}: {error}", path.display()));
         for n in 0.. {
             let name = format!("pefleet.{}.{n}.{ending}", process::id());
-            let path = std::env::temp_dir().join(name);
+            let path = temp_dir().join(name);
             match DirBuilder::new().mode(0o700).create(&path) {
                 // Programs that run elsewhere get this path.
                 Ok(()) => match path.canonicalize() {

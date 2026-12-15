@@ -39,12 +39,21 @@ fn goal_at_gate(s: &mut Scene) {
     assert_eq!(s.step("search"), "2/3 look");
 }
 
+/// What `inbox` prints, below the line about the sandbox
+#[track_caller]
+fn inbox(s: &Scene) -> String {
+    let shown = s.run("inbox");
+    let (place, shown) = shown.split_once('\n').unwrap();
+    assert!(place.starts_with("SANDBOX "), "{place}");
+    shown.to_string()
+}
+
 #[test]
 fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_answer() {
     play_on_one_terminal(|s| {
-        assert!(s.run("inbox").starts_with("nothing needs you\n"));
+        assert!(inbox(s).starts_with("nothing needs you\n"));
         goal_at_gate(s);
-        let shown = s.run("inbox");
+        let shown = inbox(s);
         assert!(shown.starts_with("1 needs you\n"), "{shown}");
         for what in [
             "search: Include tags in the search\n",
@@ -66,7 +75,7 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
                 "card \"{TITLE}\" (1 card is open in this queue). No inbox is open, so say it in the chat as well.\n"
             )
         );
-        let shown = s.run("inbox");
+        let shown = inbox(s);
         assert!(
             shown.contains(&format!("\n{TITLE}\nsearch · at look for ")),
             "{shown}"
@@ -76,7 +85,7 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
 
         // A new commit, which the author of the card has not read
         s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
-        let shown = s.run("inbox");
+        let shown = inbox(s);
         assert!(shown.contains("The work has changed since"), "{shown}");
         assert!(shown.contains(TITLE), "{shown}");
         let refused = s.refused(&format!("card --goal search --commit {tip} card.json"));
@@ -85,11 +94,11 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         // The next gate is another question.
         s.run("approve search");
         assert_eq!(s.step("search"), "3/3 again");
-        let shown = s.run("inbox");
+        let shown = inbox(s);
         assert!(shown.contains("No card."), "{shown}");
         assert!(!shown.contains(TITLE), "{shown}");
         s.run("approve search");
-        assert!(s.run("inbox").starts_with("nothing needs you\n"));
+        assert!(inbox(s).starts_with("nothing needs you\n"));
     });
 }
 
@@ -126,7 +135,7 @@ fn a_card_needs_a_goal_that_waits_and_the_commit_that_was_read() {
                 "{refused}"
             );
         }
-        assert!(s.run("inbox").contains("No card."));
+        assert!(inbox(s).contains("No card."));
         // The queue has nothing from all that, and neither has the log.
         assert!(!s.log().contains("card"), "{}", s.log());
     });
@@ -464,7 +473,7 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
             object["queue"]["name"].as_str().unwrap().to_string()
         });
         assert_eq!(names.collect::<Vec<_>>(), ["wiki", "shop"]);
-        let shown = s.run("inbox");
+        let shown = inbox(s);
         for name in ["\nwiki/a · ", "\nshop/a · "] {
             assert!(shown.contains(name), "no {name:?} in\n{shown}");
         }

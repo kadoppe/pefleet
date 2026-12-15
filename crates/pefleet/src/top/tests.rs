@@ -36,6 +36,7 @@ static NO_TURNS: BTreeMap<String, usize> = BTreeMap::new();
 
 fn look(object: &Value) -> Look<'static> {
     Look {
+        sandbox: false,
         size: SIZE,
         now: object["as_of"].as_i64().unwrap(),
         age: 0,

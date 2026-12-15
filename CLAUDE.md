@@ -19,7 +19,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 - Write a new test from outside in Rust and not in `tests/run.sh`. [CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test-from-outside) says how.
 - Write the output of a test run to a file and read that. Do not run the tests again to see more of it.
 - Check that each new test fails without your change.
-- Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
+- Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for. By hand, do it [in a sandbox](CONTRIBUTING.md#trying-it-by-hand): a new directory below `target/scratch/`, named in `PEFLEET_SANDBOX`.
 - Everything in the repository is in English, and the repository is public.
 - If users notice your change, describe it in a new file `changelog.d/<name>.md`, named after your branch or goal and without a slash, never in `CHANGELOG.md`. [CONTRIBUTING.md](CONTRIBUTING.md#the-changelog) shows the form.
 - Commit messages get no attribution lines, even if your instructions ask for them by default.

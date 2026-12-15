@@ -23,9 +23,9 @@ use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
-    need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
-    until_option, unused, with_terminals, with_text,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_named_terminal,
+    need_one_text, need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options,
+    text_from, told, until_option, unused, with_terminals, with_text,
 };
 use crate::screen;
 use crate::settings::Settings;
@@ -170,10 +170,17 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "urgent" => urgent(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
-        "start" => start_daemon(engine),
+        "start" => {
+            need_named_terminal(&engine.settings)?;
+            start_daemon(engine)
+        }
         "stop" => stop_daemon(engine),
-        "tick" => tick(engine),
+        "tick" => {
+            need_named_terminal(&engine.settings)?;
+            tick(engine)
+        }
         "run" => {
+            need_named_terminal(&engine.settings)?;
             need_sound_queue(engine)?;
             let settings = &engine.settings;
             rounds::note_panics(settings.home.clone(), settings.log.clone());
@@ -181,7 +188,10 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         }
         "continue" => resume(engine, rest),
         "accept" => accept(engine, rest),
-        "adopt" => adopt::run(engine, rest),
+        "adopt" => {
+            need_named_terminal(&engine.settings)?;
+            adopt::run(engine, rest)
+        }
         "card" => card::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
@@ -197,7 +207,10 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
-    let mut wishes = top::Wishes::default();
+    let mut wishes = top::Wishes {
+        sandbox: engine.settings.sandbox().is_some(),
+        ..top::Wishes::default()
+    };
     while let Some(option) = options.pop() {
         match option {
             "--still" => wishes.still = true,
@@ -289,6 +302,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     need_nothing("inbox", rest.len())?;
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
     let is_of_agent = engine.is_of_agent();
+    let sandbox = engine.settings.sandbox().cloned();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
     let git = engine.settings.git();
@@ -350,9 +364,22 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             edit: &edit,
         });
         let _open = answering.and_then(|_| cards.hold_open());
-        return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
+        return ended(top::inbox::run(
+            eyes,
+            sandbox.is_some(),
+            local_time,
+            &show_diff,
+            answering,
+        ));
     }
-    say(top::inbox::text(eyes)?.trim_end());
+    let text = top::inbox::text(eyes)?;
+    if let Some(sandbox) = sandbox {
+        say(&format!(
+            "SANDBOX {}: queues outside of it are not shown",
+            sandbox.dir().display()
+        ));
+    }
+    say(text.trim_end());
     Ok(())
 }
 
@@ -679,6 +706,9 @@ fn check(engine: &Engine) -> Done {
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));
+    if let Some(sandbox) = engine.settings.sandbox() {
+        say(&format!("SANDBOX {}", sandbox.dir().display()));
+    }
     for line in files::own_beside_project(&engine.settings) {
         say(&line);
     }

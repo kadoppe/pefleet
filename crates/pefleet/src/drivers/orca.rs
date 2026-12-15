@@ -56,6 +56,7 @@ const NOT_FOR_WORKERS: &[&str] = &[
     "HERDR_TAB_ID",
     "HERDR_WORKSPACE_ID",
     "PEFLEET_HOME",
+    "PEFLEET_SANDBOX",
     "REX_BLOCK",
     "TMUX",
     "TMUX_PANE",
@@ -75,6 +76,8 @@ const NOT_FOR_ORCA: &[&str] = &[
     "ORCA_ENVIRONMENT",
     "ORCA_PAIRING_CODE",
     "ORCA_REMOTE_PAIRING",
+    // A server that this starts would pass it on to places that are none of the sandbox.
+    "PEFLEET_SANDBOX",
 ];
 
 /// More than anybody has. Without it, Orca lists 200.

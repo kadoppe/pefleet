@@ -32,17 +32,23 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 /// Play a story on every terminal, on each with a queue of its own.
 pub fn play(story: impl Fn(&mut Scene) + Sync) {
-    play_on(TERMINALS, &under_test(), &story);
+    play_on(TERMINALS, &under_test(), Stage::new, &story);
 }
 
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
 pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
-    play_on(&TERMINALS[..1], &under_test(), &story);
+    play_on(&TERMINALS[..1], &under_test(), Stage::new, &story);
+}
+
+/// Play a story that has nothing to do with the terminal as somebody who uses pefleet for real, in no sandbox. See
+/// [`Stage::outside`].
+pub fn play_outside_of_a_sandbox(story: impl Fn(&mut Scene) + Sync) {
+    play_on(&TERMINALS[..1], &under_test(), Stage::outside, &story);
 }
 
 /// Play a story that only this terminal has.
 pub fn play_only_on(terminal: &'static str, story: impl Fn(&mut Scene) + Sync) {
-    play_on(&[terminal], &under_test(), &story);
+    play_on(&[terminal], &under_test(), Stage::new, &story);
 }
 
 /// The same, and pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move. The programs that it
@@ -81,13 +87,13 @@ pub fn play_with_update(story: impl Fn(&mut Scene) + Sync) {
         known
     });
     assert!(!terminals.is_empty(), "the older pefleet knows no terminal");
-    play_on(&terminals, &before, &story);
+    play_on(&terminals, &before, Stage::outside, &story);
 }
 
 /// Can this pefleet use the terminal? Any other trouble is a failure, so that it does not pass for an unknown terminal.
 #[track_caller]
 fn knows(program: &Path, terminal: &str) -> bool {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let output = stage.command(program, terminal).arg("init").output();
     let output = output.unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
@@ -96,14 +102,19 @@ fn knows(program: &Path, terminal: &str) -> bool {
     !unknown
 }
 
-fn play_on(terminals: &[&'static str], program: &Path, story: &(impl Fn(&mut Scene) + Sync)) {
+fn play_on(
+    terminals: &[&'static str],
+    program: &Path,
+    stage: fn() -> Stage,
+    story: &(impl Fn(&mut Scene) + Sync),
+) {
     let test = thread::current().name().unwrap_or("a test").to_string();
     let failed = thread::scope(|scope| {
         let start = |terminal: &&'static str| {
             let terminal = *terminal;
             // A panic says the name of its thread.
             let thread = thread::Builder::new().name(format!("{test} on {terminal}"));
-            let play = move || play_once(terminal, program, story);
+            let play = move || play_once(terminal, program, stage(), story);
             thread.spawn_scoped(scope, play).unwrap()
         };
         let playing: Vec<_> = terminals.iter().map(start).collect();
@@ -114,8 +125,8 @@ fn play_on(terminals: &[&'static str], program: &Path, story: &(impl Fn(&mut Sce
     assert!(failed == 0, "failed on {failed} of {all} terminals");
 }
 
-fn play_once(terminal: &'static str, program: &Path, story: &impl Fn(&mut Scene)) {
-    let mut scene = Scene::new(terminal, program);
+fn play_once(terminal: &'static str, program: &Path, stage: Stage, story: &impl Fn(&mut Scene)) {
+    let mut scene = Scene::new(terminal, program, stage);
     story(&mut scene);
     // A round survives a crash while it handles one goal, and only the log tells.
     assert!(!scene.log().contains("crashed"), "pefleet crashed");
@@ -135,9 +146,9 @@ pub struct Scene {
 }
 
 impl Scene {
-    fn new(terminal: &'static str, program: &Path) -> Self {
+    fn new(terminal: &'static str, program: &Path, stage: Stage) -> Self {
         let mut scene = Scene {
-            stage: Stage::new(),
+            stage,
             terminal,
             program: program.to_path_buf(),
             settings: vec![],

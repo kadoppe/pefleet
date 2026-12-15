@@ -61,6 +61,7 @@ impl View {
 
     fn draw(&mut self) -> Grid {
         let look = Look {
+            sandbox: false,
             size: self.size,
             now: self.now,
             clock: "23:41",

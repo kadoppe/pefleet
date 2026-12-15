@@ -872,6 +872,7 @@ struct Look<'a> {
     /// `hh:mm`
     clock: &'a str,
     signs: Signs,
+    sandbox: bool,
 }
 
 fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
@@ -897,7 +898,10 @@ fn picture(
 ) -> Grid {
     let (width, height) = look.size;
     let mut grid = Grid::new(width, height, BG);
-    let x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
+    let mut x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
+    if look.sandbox {
+        x = grid.put(x, 0, "SANDBOX", Style::bold(AMBER)) + 3;
+    }
     let room = width - columns(look.clock) - 1;
     grid.put(room, 0, look.clock, Style::bold(INK));
     let count = cut(&how_many(entries, problems), room.saturating_sub(x + 1));
@@ -1205,15 +1209,17 @@ fn put_text(
 // --- Running ----------------------------------------------------------------------
 
 /// Show the view until the person leaves. `local` is the time where the person is, as `YYYY-MM-DD hh:mm:ss`. Without
-/// `answering`, nothing can be answered, because an agent has opened this terminal.
+/// `answering`, nothing can be answered, because an agent has opened this terminal. With `sandbox`, the first line says
+/// that these are not the person's queues.
 pub fn run(
     eyes: Vec<Eye>,
+    sandbox: bool,
     local: fn(i64) -> String,
     show_diff: ShowDiff,
     answering: Option<Answering>,
 ) -> Result<End, String> {
     let mut source = Source::open(From::Looks(eyes))?;
-    let end = show(&mut source, local, show_diff, answering)?;
+    let end = show(&mut source, sandbox, local, show_diff, answering)?;
     match source.broken {
         Some(why) if end == End::Left => Err(format!("inbox could not look any more: {why}")),
         _ => Ok(end),
@@ -1222,6 +1228,7 @@ pub fn run(
 
 fn show(
     source: &mut Source,
+    sandbox: bool,
     local: fn(i64) -> String,
     show_diff: ShowDiff,
     answering: Option<Answering>,
@@ -1246,6 +1253,7 @@ fn show(
             now,
             clock: &local(now)[11..16],
             signs,
+            sandbox,
         };
         if screen.show(draw(&objects, &look, &mut reader)).is_err() {
             return Ok(why_gone(&screen));

@@ -256,7 +256,8 @@ pub fn object(
     let acts = || work.iter().flat_map(|work| &work.acts);
     json!({
         "as_of": now,
-        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem},
+        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem,
+            "sandbox": settings.sandbox().map(|sandbox| sandbox.dir().to_string_lossy())},
         "daemon": daemon,
         "slots": {"limit": config.max_parallel, "taken": unreadable.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
