@@ -566,9 +566,9 @@ struct Compare {
     /// Some of the numbers
     #[serde(default)]
     has: Vec<Value>,
-    /// What no number is about
+    /// What none of the numbers is like
     #[serde(default)]
-    lacks: Vec<String>,
+    lacks: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -642,7 +642,7 @@ fn wrong_comparisons(case: &History) -> Vec<String> {
             }
         }
         for what in &two.lacks {
-            if numbers.iter().any(|one| one["what"] == **what) {
+            if numbers.iter().any(|one| differs(what, one).is_none()) {
                 wrong.push(format!(
                     "insights.json: {name}\ncomparison {i} has a number about {what}"
                 ));

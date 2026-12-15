@@ -180,8 +180,8 @@ pub struct PersonWait {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct StepInsights {
     pub step: String,
-    /// Which goals were there. Not those that only waited to begin it
-    pub goals: BTreeSet<String>,
+    /// How many visits ended: the goal went on, was sent back, or left the queue. Not if it only waited to begin
+    pub ended: usize,
     /// As in [`crate::times::StepTimes`], with the launch
     pub working: i64,
     /// For each resource, how long goals at this step had it
@@ -615,9 +615,6 @@ fn walk(
 
         for stay in &here {
             let step = steps.at(&stay.step, stay.index);
-            if stay.state != State::Waiting {
-                step.goals.insert(stay.goal.clone());
-            }
             if stay.takes_slot() {
                 step.working += secs;
             }
@@ -747,6 +744,14 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
         // Otherwise a line is missing in between.
         let visit = visit.filter(|visit| was.is_some_and(|(step, _)| step == visit.step));
         let back = line.event == "reject";
+        // Where a line is missing, the work is not known either, so that visit does not count.
+        if counts
+            && let (Some((_, state)), Some(visit)) = (was, &visit)
+            && state != "waiting"
+            && (back || line.state.is_none() || visit.step != line.step)
+        {
+            steps.at(visit.step, visit.index).ended += 1;
+        }
         if back
             && counts
             && let Some((step, _)) = was

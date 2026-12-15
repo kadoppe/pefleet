@@ -61,14 +61,15 @@ pub struct Number {
     pub after: Option<i64>,
     /// `after` minus `before`, as they are here. None if one of them is
     pub difference: Option<i64>,
-    /// How many goals waited, or were at the step. None for numbers that are about neither
-    pub goals: Option<Goals>,
+    /// How many goals waited, or how many visits to the step ended. None for numbers that are about neither
+    pub counts: Option<Counts>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Goals {
-    pub before: usize,
-    pub after: usize,
+pub struct Counts {
+    /// None if nothing is recorded for the period
+    pub before: Option<usize>,
+    pub after: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -120,11 +121,12 @@ pub enum Unit {
     GoalsPerDay,
     PercentOfDone,
     SecsPerDone,
-    /// For each goal that was at the step. Not every goal has every step.
-    SecsPerGoal,
+    /// For each visit to the step that ended. Not every goal has every step. And of those that are there at a border, a
+    /// part of the work is in each period, so they must not count in both.
+    SecsPerVisit,
     PercentOfTime,
-    #[serde(rename = "per_100_goals")]
-    Per100Goals,
+    #[serde(rename = "per_100_visits")]
+    Per100Visits,
 }
 
 pub fn compare(before: Insights, after: Insights) -> Comparison {
@@ -163,7 +165,7 @@ fn known(found: &Insights) -> bool {
 
 /// To the nearest whole number. None if there is nothing to divide by
 fn part(value: i64, by: i64) -> Option<i64> {
-    (by > 0).then(|| (value + by / 2) / by)
+    (by > 0).then(|| value.saturating_add(by / 2) / by)
 }
 
 fn int(count: usize) -> i64 {
@@ -176,11 +178,6 @@ fn per_done(found: &Insights, secs: i64) -> Option<i64> {
 
 fn percent_of_time(found: &Insights, secs: i64) -> Option<i64> {
     part(secs * 100, found.to - found.from)
-}
-
-/// How many goals were at a step
-fn at_step(found: &Insights, name: &str) -> usize {
-    found.step(name).map_or(0, |step| step.goals.len())
 }
 
 /// Do two causes say the same?
@@ -198,14 +195,14 @@ impl Both<'_> {
         what: What,
         unit: Unit,
         values: [Option<i64>; 2],
-        goals: Option<[usize; 2]>,
+        counts: Option<[usize; 2]>,
     ) -> Number {
         let known = self.0.map(known);
         let before = values[0].filter(|_| known[0]);
         let after = values[1].filter(|_| known[1]);
-        let goals = goals.map(|goals| Goals {
-            before: if known[0] { goals[0] } else { 0 },
-            after: if known[1] { goals[1] } else { 0 },
+        let counts = counts.map(|counts| Counts {
+            before: known[0].then_some(counts[0]),
+            after: known[1].then_some(counts[1]),
         });
         Number {
             what,
@@ -213,7 +210,7 @@ impl Both<'_> {
             before,
             after,
             difference: before.zip(after).map(|(before, after)| after - before),
-            goals,
+            counts,
         }
     }
 
@@ -305,7 +302,7 @@ impl Both<'_> {
         steps
     }
 
-    /// A number about a step, for the goals that were there
+    /// A number about a step, for the visits that ended
     fn at(
         &self,
         what: What,
@@ -315,10 +312,12 @@ impl Both<'_> {
     ) -> Number {
         let each = |found: &Insights| {
             let step = found.step(name)?;
-            part(value(step), int(step.goals.len()))
+            part(value(step), int(step.ended))
         };
-        let goals = self.0.map(|found| at_step(found, name));
-        self.row(what, unit, self.0.map(each), Some(goals))
+        let ended = self
+            .0
+            .map(|found| found.step(name).map_or(0, |step| step.ended));
+        self.row(what, unit, self.0.map(each), Some(ended))
     }
 
     /// Is this so for the step in one of the periods?
@@ -334,7 +333,7 @@ impl Both<'_> {
             let what = What::Worked {
                 step: step.step.clone(),
             };
-            self.at(what, Unit::SecsPerGoal, &step.step, |step| step.working)
+            self.at(what, Unit::SecsPerVisit, &step.step, |step| step.working)
         };
         worked.map(number).collect()
     }
@@ -375,7 +374,7 @@ impl Both<'_> {
                     step: name.clone(),
                     check: check.clone(),
                 };
-                self.at(what, Unit::Per100Goals, name, |step| {
+                self.at(what, Unit::Per100Visits, name, |step| {
                     let mut fixes = step.fixes.iter();
                     let fixes = fixes.find(|fixes| fixes.check == *check);
                     fixes.map_or(0, |fixes| int(fixes.times) * 100)
@@ -385,7 +384,7 @@ impl Both<'_> {
         for name in steps.iter().map(|step| &step.step) {
             if self.once(name, |step| step.sent_back >= AGAIN) {
                 let what = What::SentBack { step: name.clone() };
-                numbers.push(self.at(what, Unit::Per100Goals, name, |step| {
+                numbers.push(self.at(what, Unit::Per100Visits, name, |step| {
                     int(step.sent_back) * 100
                 }));
             }

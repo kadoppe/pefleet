@@ -1784,9 +1784,11 @@ record shows.
 Leave it until about ten goals have started and landed, and for at least two days: goals that wait in the same
 line are not independent, so one bad hour looks like ten slow goals. Then compare the time before the change with
 the time after it, and keep the change or take it back. Two sums do not compare, because the periods differ in
-length and the goals in number. So the minimal implementation divides the waiting by the goals that got done, and
-the work at a step by the goals that were there, because not every goal has every step. On the day above, four changes came within two and a half hours, and nobody can tell what each of them
-did.
+length and the goals in number. So the minimal implementation divides the waiting by the goals that got done,
+and the work at a step by the visits to it that ended, because not every goal has every step. The goals that
+were there are the wrong number: those at a border are in both periods, and their work is not, so a short period
+always looks faster. On the day above, four changes came within two and a half hours, and nobody can tell what
+each of them did.
 
 ### What the work costs
 

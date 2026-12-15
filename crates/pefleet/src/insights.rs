@@ -353,9 +353,9 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
 const BLOCKS: [&str; 5] = [
     "GOALS",
     "WAITED, PER GOAL DONE",
-    "WORKED, PER GOAL AT THE STEP",
+    "WORKED, PER VISIT TO THE STEP",
     "SLOTS, READY AND PERSON",
-    "AGAIN, PER 100 GOALS AT THE STEP",
+    "AGAIN, PER 100 VISITS TO THE STEP",
 ];
 
 /// The numbers of two periods side by side. `asked` has them as they were typed.
@@ -442,7 +442,7 @@ pub fn compared_in_words(found: &Comparison, asked: [Period; 2], history: &Path)
     let table = align(&rows);
     lines.extend(table.lines().map(String::from));
     lines.push(String::new());
-    lines.push("(N) is the number of goals that waited or were at the step. - is not known, or no goal was there.".into());
+    lines.push("(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.".into());
     let lines = lines.iter().map(|line| escape(line) + "\n");
     lines.collect()
 }
@@ -485,11 +485,11 @@ fn label(number: &What) -> (usize, String) {
 
 fn row(number: &Number) -> Vec<String> {
     let unit = number.unit;
-    let goals = number.goals;
-    let cell = |value: Option<i64>, goals: Option<usize>| match (value, goals) {
+    let counts = number.counts;
+    let cell = |value: Option<i64>, count: Option<usize>| match (value, count) {
         (None, _) => "-".into(),
         (Some(value), None) => amount(unit, value, "%"),
-        (Some(value), Some(goals)) => format!("{} ({goals})", amount(unit, value, "%")),
+        (Some(value), Some(count)) => format!("{} ({count})", amount(unit, value, "%")),
     };
     let difference = number.difference.map_or("-".into(), |by| {
         let sign = match by {
@@ -502,8 +502,8 @@ fn row(number: &Number) -> Vec<String> {
     });
     vec![
         label(&number.what).1,
-        cell(number.before, goals.map(|goals| goals.before)),
-        cell(number.after, goals.map(|goals| goals.after)),
+        cell(number.before, counts.and_then(|counts| counts.before)),
+        cell(number.after, counts.and_then(|counts| counts.after)),
         difference,
     ]
 }
@@ -511,8 +511,8 @@ fn row(number: &Number) -> Vec<String> {
 /// A value with its unit. `percent` is what stands behind a percentage.
 fn amount(unit: Unit, value: i64, percent: &str) -> String {
     match unit {
-        Unit::Goals | Unit::GoalsPerDay | Unit::Per100Goals => value.to_string(),
-        Unit::SecsPerDone | Unit::SecsPerGoal => fmt_secs(value),
+        Unit::Goals | Unit::GoalsPerDay | Unit::Per100Visits => value.to_string(),
+        Unit::SecsPerDone | Unit::SecsPerVisit => fmt_secs(value),
         Unit::PercentOfDone | Unit::PercentOfTime => format!("{value}{percent}"),
     }
 }

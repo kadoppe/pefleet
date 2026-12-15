@@ -119,7 +119,7 @@ Did a change help? `--compare-since` puts the numbers of an earlier period besid
 |---|---|
 | The time since a change with the time before it | `pefleet insights --since "2026-12-13 23:19" --compare-since "2026-12-12 09:00"` |
 | The last 24 hours with the 24 before | `pefleet insights --compare-since 2d` |
-| Two periods apart from each other, such as two days without the night | All four options, as below |
+| Two periods apart from each other, such as two days without the night | All four options, as below (one line is left out there) |
 
 The earlier period ends at `--compare-until`, or else where the later one begins. The two may touch, but not overlap.
 
@@ -127,6 +127,8 @@ The earlier period ends at `--compare-until`, or else where the later one begins
 $ pefleet insights --since "2026-12-14 09:00" --until "2026-12-14 23:00" --compare-since "2026-12-13 09:00" --compare-until "2026-12-13 23:00"
 BEFORE  2026-12-13 09:00:00 to 2026-12-13 23:00:00, 14h00m, limit 2, 3, 4, 5, 6
 AFTER   2026-12-14 09:00:00 to 2026-12-14 23:00:00, 14h00m, limit 6, 4
+Incomplete: for 9% of the time of goals under way before, nobody knows where they were
+Incomplete: for 1% of the time of goals under way after, nobody knows where they were
 
 GOALS                                   BEFORE       AFTER        DIFFERENCE
 done                                    45           72           +27
@@ -145,9 +147,9 @@ total                                   6m02s (20)   6m27s (64)   +25s
 under way in line at the start          0            1            +1
 under way in line at the end            5            0            -5
 
-WORKED, PER GOAL AT THE STEP            BEFORE       AFTER        DIFFERENCE
-design                                  17m21s (32)  20m24s (11)  +3m03s
-impl                                    25m47s (49)  31m37s (69)  +5m50s
+WORKED, PER VISIT TO THE STEP           BEFORE       AFTER        DIFFERENCE
+design                                  17m21s (32)  18m42s (12)  +1m21s
+impl                                    26m52s (47)  32m05s (68)  +5m13s
 suite                                   2m37s (35)   -            -
 land                                    3m19s (13)   4m57s (65)   +1m38s
 
@@ -160,17 +162,18 @@ parked, per goal done                   2m13s        9s           -2m04s
 held up by parked goals, per goal done  5s           9s           +4s
 nobody worked while goals were there    11%          19%          +8 points
 
-AGAIN, PER 100 GOALS AT THE STEP        BEFORE       AFTER        DIFFERENCE
-sent back from await-review             2 (50)       8 (72)       +6
+AGAIN, PER 100 VISITS TO THE STEP       BEFORE       AFTER        DIFFERENCE
+sent back from await-review             2 (51)       8 (77)       +6
 
-(N) is the number of goals that waited or were at the step. - is not known, or no goal was there.
+(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
 ```
 
 Here, the line has moved from the step `suite` to the step `land`, and a goal waits as long as before.
 
 - **Waiting, and the time for a person, are divided by the goals that got done,** because the periods can differ in length and in how many goals there were. A cause that has a line in one of the periods has its number in both.
-- **Work, fixes and goals sent back are divided by the goals that were at the step,** because not every goal has every step. Those that only waited before it do not count.
+- **Work, fixes and goals sent back are divided by the visits to the step that ended in the period,** because not every goal has every step. A visit ends when the goal goes on, is sent back or leaves the queue. One that comes to a step again after a rejection makes another visit, so more rejections also mean more and shorter visits.
 - **Slots, and the time in which nobody worked, are parts of the period.** Numbers of goals are as they are.
+- Everything is rounded, so the lines can miss the total by a few seconds.
 - What was 0 in both periods has no line. Suggestions and single goals are only in the answer about one period.
 - **It says so if it cannot tell whether anything is different:** fewer than 10 goals got done in a period, or it is unknown for more than a tenth of the time where goals were. The numbers are there all the same. If nothing is recorded for a period, there is nothing to compare.
 
@@ -179,7 +182,8 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
 - Goals are not alike, and other things change too. The limits of goals at once are at the top, but changes of prompts, checks and pipelines are not recorded.
 - If the lines `done after` differ much, as above, the goals had other pipelines, and so other reasons to wait.
 - Goals that wait in the same line are not independent. One bad hour looks like ten slow goals, so take at least two days.
-- A goal that is under way at the border gives its time to both periods, and counts as done only where it gets done. That evens out if about as many goals are under way at the beginning of a period as at its end. If they pile up, or if goals are removed before they are done, the time for each goal done looks too long. The shorter the period, the more this matters.
+- A goal that is under way at the border gives its time to both periods, and counts as done only where it gets done. That evens out if about as many goals are under way at the beginning of a period as at its end. If they pile up, the time for each goal or visit looks too long, and if a pile gets done, too short. Goals that are removed before they are done make the time for each goal done longer. The shorter the period, the more this matters.
+- What the history does not record is taken from today's settings in both periods. So a change of `PEFLEET_PARK_HOLDS` does not show: the time before counts as if it had been so already.
 
 ### For other programs
 
@@ -191,7 +195,7 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
  "waiting":[{"before":"land","kind":"resource","name":"suite","used_by":"suite","holder":"working","slots_full":true,"secs":1797,"goals":["tags"]}],
  "in_line":{"start":1,"end":3},"slots":{"full_secs":5259,"ready_secs":3120},"not_started":{"waited_secs":4860,"end":2},
  "person":{"gate_secs":4736,"parked_secs":2949,"alone_secs":0,"waits":[{"goal":"search","step":"impl","state":"parked","secs":2899,"still":false}]},
- "steps":[{"step":"suite","goals":["search","tags"],"working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
+ "steps":[{"step":"suite","ended":10,"working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
  "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
 ```
 
@@ -229,7 +233,7 @@ In `steps`:
 | Key | Meaning |
 |---|---|
 | `step` | The name. Steps with the same name in different pipelines count together |
-| `goals` | Which goals were there, without those that only waited to begin it |
+| `ended` | How many visits to the step ended, because the goal went on, was sent back or left the queue. Not if it only waited to begin the step, or if a line is missing in between |
 | `working` | As in [`times --json`](#where-the-time-goes) |
 | `held` | For each resource, how long goals at this step had it, also parked ones unless `PEFLEET_PARK_HOLDS` is `0` |
 | `passed`, `same_commit` | How many visits led on to the next step, and in how many of them the commit was the same before and after. Only those count for which both are recorded. That is never so for the first step and the last one, nor after a rejection |
@@ -240,7 +244,7 @@ With `--compare-since`, there is another object:
 
 ```json
 {"doubts":[{"period":"after","why":"few_done"}],
- "numbers":[{"what":"waited","kind":"resource","name":"suite","used_by":"suite","holder":"working","unit":"secs_per_done","before":167,"after":0,"difference":-167,"goals":{"before":17,"after":0}}],
+ "numbers":[{"what":"waited","kind":"resource","name":"suite","used_by":"suite","holder":"working","unit":"secs_per_done","before":167,"after":0,"difference":-167,"counts":{"before":17,"after":0}}],
  "before":{"from":1797120000},"after":{"from":1797206400}}
 ```
 
@@ -255,10 +259,10 @@ In `numbers`:
 | Key | Meaning |
 |---|---|
 | `what` | `done`, `done_rate`, `done_after` (with `step`), `waited` (with `kind`, `name`, `used_by` and `holder` as in `waiting`), `waited_other`, `waited_total`, `in_line_start`, `in_line_end`, `worked` (with `step`), `slots_full`, `ready_end`, `waited_to_start`, `at_gates`, `parked`, `held_by_parked`, `alone`, `fixes` (with `step` and `check`) or `sent_back` (with `step`) |
-| `unit` | `goals`, `goals_per_day`, `percent_of_done`, `secs_per_done`, `secs_per_goal` (for each goal at the step), `percent_of_time` or `per_100_goals` (at the step) |
-| `before`, `after` | The values, rounded to whole numbers. `null` if a value is not known, or if there was no goal to divide by |
+| `unit` | `goals`, `goals_per_day`, `percent_of_done`, `secs_per_done`, `secs_per_visit`, `percent_of_time` or `per_100_visits`. The visits are those to the step that ended in the period |
+| `before`, `after` | The values, rounded to whole numbers. `null` if a value is not known, or if there was nothing to divide by |
 | `difference` | `after` minus `before`, or `null` if one of them is |
-| `goals` | How many goals waited, or were at the step, `before` and `after`. `null` for other numbers |
+| `counts` | How many goals waited, or how many visits to the step ended, `before` and `after`. Each is `null` if nothing is recorded for that period. `null` as a whole for numbers about neither |
 
 All of these keys are always there. They can still change, because they are [not promised yet](STABILITY.md#not-yet). What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
 

@@ -203,7 +203,7 @@ A line is an object as in the file, or short: `[100, "a", "launch", "one", "star
 | `config`, `goals`, `as_of` | As for a look |
 | `expect` | What `pefleet insights --compare-since TIME --json` prints, compared like that of a look |
 | `has` | Some of the `numbers`. The others are not compared |
-| `lacks` | Values of `what` that none of the `numbers` has |
+| `lacks` | What none of the `numbers` is like, as in `{"what": "fixes"}` |
 
 ## `issues.json`
 
