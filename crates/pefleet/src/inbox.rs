@@ -258,10 +258,13 @@ fn of_queue(
     now: Time,
 ) -> Vec<Value> {
     let waits = queue.waits(&settings.kernel);
-    // A card for an earlier stop says nothing about this one, and then nobody has to ask git.
+    // A card for an earlier stop says nothing about this one, and neither does one for a gate to which the goal is still on
+    // its way. Then nobody has to ask git.
     let wanted = queue.goals().iter().filter_map(|goal| {
         let card = cards.get(goal.id()).copied()?;
-        (card.fit(Some(goal), None, None) != Fit::Over).then_some((goal, card))
+        let is_about_now =
+            Stop::of(goal).is_some() && card.fit(Some(goal), None, None) != Fit::Over;
+        is_about_now.then_some((goal, card))
     });
     let wanted: Vec<(&Goal, &Card)> = wanted.collect();
     works.learn(settings, &wanted, now);

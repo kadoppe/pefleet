@@ -77,6 +77,10 @@ The same placeholders count in the `note` of a gate, so it can say where a file 
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
 
+### A card for the gate
+
+If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the ground rules, which stand at the end of every request, also of your own. So your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
+
 ### Shipped pipelines and checks
 
 | Pipeline | Steps |

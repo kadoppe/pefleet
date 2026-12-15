@@ -604,6 +604,25 @@ fn a_card_has_room_for_a_text_in_any_language() {
     assert!(!text(101, 1));
 }
 
+/// Without braces and escapes, for an agent that may not run a command with JSON in it
+#[test]
+fn a_card_can_be_written_in_lines() {
+    let read = |text: &str| cards::from_lines(text);
+    let written = "\ntitle: Tags: yes?\nabout: One\n\n  it's \"two\"\ndecide:\nThis\nrecommend: R\nunsure: U\nmore: a.md\n\n- https://b";
+    let expected = json!({"title": "Tags: yes?", "about": "One\n\n  it's \"two\"", "decide": "This", "recommend": "R",
+        "unsure": "U", "more": ["a.md", "https://b"]});
+    assert_eq!(read(written), Some(Ok(expected.clone())));
+    assert!(cards::Text::read(&expected, true).is_ok());
+    assert_eq!(
+        read("options:\n- Old\n- New"),
+        Some(Ok(json!({"options": ["Old", "New"]})))
+    );
+    assert_eq!(read("{\"title\": 1}"), None);
+    assert_eq!(read("Title\ntitle: T"), None);
+    let twice = read("title: T\nabout: A\ntitle: again");
+    assert_eq!(twice, Some(Err("title is there twice".into())));
+}
+
 /// `insights.json`: what a history means
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

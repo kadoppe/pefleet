@@ -2,8 +2,9 @@
 
 use std::fs;
 use std::io::Write;
+use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -91,6 +92,165 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         assert!(!shown.contains(TITLE), "{shown}");
         s.run("approve search");
         assert!(s.run("inbox").starts_with("nothing needs you\n"));
+    });
+}
+
+/// The worker of `search` is at the step before the gate `look`, and has committed something.
+fn worker_before_gate(s: &mut Scene) -> String {
+    s.repository();
+    s.steps(&json!([{"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}]));
+    s.run("add search 'Include tags in the search' --steps-file steps.json");
+    s.behave("search", "working");
+    s.run("tick");
+    write(&s.worktree("search").join("work.txt"), "done");
+    s.git("-C ../repo.worktrees/search add work.txt");
+    s.git("-C ../repo.worktrees/search commit -q -m work");
+    write_card(s, TITLE);
+    s.tip("pefleet/search").trim().to_string()
+}
+
+/// The only open card, and its file
+fn the_card(s: &Scene) -> (PathBuf, Value) {
+    let cards = s.stage.dir.join("state-home/pefleet/cards");
+    let files = fs::read_dir(&cards).unwrap().flatten();
+    let mut files = files.map(|file| file.path());
+    let file = files.find(|path| path.extension().is_some_and(|end| end == "json"));
+    let file = file.expect("a card");
+    let card = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    (file, card)
+}
+
+fn edit_card(s: &Scene, key: &str, value: Value) {
+    let (file, mut card) = the_card(s);
+    card[key] = value;
+    write(&file, &card.to_string());
+}
+
+/// The person has just written an answer, as `inbox` keeps it.
+fn answer_in_the_file(s: &Scene) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let answer = json!({"answer": "text", "text": "Why?", "at": now.as_secs(), "via": "inbox"});
+    edit_card(s, "answers", json!([answer]));
+}
+
+/// The worker does exactly what its request says, with texts of its own.
+fn do_as_the_request_says(s: &Scene, tip: &str) -> String {
+    let request = s.last_request("search");
+    let from = request.find("\nPEFLEET_HOME=").expect("a command");
+    let to = request.find("\nCARD\n").expect("its end");
+    let command = format!("{}\nCARD\n", &request[from..to]);
+    // It may run what begins like this, and nothing else.
+    let (allowed, _) = command.trim().split_once(" --goal ").unwrap();
+    let launch = format!("--allowedTools=Bash({allowed}:*)");
+    let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
+    assert!(calls.contains(&launch), "no {launch} in\n{calls}");
+    let command = command.replace("SHA", tip).replace(
+        "title: the question, on one line of at most 100 characters",
+        &format!("title: {TITLE}"),
+    );
+    s.run_script(&command, &[])
+}
+
+#[test]
+fn the_card_of_a_worker_is_there_when_its_goal_reaches_the_gate() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        let write_it = format!("card --goal search --commit {tip} card.json");
+        s.set("CLAUDE_CODE_SESSION_ID", "worker");
+        assert_eq!(
+            do_as_the_request_says(s, &tip),
+            format!("card \"{TITLE}\" is ready for the gate look\n")
+        );
+        // Writing a card tidies away those that are over, and this one is not.
+        s.run("card release card.json");
+        s.run("card --close release");
+        let shown = s.run("inbox");
+        assert!(shown.starts_with("nothing needs you\n"), "{shown}");
+
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/2 look");
+        let shown = s.run("inbox");
+        for what in [
+            TITLE,
+            "Written by the worker of search, not by whoever looks after",
+        ] {
+            assert!(shown.contains(what), "no {what:?} in\n{shown}");
+        }
+        assert!(!shown.contains("No card."), "{shown}");
+        assert!(!shown.contains("has changed"), "{shown}");
+
+        // The worker waits for no answer, so whoever looks after the queue hears of it at once.
+        s.set("CLAUDE_CODE_SESSION_ID", "other");
+        s.run("wait --timeout-min 0");
+        let asked_at = the_card(s).1["asked_at"].clone();
+        answer_in_the_file(s);
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains("search has an answer"), "{said}");
+        edit_card(s, "answers", json!([]));
+
+        // Whoever looks after the queue has read the work.
+        thread::sleep(Duration::from_millis(1100));
+        write_card(s, "Read and tried");
+        s.run(&write_it);
+        let shown = s.run("inbox");
+        assert!(shown.contains("Read and tried"), "{shown}");
+        assert!(!shown.contains("Written by the worker"), "{shown}");
+        // It is still the same question.
+        assert_eq!(the_card(s).1["asked_at"], asked_at);
+    });
+}
+
+#[test]
+fn the_card_of_a_worker_does_not_come_back_after_a_rejection() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        let write_it = format!("card --goal search --commit {tip} card.json");
+        s.run(&write_it);
+        s.finish("search");
+        s.run("tick");
+        assert!(s.run("inbox").contains(TITLE));
+        // The time tells the two attempts apart.
+        thread::sleep(Duration::from_millis(1100));
+        s.run("reject search 'Not yet'");
+        s.run("tick");
+        assert_eq!(s.status("search"), "running");
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/2 look");
+        let shown = s.run("inbox");
+        assert!(shown.contains("No card."), "{shown}");
+        assert!(!shown.contains(TITLE), "{shown}");
+    });
+}
+
+/// A goal can be in the list for another reason while its worker is at the step before the gate.
+#[test]
+fn a_card_for_the_gate_to_come_says_nothing_about_something_else() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        let check = json!({"phase": "running", "index": 0, "name": "slow", "run": "r", "stuck": true, "cancelled": true});
+        s.edit("search", "check_run", check);
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("the check slow has lost its pefleet"),
+            "{shown}"
+        );
+        assert!(!shown.contains(TITLE), "{shown}");
+    });
+}
+
+#[test]
+fn a_worker_is_not_told_to_take_the_answer_of_the_person() {
+    play_on_one_terminal(|s| {
+        let tip = worker_before_gate(s);
+        let write_it = format!("card --goal search --commit {tip} card.json");
+        s.run(&write_it);
+        answer_in_the_file(s);
+        let refused = s.refused(&write_it);
+        assert!(refused.contains("go on without a card"), "{refused}");
+        assert!(!refused.contains("--take"), "{refused}");
     });
 }
 
@@ -439,6 +599,42 @@ fn the_agent_hears_in_which_language_the_person_reads() {
         assert_eq!(set, "Write cards in Brazilian Portuguese.\n");
         assert!(s.refused("card --language card.json").contains("usage: "));
     });
+}
+
+/// Its worker has the permission from its start, and another process can send it the next request.
+#[test]
+fn a_worker_may_still_write_its_card_if_the_home_is_named_in_another_way() {
+    for named_first in [true, false] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            let home = s.dir().join(".pefleet");
+            let name = |named: bool| if named { home.to_str().unwrap() } else { "" };
+            s.set("PEFLEET_HOME", name(named_first));
+            s.run("init");
+            s.steps(&json!([{"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}]));
+            s.run("add search 'Include tags' --steps-file steps.json");
+            s.behave("search", "working");
+            s.run("tick");
+            s.finish("search");
+            s.run("tick");
+            s.set("PEFLEET_HOME", name(!named_first));
+            s.behave("search", "working");
+            s.run("reject search 'Again'");
+            s.run("tick");
+            assert_eq!(s.opened(), 1);
+            let request = s.last_request("search");
+            let line = request
+                .lines()
+                .find(|line| line.contains("pefleet card --goal "));
+            let (command, _) = line.unwrap().split_once(" --goal ").unwrap();
+            assert_eq!(command == "pefleet card", named_first);
+            let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
+            assert!(
+                calls.contains(&format!("--allowedTools=Bash({command}:*)")),
+                "{command}\n{calls}"
+            );
+        });
+    }
 }
 
 /// What `inbox` says of somebody else's gates, at the end

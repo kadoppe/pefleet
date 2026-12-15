@@ -247,7 +247,7 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
 
-The text is a **card**, which the agent that looks after the queue writes [with `pefleet card`](#writing-a-card). A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
+The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 With a [follower](#who-has-the-next-move), a gate is in the list only if the next move is yours. One that waits for others, for CI or for its worker is hidden, with or without a card, and the first line counts it: `4 need you · hidden: 25 wait for others, 3 for workers`. `h` shows what is hidden, and hides it again. Without a follower, nobody can say whose move it is, so every gate is listed.
 
@@ -259,7 +259,7 @@ With a [follower](#who-has-the-next-move), a gate is in the list only if the nex
 - **A gate is listed all the same** as long as the follower has not answered about it, and if pefleet itself has something for you: a watcher asks for you, its errand has not helped, or you have to [look again](PIPELINES.md#back-to-the-gate). So is one that waits for its worker if the worker has got no errand for three times `PEFLEET_WATCH_SECS` (15 minutes), for example because it is at a dialog, or because no watcher of the gate sees a problem. NEXT MOVE in the text has what the follower has said. If that changes while you look, the goal leaves the list, and the last lines say so. It is `new` when it comes back.
 - **If the follower is broken,** or has said nothing for more than three times `PEFLEET_WATCH_SECS`, what it has said last still counts, and a line with `!` at the top says so. Look with `h` then.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
-- **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now.
+- **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
 - If its output goes to a program or a file, it prints everything once and ends. What is hidden has a line each at the end.
 
@@ -292,7 +292,7 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 
 - The view says "Answered in another inbox ... Not here" for each answer that it has not taken itself, also after you have started it again.
 - If the worker of a goal has written a card, the card says so. Whoever writes one can avoid that.
-- If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach.
+- If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
 
 #### Writing a card
@@ -311,14 +311,29 @@ A card is a JSON object for somebody who has forgotten all of it:
 ```
 
 ```bash
-pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate, or a parked one
+pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate or at the step before it, or a parked one
 pefleet card release-date card.json                     # a question that is about no goal
 pefleet card --close release-date --say "It is out."    # what came of the answer
+```
+
+The same without JSON, for an agent that writes it into the command. Each text begins on a line of its own with its key, and goes on until the next key. `more` and `options` have one entry on each line:
+
+```bash
+pefleet card --goal search --commit 3f2a9c1 - <<'CARD'
+title: Let search include tags?
+about: People cannot find a page by its tag. You asked for this on Monday.
+decide: May this go onto main? After a yes, it lands at once.
+recommend: Yes. The tests pass with the setting on and off.
+unsure: Nobody has tried it on a site with more than 10,000 pages.
+CARD
 ```
 
 - All of the keys are required except `more`, which has links and files, and `options`, with 2 to 6 answers to choose from. An option is one line of at most 100 characters. A card about a gate can have none.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
+- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one.
+- **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. A second one is for the same command with `PEFLEET_HOME=` before it, which the request uses if you have set that variable, or if the goal works in another repository than that of the queue.
+- **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
@@ -327,7 +342,7 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 
 #### Reading an answer
 
-`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
+`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. If a worker has written it before its gate, everybody hears at once, because that worker does not wait. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
 
 ```bash
 pefleet card --take release-date

@@ -630,8 +630,10 @@ pub trait Harness: Send + Sync {
     /// the work, and also whether it is logged in if that is not known. Says where to look.
     fn to_look_at(&self, dir: &Path, login: &Login) -> String;
 
-    /// The arguments of the setting, and after them those of the goal, so that these win.
-    fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
+    /// The arguments of the setting, and after them those of the goal, so that these win. `allowed` are beginnings of
+    /// commands that the worker may run without asking a person, on top of what that person allows. An agent about which
+    /// nothing is known gets no such permission.
+    fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec;
 
     /// The record of the session that was given the request with this token. `known` is one that was
     /// found for the same token before.
