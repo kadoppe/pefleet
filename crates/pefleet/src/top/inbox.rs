@@ -1403,7 +1403,7 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
             }),
         )
     } else {
-        let rows = list_rows(entries, true).len().max(1);
+        let rows = list_rows(entries).len().max(1);
         let lines = rows.min((body.height / 4).max(3));
         grid.put(0, body.y + lines, &"─".repeat(width), DIM);
         let list = Place {
@@ -1533,23 +1533,28 @@ enum Line {
     Blank,
 }
 
-fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
+/// What stands above the entries of a rank
+fn title(rank: i64) -> &'static str {
+    match rank {
+        0 => "QUICK DECISIONS",
+        1 => "NEEDS YOU FIRST",
+        3 => "YOU HAVE ANSWERED",
+        4 => "CLOSED WITH A REPORT",
+        FOR_OTHERS => "WAIT FOR OTHERS",
+        FOR_WORKER => "WAIT FOR THEIR WORKER",
+        _ => "NEEDS YOU",
+    }
+}
+
+fn list_rows(entries: &[Entry]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut rank = None;
     for (at, entry) in entries.iter().enumerate() {
-        if with_titles && rank != Some(entry.rank) {
+        if rank != Some(entry.rank) {
             if rank.is_some() {
                 lines.push(Line::Blank);
             }
-            lines.push(Line::Title(match entry.rank {
-                0 => "QUICK DECISIONS",
-                1 => "NEEDS YOU FIRST",
-                3 => "YOU HAVE ANSWERED",
-                4 => "CLOSED WITH A REPORT",
-                FOR_OTHERS => "WAIT FOR OTHERS",
-                FOR_WORKER => "WAIT FOR THEIR WORKER",
-                _ => "NEEDS YOU",
-            }));
+            lines.push(Line::Title(title(entry.rank)));
             rank = Some(entry.rank);
         }
         lines.push(Line::Entry(at));
@@ -1557,21 +1562,37 @@ fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
     lines
 }
 
+/// Put the part of the list there that has room. The chosen entry is always in it, with the title of its section above
+/// it. How many entries are missing is in the last line.
 fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: &Reader) {
-    let mut lines = list_rows(entries, true);
-    if lines.len() > place.height {
-        lines = list_rows(entries, false);
-    }
-    // What does not fit is a number in the last line, and the chosen one is always there.
+    let mut lines = list_rows(entries);
     let is_cut = lines.len() > place.height;
+    // A list that is cut has at least three lines: a title, the chosen entry, and how many are missing.
     let room = place.height - usize::from(is_cut);
-    let first = reader.at.saturating_sub(room / 2);
-    let first = if is_cut {
-        first.min(lines.len() - room)
-    } else {
-        0
-    };
-    for (line, y) in lines.iter().skip(first).zip(place.y..place.y + room) {
+    let mut first = 0;
+    if is_cut {
+        let is_at = |line: &Line| matches!(line, Line::Entry(at) if *at == reader.at);
+        let chosen = lines.iter().position(is_at).unwrap_or(0);
+        // What was answered or waits for others does not push out what needs the person, unless they go down to it.
+        let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].rank < 3);
+        let end = lines.iter().rposition(needs).map_or(0, |at| at + 1);
+        first = chosen
+            .saturating_sub(room / 2)
+            .min(end.saturating_sub(room))
+            .max((chosen + 1).saturating_sub(room));
+        // The first line is for a title. If nothing of its section would be below it, the next section begins there.
+        if matches!(lines[first + 1], Line::Blank) {
+            first += 1;
+        }
+        if matches!(lines[first], Line::Blank) {
+            first += 1;
+        }
+        if let Line::Entry(at) = lines[first] {
+            lines[first] = Line::Title(title(entries[at].rank));
+        }
+    }
+    let shown = &lines[first..lines.len().min(first + room)];
+    for (line, y) in shown.iter().zip(place.y..) {
         match line {
             Line::Blank => {}
             Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(INK))),
@@ -1581,8 +1602,13 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
         }
     }
     if is_cut {
-        let below = lines.len() - first - room;
-        let text = match (first, below) {
+        let mut there = shown.iter().filter_map(|line| match line {
+            Line::Entry(at) => Some(*at),
+            _ => None,
+        });
+        let above = there.next().unwrap_or(0);
+        let below = entries.len() - 1 - there.last().unwrap_or(above);
+        let text = match (above, below) {
             (0, below) => format!("{below} more below"),
             (above, 0) => format!("{above} more above"),
             (above, below) => format!("{above} more above, {below} below"),
