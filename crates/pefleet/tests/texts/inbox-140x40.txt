@@ -30,11 +30,11 @@
                                              │ MORE
                                              │   https://example.com/web/issues/12
                                              │
-                                             │ Answer in the chat of "web": search
+                                             │ HOW
+                                             │   pefleet approve search
+                                             │
+                                             │ Or say yes or no in the chat of "web": search
                                              │
                                              │
                                              │
-                                             │
-                                             │
-                                             │
- ↑↓ choose   d diff   q quit
+ j/k choose   a write   d diff   q quit

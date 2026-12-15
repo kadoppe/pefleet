@@ -2,6 +2,8 @@
 //! the cards that belong to none of them. The queues say what there is, and cards only say what it is about. So nothing is
 //! missing because nobody has written a card.
 //!
+//! What the person has answered stays in the list until an agent has said what came of it, and for a while after that.
+//!
 //! The objects are only for the view in `top/`. No command prints them, so none of their keys are promised.
 
 use std::collections::BTreeMap;
@@ -10,12 +12,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::cards::{self, Card, Fit, Stop};
+use pefleet_kernel::cards::{self, Answer, Card, Fit, Kind, Stop};
 use pefleet_kernel::json::text;
 use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
-use crate::cards::Cards;
+use crate::cards::{Cards, counts, id};
 use crate::engine::now;
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, needs_person};
@@ -30,6 +32,12 @@ const FIRST_PATIENCE: Duration = Duration::from_millis(2500);
 /// The most characters of the first line of a prompt. Some prompts are a single line.
 const FIRST_LINE: usize = 200;
 
+/// For how many seconds the person sees what came of an answer
+const DONE: i64 = 86400;
+/// The places in the list of what was answered, and of what came of it. The ranks of the kernel are before these.
+const ANSWERED: u8 = 3;
+const CLOSED: u8 = 4;
+
 /// How the work of a goal is, as far as anybody can tell
 struct Work {
     at: Time,
@@ -37,21 +45,29 @@ struct Work {
     files: String,
 }
 
+/// The goal, the `id` of its card, and how the work is
+type Found = (String, String, Work);
+
 /// What is known about the work of the goals with a card. Another thread finds it out, because git can take long, and the
 /// list must not wait for that: a goal needs the person whether or not its card is still right.
 #[derive(Default)]
 struct Works {
-    /// For each goal, the card for which somebody has looked, and what was found
-    known: BTreeMap<String, (Card, Work)>,
+    /// For each goal, the `id` of the card for which somebody has looked, and what was found. An answer changes the card, but
+    /// not what it is about.
+    known: BTreeMap<String, (String, Work)>,
     /// As long as a thread is at it
-    answers: Option<Receiver<(Card, Work)>>,
+    answers: Option<Receiver<Found>>,
     has_asked: bool,
 }
 
 impl Works {
     /// Bring this up to date for these goals, as far as it goes within a moment.
     fn learn(&mut self, settings: &Arc<Settings>, wanted: &[(&Goal, &Card)], now: Time) {
-        let is_wanted = |card: &Card| wanted.iter().any(|(_, other)| *other == card);
+        let wanted: Vec<(&Goal, String)> = wanted
+            .iter()
+            .map(|(goal, card)| (*goal, id(card)))
+            .collect();
+        let is_wanted = |card: &String| wanted.iter().any(|(_, other)| other == card);
         self.known.retain(|_, (card, _)| is_wanted(card));
         let mut patience = Duration::ZERO;
         if self.answers.is_none() {
@@ -60,8 +76,8 @@ impl Works {
                 known.is_none_or(|(_, work)| !(work.at..work.at + LOOK_AGAIN).contains(&now))
             };
             let due = wanted.iter().filter(|(goal, _)| is_old(goal));
-            let due: Vec<(Goal, Card)> = due
-                .map(|(goal, card)| ((*goal).clone(), (*card).clone()))
+            let due: Vec<(Goal, String)> = due
+                .map(|(goal, card)| ((*goal).clone(), card.clone()))
                 .collect();
             if !due.is_empty() {
                 self.answers = Some(ask(settings.clone(), due));
@@ -75,8 +91,8 @@ impl Works {
         let begun = Instant::now();
         while let Some(answers) = &self.answers {
             match answers.recv_timeout(patience.saturating_sub(begun.elapsed())) {
-                Ok((card, work)) if is_wanted(&card) => {
-                    self.known.insert(card.name.clone(), (card, work));
+                Ok((goal, card, work)) if is_wanted(&card) => {
+                    self.known.insert(goal, (card, work));
                 }
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => break,
@@ -86,7 +102,7 @@ impl Works {
     }
 }
 
-fn ask(settings: Arc<Settings>, due: Vec<(Goal, Card)>) -> Receiver<(Card, Work)> {
+fn ask(settings: Arc<Settings>, due: Vec<(Goal, String)>) -> Receiver<Found> {
     let (to, answers) = mpsc::channel();
     let work = move || {
         for (goal, card) in due {
@@ -95,7 +111,7 @@ fn ask(settings: Arc<Settings>, due: Vec<(Goal, Card)>) -> Receiver<(Card, Work)
                 files: facts::artifacts(&settings, &goal),
                 at: now(),
             };
-            if to.send((card, work)).is_err() {
+            if to.send((goal.id().into(), card, work)).is_err() {
                 return;
             }
         }
@@ -134,7 +150,11 @@ impl Watcher {
         let (problem, is_open, mut entries) = match self.queue.read() {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
-                (Some(why.clone()), true, about_goals.map(alone).collect())
+                (
+                    Some(why.clone()),
+                    true,
+                    about_goals.map(|card| alone(card, now)).collect(),
+                )
             }
             Ok(queue) => {
                 let cards = own.iter().filter_map(|card| {
@@ -142,14 +162,32 @@ impl Watcher {
                     Some((goal, card))
                 });
                 let cards: BTreeMap<&str, &Card> = cards.collect();
-                let entries = of_queue(settings, queue, &cards, &mut self.works, now);
+                let mut entries = of_queue(settings, queue, &cards, &mut self.works, now);
+                let left = cards.into_values().filter(|card| {
+                    card.answers.last().is_some_and(|last| counts(last, now))
+                        && !entries
+                            .iter()
+                            .any(|entry| entry["card"]["name"] == *card.name)
+                });
+                let left = left.map(|card| {
+                    let mut entry = alone(card, now);
+                    let goal = queue.goal(&card.name);
+                    entry["moved_on"] = (card.fit(goal, None, None) == Fit::Over).into();
+                    entry["fit"] = json!(Fit::Now);
+                    entry
+                });
+                let left: Vec<Value> = left.collect();
+                entries.extend(left);
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
                 (queue.check_usable().err(), is_open, entries)
             }
         };
         let questions = own.iter().filter(|card| card.goal.is_none());
-        entries.extend(questions.map(alone));
+        entries.extend(questions.map(|card| alone(card, now)));
+        let closed = self.cards.closed_since(now - DONE).into_iter();
+        let closed = closed.filter(|(_, card)| card.home.as_ref() == Some(&self.home));
+        entries.extend(closed.map(|(at, card)| over(&card, at)));
         json!({
             "as_of": now,
             "queue": {"name": settings.project_name(), "home": self.home, "problem": problem},
@@ -195,7 +233,7 @@ fn of_queue(
         let first_line = lines.find(|line| !line.is_empty()).unwrap_or_default();
         let first_line: String = first_line.chars().take(FIRST_LINE).collect();
         let has_place = goal.text("pane").is_some() || goal.text("workspace").is_some();
-        entries.push(json!({
+        let mut entry = json!({
             "name": id,
             "goal": id,
             "first_line": first_line,
@@ -214,15 +252,19 @@ fn of_queue(
             }),
             // Has git said nothing about it?
             "unchecked": card.is_some() && work.is_none_or(|work| work.tip.is_none()),
-        }));
+        });
+        if let Some(card) = card {
+            add_answer(&mut entry, card, now);
+        }
+        entries.push(entry);
     }
     entries
 }
 
 /// An entry that is known only from its card: a question that is about no goal, or a goal of which nobody knows how it is
-fn alone(card: &Card) -> Value {
+fn alone(card: &Card, now: Time) -> Value {
     let since = card.stop.as_ref().and_then(|stop| stop.since);
-    json!({
+    let mut entry = json!({
         "name": card.name,
         "goal": card.goal,
         "place": card.home.as_ref().or(card.dir.as_ref()),
@@ -231,7 +273,69 @@ fn alone(card: &Card) -> Value {
         "needs_person": card.stop,
         "card": card,
         "fit": card.goal.is_none().then_some(Fit::Now),
-    })
+    });
+    add_answer(&mut entry, card, now);
+    entry
+}
+
+/// What the person can answer to a card, and what they have answered
+fn add_answer(entry: &mut Value, card: &Card, now: Time) {
+    entry["id"] = id(card).into();
+    let last = card.answers.last();
+    let is_waiting = card.waiting_answer().is_some();
+    let is_open = last.is_none_or(|last| !counts(last, now));
+    let fits = |answer, option| {
+        let answer = Answer {
+            answer,
+            option,
+            text: "any".into(),
+            at: now,
+            via: String::new(),
+            taken_at: None,
+            taken_by: None,
+        };
+        card.may_answer(&answer).is_ok()
+    };
+    let options = match is_open && fits(Kind::Option, Some(1)) {
+        true => &card.text.options[..],
+        false => &[],
+    };
+    entry["keys"] = json!({
+        "yes": is_open && fits(Kind::Yes, None),
+        "no": is_open && fits(Kind::No, None),
+        "options": options,
+        "text": fits(Kind::Text, None),
+        "back": is_waiting,
+    });
+    let Some(last) = last else { return };
+    let state = match last.taken_at {
+        None => "waiting",
+        Some(_) if is_open => "forgotten",
+        Some(_) => "taken",
+    };
+    entry["answered"] = json!({"state": state, "given": given(last), "taken_at": last.taken_at});
+    if !is_open {
+        entry["rank"] = ANSWERED.into();
+        entry["since"] = last.at.into();
+    }
+}
+
+/// An answer as the view has it. It remembers those that it has taken itself, and compares them with this.
+pub fn given(answer: &Answer) -> Value {
+    json!({"answer": answer.answer, "option": answer.option, "text": answer.text, "at": answer.at, "via": answer.via})
+}
+
+/// A card that was closed with a report
+fn over(card: &Card, at: Time) -> Value {
+    let mut entry = alone(card, at);
+    entry["rank"] = CLOSED.into();
+    entry["since"] = at.into();
+    entry["closed_at"] = at.into();
+    entry["fit"] = json!(Fit::Now);
+    entry["keys"] = Value::Null;
+    entry["answered"] =
+        json!({"state": "closed", "given": card.answers.last().map(given), "report": card.report});
+    entry
 }
 
 /// The cards that belong to none of the queues with these homes: those of directories without a queue, and of queues that
@@ -239,6 +343,10 @@ fn alone(card: &Card) -> Value {
 pub fn others(cards: &Cards, homes: &[String]) -> Value {
     let mut all = cards.all();
     all.retain(|card| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
-    let entries: Vec<Value> = all.iter().map(alone).collect();
-    json!({"as_of": now(), "queue": null, "no_daemon": false, "entries": entries})
+    let now = now();
+    let mut entries: Vec<Value> = all.iter().map(|card| alone(card, now)).collect();
+    let mut closed = cards.closed_since(now - DONE);
+    closed.retain(|(_, card)| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
+    entries.extend(closed.iter().map(|(at, card)| over(card, *at)));
+    json!({"as_of": now, "queue": null, "no_daemon": false, "entries": entries})
 }

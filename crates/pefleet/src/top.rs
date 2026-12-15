@@ -8,6 +8,7 @@
 mod all;
 mod choice;
 mod details;
+mod field;
 mod full;
 mod heads;
 pub mod inbox;

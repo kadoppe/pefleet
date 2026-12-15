@@ -27,12 +27,13 @@ use crate::options::{
     until_option, unused, with_terminals, with_text,
 };
 use crate::place::quoted;
+use crate::screen;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, author, card, cards, change, conf, daemon, doctor, facts, files, history, inbox,
-    insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds, state,
-    stop, tidy, times, tokens, top, wait,
+    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, history,
+    inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds,
+    state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -279,6 +280,8 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
 /// Everything that needs the person, from all queues. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     need_nothing("inbox", rest.len())?;
+    // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
+    let is_of_agent = engine.is_of_agent();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
     let git = engine.settings.git();
@@ -316,7 +319,31 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         look: Box::new(move |_| inbox::others(&all, &homes)),
     });
     if top::has_terminal() {
-        return ended(top::inbox::run(eyes, local_time, &show_diff));
+        let cards = cards()?;
+        let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
+        let via = format!("inbox {terminal} (pid {})", std::process::id());
+        let give = |entry: &Value, say: top::inbox::Say| {
+            use top::inbox::Say;
+            let say = match say {
+                Say::Yes => answer::Say::Yes,
+                Say::No => answer::Say::No,
+                Say::Option(number) => answer::Say::Option(number),
+                Say::Text(text) => answer::Say::Text(text),
+                Say::Back => answer::Say::Back,
+            };
+            answer::give(&cards, entry, say, &via)
+        };
+        let edit = |entry: &Value, text: &str| {
+            let set = |name| std::env::var(name).ok().filter(|editor| !editor.is_empty());
+            let editor = set("VISUAL").or_else(|| set("EDITOR"));
+            answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
+        };
+        let answering = (!is_of_agent).then_some(top::inbox::Answering {
+            give: &give,
+            edit: &edit,
+        });
+        let _open = answering.and_then(|_| cards.hold_open());
+        return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
     }
     say(top::inbox::text(eyes)?.trim_end());
     Ok(())

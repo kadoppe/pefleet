@@ -1,0 +1,40 @@
+ pefleet inbox   4 need you, 2 first                                      23:41
+ api: no daemon is running
+ HOLDS UP OTHERS
+ web/search                                                3 wait  gate      2h
+ api/import                                                1 waits parked   14m
+
+ THE OTHERS
+▌release-0-12                                                      card      1d
+ web/help-typo                                                     gate      5m
+────────────────────────────────────────────────────────────────────────────────
+ Release 0.12 this week?
+ release-0-12 · open for 1d00h · by "notes"
+
+ ABOUT
+   The last version is three weeks old.
+
+ DECIDE
+   This week, or wait for the next one?
+
+ RECOMMENDED
+   This week.
+
+ NOT SURE
+   Nobody has tried it on Linux.
+
+ Answer here, or in the chat of "notes": release-0-12
+
+
+
+
+
+
+
+
+
+
+ To the agent, about "Release 0.12 this week?"
+ │ qy1 dＡＢ
+ │ Ｃ
+ enter send   ^J new line   ^G editor   esc close
