@@ -179,7 +179,7 @@ Some things to know:
 |---|---|
 | `terminal_test_` | on every terminal, like `play` |
 | `test_` | once, like `play_on_one_terminal`. This group is called "general". It runs on the stand-in for Herdr, but nothing in it is a test of Herdr |
-| `herdr_test_`, `rex_test_`, `tmux_test_` | only on this terminal, because only that one can do it or the test needs it |
+| `herdr_test_`, `rex_test_`, `tmux_test_`, `orca_test_` | only on this terminal, because only that one can do it or the test needs it |
 
 If a general test is added, removed or renamed, the script runs nothing until `GENERAL_TESTS` is changed too, and says to what. Before you do that, ask yourself whether the new test is about the terminal.
 
