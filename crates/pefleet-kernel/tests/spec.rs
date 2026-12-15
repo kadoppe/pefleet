@@ -1,5 +1,6 @@
 //! Runs the rule data in `spec/`. `spec/README.md` describes the format.
 
+use pefleet_kernel::card_times::{Kept, Record};
 use pefleet_kernel::compare::compare;
 use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::same;
@@ -109,6 +110,10 @@ struct View {
     waits_for: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     for_person: BTreeMap<String, Value>,
+    #[serde(default)]
+    turn: BTreeMap<String, Value>,
+    #[serde(default)]
+    waits_elsewhere: BTreeMap<String, Value>,
     #[serde(default)]
     gate_note: BTreeMap<String, Value>,
     #[serde(default)]
@@ -313,6 +318,14 @@ fn wrong_views(case: &View) -> Vec<String> {
     for (id, expected) in &case.for_person {
         let answer = json!(goal(id).for_person());
         answers.push((format!("for_person of {id}"), expected.clone(), answer));
+    }
+    for (id, expected) in &case.turn {
+        let answer = json!(goal(id).turn(&case.config));
+        answers.push((format!("turn of {id}"), expected.clone(), answer));
+    }
+    for (id, expected) in &case.waits_elsewhere {
+        let answer = json!(goal(id).waits_elsewhere(&case.config, case.now));
+        answers.push((format!("waits_elsewhere of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
         let answer = json!(goal(id).gate_note(&case.config));
@@ -592,6 +605,25 @@ fn a_card_has_room_for_a_text_in_any_language() {
     assert!(!text(101, 1));
 }
 
+/// Without braces and escapes, for an agent that may not run a command with JSON in it
+#[test]
+fn a_card_can_be_written_in_lines() {
+    let read = |text: &str| cards::from_lines(text);
+    let written = "\ntitle: Tags: yes?\nabout: One\n\n  it's \"two\"\ndecide:\nThis\nrecommend: R\nunsure: U\nmore: a.md\n\n- https://b";
+    let expected = json!({"title": "Tags: yes?", "about": "One\n\n  it's \"two\"", "decide": "This", "recommend": "R",
+        "unsure": "U", "more": ["a.md", "https://b"]});
+    assert_eq!(read(written), Some(Ok(expected.clone())));
+    assert!(cards::Text::read(&expected, true).is_ok());
+    assert_eq!(
+        read("options:\n- Old\n- New\nyes: 1"),
+        Some(Ok(json!({"options": ["Old", "New"], "yes": 1})))
+    );
+    assert_eq!(read("{\"title\": 1}"), None);
+    assert_eq!(read("Title\ntitle: T"), None);
+    let twice = read("title: T\nabout: A\ntitle: again");
+    assert_eq!(twice, Some(Err("title is there twice".into())));
+}
+
 /// `insights.json`: what a history means
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -602,9 +634,34 @@ struct History {
     steps: Value,
     lines: Vec<Value>,
     #[serde(default)]
+    cards: Vec<CardOf>,
+    /// Cards that were closed before this may be missing.
+    #[serde(default)]
+    cards_since: Option<i64>,
+    #[serde(default)]
     looks: Vec<Look>,
     #[serde(default)]
     compares: Vec<Compare>,
+}
+
+/// A card in short. `gate` is the step at which its goal waits. Without it, a card about a goal is about a park.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardOf {
+    name: String,
+    #[serde(default)]
+    question: bool,
+    gate: Option<String>,
+    since: Option<i64>,
+    /// When the step before the gate began, if the card was written there
+    after: Option<i64>,
+    /// The goal with which a question ends
+    with: Option<String>,
+    asked: i64,
+    /// Each as `[at, taken_at]`
+    #[serde(default)]
+    answers: Vec<(i64, Option<i64>)>,
+    closed: Option<i64>,
 }
 
 /// Two periods side by side
@@ -656,6 +713,26 @@ fn insight_data() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+fn record_of(case: &History) -> Record {
+    let cards = case.cards.iter().map(|card| {
+        let why = if card.gate.is_some() { "gate" } else { "park" };
+        let stop = json!({"why": why, "gate": card.gate, "since": card.since, "after": card.after});
+        let answer = |(at, taken): &(i64, Option<i64>)| json!({"answer": "text", "text": "a", "at": at, "via": "", "taken_at": taken});
+        let answers: Vec<Value> = card.answers.iter().map(answer).collect();
+        let whole = json!({"name": card.name, "title": "T", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+            "goal": (!card.question).then_some(&card.name), "stop": if card.question { Value::Null } else { stop },
+            "with": card.with, "from": "", "asked_at": card.asked, "answers": answers});
+        Kept {
+            card: serde_json::from_value(whole).expect(&case.name),
+            closed_at: card.closed,
+        }
+    });
+    Record {
+        since: case.cards_since,
+        cards: cards.collect(),
+    }
+}
+
 /// The queue as it is now. A goal without steps has those of the case.
 fn queue_of(case: &History, goals: &[Value]) -> Queue {
     let mut goals = goals.to_vec();
@@ -677,12 +754,21 @@ fn comparison_data() {
 
 fn wrong_comparisons(case: &History) -> Vec<String> {
     let past = Past::read(whole_lines(case).into_iter());
+    let cards = record_of(case);
     let name = &case.name;
     let mut wrong = Vec::new();
     for (i, two) in case.compares.iter().enumerate() {
         let queue = queue_of(case, &two.goals);
-        let look =
-            |[from, to]: [i64; 2]| find(&past, &queue, &two.config, Period { from, to }, two.as_of);
+        let look = |[from, to]: [i64; 2]| {
+            find(
+                &past,
+                &queue,
+                Some(&cards),
+                &two.config,
+                Period { from, to },
+                two.as_of,
+            )
+        };
         let found = json!(compare(look(two.before), look(two.after)));
         if let Some(path) = differs(&two.expect, &found) {
             wrong.push(format!(
@@ -712,6 +798,7 @@ fn wrong_comparisons(case: &History) -> Vec<String> {
 
 fn wrong_looks(case: &History) -> Vec<String> {
     let past = Past::read(whole_lines(case).into_iter());
+    let cards = record_of(case);
     let mut wrong = Vec::new();
     for (i, look) in case.looks.iter().enumerate() {
         let queue = queue_of(case, &look.goals);
@@ -719,7 +806,14 @@ fn wrong_looks(case: &History) -> Vec<String> {
             from: look.from,
             to: look.to,
         };
-        let found = find(&past, &queue, &look.config, period, look.as_of);
+        let found = find(
+            &past,
+            &queue,
+            Some(&cards),
+            &look.config,
+            period,
+            look.as_of,
+        );
         let mut check = |what: &str, expected: &Value, actual: Value| {
             if let Some(path) = differs(expected, &actual) {
                 let name = &case.name;

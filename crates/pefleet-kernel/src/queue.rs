@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::json::{self, Map, get, int, items, truthy};
 use crate::status::{
-    CheckRun, Conditions, Delivery, Errand, ParkedBy, Phase, Request, Status, Time,
+    CheckRun, Conditions, Delivery, Errand, FailedStart, ParkedBy, Phase, Request, Status, Time,
 };
 use crate::text::QUICK_DECISION;
 use serde::{Deserialize, Serialize};
@@ -240,6 +240,11 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("sent_at", Type::Number),
     ("sender", Type::Number),
 ];
+const FAILED_START_KEYS: &[(&str, Type)] = &[
+    ("token", Type::Text),
+    ("again_at", Type::Number),
+    ("why", Type::Text),
+];
 const CHECK_RUN_KEYS: &[(&str, Type)] = &[
     ("phase", Type::Text),
     ("index", Type::Position),
@@ -320,6 +325,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("prompted_step", Type::Number),
     ("command_wait", Type::Text),
     ("errand", Type::Keys(ERRAND_KEYS)),
+    ("failed_start", Type::Keys(FAILED_START_KEYS)),
     ("errands", Type::List(&[("key", Type::Text)])),
     ("feedback", Type::List(&[("step", Type::Text)])),
     (
@@ -579,6 +585,25 @@ impl Goal {
     pub fn is_launching(&self) -> bool {
         self.status() == Status::Launching || self.errand_launching()
     }
+    /// The first attempt of the launch that is under way, if that has failed. A version that knows nothing of the record
+    /// can have left it behind, but every request has a new token.
+    pub fn failed_start(&self) -> Option<FailedStart> {
+        let record = self.get("failed_start");
+        let current = self.is_launching()
+            && record.is_object()
+            && json::same(get(record, "token"), self.get("token"));
+        current.then(|| FailedStart {
+            again_at: Some(get(record, "again_at"))
+                .filter(|at| at.is_number())
+                .map(int),
+            why: get(record, "why").as_str().unwrap_or_default().into(),
+        })
+    }
+    /// Is the goal launching, but nobody is at it, because it waits for the other attempt?
+    pub fn waits_to_start_again(&self) -> bool {
+        self.failed_start()
+            .is_some_and(|failed| failed.again_at.is_some())
+    }
     /// Is an errand on its way to a worker that is there?
     pub fn errand_sending(&self) -> bool {
         self.has_errand() && !self.errand_sent() && !self.errand_launching()
@@ -669,12 +694,14 @@ impl Goal {
     /// What the person at the current gate has to know: the above, which somebody has typed for this goal and is left as
     /// it is, and what the pipeline says
     pub fn gate_note(&self, config: &Config) -> Option<String> {
-        let step = self.cur_step();
-        let of_step = step.as_ref().map(|step| step.get("note"));
-        let of_step = of_step.filter(|note| json::truthy(note)).map(json::text);
-        let of_step = of_step.map(|note| self.fill_in(&note, config));
+        let of_step = self.cur_step().and_then(|step| self.note_of(&step, config));
         let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
+    }
+    /// What the pipeline says about one of the gates of this goal
+    pub fn note_of(&self, gate: &Step, config: &Config) -> Option<String> {
+        let note = Some(gate.get("note")).filter(|note| json::truthy(note));
+        note.map(|note| self.fill_in(&json::text(note), config))
     }
     /// Is the goal at a gate that its pipeline calls a quick decision? Not if a check of a later step wants somebody to look
     /// again: that is a review, whatever the gate was before. No rule depends on this, only what people see.
@@ -766,6 +793,11 @@ impl Goal {
     }
     pub fn cur_step(&self) -> Option<Step<'_>> {
         self.step(self.step_idx())
+    }
+    /// The gate that comes right after the current step. An errand is no step, so none comes after it.
+    pub fn next_gate(&self) -> Option<Step<'_>> {
+        let next = self.step(self.step_idx().checked_add(1)?);
+        next.filter(|step| step.is_gate() && !self.has_errand())
     }
     /// The name of the current step, for a text or as a key
     pub fn step_name(&self) -> String {

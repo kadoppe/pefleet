@@ -51,7 +51,8 @@ pending ----> launching ----> running ----> done
 park". The only thing that can happen without one is that it goes back to a gate. See "Landing". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
 the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
-sent goes back to `waiting`.
+sent goes back to `waiting`. One that has failed for a reason that may pass stays `launching` until there is another
+attempt. See "Starting" under the differences between the terminals.
 
 ## Why dependencies and resources are declared separately
 
@@ -821,9 +822,23 @@ The differences between the terminals stay inside the backend functions.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
   be ready yet, so a failed start is worth retrying. Herdr calls an agent ready if it shows nothing unusual
   for 3 seconds, so the driver also waits until the agent reads its terminal. Under Rex, the agent is the block's own
-  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+  command. If it exits at startup, there is nothing left to retry in at once.
   Orca types a line into a login shell, which may be any. So the line has only what all shells read in the
   same way, and the shell ends with the agent. Otherwise it would run the next request as commands.
+  Some failures pass by themselves, and a person who finds the goal parked would only type `continue`. So there is
+  one more attempt after a while, but only if there is a sign for that. An agent that has ended says why in words that
+  change with its versions, so nobody reads them. Its program is asked instead: is the file still the one from before
+  the start, and does it answer a harmless question? A wrong argument changes neither. After a time limit, the
+  agent may be there. So the terminal is asked again, an agent that has come is used, and where something may
+  still run, nothing is started. A second attempt that fails parks the goal, because then a third one would
+  probably not help.
+  No round waits for that minute. The goal has a record of when the attempt is due, and stays `launching`. So it keeps
+  its slot, for two reasons. A goal that came in its place would start the same program and most likely fail too, until
+  the whole queue waits. And an agent that is only late takes that slot already. The record also tells the next daemon
+  that the next start is a second attempt, so that it looks at the old place first, and that nobody was in
+  the middle of a launch, for which it would park the goal.
+  An agent that runs and does not accept input in time gets no more of it. It has had a minute, and most of them show a
+  screen that a person has to answer.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
@@ -1597,8 +1612,27 @@ only say where the branch was when the card was written, and not that somebody h
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
 
+The worker of the step before a gate writes the first card, because it knows the work best, and often nobody else is
+there to write one. It does so before it declares completion. Until then the goal is not at the gate, so nobody sees the gate
+first and its card later, and pefleet never has to wait for a card, which could hide a goal. Nobody knows the time of arrival
+yet, so such a card names the time at which the step before the gate began. A rejection begins the step anew, and the old card is over.
+The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
+recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
+
+pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
+It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
+The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
+would need another permission. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
+if it is allowed. Both were tried with Claude Code 2.1.347.
+
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
+
+How a card is written decides how fast it can be read, and what is good style differs between languages and people.
+So a program of the person can look at the text before the card is stored, and the agent has to change what it finds.
+That program does not rewrite anything: a yes covers exactly what the card says, so the words have to be those of
+the agent that acts on them. And if the program fails, the card is stored all the same. A question that is badly
+written is better than one that never arrives.
 
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
@@ -1609,10 +1643,35 @@ does not carry it out: a question can be about anything, and only the one who ha
 yes. Nothing is typed into the chat of the agent either, because pefleet cannot see whether something else has the
 keys there.
 
+A yes or no at a gate is the exception. What follows from it is known, so it goes to pefleet, as a verdict like one
+from outside, and no agent decides in between. It works when no session runs, such as in the night. The view does not
+change the queue itself, because it is open for days and can be older than the pefleet that writes the queue by now.
+The form of a verdict is promised.
+
+Such a yes lands work, and a key is quicker than a thought. So the view remembers what it has shown: the stop, the
+card, the commit, and the files that the last step had to write. All of that is looked up again when the person
+confirms, and any difference is a refusal with its reason. The commit and a fingerprint of the files go into the
+verdict, so the round compares them once more. That matters because a watcher can send the worker on an errand after
+the yes, which waits until the errand has ended. Without a daemon nobody can answer, because the file would lie there
+until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
+compares only the stop, since more work does not make it wrong.
+
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
 the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the
 answer, so nobody acts on that line.
+
+A program can ask too, such as a watcher that has found a comment on a pull request. Its card says who reads the
+answer, and then no agent does: the one that looks first would use the answer up, and the program would wait for ever.
+So an answer can start something without an agent that judges it before. For pefleet nothing is different. The kernel
+says what fits a card and whether it is over, and no decision about a goal looks at one. But the text has to be more exact: a
+person who says yes to a program gets what the program does, and not what they meant. The name of the program is there
+against accidents. It is no lock, for the same reason as above.
+
+A program can read its answer again, and for an agent that would be a mistake. An agent that comes second does not know
+what the first one did. A watcher comes again as a matter of course, because its worker was busy or the network was
+down, and it is built to go on where it has stopped. It also has no session by which one could know it. Such a card can
+end with a goal, because nobody is there who would close it when the goal is done.
 
 An answer proves little about who gave it. Workers run as the same user, so whatever the view can write, they can
 write too. A password or a signature in between would be in their reach as well. So no command gives an answer, the

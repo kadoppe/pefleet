@@ -22,10 +22,13 @@ waited to start, per goal done        -            0s          -
 at gates, per goal done               1m03s        1m03s       0s
 nobody worked while goals were there  1%           2%          +1 point
 
+CARDS                                 BEFORE       AFTER       DIFFERENCE
+gates without a card, per goal done   1m03s (15)   1m03s (13)  0s
+
 AGAIN, PER 100 VISITS TO THE STEP     BEFORE       AFTER       DIFFERENCE
 sent back from look                   20 (15)      23 (13)     +3
 
-(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+(N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
 $ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 11:00
 BEFORE  2026-12-12 12:00:00 to 2026-12-12 15:00:00, 3h00m, limit 2
 AFTER   2026-12-12 15:00:00 to 2026-12-12 16:30:00, 1h30m, limit 4
@@ -51,38 +54,44 @@ waited to start, per goal done        -            0s          -
 at gates, per goal done               1m03s        1m03s       0s
 nobody worked while goals were there  0%           2%          +2 points
 
+CARDS                                 BEFORE       AFTER       DIFFERENCE
+gates without a card, per goal done   1m03s (15)   1m03s (13)  0s
+
 AGAIN, PER 100 VISITS TO THE STEP     BEFORE       AFTER       DIFFERENCE
 sent back from look                   20 (15)      23 (13)     +3
 
-(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+(N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
 $ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 15:08 --compare-since 2026-12-12 12:00
 Cannot tell whether anything is different: 4 goals done after, and it takes at least 10
 BEFORE  2026-12-12 12:00:00 to 2026-12-12 15:00:00, 3h00m, limit 2
 AFTER   2026-12-12 15:00:00 to 2026-12-12 15:08:00, 8m00s, limit 4
 
-GOALS                              BEFORE       AFTER      DIFFERENCE
-done                               12           4          -8
-done per 24 hours                  96           720        +624
-done after `look`                  100%         100%       0 points
+GOALS                                BEFORE       AFTER      DIFFERENCE
+done                                 12           4          -8
+done per 24 hours                    96           720        +624
+done after `look`                    100%         100%       0 points
 
-WAITED, PER GOAL DONE              BEFORE       AFTER      DIFFERENCE
-db, while step test used it        11m00s (11)  38s (5)    -10m22s
-total                              11m00s (11)  38s (5)    -10m22s
+WAITED, PER GOAL DONE                BEFORE       AFTER      DIFFERENCE
+db, while step test used it          11m00s (11)  38s (5)    -10m22s
+total                                11m00s (11)  38s (5)    -10m22s
 
-WORKED, PER VISIT TO THE STEP      BEFORE       AFTER      DIFFERENCE
-work                               1m38s (15)   2m30s (6)  +52s
-test                               3m00s (12)   1m12s (5)  -1m48s
+WORKED, PER VISIT TO THE STEP        BEFORE       AFTER      DIFFERENCE
+work                                 1m38s (15)   2m30s (6)  +52s
+test                                 3m00s (12)   1m12s (5)  -1m48s
 
-SLOTS, READY AND PERSON            BEFORE       AFTER      DIFFERENCE
-all slots taken                    7%           0%         -7 points
-ready to start at the end          -            1          -
-waited to start, per goal done     -            0s         -
-at gates, per goal done            1m03s        1m03s      0s
+SLOTS, READY AND PERSON              BEFORE       AFTER      DIFFERENCE
+all slots taken                      7%           0%         -7 points
+ready to start at the end            -            1          -
+waited to start, per goal done       -            0s         -
+at gates, per goal done              1m03s        1m03s      0s
 
-AGAIN, PER 100 VISITS TO THE STEP  BEFORE       AFTER      DIFFERENCE
-sent back from look                20 (15)      0 (4)      -20
+CARDS                                BEFORE       AFTER      DIFFERENCE
+gates without a card, per goal done  1m03s (15)   1m03s (5)  0s
 
-(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+AGAIN, PER 100 VISITS TO THE STEP    BEFORE       AFTER      DIFFERENCE
+sent back from look                  20 (15)      0 (4)      -20
+
+(N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
 $ pefleet insights --since 2026-12-12 15:00 --until 2026-12-12 16:30 --compare-since 2026-12-12 10:00 --compare-until 2026-12-12 11:00
 Cannot compare: nothing is recorded for the time before. What goals do is written to DIR/home/history.jsonl
 $ pefleet insights --since 2026-12-12 11:00 --until 2026-12-12 12:00 --compare-since 2026-12-12 10:00

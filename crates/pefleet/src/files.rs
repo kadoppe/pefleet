@@ -592,10 +592,17 @@ fn copy_content(
     Ok(())
 }
 
+/// The files of a goal itself. What its workers have reported is for [`remove_reports`], because some terminals find a
+/// worker by that.
 pub fn remove_goal_state(settings: &Settings, id: &str) {
     if let Some(dir) = state_path(settings, id) {
         let _ = fs::remove_dir_all(dir);
-        // What its workers have reported. One that still runs goes on without it.
+    }
+}
+
+/// What the workers of a goal have reported. One that still runs goes on without it.
+pub fn remove_reports(settings: &Settings, id: &str) {
+    if state_path(settings, id).is_some() {
         let _ = fs::remove_dir_all(settings.workers().join(id));
     }
 }

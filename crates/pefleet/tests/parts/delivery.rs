@@ -9,8 +9,8 @@ use common::{Stage, pace, root, script, warn, write};
 use pefleet::drivers::delivery::{Delivery, deliver};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Fact, LaunchSpec, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, StartError,
-    Status, Terminal, Worker,
+    Fact, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker,
 };
 
 /// The answers that are left, whether the agent starts to work after a `send`, and the calls so far
@@ -44,10 +44,10 @@ impl Terminal for Scripted {
     fn look(&self, _: &Probe) -> Look {
         unreachable!()
     }
-    fn open(&self, _: &Opening) -> Result<Place, String> {
+    fn open(&self, _: &Opening) -> Result<Place, StartError> {
         unreachable!()
     }
-    fn start(&self, _: &Worker, _: &LaunchSpec) -> Result<(), StartError> {
+    fn wait_for_input(&self, _: &Worker) -> Result<(), StartError> {
         unreachable!()
     }
     fn read(&self, _: &Worker) -> Option<String> {

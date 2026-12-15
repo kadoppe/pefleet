@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use pefleet_kernel::follow::{Next, NextMove};
+use pefleet_kernel::follow::{self, Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
-use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, waiting_for};
+use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, one_line, waiting_for};
 use pefleet_kernel::waits::in_words;
 use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 
@@ -192,6 +192,7 @@ fn note(
             }
             Some(note)
         }
+        Status::Launching => starts_again(goal, now),
         Status::Waiting { .. } if !goal.pending_feedback().is_empty() => {
             Some("has feedback to address".into())
         }
@@ -213,6 +214,20 @@ fn note(
     }
 }
 
+/// Why the worker of a goal is not there yet, if its start has failed and there is another attempt
+fn starts_again(goal: &Goal, now: Time) -> Option<String> {
+    let failed = goal.failed_start()?;
+    let when = match failed.again_at {
+        Some(at) if at > now => format!("in {}", fmt_secs(at - now)),
+        Some(_) => "in the next round".into(),
+        None => "now".into(),
+    };
+    Some(format!(
+        "the agent did not start, another attempt {when}: {}",
+        one_line(&failed.why).trim_end()
+    ))
+}
+
 /// Who has the next move at a gate, as the follower has said
 struct Turn {
     /// For WAITING-ON
@@ -227,37 +242,33 @@ struct Turn {
 
 /// `None` without a follower, and for a goal that is not at a gate whose conditions have answered
 fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
-    let at_gate = matches!(goal.status(), Status::Gate { .. }) && !goal.asks_conditions();
-    if settings.follow.is_empty() || !at_gate {
-        return None;
-    }
-    let simply = |who| {
-        Some(Turn {
-            who,
-            lead: None,
-            gate_note: true,
-            old: None,
-        })
+    let turn = goal.turn(&settings.kernel)?;
+    let who = match turn {
+        follow::Turn::Person => "you",
+        follow::Turn::Merge => "the merge",
+        follow::Turn::Others => "others",
+        follow::Turn::Worker => "its worker",
+        follow::Turn::Unknown => "?",
     };
     if goal.has_errand() {
         // What was merged stays so. Any other move can be another one after the errand.
         let known = goal.next_move(&settings.kernel);
         let merged = known.filter(|known| known.next == Some(Next::Over));
         return Some(Turn {
-            who: "its worker",
+            who,
             lead: merged.map(|known| lead(&known, now)),
             gate_note: true,
             old: None,
         });
     }
-    if !goal.is_followed() {
-        return simply("you");
-    }
-    let Some(known) = goal.next_move(&settings.kernel) else {
-        return simply("?");
-    };
-    let Some(next) = known.next else {
-        return simply("you");
+    let known = goal.next_move(&settings.kernel);
+    let Some((next, known)) = known.and_then(|known| Some((known.next?, known))) else {
+        return Some(Turn {
+            who,
+            lead: None,
+            gate_note: true,
+            old: None,
+        });
     };
     let mut lead = lead(&known, now);
     if next == Next::Over {
@@ -270,16 +281,10 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
     let age = now - known.at;
     let old =
         (age > 3 * settings.kernel.watch_secs).then(|| format!("as of {} ago", fmt_secs(age)));
-    let (who, gate_note) = match next {
-        Next::You | Next::Over => ("you", true),
-        Next::Others => ("others", false),
-        Next::Merge => ("the merge", false),
-        Next::Worker => ("its worker", true),
-    };
     Some(Turn {
         who,
         lead: Some(lead),
-        gate_note,
+        gate_note: !matches!(next, Next::Others | Next::Merge),
         old,
     })
 }
@@ -432,6 +437,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
             false => "working on",
         };
         notes.push(format!("{doing} an errand from {watcher}: {line}"));
+        notes.extend(starts_again(goal, now));
         notes.extend(dialog(goal, now));
     }
     notes.extend(found_by_watchers(settings, queue, goal));

@@ -24,8 +24,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Act, Background, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe, Request,
-    Running, last_words, not_found, version_in,
+    Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe,
+    Request, Running, last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -104,7 +104,7 @@ impl Harness for ClaudeCode {
         if !self.is_claude() {
             return Login::Unknown;
         }
-        let args = self.launch(Some(own_args)).args;
+        let args = self.launch(Some(own_args), &[]).args;
         login::login(&Program::new(&self.kind), &args, dir, main, probe)
     }
 
@@ -142,13 +142,35 @@ impl Harness for ClaudeCode {
         asker(session.file_stem()?.to_str()?)
     }
 
-    fn launch(&self, own_args: Option<&str>) -> LaunchSpec {
+    /// `--allowedTools` adds to the settings of the person and to the same option in their arguments, and what they deny
+    /// stays denied (tried with 2.1.347). It is one word with a `=`, because without that it would take the words after it.
+    fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec {
         let words = self.args.split_whitespace();
         let own = own_args.unwrap_or_default().split_whitespace();
+        let allowed = allowed.iter().filter(|_| self.is_claude());
+        let allowed = allowed.map(|command| format!("--allowedTools=Bash({command}:*)"));
         LaunchSpec {
             kind: self.kind.clone(),
-            args: words.chain(own).map(String::from).collect(),
+            args: words.chain(own).map(String::from).chain(allowed).collect(),
         }
+    }
+
+    fn build(&self) -> Option<Build> {
+        Build::of(&Program::new(&self.kind))
+    }
+
+    /// In the middle of an update, there can be a program that only says what is missing. It fails at this harmless
+    /// question too, and one that does not like its arguments answers it. The terminal has a `PATH` of its own, so this
+    /// can be about another program, but then it changes only how soon a goal is parked.
+    fn is_in_flux(&self, before: Option<&Build>, probe: &Probe) -> bool {
+        let now = self.build();
+        if now.as_ref() != before {
+            return true;
+        }
+        // Another agent is never run, see `look`.
+        now.is_some()
+            && self.is_claude()
+            && Program::new(&self.kind).finish(&["--version"], probe) != End::Exited(0)
     }
 
     /// Other sessions may have files in the same directory, so only one that contains the token
