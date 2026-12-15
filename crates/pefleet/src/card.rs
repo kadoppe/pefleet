@@ -119,9 +119,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         text.may_stand_at(stop)?;
     }
     // This can take long, so it comes before the lock, and after everything that is refused at once.
-    let unchecked = match wish.as_is {
-        true => None,
-        false => unchecked(engine, &text)?,
+    let is_checked = !wish.as_is && !engine.settings.card_check().is_empty();
+    let seen = cards.same(&place.card(name, wish.goal.is_some(), 0));
+    let unchecked = match is_checked {
+        true => unchecked(engine, &text)?,
+        false => None,
     };
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
@@ -144,6 +146,15 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return told(format!("{name} has moved on in the meantime"));
     }
     let before = locked.same(&card);
+    if is_checked && before != seen {
+        if let Some(before) = &before {
+            need_no_answer(engine, before)?;
+        }
+        // Another session was faster. This text would undo what it has done.
+        return told(format!(
+            "the card {name} has changed while its new text was checked, so nothing was stored. See what is open with `pefleet inbox`, and then try again if this is still needed"
+        ));
+    }
     // After an answer, the same name is for another question.
     let is_first = before
         .as_ref()

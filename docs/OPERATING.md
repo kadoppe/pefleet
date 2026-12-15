@@ -317,6 +317,7 @@ pefleet card --close release-date --say "It is out."    # what came of the answe
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
+- If you have [a checker for the text of cards](#a-checker-for-the-text-of-cards), it can refuse one. `--as-is` stores the card without it.
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
@@ -341,7 +342,7 @@ This one needs no linter. It finds sentences with more than 120 characters:
 # pefleet-needs: jq
 set -euo pipefail   # an error ends this with a code that pefleet calls broken, never with "fine"
 long=$(jq -r '.card | {about, decide, recommend, unsure} | to_entries[] | .key as $key | .value // ""
-  | split("[.!?]\\s+|[。！？]"; null)[] | select(length > 120)
+  | split("[.!?]\\s+|[。！？\\n]"; null)[] | select(length > 120)
   | "\($key): a sentence has \(length) characters. Split it: \(.)"')
 if [ -n "$long" ]; then
   echo "$long"
@@ -349,7 +350,7 @@ if [ -n "$long" ]; then
 fi
 ```
 
-It is called as `NAME check`, at the top of the main checkout, with all settings in its environment and none about a goal. Without a queue, that is the directory where the agent is. Its standard input is one object with the texts of the card, and nothing else about it. All keys are there. `blocks` can be `null`, and `more` and `options` can be empty:
+It is called as `NAME check`, at the top of the main checkout, with all settings in its environment and none about a goal. Without a queue, that is where the queue would be looked for, such as the top of the repository. Its standard input is one object with the texts of the card, and nothing else about it. All keys are there. `blocks` can be `null`, and `more` and `options` can be empty:
 
 ```json
 {"card": {"title": "Let search include tags?", "about": "...", "decide": "...", "recommend": "...", "unsure": "...",
@@ -366,9 +367,10 @@ It is called as `NAME check`, at the top of the main checkout, with all settings
 - **It cannot change the card.** A yes of yours covers what the card says, so the agent has to have written it. A program that polishes a text can print its proposal and end with `10`. It must also end with `0` once the text is good enough.
 - **The agent can store a card against the findings,** with `--as-is`. Otherwise it would have to change a command or a name because a program does not know it.
 - **What it prints is an instruction to an agent,** as for a [check](EXTENSIONS.md#three-mistakes).
+- **If somebody changes, answers or closes the card of that name meanwhile,** the new text is refused, and the agent has to look first.
 - If the program asks a service, the text of your cards leaves your machine.
 
-To try one: `jq '{card: .}' card.json | .pefleet/extensions/card/japanese check; echo $?`. This passes on only the keys that are in the file.
+To try one: `jq '{card: .}' card.json | PEFLEET_CARD_LANGUAGE=Japanese .pefleet/extensions/card/japanese check; echo $?`. This passes on only the keys that are in the file, and no other settings.
 
 #### Reading an answer
 

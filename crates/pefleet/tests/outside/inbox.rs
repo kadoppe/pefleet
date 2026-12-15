@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
 use crate::common::write;
-use crate::scene::{Daemon, Scene, play_on_one_terminal};
+use crate::scene::{Daemon, Scene, play_on_one_terminal, under_test};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
@@ -560,6 +560,32 @@ fn a_checker_that_fails_keeps_no_card_from_the_person() {
             "{said}"
         );
         assert!(s.run("inbox").contains("\nLast\n"));
+    });
+}
+
+/// The checker does itself what another session can do while it runs.
+#[test]
+fn what_another_session_does_during_the_check_is_not_undone() {
+    play_on_one_terminal(|s| {
+        write_card(s, "Old");
+        s.run("card release card.json");
+        fs::rename(s.dir().join("card.json"), s.dir().join("old.json")).unwrap();
+        write_card(s, "New");
+        let pefleet = under_test();
+        let other = |words: &str| format!("'{}' {words} >&2 || exit 1", pefleet.display());
+
+        checker(s, &other("card release --as-is card.json"));
+        let said = s.refused("card release old.json");
+        assert!(said.contains("the card release has changed"), "{said}");
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("\nNew\n") && !shown.contains("\nOld\n"),
+            "{shown}"
+        );
+
+        checker(s, &other("card --close release"));
+        s.refused("card release old.json");
+        assert!(s.run("inbox").starts_with("nothing needs you\n"));
     });
 }
 
