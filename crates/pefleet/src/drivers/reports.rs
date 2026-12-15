@@ -139,7 +139,7 @@ impl Reports {
             trouble = look.trouble();
             sleep(second);
         }
-        Err(StartError::Unclear(format!(
+        Err(StartError::Final(format!(
             "the agent did not accept input within {rounds}s: {trouble}"
         )))
     }
@@ -152,15 +152,20 @@ impl Reports {
             env: self.env.clone(),
             patience: None,
         };
-        let answer = self.call(&program, &["--version"], &dir.join("version")).1;
+        let (end, answer) = self.call(&program, &["--version"], &dir.join("version"));
         let answer = String::from_utf8_lossy(&answer);
         let version = version(&answer).ok_or_else(|| {
             let answer = beginning(&answer);
-            StartError::Ended {
-                why: format!(
-                    "cannot tell the version of Claude Code: {shown} --version says \"{answer}\""
-                ),
-                at_once: false,
+            let why = format!(
+                "cannot tell the version of Claude Code: {shown} --version says \"{answer}\""
+            );
+            match end {
+                End::Exited(0) => StartError::Final(why),
+                // So it is while the program is being replaced. By the next question, that can be over.
+                _ => StartError::Passing {
+                    why,
+                    may_run: false,
+                },
             }
         })?;
         if version < OLDEST {

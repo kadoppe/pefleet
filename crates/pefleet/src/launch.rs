@@ -178,26 +178,35 @@ impl Engine {
             && self.may_pass(error, build.as_ref())
         {
             let why = error.clone().why();
-            self.wait_to_start_again(id, seen, &why)?;
+            let may_run = matches!(error, StartError::Passing { may_run: true, .. });
+            match self.wait_to_start_again(id, seen, &why) {
+                // The next launch would not know that an agent may be there, so a person has to look.
+                Err(Halt::Stopped) if may_run => return Ok((queue, Some(why))),
+                Err(Halt::Stopped) => {
+                    self.end(&format!("{id}: putting off the launch"), self.put_off(id));
+                    return Err(Halt::Stopped);
+                }
+                waited => waited?,
+            }
             let goal = goal_in(&queue, id)?;
             // Somebody else's agent can have come by the name meanwhile.
-            let is_ours = facts::intruder(settings, goal) == Ok(None);
+            if let Ok(Some(why)) = facts::intruder(settings, goal) {
+                let why = facts::then_continue(settings, goal, &why);
+                return Ok((queue, Some(why)));
+            }
             let old = Handle::of(goal);
             let opening = Opening {
                 old: old.worker(),
                 ..opening
             };
-            let again = match is_ours {
-                true => self.hear(id, &mut queue, seen, |tell| {
-                    let checkout = checkout.as_ref();
-                    delivery::launch_again(&*terminal, &opening, checkout, &pace, tell).ok_or(())
-                })?,
-                false => Err(()),
-            };
+            let again = self.hear(id, &mut queue, seen, |tell| {
+                let checkout = checkout.as_ref();
+                delivery::launch_again(&*terminal, &opening, checkout, &pace, tell).ok_or(())
+            })?;
             match again {
                 Ok(again) => launched = again,
                 Err(()) => self.log(&format!(
-                    "INFO {id}: no other attempt, because an agent may run there all the same"
+                    "INFO {id}: no other attempt, because nobody can tell that no agent runs there"
                 )),
             }
         }
@@ -212,7 +221,7 @@ impl Engine {
     /// Can the same start work in a moment? `build` is the program of the agent from before.
     fn may_pass(&self, error: &StartError, build: Option<&Build>) -> bool {
         match error {
-            StartError::Unclear(_) => true,
+            StartError::Passing { .. } => true,
             StartError::Ended { .. } => {
                 let probe = Probe {
                     scratch: &self.settings.home,
@@ -225,8 +234,8 @@ impl Engine {
         }
     }
 
-    /// The round waits too, as it does for a slow start. A person may act on the goal meanwhile, and if this process has to
-    /// end, the next daemon starts the goal.
+    /// The round waits too, as it does for a slow start. A person may act on the goal meanwhile, or this process has to
+    /// end.
     fn wait_to_start_again(&self, id: &str, seen: &Stamp, why: &str) -> Chain<()> {
         const LOOK: Duration = Duration::from_secs(1);
         let mut left = self.settings.start_retry;
@@ -241,7 +250,7 @@ impl Engine {
         if !self.is_still(id, seen) {
             return Err(overtaken(id));
         }
-        self.need_own_home_to_launch(id)
+        self.need_own_home()
     }
 
     /// Let a driver work, and write down each fact at the moment it becomes true, so that a crash later does

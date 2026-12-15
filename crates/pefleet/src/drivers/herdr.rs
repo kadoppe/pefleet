@@ -362,22 +362,24 @@ impl Terminal for Herdr {
         if end == End::TimedOut {
             // The agent may be running, and another attempt would type into it.
             let why = too_late("Herdr", self.limits.change);
-            return Err(StartError::Unclear(format!(
-                "cannot start the agent: {why}"
-            )));
+            return Err(StartError::Passing {
+                why: format!("cannot start the agent: {why}"),
+                may_run: true,
+            });
         }
         Err(match error_code(&out) {
             // The agent is up but sits at a dialog. Another attempt would type into that.
             Some(code) if code == "agent_not_ready" => StartError::Final(AT_A_DIALOG.into()),
-            // Something is slow to start in there.
-            Some(code) if code == "timeout" && self.is_free(pane) == Ok(false) => {
-                StartError::Unclear(format!("cannot start the agent: {code}"))
-            }
             code => {
                 // If it ended at once, Herdr only says that the time is over.
                 let ended = ["timeout", "agent_start_failed", "agent_name_not_found"];
                 let why = code.unwrap_or_else(|| beginning(&out));
                 match ended.contains(&&*why) {
+                    // Something may be slow to start in there, and another attempt would type into it.
+                    true if self.is_free(pane) != Ok(true) => StartError::Passing {
+                        why: self.not_started(&why, worker),
+                        may_run: true,
+                    },
                     true => StartError::Ended {
                         why: self.not_started(&why, worker),
                         at_once: true,
@@ -396,12 +398,15 @@ impl Terminal for Herdr {
                 why: self.not_started("it has ended", worker),
                 at_once: false,
             },
-            Ok(Reader::NobodyYet) => StartError::Unclear(format!(
+            Ok(Reader::NobodyYet) => StartError::Final(format!(
                 "the agent did not accept input within {}s",
                 self.ready_secs
             )),
             Ok(Reader::Unknown) => StartError::Final(WHO_READS.into()),
-            Err(NoAnswer) => StartError::Unclear(format!("cannot start the agent: {SILENT}")),
+            Err(NoAnswer) => StartError::Passing {
+                why: format!("cannot start the agent: {SILENT}"),
+                may_run: true,
+            },
         })
     }
 

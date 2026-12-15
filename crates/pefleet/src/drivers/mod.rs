@@ -131,8 +131,12 @@ pub enum StartError {
         /// Worth another attempt at once, like [`StartError::Retry`]?
         at_once: bool,
     },
-    /// A time limit is over, or the terminal did not answer. That may pass, but the agent may be there all the same.
-    Unclear(String),
+    /// A time limit is over, or something did not answer, which may pass.
+    Passing {
+        why: String,
+        /// Can the agent be there all the same, or still be coming?
+        may_run: bool,
+    },
 }
 
 impl StartError {
@@ -141,7 +145,7 @@ impl StartError {
             StartError::Retry(why)
             | StartError::Final(why)
             | StartError::Ended { why, .. }
-            | StartError::Unclear(why) => why,
+            | StartError::Passing { why, .. } => why,
         }
     }
 }

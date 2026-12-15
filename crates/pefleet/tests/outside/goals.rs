@@ -4,6 +4,7 @@ use std::fs;
 
 use serde_json::json;
 
+use crate::common::write;
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
@@ -148,6 +149,36 @@ fn a_daemon_that_ends_before_the_other_attempt_leaves_the_goal_to_the_next_one()
         s.run("tick");
         assert_eq!(s.status("a"), "running", "{}", s.log());
     });
+}
+
+/// The next daemon would hear from Herdr that there is no agent, and start the second one in another pane.
+#[test]
+fn a_daemon_that_ends_while_an_agent_may_be_coming_parks_its_goal() {
+    play_only_on("herdr", |s| {
+        s.set("PEFLEET_START_RETRY_SECS", "60");
+        s.run("add a A");
+        s.behave("a", "start-slow");
+        let mut daemon = s.daemon();
+        s.wait_until("the start fails", || s.log().contains(ANOTHER));
+        s.run("stop");
+        s.wait_until("the daemon ends", || !daemon.is_running());
+        s.run("tick");
+        assert_eq!((&*s.status("a"), s.starts("a")), ("park", 1));
+    });
+}
+
+/// In these, pefleet asks for the version before it starts the agent.
+#[test]
+fn a_program_that_is_whole_right_after_it_failed_is_started_again() {
+    for terminal in ["tmux", "orca"] {
+        play_only_on(terminal, |s| {
+            s.run("add a A");
+            write(&s.stage.stub.join("broken"), "once");
+            s.run("tick");
+            assert_eq!(s.status("a"), "running", "{}", s.log());
+            assert!(s.log().contains(ANOTHER), "{}", s.log());
+        });
+    }
 }
 
 #[test]

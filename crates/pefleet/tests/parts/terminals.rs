@@ -734,6 +734,11 @@ fn herdr_starts_nothing_again_where_something_runs() {
     assert_eq!(again, None);
     assert_eq!(told, [info("something else runs in its pane")]);
     assert_eq!(stage.count("calls.log", "agent start"), 1);
+
+    // Nor if Herdr does not say what runs there
+    let t = troubled(Kind::Herdr, &stage, "'pane process-info'*", "exit 1");
+    assert!(start(&*t, &stage, &NOWHERE).0.is_err());
+    assert_eq!(stage.count("calls.log", "agent start"), 2);
 }
 
 #[test]
