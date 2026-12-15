@@ -1671,7 +1671,7 @@
           "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
           "steps": [
             {"name": "impl", "prompt": "do it", "resources": ["db"]},
-            {"name": "review", "type": "gate"},
+            {"name": "review", "type": "gate", "quick_decision": true},
             {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
           ]
         }

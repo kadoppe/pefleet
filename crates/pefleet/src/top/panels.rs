@@ -359,6 +359,8 @@ pub struct Need<'a> {
     title: String,
     pub since: Option<i64>,
     pub holds_up: usize,
+    /// It waits at a gate for a quick decision.
+    pub quick: bool,
     pub why: String,
     /// Between these two where they are one sentence
     between: &'static str,
@@ -377,7 +379,7 @@ impl Need<'_> {
     }
 }
 
-/// What holds up most comes first, and then what has waited longest.
+/// Quick decisions come first, then what holds up most, and then what has waited longest.
 pub fn needs(object: &Value) -> Vec<Need<'_>> {
     let mut needs = Vec::new();
     for goal in list(object, "goals") {
@@ -407,10 +409,11 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
             title: text(goal, "goal").into(),
             since: number(need, "since"),
             holds_up: holds_up(goal),
+            quick: need["quick_decision"] == true,
             why: why.unwrap_or(default).into(),
         });
     }
-    needs.sort_by_key(|need| (std::cmp::Reverse(need.holds_up), need.since));
+    needs.sort_by_key(|need| (!need.quick, std::cmp::Reverse(need.holds_up), need.since));
     let is_one = object["queues"].is_null();
     let missing = |title: &str, between, why: String| Need {
         goal: None,
@@ -421,6 +424,7 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
         title: title.into(),
         since: None,
         holds_up: 0,
+        quick: false,
         why,
     };
     let mut first = Vec::new();
@@ -538,6 +542,9 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Ve
         } else {
             grid.put(x + 1, y, &since, MID) + 1
         };
+        if need.quick {
+            x = grid.put(x, y, " quick ", block(GREEN)) + 1;
+        }
         if need.holds_up > 0 {
             x = grid.put(x, y, &format!(" holds up {} ", need.holds_up), block(AMBER)) + 1;
         }

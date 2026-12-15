@@ -47,6 +47,8 @@
     { "name": "others wait for the goal", "goal": { "id": "a", "status": "gate", "gate_since": 900 }, "holds_up": true, "rank": 1 },
     { "name": "a person has put it first", "goal": { "id": "a", "status": "gate", "gate_since": 900, "urgent_at": 900 }, "rank": 1 },
     { "name": "its worker is at a dialog", "goal": { "id": "a", "status": "running", "token": "t", "dialog_since": 900 }, "rank": 1 },
+    { "name": "a quick decision goes before what holds up others", "goal": { "id": "a", "status": "gate", "gate_since": 900, "step": 1, "steps": [{ "name": "one", "prompt": "x" }, { "name": "decide", "type": "gate", "quick_decision": true }] }, "holds_up": true, "rank": 0 },
+    { "name": "its worker asks something there during an errand", "goal": { "id": "a", "status": "gate", "gate_since": 900, "dialog_since": 950, "errand": { "key": "k", "watcher": "ci", "text": "fix", "at": 940, "sent_at": 945 }, "step": 1, "steps": [{ "name": "one", "prompt": "x" }, { "name": "decide", "type": "gate", "quick_decision": true }] }, "rank": 1 },
     { "name": "nothing waits for it", "goal": { "id": "a", "status": "gate", "gate_since": 900 }, "rank": 2 },
     { "name": "a question that something waits for", "card": { "goal": null, "blocks": "the release" }, "rank": 1 },
     { "name": "a question that nothing waits for", "card": { "goal": null, "blocks": " " }, "rank": 2 }

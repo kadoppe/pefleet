@@ -6,6 +6,7 @@ use crate::json::{self, Map, get, int, items, truthy};
 use crate::status::{
     CheckRun, Conditions, Delivery, Errand, ParkedBy, Phase, Request, Status, Time,
 };
+use crate::text::QUICK_DECISION;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -673,6 +674,20 @@ impl Goal {
         let of_step = of_step.map(|note| self.fill_in(&note, config));
         let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
+    }
+    /// Is the goal at a gate that its pipeline calls a quick decision? Not if a check of a later step wants somebody to look
+    /// again: that is a review, whatever the gate was before. No rule depends on this, only what people see.
+    pub fn needs_quick_decision(&self) -> bool {
+        matches!(self.status(), Status::Gate { .. })
+            && self.look_again().is_none()
+            && self.cur_step().is_some_and(|s| s.flag("quick_decision"))
+    }
+    /// For the log and for `wait`, which finds [`crate::text::QUICK_DECISION`] there again
+    pub fn gate_waits_for(&self) -> &'static str {
+        match self.needs_quick_decision() {
+            true => QUICK_DECISION,
+            false => "a person",
+        }
     }
     /// Replace the placeholders in a text of the pipeline that a person reads. They are those of the prompt files,
     /// which `request.rs` of the program replaces, so a new one belongs there too. One for which the queue has no value

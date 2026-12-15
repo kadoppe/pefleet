@@ -207,6 +207,27 @@
     ]
   },
   {
+    "name": "a quick decision is something for a gate",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "steps": [
+            {"name": "one", "prompt": "x", "quick_decision": true},
+            {"name": "two", "prompt": "x", "quick_decision": false},
+            {"name": "yes", "type": "gate", "quick_decision": true},
+            {"name": "text", "type": "gate", "quick_decision": "yes"}
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "a: step one: quick_decision is only for a gate",
+      "a: step text: quick_decision must be true or false"
+    ],
+    "unknown_keys": []
+  },
+  {
     "name": "checks and watchers",
     "queue": {
       "goals": [

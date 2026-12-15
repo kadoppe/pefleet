@@ -177,7 +177,11 @@ impl Work<'_> {
             )));
         }
 
-        let place = format!("{} ({})", goal.step_label(), goal.status_text());
+        let quick = match goal.needs_quick_decision() {
+            true => ", quick decision",
+            false => "",
+        };
+        let place = format!("{} ({}{quick})", goal.step_label(), goal.status_text());
         let agent = new.agent.map_or(String::new(), |a| {
             format!(
                 ", agent {} is now {name}",

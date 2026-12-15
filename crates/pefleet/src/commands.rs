@@ -612,7 +612,10 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
-    // Programs read the table, so this does not go with it either.
+    // Programs read the table, so none of this goes with it.
+    if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
+        complain(&quick);
+    }
     if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
         complain(&sums);
     }
@@ -686,6 +689,7 @@ fn gates(engine: &Engine) -> Done {
                 None => or_null(of_step("note")),
             },
             "hold": *of_step("hold") == true,
+            "quick_decision": goal.needs_quick_decision(),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),

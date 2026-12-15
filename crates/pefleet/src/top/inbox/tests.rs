@@ -301,3 +301,24 @@ fn a_queue_that_cannot_be_read_comes_first_and_nobody_says_that_nothing_is_there
     assert!(text.contains("not all is known"), "{text}");
     assert!(!text.to_lowercase().contains("nothing needs you"), "{text}");
 }
+
+#[test]
+fn quick_decisions_have_a_group_of_their_own_at_the_top() {
+    let mut view = View::new((140, 40));
+    let typo = &mut view.entries(0)[1];
+    typo["rank"] = 0.into();
+    typo["needs_person"]["quick_decision"] = true.into();
+    assert_eq!(view.chosen(), "web/help-typo");
+    let text = view.text();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("no {what} in\n{text}"))
+    };
+    assert!(at("QUICK DECISIONS") < at("HOLDS UP OTHERS"), "{text}");
+    at("4 need you, 1 quick, 2 first");
+    at("at await-review for 5m, a quick decision");
+    view.objects = vec![view.objects.remove(0)];
+    view.entries(0).remove(0);
+    let text = view.text();
+    assert!(text.contains("1 needs you, a quick decision"), "{text}");
+}
