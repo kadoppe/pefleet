@@ -4,6 +4,55 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-15
+
+### Added
+
+- You can answer in `pefleet inbox`: `y` and `n` for a yes or no, a number for one of the options, and `a` for a text. The text is typed at the bottom of the screen, also with an input method such as that for Japanese, and enter sends it. Ctrl-G opens your editor for a long one. `u` takes an answer back until somebody has read it. At a gate, you can send a text, and still say yes or no in the chat or with `approve` and `reject`. See [Answering](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#answering), also for what an answer proves and what not.
+- `pefleet card --take` gives an agent the answer, once. `pefleet card --close NAME --say TEXT` tells the person in `inbox` what came of it. `pefleet wait` ends with the new event `answer`, and `pefleet wait --card NAME` waits for single cards, also without a queue. See [Reading an answer](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#reading-an-answer).
+- A card can have `options`, two to six answers to choose from. It says so if the worker of a goal has written it.
+- You get a notification when an agent writes a card with a new question that is about no goal.
+- With `PEFLEET_FOLLOW_APPROVES=1`, a gate opens by itself once the follower says that everything is merged, and the goal goes on as after `approve`. In `quick-pr` and `full-pr` it is then done. It is off by default, needs `PEFLEET_FOLLOW`, and never opens a gate before a step that may push. `ask-person` and `PEFLEET_APPROVE_IF=0` win over it. Cleaning up then removes the worktree and closes the place of the worker also after a squash or a rebase, and keeps the branch. See [Gates that open after the merge](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#gates-that-open-after-the-merge).
+- `PEFLEET_STEP_APPROVED_BY` is `follower` after such a gate.
+- With `PEFLEET_CARD_LANGUAGE=Japanese` in `pefleet.conf`, or any other language, the agent that looks after your queue writes cards in that language. `pefleet card --language` tells it which one, and the skill `operate` lets it ask. The texts of pefleet itself stay English.
+- `pefleet top --terminal-colors` shows the queue in the colors that you have chosen for your terminal, as `inbox` does now.
+- `pefleet insights --compare-since TIME` shows the numbers of a period beside those of an earlier one, with the difference, for example before and after a change. Waiting is for each goal that got done, and work for each visit to a step, so periods of different length compare. It says when too few goals got done to tell. `--compare-until` ends the earlier period before the later one begins, and `--json` is for programs. See [Comparing two periods](https://github.com/kadoppe/pefleet/blob/main/docs/REPORTS.md#comparing-two-periods).
+- `pefleet insights --json` says how many visits to each of the `steps` have `ended`.
+- `pefleet extension run github/mergeable --goal ID` says whether the next pull request of a goal may be merged, at which commit, and if not, why. `github/merge` merges exactly that commit, after you have allowed it, and changes nothing else. Nothing is merged unless you or your agent call it. A reviewer who was asked and has not answered stops the merge, and the approval of a bot counts only if `PEFLEET_GITHUB_MERGE_BOTS` names it. [Merging what you have allowed](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#merging-what-you-have-allowed) has all conditions. All of this can still change.
+- The skill `operate` shows you which goals can be merged, merges those that you name, and reports what is left for you to do.
+- A pipeline can mark a gate that takes only a minute with `"quick_decision": true`. Such goals come first in `inbox` and in NEEDS YOU of `top`, `list` names them below its table, and the notification says that a quick decision is needed. [Quick decisions](https://github.com/kadoppe/pefleet/blob/main/docs/PIPELINES.md#quick-decisions) says when to use it. Stop and start the daemon after the update. Until then, notifications and `wait` do not know the mark, and it is missing in the history for `insights`.
+- `gates`, `wait --json` and `needs_person` in `state` have the key `quick_decision`.
+- `insights` shows how much of the time at gates was for quick decisions.
+
+### Changed
+
+- `pefleet inbox` has the keys of vim: `j`, `k`, `g`, `G`, Ctrl-D and Ctrl-U. The arrows still work.
+- What you paste into `pefleet top` or `pefleet inbox` no longer presses keys there, if the terminal marks what is pasted, as most do.
+- `pefleet card` does not replace or close a card with an answer that nobody has read.
+- `pefleet list` also says that everything is merged while the worker is still on an errand.
+- If a goal cannot start because another worktree uses its branch, such as one that Claude Code has made for a subagent, the reason now says whether that worktree has uncommitted changes or commits that are nowhere else, and what you can do, with the command that removes it. pefleet never removes it itself.
+- `pefleet inbox` uses the background, the text color and the palette of your terminal, and no longer colors of its own. So it fits a light scheme as well as a dark one. What you must not miss has a `!` before it, also in the printed form.
+- The sections of `pefleet inbox` say what is in them: NEEDS YOU FIRST, NEEDS YOU, YOU HAVE ANSWERED and CLOSED WITH A REPORT.
+- A queue in a hidden directory that `PEFLEET_HOME` names, such as `.local/pefleet`, has the name of its project in `inbox`, `top`, `state` and on cards, and no longer that of the directory. The session that `pefleet orchestrate` starts is called as before.
+- Lines of Japanese in `pefleet inbox`, and in the details of a goal in `pefleet top`, end between phrases: after `、` and `。`, after a particle, or where kanji, katakana or Latin letters follow hiragana. A phrase is only taken apart if it is longer than a line. English has the same lines as before. So have Chinese and Korean in `inbox`, while in `top` they now fill their lines.
+- The request for the step `pr` tells the worker to write what a person has to do before and after the merge into `before-merge.md` and `after-merge.md`, in the directory of the goal. This also reaches goals in the queue that have not come to that step yet.
+- For work that was taken over with `adopt`, `pefleet list` and `pefleet clean` say when that was and with which agent. `clean` and `rm` also say how to end that agent if nobody needs it, because pefleet never does that itself.
+
+### Fixed
+
+- If GitHub refuses something, the checks and watchers in `github/` and the follower `follow/github` give the error as the reason. `gh` 2.107 can print a hint after an error, and they took the last line of that instead.
+- If you replace the directory of the queue while pefleet is at work, no change to the old queue gets into the new one. Before, the daemon or a command could still write one change there, if you did it at the very moment between its last look and the write.
+- If the disk is full by the time you have repaired a damaged queue, the log says so. Before, a launch could wait for that without a word.
+- You no longer hear that the queue cannot be used if you have repaired it at the moment when pefleet noticed the damage.
+- `pefleet inbox` no longer cuts the name of a queue in the middle, and it tells two queues of one project apart with a short name.
+- New files that your setup command has left in a worktree, and that git does not ignore, no longer keep the worktree of a finished goal. `pefleet clean` and the cleaning up in the rounds remove it if nobody has changed these files, and if there is nothing else that is not committed. A file that the worker has changed or added still keeps it. This holds for setups that run from now on. See [Running a setup command](https://github.com/kadoppe/pefleet/blob/main/docs/WORKTREES.md#running-a-setup-command).
+- A goal whose work was split goes on if you send it back to `impl` or another step that works on the branch of the goal, also if its worker is gone. Before, it was parked with "the existing worktree is on another branch", because the worktree was still on the branch of a segment. Now pefleet [switches it back](https://github.com/kadoppe/pefleet/blob/main/docs/WORKTREES.md#a-goal-that-goes-back) if nothing is uncommitted there, and tells the worker about the other branches. Otherwise the reason says what you have to do. If a goal of `full-pr` is parked like this now, use `pefleet continue`.
+- After such a rejection, the request for `impl` tells the worker to bring over fixes that only the segments have, and to leave the segments themselves to the step `split`.
+- In Rex and tmux, a goal that gets the ID of a removed one no longer starts a second agent in the same worktree while the old agent is still there. The goal is parked, and the reason names the old agent and where it is. Without worktrees, this also holds for an agent of another queue that has the same ID and works in the same repository.
+- With `exit-empty off` in the file of `PEFLEET_TMUX_CONF`, pefleet notices that a worker is gone also if it was the last one on the server. Before, its goal could not go on, because tmux seemed to give no answer.
+- `pefleet clean` no longer removes the worktree of work that was taken over without its agent while a worker still runs there whose place pefleet does not know. It keeps the worktree and says so, as for any other goal.
+- If an agent that was taken over has ended and pefleet has started a new worker, the goal no longer counts as one with that agent.
+
 ## 0.12.0 - 2026-12-15
 
 ### Added

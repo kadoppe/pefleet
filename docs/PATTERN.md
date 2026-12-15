@@ -484,8 +484,15 @@ else. If the next step does not have the permission, its request says to switch 
 The location of the worktree and the name of the branch follow from the goal ID. If the worktree
 already exists at launch, it is used as it is. If only the branch is left, a worktree is created
 that continues from it. Unfinished work therefore survives when a parked goal is reset to pending
-and started again. If something other than a worktree is in that place, or the worktree is on
-another branch, the goal is parked and nothing is touched.
+and started again. If something other than a worktree is in that place, the goal is parked and nothing
+is touched.
+
+The same goes for a worktree on another branch, with one exception. A step that may end on another
+branch can leave the worktree there, and then a person sends the goal back to a step that may not.
+That is no accident, and nobody has to look at it. So the queue records on which branches the goal
+has ended a step, and the worker of a split names its branches in `segments.json`. From one of
+these, pefleet switches back by itself if everything is committed, because then nothing can get lost.
+Any other branch may belong to a person who works there, so the goal is parked.
 
 Once there is a record of the worktree, the record counts and not the location that follows from the
 ID. The setting for the location may have changed, or the worktree may have existed before the goal.
@@ -616,6 +623,14 @@ changes". The minimal implementation records it when a setup leaves new changes 
 ignore. It does not stop the goal, because some of these changes, such as an updated lock file, may
 well belong in a commit.
 
+Nobody would miss the new files among them, so those do not keep the worktree when the goal is over. But only the setup
+knows which ones they are, and the worker can change them. So right after the setup, the goal remembers
+each of them with a mark of its content, kind and permission. The list is a part of the record of the setup, and goes with
+it when the worktree is made anew. Whatever was there before the setup is somebody's work, also if the setup
+has changed it. That would include the files of a first run that failed, so they are remembered after a failure too, and
+the next run takes over those that are still the same. Without a list, because the setup was cut off or has left
+too many files, everything counts as work, and the worktree stays.
+
 The setup runs with the permissions of the orchestrator. The permission settings of the agent do not
 apply. Only someone who can write the settings or the queue can specify it. It cannot be set through
 the directory that receives verdicts from outside.
@@ -658,7 +673,14 @@ If a worktree cannot be removed, a person hears of it once, and not in every rou
 remembers the reason in `kept`.
 
 The removal of the worktree is left to git and never forced, for `clean` as well. If there are
-uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
+uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. What the
+[setup has left](#preparation-is-left-to-a-command) would stop git too. If there is nothing else, and all of it is
+unchanged, pefleet puts these files aside right before, into a directory of the worktree, and looks at them once
+more there. Only then does git ignore that directory, so that a pefleet that is killed before leaves nothing behind that git would
+delete without a word. So git still has the last word about what somebody writes at that
+moment, and if it refuses, the files go back. A changed file that git tracks is not put aside, because it may belong in a
+commit, and nobody could take it back without replacing something. Nor is a `.gitignore`, because git would then show what it
+hides, and refuse when the place of the worker is closed already. The same goes for `.gitattributes`. Some
 things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
 told not to show. All this is asked before anything is changed, because the worker's place in the terminal
@@ -1575,6 +1597,19 @@ only say where the branch was when the card was written, and not that somebody h
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
 
+The worker of the step before a gate writes the first card, because it knows the work best, and often nobody else is
+there to write one. It does so before it declares completion. Until then the goal is not at the gate, so nobody sees the gate
+first and its card later, and pefleet never has to wait for a card, which could hide a goal. Nobody knows the time of arrival
+yet, so such a card names the time at which the step before the gate began. A rejection begins the step anew, and the old card is over.
+The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
+recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
+
+pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
+It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
+The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
+would need another permission. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
+if it is allowed. Both were tried with Claude Code 2.1.347.
+
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
 
@@ -1610,6 +1645,21 @@ write too. A password or a signature in between would be in their reach as well.
 view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
+
+### Gates that take a minute
+
+A person who is asked for twenty things begins with the one that is first, and the short ones among them wait as long
+as the reviews. So what takes a minute comes before everything else, also before what holds up other goals: whatever
+is behind it loses little.
+
+The pipeline says which gates these are. pefleet cannot find out: the last gate of a pipeline can be a look at a
+trial or the review of a pull request, and a small change is not always a small decision. A wrong guess would put
+reviews first, and nobody could correct it. Whoever wrote the gate knows what it asks for. An agent could say it in
+a card, but the notification comes before any card, and goals without a card are the ones that get forgotten.
+
+The mark only changes what people see. No rule about the queue reads it, so a wrong one costs attention and nothing
+else. If a check sends a goal back to its gate for another look, the mark does not count, because
+somebody has to find out what has changed.
 
 ### The daemon while goals wait for a person
 

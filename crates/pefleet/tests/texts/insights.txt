@@ -127,6 +127,42 @@ PERSON  0s at gates, 1h40m parked. No goal under way waited for what parked goal
         20m00s  c parked at work
         20m00s  d parked at work
         20m00s  e parked at work
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:50
+Cannot tell what to change: 3 of at least 5 goals came to another step or state. Try a longer time with --since
+40m00s, 3 goals done after `look`
+The history begins at 2026-12-12 20:10:00
+
+No goal under way waited for anything
+
+SLOTS   all taken 0% of the time (limit 7): nobody worked
+PERSON  1h30m at gates, 0s parked. No goal under way waited for what parked goals held
+        30m00s of the time at gates was for quick decisions (1 goal)
+        30m00s  r1 at the gate look
+        30m00s  r2 at the gate look
+        30m00s  trial at the gate look, a quick decision
+$ pefleet insights --compare-since 2026-12-12 20:10 --compare-until 2026-12-12 20:30 --since 2026-12-12 20:30 --until 2026-12-12 20:50
+Cannot tell whether anything is different: 0 goals done before, and it takes at least 10
+Cannot tell whether anything is different: 3 goals done after, and it takes at least 10
+BEFORE  2026-12-12 20:10:00 to 2026-12-12 20:30:00, 20m00s, limit 7
+AFTER   2026-12-12 20:30:00 to 2026-12-12 20:50:00, 20m00s, limit 7
+
+GOALS                                   BEFORE  AFTER   DIFFERENCE
+done                                    0       3       +3
+done per 24 hours                       0       216     +216
+done after `look`                       -       100%    -
+
+WAITED, PER GOAL DONE                   BEFORE  AFTER   DIFFERENCE
+other                                   -       0s      -
+total                                   -       0s (0)  -
+
+SLOTS, READY AND PERSON                 BEFORE  AFTER   DIFFERENCE
+waited to start, per goal done          -       0s      -
+at gates, per goal done                 -       10m00s  -
+for quick decisions, per goal done      -       3m20s   -
+parked, per goal done                   -       0s      -
+held up by parked goals, per goal done  -       0s      -
+
+(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:59
 Cannot tell what to change: for 11% of the time of goals under way, nobody knows where they were
 49m00s, no goal done

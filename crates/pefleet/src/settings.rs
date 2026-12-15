@@ -23,12 +23,12 @@ use crate::drivers::disk::FileSystems;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
-use crate::drivers::program::{Program, before_fork};
+use crate::drivers::program::{Program, before_fork, quoted};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
 use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
-use crate::place::{self, Place, is_same, logical, quoted};
+use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::values::Values;
 
@@ -255,6 +255,7 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
     settings.project_name = place.project();
+    settings.session = place.session();
     settings.here.clone_from(&place.here);
     settings.linked.clone_from(&place.linked);
     settings.given_home.clone_from(&place.given);
@@ -480,6 +481,8 @@ pub struct Settings {
     pub refusal: OnceLock<String>,
     /// What a person calls the project of this queue
     project_name: String,
+    /// What comes after `pefleet: ` in the name of the session about this queue
+    session: String,
     /// What it brings for everybody who works on it
     pub project: InUse,
     /// The settings that the person has given, also with an empty value
@@ -591,6 +594,7 @@ impl Settings {
             place: None,
             refusal: OnceLock::new(),
             project_name: place::project_in(&cwd),
+            session: place::project_in(&cwd),
             project,
             own,
             names_of_checks,
@@ -702,7 +706,7 @@ impl Settings {
     pub fn session_name(&self) -> String {
         let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");
         if name.is_empty() {
-            return format!("pefleet: {}", self.project_name);
+            return format!("pefleet: {}", self.session);
         }
         name
     }

@@ -1,10 +1,10 @@
  pefleet inbox   4 need you, 2 first        23:41
  ! api: no daemon is running
- HOLDS UP OTHERS
+ NEEDS YOU FIRST
 ▌web/search                  3 wait  gate      2h
  api/import                  1 waits parked   14m
 
- THE OTHERS
+ NEEDS YOU
  release-0-12                        card      1d
  web/help-typo                       gate      5m
 
@@ -23,6 +23,6 @@
    so nobody finds one by its tag. You asked for
    this on Monday.
 
-   Ｗｉｄｅｃｈａｒａｃｔｅｒｓｗｉｔｈｏｕｔｂｌ
-   ａｎｋｓ、ａｓｉｎｏｔｈｅｒｌａｎｇｕａｇｅ
+   ＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏ
+   ＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。「ＬＩＮＥ」ｎｏ
  esc back   y yes   n no   a write   q quit

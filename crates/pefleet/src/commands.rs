@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
+use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
@@ -26,7 +27,6 @@ use crate::options::{
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
-use crate::place::quoted;
 use crate::screen;
 use crate::settings::Settings;
 use crate::store::Store;
@@ -257,13 +257,17 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     let mut eyes = Vec::new();
     let is_own = own.is_some();
     for (settings, n) in own.into_iter().chain(others).zip(0..) {
-        let (name, home) = (
-            settings.project_name().into(),
-            settings.home.to_string_lossy().into(),
-        );
+        let name = settings.project_name().into();
+        // As `inbox` has it, because the path tells queues of the same name apart
+        let home = queues::home_of(&settings).unwrap_or_else(|_| settings.home.clone());
+        let home = home.to_string_lossy().into_owned();
         let mut watcher = state::Watcher::new(settings, texts);
+        let resolved = home.clone();
         let look = move |span| match watcher.look(span) {
-            found if is_own && n == 0 || state::is_alive(&found) => found,
+            mut found if is_own && n == 0 || state::is_alive(&found) => {
+                found["queue"]["home"] = resolved.as_str().into();
+                found
+            }
             _ => Value::Null,
         };
         eyes.push(top::Eye {
@@ -646,7 +650,10 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
-    // Programs read the table, so this does not go with it either.
+    // Programs read the table, so none of this goes with it.
+    if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
+        complain(&quick);
+    }
     if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
         complain(&sums);
     }
@@ -720,6 +727,7 @@ fn gates(engine: &Engine) -> Done {
                 None => or_null(of_step("note")),
             },
             "hold": *of_step("hold") == true,
+            "quick_decision": goal.needs_quick_decision(),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),

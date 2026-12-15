@@ -1,7 +1,7 @@
 use crate::common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -12,6 +12,7 @@ use common::{
 };
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::include::{self, Include};
+use pefleet::drivers::leftovers::{self, Marks};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, UNFINISHED, Worktrees};
 use pefleet::drivers::{
@@ -176,11 +177,80 @@ fn worktree_on_another_branch() {
         "the existing worktree is on another branch: {}",
         wt.display()
     );
-    assert_eq!(f.prepare(&spec).0, Err(format!("{text} (elsewhere)")));
+    let refused = |spec: &WorkspaceSpec, why: &str| {
+        let error = f.prepare(spec).0.unwrap_err();
+        assert!(error.starts_with(&format!("{text} {why}")), "{error}");
+        assert!(error.ends_with(", then use continue"), "{error}");
+        assert!(matches!(f.foresee(spec).start, Look::Obstacle(_)));
+    };
+    refused(&spec, "(elsewhere). No step of the goal");
     spec.may_stray = true;
     assert!(f.prepare(&spec).0.is_ok());
     run_git(&wt, &["switch", "-q", "--detach"]);
-    assert_eq!(f.prepare(&spec).0, Err(format!("{text} (detached)")));
+    spec.other_branches = vec!["elsewhere".into()];
+    refused(&spec, "(detached). To go on, see whether");
+}
+
+#[test]
+fn worktree_on_another_branch_of_the_goal() {
+    let f = fixture();
+    let mut spec = f.spec("a");
+    f.prepare(&spec).0.unwrap();
+    let wt = f.root.join("a");
+    let on = || run_git(&wt, &["branch", "--show-current"]);
+    spec.other_branches = vec!["part".into()];
+    run_git(&wt, &["switch", "-q", "-c", "part"]);
+
+    // Where it may be, it stays, and looking changes nothing.
+    spec.may_stray = true;
+    f.prepare(&spec).0.unwrap();
+    spec.may_stray = false;
+    assert!(matches!(f.foresee(&spec).start, Look::Fine(_)));
+    assert_eq!(on(), "part");
+
+    // Settings do not hide what is not committed.
+    run_git(&wt, &["config", "status.showUntrackedFiles", "no"]);
+    write(&wt.join("draft"), "");
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("with uncommitted changes: 1"), "{error}");
+    fs::remove_file(wt.join("draft")).unwrap();
+
+    // An ignored file that the branch of the goal has too. git would overwrite it without a word.
+    run_git(&wt, &["switch", "-q", "pefleet/a"]);
+    commit_text(&wt, "notes", "committed");
+    run_git(&wt, &["switch", "-q", "part"]);
+    commit_text(&wt, ".gitignore", "notes\n");
+    write(&wt.join("notes"), "mine");
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.starts_with("cannot switch the worktree"), "{error}");
+    assert!(error.contains("overwritten by checkout: notes "), "{error}");
+    assert!(error.ends_with("then use continue"), "{error}");
+    assert_eq!(
+        (on().as_str(), read(&wt.join("notes")).as_str()),
+        ("part", "mine")
+    );
+    fs::remove_file(wt.join("notes")).unwrap();
+
+    // Somebody looks at the branch of the goal in the meantime.
+    run_git(&f.repo, &["switch", "-q", "pefleet/a"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("pefleet/a is in use in"), "{error}");
+    assert!(matches!(f.foresee(&spec).start, Look::Obstacle(_)));
+    run_git(&f.repo, &["switch", "-q", "main"]);
+
+    // A hook that fails after the switch does not undo it.
+    script(
+        &f.repo.join(".git/hooks/post-checkout"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    let (prepared, facts) = f.prepare(&spec);
+    assert!(!prepared.unwrap().worktree.unwrap().fresh);
+    assert_eq!(on(), "pefleet/a");
+    let text = format!(
+        "reusing the existing worktree {}, switched back from part to pefleet/a",
+        wt.display()
+    );
+    assert_eq!(facts[0], info(&text));
 }
 
 #[test]
@@ -222,9 +292,168 @@ fn branch_without_its_worktree_goes_on() {
     assert_eq!(facts, [info(&text), base(&head, None), target("main")]);
 
     // A commit that is already known stays
-    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
     spec.base_known = true;
     assert_eq!(f.prepare(&spec).1, [info(&text), target("main")]);
+}
+
+#[test]
+fn another_worktree_with_the_branch_is_described() {
+    let f = fixture();
+    // A name that the shell would take apart
+    let other = f.t.join("of another tool");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "mine", path]);
+    let mut spec = f.spec("a");
+    spec.branch = "mine".into();
+    #[track_caller]
+    fn says(f: &Fixture, spec: &WorkspaceSpec, parts: &[&str]) {
+        let error = f.prepare(spec).0.unwrap_err();
+        assert!(error.starts_with("cannot create the worktree: "), "{error}");
+        for part in parts {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+    }
+    let remove = format!("`git worktree remove '{path}'`");
+    let unlock = format!("`git worktree unlock '{path}'` and {remove}");
+    let free = format!("`git -C '{path}' switch --detach`");
+    let nothing = "no uncommitted changes. It has no commits that are nowhere else";
+    says(
+        &f,
+        &spec,
+        &[path, nothing, "If nobody works there", &remove],
+    );
+
+    run_git(&f.repo, &["worktree", "lock", path]);
+    says(&f, &spec, &[nothing, "It is locked", &unlock]);
+    run_git(&f.repo, &["worktree", "unlock", path]);
+
+    // What git was told not to show is found too.
+    let name = run_git(&other, &["ls-files"]);
+    let name = name.lines().next().unwrap();
+    run_git(&other, &["update-index", "--assume-unchanged", name]);
+    says(
+        &f,
+        &spec,
+        &["Do not just remove it: git was told not to", &free],
+    );
+    run_git(&other, &["update-index", "--no-assume-unchanged", name]);
+
+    let first = commit(&other, "one.txt");
+    commit(&other, "two.txt");
+    says(
+        &f,
+        &spec,
+        &["2 commits that are nowhere else, which stay on this branch"],
+    );
+    run_git(&f.repo, &["tag", "kept", &first]);
+    says(&f, &spec, &["1 commit that is nowhere else, which stays"]);
+    write(&other.join("draft"), "");
+    says(
+        &f,
+        &spec,
+        &["has 1 uncommitted", "commit or delete these files"],
+    );
+    fs::remove_file(other.join("draft")).unwrap();
+
+    // git does not list the branch in the middle of a rebase.
+    let stop = [
+        "-c",
+        "sequence.editor=true",
+        "rebase",
+        "-q",
+        "--exec",
+        "false",
+        "HEAD~1",
+    ];
+    let mut rebase = std::process::Command::new("git");
+    rebase.arg("-C").arg(&other).args(stop);
+    assert!(!rebase.output().unwrap().status.success());
+    says(&f, &spec, &[nothing, "in the middle of something", &remove]);
+    run_git(&other, &["rebase", "--abort"]);
+
+    fs::remove_dir_all(&other).unwrap();
+    says(
+        &f,
+        &spec,
+        &["is gone. It has 1 commit", &format!("use {remove}")],
+    );
+    run_git(&f.repo, &["worktree", "remove", path]);
+    f.prepare(&spec).0.unwrap();
+
+    // Nobody can remove the main checkout.
+    spec = f.spec("b");
+    spec.branch = "main".into();
+    says(&f, &spec, &["This checkout has to stay, so switch"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(!error.contains("worktree remove"), "{error}");
+}
+
+/// What a lock or a rebase must not hide, and advice that git would refuse
+#[test]
+fn nobody_is_told_to_remove_a_worktree_that_holds_more() {
+    let f = fixture();
+    let other = f.t.join("other");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "mine", path]);
+    let mut spec = f.spec("a");
+    spec.branch = "mine".into();
+    let said = |spec: &WorkspaceSpec| f.prepare(spec).0.unwrap_err();
+
+    write(&f.repo.join(".git/info/exclude"), "inner\n");
+    let inner = other.join("inner");
+    let inner = inner.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "inner", inner]);
+    run_git(&f.repo, &["worktree", "lock", path]);
+    let error = said(&spec);
+    for part in [
+        "It is locked",
+        "there is another worktree inside",
+        "Or set another `branch`",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+    assert!(!error.contains("worktree remove"), "{error}");
+
+    // A new branch would not do for work that was taken over.
+    spec.adopted = true;
+    assert!(!said(&spec).contains("another `branch`"));
+    spec.adopted = false;
+
+    // The advice works.
+    run_git(&other, &["switch", "-q", "--detach"]);
+    f.prepare(&spec).0.unwrap();
+
+    for name in ["one.txt", "two.txt", "three.txt"] {
+        commit(&f.repo, name);
+    }
+    run_git(&f.repo, &["bisect", "start", "HEAD", "HEAD~3"]);
+    spec = f.spec("b");
+    spec.branch = "main".into();
+    let error = said(&spec);
+    assert!(error.contains("end the rebase or bisect there"), "{error}");
+}
+
+/// The holder can be on a disk that hangs. That is no reason to say less about the goal.
+#[test]
+fn another_worktree_that_does_not_answer_is_still_named() {
+    let mut f = fixture();
+    let other = f.t.join("other");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "pefleet/a", path]);
+    let slow = f.t.join("slow-git");
+    let text = format!("#!/bin/sh\n[ \"$2\" = '{path}' ] && exec sleep 30\nexec git \"$@\"");
+    script(&slow, &text);
+    f.worktrees.git.path = slow.into();
+    f.worktrees.limit = Duration::from_secs(2);
+    let error = f.prepare(&f.spec("a")).0.unwrap_err();
+    for part in [
+        path,
+        "git does not say whether that worktree",
+        "Look at what is there",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
 }
 
 #[test]
@@ -939,13 +1168,13 @@ fn removing_keeps_what_is_not_committed() {
     };
     let found = f.worktrees.inspect(&wt);
     assert_eq!(found, Ok(inspection(Some("pefleet/a"), 1)));
-    let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let error = f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap_err();
     assert!(error.contains("untracked files"), "{error}");
     assert!(wt.join("draft").exists());
     fs::remove_file(wt.join("draft")).unwrap();
     run_git(&wt, &["switch", "-q", "--detach"]);
     assert_eq!(f.worktrees.inspect(&wt), Ok(inspection(None, 0)));
-    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
     assert!(!wt.exists() && f.ask(&f.repo).has_branch("pefleet/a"));
 }
 
@@ -958,7 +1187,7 @@ fn removing_keeps_commits_that_nothing_else_contains() {
         run_git(&wt, &["switch", "-q", "--detach"]);
         commit(&wt, "new.txt")
     };
-    let remove = || f.worktrees.remove(&f.repo, &wt);
+    let remove = || f.worktrees.remove(&f.repo, &wt, &Marks::new());
 
     // Also if the directory is gone: git still knows the commit then, and would forget it.
     let tip = detached();
@@ -986,15 +1215,18 @@ fn worktree_that_is_gone_counts_as_removed() {
     let f = fixture();
     let wt = f.root.join("a");
     f.prepare(&f.spec("a")).0.unwrap();
-    f.worktrees.remove(&f.repo, &wt).unwrap();
-    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
 
     // Without an answer of git, nobody knows.
-    let error = f.worktrees.remove(&f.t.join("elsewhere"), &wt).unwrap_err();
+    let error = f
+        .worktrees
+        .remove(&f.t.join("elsewhere"), &wt, &Marks::new())
+        .unwrap_err();
     assert!(error.contains("elsewhere"), "{error}");
     // Something else is there now.
     write(&wt.join("draft"), "");
-    assert!(f.worktrees.remove(&f.repo, &wt).is_err());
+    assert!(f.worktrees.remove(&f.repo, &wt, &Marks::new()).is_err());
     assert!(wt.join("draft").exists());
 }
 
@@ -1007,7 +1239,7 @@ fn nothing_is_removed_if_git_does_not_list_the_worktrees() {
 case "$*" in *"worktree list"*) exit 1 ;; esac
 exec git "$@""#;
     f.worktrees.git.path = script(&f.t.join("mute-git"), mute).path;
-    assert!(f.worktrees.remove(&f.repo, &wt).is_err() && wt.exists());
+    assert!(f.worktrees.remove(&f.repo, &wt, &Marks::new()).is_err() && wt.exists());
 }
 
 #[test]
@@ -1071,7 +1303,9 @@ fn plain_directory_is_used_as_it_is() {
     let (dir, worktree) = (f.repo.clone(), None);
     assert_eq!(prepared, Ok(Prepared { dir, worktree }));
     assert_eq!(PlainDirectory.inspect(&f.repo), Ok(None));
-    PlainDirectory.remove(&f.repo, &f.repo).unwrap();
+    PlainDirectory
+        .remove(&f.repo, &f.repo, &Marks::new())
+        .unwrap();
     assert!(f.repo.exists());
 }
 
@@ -1102,7 +1336,7 @@ fn removing_keeps_files_that_a_setting_hides() {
     let wt = f.root.join("a");
     run_git(&f.repo, &["config", "status.showUntrackedFiles", "no"]);
     write(&wt.join("draft"), "");
-    let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let error = f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap_err();
     let expected = format!("uncommitted or untracked files in {}", wt.display());
     assert_eq!(error, expected);
     assert!(wt.join("draft").exists());
@@ -1115,11 +1349,14 @@ fn removing_does_not_begin_if_git_does_not_answer() {
     let wt = f.root.join("a");
     f.worktrees.limit = Duration::from_millis(300);
     let silence = Silence::new(&f.repo);
-    let error = f.worktrees.removable(&f.repo, &wt).unwrap_err();
+    let error = f
+        .worktrees
+        .removable(&f.repo, &wt, &Marks::new())
+        .unwrap_err();
     assert!(error.contains("git does not list the worktrees"), "{error}");
     silence.end();
     f.worktrees.limit = Duration::from_secs(60);
-    assert_eq!(f.worktrees.removable(&f.repo, &wt), Ok(()));
+    assert_eq!(f.worktrees.removable(&f.repo, &wt, &Marks::new()), Ok(()));
 }
 
 #[test]
@@ -1132,7 +1369,7 @@ fn removing_keeps_changes_that_git_was_told_to_ignore() {
         write(&wt.join("README.txt"), "my own");
         let found = f.worktrees.inspect(&wt).unwrap().unwrap();
         assert_eq!(found.uncommitted, 0);
-        let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+        let error = f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap_err();
         assert!(error.contains("README.txt (skip-worktree"), "{error}");
         assert_eq!(read(&wt.join("README.txt")), "my own");
     }
@@ -1147,7 +1384,7 @@ fn removing_works_with_files_that_are_left_out() {
     let sparse = ["sparse-checkout", "set", "--no-cone", "/README.txt"];
     run_git(&wt, &sparse);
     assert!(!wt.join("big.txt").exists());
-    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
     assert!(!wt.exists());
 }
 
@@ -1159,7 +1396,7 @@ fn removing_keeps_another_worktree_inside() {
     let wt = f.root.join("a");
     run_git(&wt, &["worktree", "add", "-q", "-b", "b", "inner"]);
     write(&wt.join("inner/draft"), "");
-    let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let error = f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap_err();
     assert!(error.contains("another worktree inside"), "{error}");
     assert!(wt.join("inner/draft").exists());
 }
@@ -1170,7 +1407,7 @@ fn what_git_would_refuse_is_known_before() {
     let f = fixture();
     f.prepare(&f.spec("a")).0.unwrap();
     let wt = f.root.join("a");
-    let removable = || f.worktrees.removable(&f.repo, &wt);
+    let removable = || f.worktrees.removable(&f.repo, &wt, &Marks::new());
     assert_eq!(removable(), Ok(()));
     assert!(wt.exists(), "asking changes nothing");
 
@@ -1185,13 +1422,16 @@ fn what_git_would_refuse_is_known_before() {
         run_git(&f.repo, &lock);
         let error = removable().unwrap_err();
         assert!(error.contains("it is locked"), "{error}");
-        assert!(f.worktrees.remove(&f.repo, &wt).is_err() && wt.exists());
+        assert!(f.worktrees.remove(&f.repo, &wt, &Marks::new()).is_err() && wt.exists());
         run_git(&f.repo, &["worktree", "unlock", shown]);
     }
 
-    let error = f.worktrees.removable(&f.repo, &f.root).unwrap_err();
+    let error = f
+        .worktrees
+        .removable(&f.repo, &f.root, &Marks::new())
+        .unwrap_err();
     assert!(error.contains("is not a worktree"), "{error}");
-    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
     assert_eq!(removable(), Ok(()), "it is gone already");
 }
 
@@ -1210,11 +1450,196 @@ fn removing_keeps_submodules_that_somebody_works_in() {
         if init {
             run_git(&wt, &[&file[..], &["update", "--init"]].concat());
         }
-        let removed = f.worktrees.removable(&f.repo, &wt);
+        let removed = f.worktrees.removable(&f.repo, &wt, &Marks::new());
         assert_eq!(removed.is_err(), init, "{removed:?}");
-        assert_eq!(f.worktrees.remove(&f.repo, &wt), removed);
+        assert_eq!(f.worktrees.remove(&f.repo, &wt, &Marks::new()), removed);
         assert_eq!(wt.exists(), init);
     }
+}
+
+/// The marks of what a setup leaves that does this
+fn left_by(f: &Fixture, wt: &Path, earlier: &Marks, setup: impl FnOnce()) -> Marks {
+    let repo = f.ask(wt);
+    let before = leftovers::before(&repo, earlier).unwrap();
+    setup();
+    leftovers::after(&repo, &before).unwrap()
+}
+
+#[test]
+fn what_the_setup_has_left_does_not_keep_a_worktree_until_somebody_changes_it() {
+    let f = fixture();
+    commit_text(&f.repo, ".gitattributes", "*.sh text\n");
+    let wt = f.root.join("a");
+    let skill = wt.join("skills/one/a \"b\" ü.md");
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 9] = [
+        ("", |_| {}),
+        ("another file", |wt| write(&wt.join("skills/one/mine"), "")),
+        ("another text", |wt| write(&wt.join("run.sh"), "mine")),
+        ("other line ends", |wt| {
+            write(&wt.join("run.sh"), "true\r\n")
+        }),
+        ("a tracked file", |wt| write(&wt.join("README.txt"), "mine")),
+        ("another link", |wt| {
+            fs::remove_file(wt.join("link")).unwrap();
+            symlink("elsewhere", wt.join("link")).unwrap();
+        }),
+        ("another mode", |wt| {
+            fs::set_permissions(wt.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        }),
+        // Only the index still has that.
+        ("something staged", |wt| {
+            write(&wt.join("run.sh"), "mine");
+            run_git(wt, &["add", "run.sh"]);
+            write(&wt.join("run.sh"), "true\n");
+        }),
+        ("a repository", |wt| {
+            run_git(wt, &["init", "-q", "inner"]);
+            write(&wt.join("inner/mine"), "");
+        }),
+    ];
+    for (what, change) in changes {
+        f.prepare(&f.spec("a")).0.unwrap();
+        let left = left_by(&f, &wt, &Marks::new(), || {
+            write(&skill, "a skill");
+            write(&wt.join("run.sh"), "true\n");
+            symlink("README.txt", wt.join("link")).unwrap();
+        });
+        assert_eq!(left.len(), 3, "{left:?}");
+        let error = f.worktrees.removable(&f.repo, &wt, &Marks::new());
+        assert!(error.is_err(), "nobody has said where they are from");
+        change(&wt);
+        let removable = f.worktrees.removable(&f.repo, &wt, &left);
+        assert_eq!(removable.is_ok(), what.is_empty(), "{what}");
+        assert_eq!(f.worktrees.remove(&f.repo, &wt, &left), removable, "{what}");
+        assert_eq!(wt.exists(), !what.is_empty(), "{what}");
+        if wt.exists() {
+            assert!(skill.exists(), "{what}: all of it stays");
+            run_git(&f.repo, &["worktree", "remove", "-f", wt.to_str().unwrap()]);
+        }
+    }
+}
+
+#[test]
+fn what_was_there_before_the_setup_is_not_from_it() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    write(&wt.join("draft"), "mine");
+    let first = left_by(&f, &wt, &Marks::new(), || {
+        write(&wt.join("draft"), "mine, and more");
+        write(&wt.join("same"), "");
+        write(&wt.join("edited"), "");
+    });
+    assert_eq!(first.keys().collect::<Vec<_>>(), ["edited", "same"]);
+
+    // It runs again, for example after a failure.
+    write(&wt.join("edited"), "mine");
+    let second = left_by(&f, &wt, &first, || {
+        write(&wt.join("same"), "another version");
+        write(&wt.join("new"), "");
+    });
+    assert_eq!(second.keys().collect::<Vec<_>>(), ["new", "same"]);
+    assert_ne!(second["same"], first["same"]);
+}
+
+#[test]
+fn too_many_files_of_a_setup_are_not_remembered() {
+    let f = fixture();
+    let repo = f.ask(&f.repo);
+    let before = leftovers::before(&repo, &Marks::new()).unwrap();
+    for number in 0..501 {
+        write(&f.repo.join(format!("packages/{number}")), "");
+    }
+    let error = leftovers::after(&repo, &before).unwrap_err();
+    assert_eq!(error, "501 files are too many");
+}
+
+/// git has the last word, so what somebody writes at the last moment is not lost, and the rest is as it was.
+#[test]
+fn what_somebody_writes_while_a_worktree_goes_keeps_it() {
+    // git looks at the files for the question before, for the last one, and once they are aside.
+    let after_the_last_look = r#"hash-object"*) git "$@"; echo >> "$0.asked"
+        [ "$(wc -l < "$0.asked")" -ne 2 ] || WRITE
+        [ "$(wc -l < "$0.asked")" -ne 3 ] || git -C "$2" status --porcelain > "$0.shown"
+        exit ;; *"never"#;
+    for (moment, file) in [
+        ("worktree remove", "draft"),
+        ("worktree remove", "skill"),
+        (after_the_last_look, "skill"),
+    ] {
+        let mut f = fixture();
+        f.prepare(&f.spec("a")).0.unwrap();
+        let wt = f.root.join("a");
+        let left = left_by(&f, &wt, &Marks::new(), || {
+            for name in ["skill", "more/skill"] {
+                write(&wt.join(name), "from the setup");
+            }
+            symlink("skill", wt.join("link")).unwrap();
+        });
+        let write = format!("echo mine > '{}'", wt.join(file).display());
+        let words = moment.replace("WRITE", &write);
+        f.worktrees.git = busy_git(&f, &words, &write);
+        let what = format!("{file} during {words}");
+        assert!(f.worktrees.remove(&f.repo, &wt, &left).is_err(), "{what}");
+        assert_eq!(read(&wt.join(file)), "mine\n", "{what}");
+        assert_eq!(read(&wt.join("more/skill")), "from the setup", "{what}");
+        assert!(wt.join("link").is_symlink(), "{what}");
+        // Nobody has deleted the other version, and git shows it.
+        let aside = wt.join(".pefleet-left-1");
+        let is_replaced = (moment, file) == ("worktree remove", "skill");
+        assert_eq!(aside.join("skill").exists(), is_replaced, "{what}");
+        assert_eq!(aside.exists(), is_replaced, "{what}");
+        assert!(!aside.join(".gitignore").exists(), "{what}");
+        if moment == after_the_last_look {
+            let shown = read(&f.t.join("busy-git.shown"));
+            let why = "if pefleet is killed here, the worktree stays";
+            assert!(shown.contains(".pefleet-left-1/"), "{why}: {shown}");
+        }
+    }
+}
+
+/// Without them, git would show what they hide, and refuse after the place of the worker is closed.
+#[test]
+fn rules_for_git_that_the_setup_has_left_keep_a_worktree() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let left = left_by(&f, &wt, &Marks::new(), || {
+        write(&wt.join(".gitignore"), "/notes/\n");
+        write(&wt.join("skill"), "");
+    });
+    write(&wt.join("notes/mine"), "");
+    let removable = f.worktrees.removable(&f.repo, &wt, &left);
+    assert!(removable.is_err());
+    assert!(wt.join("skill").exists());
+}
+
+/// It may well belong in a commit.
+#[test]
+fn what_the_setup_has_changed_in_a_tracked_file_keeps_a_worktree() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let left = left_by(&f, &wt, &Marks::new(), || {
+        write(&wt.join("README.txt"), "from the setup");
+        write(&wt.join("skill"), "");
+    });
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["skill"]);
+    assert!(f.worktrees.removable(&f.repo, &wt, &left).is_err());
+}
+
+/// For git, a carriage return at the end of a line does not belong to the name.
+#[test]
+fn a_name_that_git_reads_as_another_one_is_not_remembered() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let left = left_by(&f, &wt, &Marks::new(), || {
+        write(&wt.join("x"), "");
+        write(&wt.join("x\r"), "");
+    });
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["x"]);
 }
 
 // --- Is it merged? ---
@@ -1679,7 +2104,7 @@ fn a_worktree_that_somebody_else_has_just_removed_is_gone() {
     let faster =
         "#!/bin/sh\ncase \"$*\" in *'worktree remove'*) git \"$@\" ;; esac\nexec git \"$@\"";
     f.worktrees.git.path = script(&f.t.join("busy-git"), faster).path;
-    assert_eq!(f.worktrees.remove(&f.repo, &wt), Ok(()));
+    assert_eq!(f.worktrees.remove(&f.repo, &wt, &Marks::new()), Ok(()));
     assert!(!wt.exists());
 }
 
@@ -1939,7 +2364,7 @@ fn a_removal_that_hangs_is_cut_off_and_what_is_left_is_not_used() {
     let half = format!("rm '{}/README.txt'; sleep 60", wt.display());
     f.worktrees.git = busy_git(&f, "worktree remove", &half);
     f.worktrees.change_limit = Duration::from_secs(2);
-    let why = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let why = f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap_err();
     let told = [
         "is no whole worktree: `git worktree remove` was not ready after 2s",
         "delete this directory",
@@ -1950,12 +2375,15 @@ fn a_removal_that_hangs_is_cut_off_and_what_is_left_is_not_used() {
     f.worktrees.git = git();
     f.worktrees.change_limit = Duration::from_secs(60);
     // The same words, so that nobody is told twice.
-    assert_eq!(f.worktrees.removable(&f.repo, &wt), Err(why.clone()));
+    assert_eq!(
+        f.worktrees.removable(&f.repo, &wt, &Marks::new()),
+        Err(why.clone())
+    );
     let error = f.prepare(&spec).0.unwrap_err();
     assert!(error.contains(&why), "{error}");
 
     fs::remove_dir_all(&wt).unwrap();
-    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap();
     assert_eq!(f.ask(&f.repo).worktrees().len(), 1);
 }
 
@@ -1973,7 +2401,7 @@ fn a_removal_that_git_refuses_leaves_no_mark() {
         wt.display()
     );
     f.worktrees.git = busy_git(&f, "worktree remove", &draft);
-    let why = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let why = f.worktrees.remove(&f.repo, &wt, &Marks::new()).unwrap_err();
     assert!(why.starts_with("uncommitted or untracked files"), "{why}");
     assert!(!f.prepare(&spec).0.unwrap().worktree.unwrap().fresh);
 }

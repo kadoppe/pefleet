@@ -350,6 +350,20 @@ impl Goal {
         self.steps_so_far().any(|s| s.flag("any_branch"))
     }
 
+    /// The branches beside its own on which the worker has ended a request that allowed it. They outlast a rejection and
+    /// `reset`, as the branches do.
+    pub fn other_branches(&self) -> impl Iterator<Item = String> {
+        strings(self.get("other_branches"))
+    }
+
+    /// The worker has met what its request demands, with the worktree on this branch.
+    pub(crate) fn ended_on(&mut self, branch: &str) {
+        let is_new = self.other_branches().all(|known| known != branch);
+        if self.duty().any_branch && self.text("branch") != Some(branch) && is_new {
+            self.push("other_branches", branch.into());
+        }
+    }
+
     pub fn step_pos(&self, name: &str) -> Option<usize> {
         (0..self.step_count()).find(|i| self.step(*i).is_some_and(|s| s.get("name") == name))
     }

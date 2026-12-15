@@ -3,7 +3,8 @@
 
 use std::io::Write;
 
-use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, is_name};
+use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, from_lines, is_name};
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue};
@@ -104,8 +105,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
     // git is asked, which does not get the signals for pefleet.
     engine.settings.stop.get_or_insert_with(stop::listen);
-    let written = serde_json::from_str::<Value>(&written);
-    let written = written.map_err(|error| format!("the card is not JSON: {error}"))?;
+    let written = match from_lines(&written) {
+        Some(read) => read?,
+        None => serde_json::from_str::<Value>(&written).map_err(|error| {
+            format!("the card is not JSON, and does not begin with a line such as \"title: ...\": {error}")
+        })?,
+    };
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
     let about = match wish.goal {
         Some(goal) => about_goal(engine, goal, wish.commit)?,
@@ -117,13 +122,17 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let me = engine.asker();
+    let is_ahead = about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+    let worker = me.as_deref().and_then(|me| worker(engine, me));
+    // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
+    let worker = worker.or_else(|| wish.goal.filter(|_| is_ahead).map(String::from));
     let mut card = Card {
         from: from.unwrap_or(&place.called).into(),
         text,
         stop: about.stop,
         commit: about.commit,
         files: about.files,
-        worker: me.as_deref().and_then(|me| worker(engine, me)),
+        worker,
         by: me,
         ..place.card(name, wish.goal.is_some(), now())
     };
@@ -140,11 +149,17 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         .as_ref()
         .is_none_or(|before| !before.answers.is_empty());
     if let Some(before) = before {
+        // The answer is not for the worker, and it would use it up.
+        if is_ahead && before.waiting_answer().is_some() {
+            return told(format!(
+                "the person has answered the last card of {name}, and that is for whoever looks after the queue. Leave it alone, and go on without a card"
+            ));
+        }
         need_no_answer(engine, &before)?;
         if !before.answers.is_empty() {
             // What was answered is over, and this is another question, perhaps with the same words.
             locked.close(&before, None, now())?;
-        } else if before.stop == card.stop {
+        } else if before.stop == card.stop || is_at_stop_of(&before, queue.as_ref()) {
             // With a better text, a question does not look new. At another stop, it is another one.
             card.asked_at = before.asked_at;
         }
@@ -154,15 +169,39 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let all = cards.all();
     let count = all.iter().filter(|card| place.has(card)).count();
     drop(locked);
-    let are = if count == 1 { "card is" } else { "cards are" };
-    let unseen = match cards.is_one_open() {
-        true => "",
-        false => ". No inbox is open, so say it in the chat as well.",
+    if let Some(gate) = card.stop.as_ref().filter(|_| is_ahead) {
+        let gate: String = harmless(gate.gate.as_deref().unwrap_or_default()).collect();
+        say(&format!(
+            "card \"{}\" is ready for the gate {gate}",
+            title(&card)
+        ));
+        return Ok(());
+    }
+    let goal = queue.as_ref().and_then(|queue| queue.goal(name));
+    let goal = goal.filter(|_| card.goal.is_some());
+    // An agent would wait for an answer to what nobody sees.
+    let whom = match goal.and_then(|goal| goal.waits_elsewhere(&engine.settings.kernel, now())) {
+        None => None,
+        Some(Turn::Worker) => Some("its worker"),
+        Some(_) => Some("others"),
     };
+    let mut more = Vec::new();
+    if !cards.is_one_open() {
+        more.push("No inbox is open, so say it in the chat as well.".to_string());
+    }
+    if let Some(whom) = whom {
+        more.push(format!(
+            "The inbox hides it while the goal waits for {whom}. If the person has to decide something now, ask with a card about no goal."
+        ));
+    }
+    let more = more.into_iter().map(|more| format!(" {more}"));
+    let more: String = more.collect();
+    let are = if count == 1 { "card is" } else { "cards are" };
+    let end = if more.is_empty() { "" } else { "." };
     say(&format!(
-        "card \"{}\" ({count} {are} open {}){unseen}",
+        "card \"{}\" ({count} {are} open {}){end}{more}",
         title(&card),
-        place.in_words()
+        place.in_words(),
     ));
     // The daemon has told about a goal when it stopped.
     if is_first && card.goal.is_none() {
@@ -170,6 +209,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         engine.notify(&format!("pefleet: a question from {from}"), &title(&card));
     }
     Ok(())
+}
+
+/// Is the goal still where this card is about? A worker writes one before its goal gets there, so the stops can differ.
+fn is_at_stop_of(card: &Card, queue: Option<&Queue>) -> bool {
+    let goal = queue.and_then(|queue| queue.goal(card.goal.as_deref()?));
+    goal.is_some() && card.fit(goal, None, None) != Fit::Over
 }
 
 /// The command that reads the answer of a card
@@ -350,9 +395,9 @@ fn about_goal(engine: &Engine, id: &str, read: Option<&str>) -> Result<About, Fa
     let Some(goal) = queue.goal(id) else {
         return told(format!("no such goal: {id}"));
     };
-    let Some(stop) = Stop::of(goal) else {
+    let Some(stop) = Stop::of(goal).or_else(|| Stop::ahead(goal)) else {
         return told(format!(
-            "{id} is {}, so there is nothing to decide about it now. A card is about a goal that is at a gate or parked. For a question of your own: pefleet card NAME FILE",
+            "{id} is {}, so there is nothing to decide about it now. A card is about a goal that is at a gate or parked, or whose worker is at the step before a gate. For a question of your own: pefleet card NAME FILE",
             text(goal.get("status"))
         ));
     };

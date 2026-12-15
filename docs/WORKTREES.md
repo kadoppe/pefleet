@@ -8,7 +8,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 |---|---|
 | Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree. Once a goal has a worktree, it keeps that one as long as it exists |
 | Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
-| Reuse | An existing worktree is used as it is, unless its creation or removal [was cut off](TROUBLESHOOTING.md#a-worktree-that-is-not-whole). If only the branch is left, the new worktree continues from that branch |
+| Reuse | An existing worktree is used as it is, unless its creation or removal [was cut off](TROUBLESHOOTING.md#a-worktree-that-is-not-whole), or it is on another branch [after the goal went back](#a-goal-that-goes-back). If only the branch is left, the new worktree continues from that branch |
 | Cleanup | When the work is merged, or when you run `clean`. See [Cleaning up](#cleaning-up) |
 
 ### Starting point
@@ -23,6 +23,15 @@ If the starting point is a branch of a remote, such as `origin/main`, pefleet fe
 
 pefleet does not resolve merge conflicts. It undoes the merge, removes the new worktree and branch, and parks the goal with the names of the conflicting files. To go on, prepare a merged branch and set it as the goal's `base` in `queue.json`, or fix the branches of the earlier goals. Then use `continue`.
 
+### A goal that goes back
+
+A step with [`any_branch`](PIPELINES.md#steps-and-gates), such as `split`, can leave the worktree on another branch than that of the goal. If you then send the goal back to a step before that one, for example with `reject --to impl`, the work goes on on the branch of the goal:
+
+- **If the worker is still there,** its request says to switch back first.
+- **If a new worker has to start,** pefleet switches the worktree back before that. The log says so, and the request names the other branches of the goal. Nothing on them changes.
+
+pefleet switches only if nothing is uncommitted, and only from a branch that the goal is known to have worked on: one on which such a step or an errand has ended, or one that `segments.json` names. Otherwise the goal is parked, and the worktree stays as it is. The reason says what is in the way, such as uncommitted changes, a detached HEAD, another worktree that uses the branch of the goal, or a branch that somebody else may have checked out there. Put that right and use `pefleet continue`. [After a split](PIPELINES.md#a-split-goal-that-goes-back) says what becomes of the segments.
+
 ### Cleaning up
 
 When a goal is done and its work is merged, the next round cleans up after it: it removes the worktree, closes the worker's place in the terminal with everything that is open in it, deletes the branch and takes the goal out of the queue. The notes of the goal in `$PEFLEET_HOME/goals/<goal ID>/` stay, and `goal.json` there has all that the queue knew about it.
@@ -32,7 +41,7 @@ When a goal is done and its work is merged, the next round cleans up after it: i
 - **Merged** means that the last commit of the branch is in the branch the goal was meant for (`target`), in the local one or in what was last fetched of the remote one. pefleet does not fetch for this. A merge commit and a fast-forward count.
 - **A squash or a rebase does not count**, because the commits are other ones then. That includes most pull requests. Use `pefleet clean ID` for such a goal. The exception is one whose gate has [opened after the merge](OPERATING.md#gates-that-open-after-the-merge), because the follower has found its last commit to be merged. Its worktree and the place of its worker go, and its branch stays. If the worktree has something else checked out that is not in the work, it stays too.
 - **A branch is never deleted** if it is not merged, if pefleet did not create it, or if another goal uses it. Branches on a remote are never touched.
-- **A worktree stays** if it has uncommitted changes or untracked files. You get one notification, and pefleet tries again later. It also stays while the worker is busy or asks something, and while another goal works in it. It stays too if you have locked it (`git worktree lock`).
+- **A worktree stays** if it has uncommitted changes or untracked files, except for new files that the [setup](#running-a-setup-command) has left there and nobody has changed. You get one notification, and pefleet tries again later. It also stays while the worker is busy or asks something, and while another goal works in it. It stays too if you have locked it (`git worktree lock`).
 - **The worker's place is closed first.** If the terminal does not answer or does not close it, the worktree stays, because an agent may still work there. In Herdr, it also stays if another agent is in the same workspace, for example one that you have started or renamed there, or if the worker is in another workspace by now. If no place was written down for the worker, but the terminal has one that runs, the worktree stays too. The next rounds try again.
 - **A goal without commits stays**, unless its end was your own approval. A gate whose [conditions opened it](GATES.md#gates-that-open-by-themselves) does not count. Its result may be only on the screen. pefleet looks for commits in the reflog of the branch, since the last `reset`. Without a reflog it finds none.
 - **Work that was [taken over](#taking-over-existing-work) stays**, until you use `clean`. `list` says when that was, and with which agent.
@@ -50,7 +59,7 @@ pefleet clean
 pefleet clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker itself [was taken over](#taking-over-existing-work) with `--agent`. That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it, or, in Herdr and Orca, if a worker still runs in the worktree whose place pefleet does not know. In Rex and tmux, pefleet does not notice such a worker here, so close it before you clean up. If the worker itself was taken over, an answer of the terminal is not needed: that agent goes on, in a directory that is gone, and `clean` says how to end it. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch. It does not end the worker either, so close that yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as it is there. In Rex and tmux, this is so only if both would work in the same checkout.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker itself [was taken over](#taking-over-existing-work) with `--agent`. That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, unless these are new files that are just as the [setup](#running-a-setup-command) has left them, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it, or, in Herdr and Orca, if a worker still runs in the worktree whose place pefleet does not know. In Rex and tmux, pefleet does not notice such a worker here, so close it before you clean up. If the worker itself was taken over, an answer of the terminal is not needed: that agent goes on, in a directory that is gone, and `clean` says how to end it. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch. It does not end the worker either, so close that yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as it is there. In Rex and tmux, this is so only if both would work in the same checkout.
 
 The ID of a goal that has left the queue like this cannot be used again while its notes are there. `pefleet rm ID` deletes them. Leave it out of `--after` too, and make sure that the new goal starts from a branch with its work.
 
@@ -120,7 +129,8 @@ A project can bring a [setup for everybody](TEAM.md#sharing-with-a-team).
 - **Permissions:** it runs with the same permissions as pefleet. The agent's permission settings do not apply.
 - **Failure:** a nonzero exit code, or running longer than `PEFLEET_SETUP_TIMEOUT_SECS`, parks the goal before the worker starts. The time limit also stops the processes the command started. The full output is in `$PEFLEET_HOME/setup/<goal ID>.log`.
 - **Repeats:** after a failure, fix the cause and use `continue`. The setup runs again, so write it in a way that allows this. After a success it does not run again in the same worktree.
-- **Files it creates:** git should ignore them. Otherwise they get into the worker's commits or block completion. pefleet logs a warning and records them in `setup_run.dirty`.
+- **Files it creates:** git should ignore them. Otherwise they get into the worker's commits or block completion. pefleet logs a warning and records them in `setup_run.dirty`. If it only copies files, let git ignore them, for example in `.git/info/exclude`. Then [`.worktreeinclude`](#copying-untracked-files) can name them instead.
+- **What is left of them at the end:** new files that git does not ignore do not keep the worktree when pefleet cleans up, as long as they are exactly as the setup has left them. For this, pefleet remembers up to 500 of them in `setup_run.left`. If somebody changes one or adds another, the worktree stays with all of them. It also stays if the setup leaves more than that, was cut off by `stop` and has run again, or leaves a new `.gitignore` or `.gitattributes`, or a change to a file that git tracks, such as a lock file. What was there before the setup never counts as its own, but what somebody else writes there while it runs does.
 - **Other goals wait:** rounds stop while a setup runs.
 - **Stopping the daemon:** `stop` also ends a setup that is running. The next daemon parks the goal, and `continue` runs the setup again.
 - **Without worktrees** (`PEFLEET_WORKTREE=0`), no setup runs.

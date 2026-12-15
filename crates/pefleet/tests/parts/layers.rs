@@ -92,6 +92,7 @@ const HELPERS: &[&str] = &[
     "delivery",
     "git",
     "include",
+    "leftovers",
     "mod",
     "processes",
     "program",

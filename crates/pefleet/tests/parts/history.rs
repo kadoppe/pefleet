@@ -26,6 +26,7 @@ fn stay(step: &str, state: State, from: i64, to: Option<i64>) -> Stay {
         index: usize::from(gate),
         of: 2,
         gate,
+        quick_decision: false,
         resources: vec!["db".into()],
         state,
         from,

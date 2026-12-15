@@ -186,6 +186,45 @@
     "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature"}]
   },
   {
+    "name": "work is taken over at a gate that its pipeline calls a quick decision",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "trial",
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "decide", "type": "gate", "quick_decision": true}]
+      },
+      "at": 1,
+      "commit": "abc",
+      "note": "keep it?"
+    },
+    "own": true,
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "trial",
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "decide", "type": "gate", "quick_decision": true}],
+        "step": 1,
+        "adopted": {"at": 10000, "note": {"gate": "decide", "text": "keep it?"}},
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"decide": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [
+      {"log": "ADOPT n: at 2/2 decide (gate, quick decision), branch trial"},
+      {"notify": {"title": "pefleet: n needs a quick decision", "body": "2/2 decide  keep it?"}}
+    ]
+  },
+  {
     "name": "work is taken over at a later step",
     "now": 10000,
     "queue": {"goals": []},

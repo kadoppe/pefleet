@@ -100,6 +100,8 @@ pub enum What {
     ReadyEnd,
     WaitedToStart,
     AtGates,
+    /// For quick decisions. This is part of the time at gates.
+    AtQuickGates,
     Parked,
     /// Waiting for what parked goals held. This is part of the waiting above.
     HeldByParked,
@@ -343,10 +345,11 @@ impl Both<'_> {
         let ready = |found: &Insights| found.not_started.end.map(int);
         let to_start = |found: &Insights| per_done(found, found.not_started.waited_secs?);
         let gates = |found: &Insights| per_done(found, found.person.gate_secs);
+        let quick = |found: &Insights| per_done(found, found.person.quick_secs);
         let parked = |found: &Insights| per_done(found, found.person.parked_secs);
         let held = |found: &Insights| per_done(found, found.held_by_parked());
         let alone = |found: &Insights| percent_of_time(found, found.person.alone_secs);
-        vec![
+        let mut numbers = vec![
             self.number(What::SlotsFull, Unit::PercentOfTime, full),
             self.number(What::ReadyEnd, Unit::Goals, ready),
             self.number(What::WaitedToStart, Unit::SecsPerDone, to_start),
@@ -354,7 +357,17 @@ impl Both<'_> {
             self.number(What::Parked, Unit::SecsPerDone, parked),
             self.number(What::HeldByParked, Unit::SecsPerDone, held),
             self.number(What::Alone, Unit::PercentOfTime, alone),
-        ]
+        ];
+        // Most pipelines have no such gate.
+        if self.0.iter().any(|found| found.person.quick_secs > 0) {
+            let gates = numbers.iter().position(|one| one.what == What::AtGates);
+            let place = gates.map_or(numbers.len(), |at| at + 1);
+            numbers.insert(
+                place,
+                self.number(What::AtQuickGates, Unit::SecsPerDone, quick),
+            );
+        }
+        numbers
     }
 
     /// What was done more than once

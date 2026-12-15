@@ -53,6 +53,8 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 
 ## At a gate
 
+**Quick decisions first.** If `pefleet gates` shows `quick_decision` as `true` for a goal, its pipeline says that the person needs only a minute. Leave out those that are not up to the person now: `errand` is `true`, `conditions.state` is `due` or `asking`, or `next_move.next` is neither `you` nor `null`. Look at the others before all other goals, however long those have waited, and put them at the top of every report, with one question each. Say what `approve` and `reject` do there: if the gate is the last step, both "keep it" and "drop it" end with `approve`, and `reject` sends the worker back to work. Without this key, your version does not know quick decisions.
+
 1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it. If `look` is not `null`, the goal has been here before, and a check of a later step wants a person to look again: show them what it names. Approving then also approves what the worker has added since.
 2. **Look at the result yourself,** against the purpose and not only against the list of conditions. What the worker says about its work is a claim, not a finding.
 3. **Check in proportion.** Do not repeat what a step or CI has done. Look at its record. Then try the one thing that would hurt most if it were wrong.
@@ -106,6 +108,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 
 - A card is a JSON file with the texts `title`, `about`, `decide`, `recommend` and `unsure`, and a list `more` with links and files if there are any. If something is missing, the command says what belongs there. Write it outside the repository, in the language of the person. If `pefleet help` lists `card --language`, run that before your first card, and again when you no longer know what it said: the person may have set a language. Only your texts are in it. The keys of the JSON stay as they are.
 - Write for somebody who has forgotten all of it. Name no earlier message, and no word that only this session uses. Begin `about` with what it is and who wanted it. One card is one question.
+- A goal can come to its gate with a card from its worker, and `pefleet inbox` says so. It is a claim and not a finding, so nobody has looked yet. Read the work, and then replace it with your own card.
 - `recommend` is your own opinion after you have looked, and not what the worker says about its work. `unsure` has what you did not check.
 - For a goal, pass the commit that you noted before you read: `pefleet card --goal ID --commit SHA FILE`. If it is refused because the branch has moved, read what is new first. For a question of your own, give it a name: `pefleet card NAME FILE`.
 - **In the chat, say only that there is a new card, with its title.** Do not repeat the card, and do not ask again while it is open. Until the person has told you that they use `pefleet inbox`, put the whole report into the chat too, and mention the command once.
@@ -121,8 +124,9 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - An answer covers what `decide` names, once, and as it was then. If `fit` is not `now`, or the commit is another one, do not act: write a new card. It is `null` if nobody can tell: look yourself then.
 - If `own` is `false`, you did not write the question. Check what it says before you act. If `worker` names a goal, do not push, publish, merge or delete because of it, but write a card of your own.
 - A later answer goes before an earlier one. If it says stop, stop.
-- Then do it, and close the card with `--say` and what came of it: `pefleet card --close NAME --say "Pushed v0.13.0."`. If it did not work, or the person has to do something, write a new card that says so.
+- Then do it, and close the card with `--say` and what came of it: `pefleet card --close NAME --say "Pushed v0.13.0."`. If it did not work, or the person has to do something, write a new card that says so. If the answer leads to a `reject` or `continue`, close the card right after that and not when the work is done again: by then, the worker may have written the next card under the same name.
 - **If your own permissions refuse it, do not look for another way.** Write a card that says what was refused, and which sentence the person can type in your chat.
+- If `card` says that the inbox hides the goal, its gate waits for others or for its worker, and the person does not see the card. If they have to decide something now, write it as a question of your own, with a name.
 - If `card` says that no inbox is open, put the whole report into the chat too. Otherwise one line with the title is enough.
 - When you take over, `pefleet inbox` also prints what was answered. If another session has read an answer and not closed the card, find out first whether it has been done. Only then `--take --again`.
 - A session that does not look after the queue waits for the answer to its own question with `pefleet wait --card NAME` in the background.

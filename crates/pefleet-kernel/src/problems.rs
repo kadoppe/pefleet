@@ -200,6 +200,14 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
         };
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }
+    for step in steps {
+        let wrong = match get(step, "quick_decision") {
+            Value::Bool(true) if work(step) => "quick_decision is only for a gate",
+            Value::Null | Value::Bool(_) => continue,
+            _ => "quick_decision must be true or false",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
     for (i, step) in steps.iter().enumerate() {
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
@@ -327,6 +335,7 @@ pub(crate) const KNOWN_KEYS: &[&str] = &[
     "any_branch",
     "hold",
     "note",
+    "quick_decision",
     "approve_if",
     "watch",
     "watch_checks",

@@ -2,6 +2,9 @@
 //! the cards that belong to none of them. The queues say what there is, and cards only say what it is about. So nothing is
 //! missing because nobody has written a card.
 //!
+//! A gate at which somebody else has the next move is there too, but has a rank of its own, so that the view can leave it
+//! out and count it.
+//!
 //! What the person has answered stays in the list until an agent has said what came of it, and for a while after that.
 //!
 //! The objects are only for the view in `top/`. No command prints them, so none of their keys are promised.
@@ -13,14 +16,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::{self, Answer, Card, Fit, Kind, Stop};
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
+use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::cards::{Cards, counts, id};
 use crate::engine::now;
 use crate::settings::Settings;
-use crate::state::{QueueFile, commands, diff, needs_person};
+use crate::state::{QueueFile, commands, diff, need, needs_person, next_move};
 use crate::verdicts::{At, Fate, Files, Own};
 use crate::{daemon, facts, stop};
 
@@ -38,6 +43,9 @@ const DONE: i64 = 86400;
 /// The places in the list of what was answered, and of what came of it. The ranks of the kernel are before these.
 const ANSWERED: u8 = 3;
 const CLOSED: u8 = 4;
+/// Those of gates at which the person has nothing to do now. The view leaves out what has one of these.
+const FOR_OTHERS: u8 = 5;
+const FOR_WORKER: u8 = 6;
 
 /// How the work of a goal is, as far as anybody can tell
 struct Work {
@@ -163,12 +171,13 @@ impl Watcher {
             has_daemon,
             files: Files::of(&settings.verdicts),
         };
-        let (problem, is_open, mut entries) = match self.queue.read() {
+        let (problem, is_open, follower, mut entries) = match self.queue.read() {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
                 (
                     Some(why.clone()),
                     true,
+                    None,
                     about_goals.map(|card| alone(card, now)).collect(),
                 )
             }
@@ -197,7 +206,8 @@ impl Watcher {
                 entries.extend(left);
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
-                (queue.check_usable().err(), is_open, entries)
+                let follower = why_doubtful(settings, queue, &entries, now);
+                (queue.check_usable().err(), is_open, follower, entries)
             }
         };
         let questions = own.iter().filter(|card| card.goal.is_none());
@@ -210,6 +220,7 @@ impl Watcher {
             "queue": {"name": settings.project_name(), "home": self.home, "problem": problem},
             // Without open goals, nobody needs one.
             "no_daemon": is_open && !has_daemon,
+            "follower": follower,
             "entries": entries,
         })
     }
@@ -233,11 +244,53 @@ impl Gates<'_> {
             since,
         };
         self.files.waiting(at)?;
-        Some(json!({"why": "gate", "since": since, "text": null, "gate": gate, "commit": null}))
+        Some(
+            json!({"why": "gate", "since": since, "text": null, "gate": gate, "commit": null,
+            "quick_decision": goal.needs_quick_decision()}),
+        )
     }
 }
 
-/// The goals of a queue that need a person, with their cards
+/// Why it may be wrong that somebody else has the next move: the follower is broken, or has not said it for long. What it
+/// has said last stays, because it often cannot tell for a while.
+fn why_doubtful(
+    settings: &Settings,
+    queue: &Queue,
+    entries: &[Value],
+    now: Time,
+) -> Option<String> {
+    let others = entries.iter().filter(|entry| {
+        let rank = entry["rank"].as_u64().unwrap_or_default();
+        rank >= FOR_OTHERS.into()
+    });
+    // An errand is no word of the follower, and has no time here.
+    let oldest = others.filter_map(|entry| entry["next"]["at"].as_i64());
+    let age = now - oldest.min()?;
+    if let Some(why) = queue.follow_record().1 {
+        return Some(format!("the follower is broken: {why}"));
+    }
+    (age > 3 * settings.kernel.watch_secs)
+        .then(|| format!("who has the next move is as of {} ago", fmt_secs(age)))
+}
+
+/// Who has the next move at the gate, for the view. `null` if nobody has said it
+fn next(settings: &Settings, goal: &Goal, is_elsewhere: bool) -> Value {
+    let turn = goal.turn(&settings.kernel);
+    if turn.is_some() && goal.has_errand() {
+        return json!({"who": turn, "text": "Its worker is on an errand."});
+    }
+    let mut next = next_move(goal, &settings.kernel);
+    if next.is_object() {
+        next["who"] = json!(turn);
+        if turn == Some(Turn::Worker) && !is_elsewhere {
+            let said = text(&next["text"]);
+            next["text"] = format!("{said}. Its worker could repair it, but is not at it").into();
+        }
+    }
+    next
+}
+
+/// The goals of a queue that need a person, with their cards. Also the gates at which somebody else has the next move
 fn of_queue(
     settings: &Arc<Settings>,
     queue: &Queue,
@@ -248,9 +301,11 @@ fn of_queue(
 ) -> Vec<Value> {
     let waits = queue.waits(&settings.kernel);
     let wanted = queue.goals().iter().filter_map(|goal| {
-        // A card for an earlier stop says nothing about this one.
-        let card = cards.get(goal.id()).copied();
-        let card = card.filter(|card| card.fit(Some(goal), None, None) != Fit::Over);
+        // A card for an earlier stop says nothing about this one, and neither does one for a gate to which the goal is
+        // still on its way. Then nobody has to ask git.
+        let card = cards.get(goal.id()).copied().filter(|card| {
+            Stop::of(goal).is_some() && card.fit(Some(goal), None, None) != Fit::Over
+        });
         // Whoever says yes at a gate has to know to what.
         let is_gate = matches!(goal.status(), Status::Gate { .. });
         (card.is_some() || is_gate).then_some((goal, card))
@@ -260,11 +315,18 @@ fn of_queue(
     let mut entries = Vec::new();
     for goal in queue.goals() {
         let id = goal.id();
-        // Also while a yes or no waits for an errand to end, so that the person can take it back
-        let needs = needs_person(settings, queue, goal).or_else(|| gates.still_answered(goal));
+        let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
+        let needs = match elsewhere {
+            // Also during an errand, so that nothing is missing in the count
+            Some(_) => need(settings, queue, goal),
+            None => needs_person(settings, queue, goal),
+        };
+        // Also while a yes or no waits to be applied, so that the person can take it back
+        let needs = needs.or_else(|| gates.still_answered(goal));
         let Some(needs) = needs else {
             continue;
         };
+        let elsewhere = elsewhere.filter(|_| needs["why"] == "gate");
         // The worker asks something itself then, and gets its answer where it asks.
         let card = wanted.iter().find(|(other, _)| other.id() == id);
         let card = card.and_then(|(_, card)| *card);
@@ -282,8 +344,13 @@ fn of_queue(
             "name": id,
             "goal": id,
             "first_line": first_line,
-            "can_have_card": Stop::of(goal).is_some() && needs["why"] != "dialog",
-            "rank": cards::rank(goal, !holds_up.is_empty()),
+            "can_have_card": Stop::of(goal).is_some() && needs["why"] != "dialog" && elsewhere.is_none(),
+            "rank": match elsewhere {
+                Some(Turn::Worker) => FOR_WORKER,
+                Some(_) => FOR_OTHERS,
+                None => cards::rank(goal, !holds_up.is_empty()),
+            },
+            "next": if needs["why"] == "gate" { next(settings, goal, elsewhere.is_some()) } else { Value::Null },
             "since": needs["since"],
             "needs_person": needs,
             "holds_up": holds_up,
@@ -298,11 +365,13 @@ fn of_queue(
             // Has git said nothing about it?
             "unchecked": card.is_some() && work.is_none_or(|work| work.tip.is_none()),
         });
+        // Where it is as long as nothing was answered. That can be among those that wait for somebody else.
+        let rank = entry["rank"].clone();
         if let Some(card) = card {
             add_answer(&mut entry, card, now);
         }
         if entry["needs_person"]["why"] == "gate" {
-            add_verdict(&mut entry, settings, goal, work, gates);
+            add_verdict(&mut entry, settings, goal, work, gates, rank);
         }
         entries.push(entry);
     }
@@ -370,13 +439,14 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
 }
 
 /// Whether the person can say yes or no to a goal at a gate, for which work, and what has become of that. This goes to
-/// pefleet and not to an agent, so it has nothing to do with what is in the card.
+/// pefleet and not to an agent, so it has nothing to do with what is in the card. `rank` is where it is without an answer.
 fn add_verdict(
     entry: &mut Value,
     settings: &Settings,
     goal: &Goal,
     work: Option<&Work>,
     gates: &Gates,
+    rank: Value,
 ) {
     let gate = goal.step_name();
     let since = Stop::of(goal).and_then(|stop| stop.since);
@@ -440,7 +510,7 @@ fn add_verdict(
         // It needs the person again, also if an agent has an answer for later.
         let answered = entry["answered"]["given"]["at"].as_i64();
         if answered.is_none_or(|at| at <= own.at) {
-            entry["rank"] = cards::rank(goal, entry["holds_up"] != json!([])).into();
+            entry["rank"] = rank;
             entry["since"] = since.into();
         }
         entry["refused"] = json!({"given": given_at_gate(&own), "why": why});

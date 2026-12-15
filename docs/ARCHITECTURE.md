@@ -25,7 +25,8 @@ commands  ──▶  orchestrator  ──▶  kernel
 
 Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
 runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
-`terminals.rs` has the table of all terminals, and `include.rs` finds the ignored files that patterns name.
+`terminals.rs` has the table of all terminals, `include.rs` finds the ignored files that patterns name,
+and `leftovers.rs` recognizes the files that a setup has left.
 
 The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
@@ -112,7 +113,7 @@ Six things hold for all of them:
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
 | A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/parts/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the documentation. In `crates/pefleet/tests/parts/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
-| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
+| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card`](OPERATING.md#writing-a-card). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and no Rust code names it |
 | Who has the next move at a gate, for another service | An extension: a [follower](OPERATING.md#who-has-the-next-move). It knows the service, and the kernel knows only its five words |
@@ -142,3 +143,4 @@ Do not take these as examples.
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
+- `files.rs` reads the branches in `segments.json`, a file that otherwise only the shipped requests and extensions know.
