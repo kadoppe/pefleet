@@ -104,7 +104,7 @@ impl Harness for ClaudeCode {
         if !self.is_claude() {
             return Login::Unknown;
         }
-        let args = self.launch(Some(own_args)).args;
+        let args = self.launch(Some(own_args), &[]).args;
         login::login(&Program::new(&self.kind), &args, dir, main, probe)
     }
 
@@ -142,12 +142,16 @@ impl Harness for ClaudeCode {
         asker(session.file_stem()?.to_str()?)
     }
 
-    fn launch(&self, own_args: Option<&str>) -> LaunchSpec {
+    /// `--allowedTools` adds to the settings of the person and to the same option in their arguments, and what they deny
+    /// stays denied (tried with 2.1.347). It is one word with a `=`, because without that it would take the words after it.
+    fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec {
         let words = self.args.split_whitespace();
         let own = own_args.unwrap_or_default().split_whitespace();
+        let allowed = allowed.iter().filter(|_| self.is_claude());
+        let allowed = allowed.map(|command| format!("--allowedTools=Bash({command}:*)"));
         LaunchSpec {
             kind: self.kind.clone(),
-            args: words.chain(own).map(String::from).collect(),
+            args: words.chain(own).map(String::from).chain(allowed).collect(),
         }
     }
 

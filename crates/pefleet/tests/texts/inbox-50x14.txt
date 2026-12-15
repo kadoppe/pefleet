@@ -15,8 +15,8 @@
  pefleet inbox   4 need you, 2 first        23:41
  ! api: no daemon is running
  Let search include tags?
- web/search · at await-review for 2h00 · by the
- session "web"
+ web/search · at await-review for 2h00 · 3f2a9c1
+ · by the session "web"
 
  ABOUT
    The search only looks at the text of a page,
@@ -25,4 +25,4 @@
 
    ＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏ
    ＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。「ＬＩＮＥ」ｎｏ
- esc back   j/k choose   a write   q quit
+ esc back   y yes   n no   a write   q quit

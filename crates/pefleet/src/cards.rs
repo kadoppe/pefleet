@@ -12,16 +12,18 @@ use std::process;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use pefleet_kernel::card_times::{Kept, Record};
 use pefleet_kernel::cards::{Answer, Card, Fit, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::{Queue, Time};
 
 use crate::flock::{self, flock};
 use crate::queues::{self, fingerprint};
+use crate::screen::harmless;
 use crate::settings::{Given, Settings};
 
 /// How long a card stays that is over, in seconds
-const KEPT: i64 = 30 * 86400;
+pub const KEPT: i64 = 30 * 86400;
 /// How long an answer counts after somebody has taken it, in seconds. If nobody has closed the card by then, they have
 /// forgotten it, and the question is open again.
 const TAKEN: i64 = 86400;
@@ -43,6 +45,12 @@ pub fn id(card: &Card) -> String {
         }
     }
     fingerprint(card.to_string().as_bytes())
+}
+
+/// Why an agent does not get an answer. A card of a later version, or one that was edited, can name anything.
+pub fn reads_itself(program: &str, name: &str) -> String {
+    let program: String = harmless(program).collect();
+    format!("{program} reads the answer to {name} itself")
 }
 
 /// Is this answer still what a card is about? If not, the person is asked again.
@@ -85,6 +93,34 @@ impl Cards {
         read(&self.path(&key(card)))
     }
 
+    /// The same for a program, which would ask once more if there were no card. So a file that cannot be read is an error.
+    pub fn look(&self, card: &Card) -> Result<Option<Card>, String> {
+        try_read(&self.path(&key(card)))
+    }
+
+    /// The one with the same name and place that was closed last, as long as it is kept
+    pub fn last_closed(&self, card: &Card) -> Result<Option<Card>, String> {
+        let dir = self.dir.join("closed");
+        let failed = |error: io::Error| format!("cannot read {}: {error}", dir.display());
+        let files = match fs::read_dir(&dir) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            files => files.map_err(failed)?,
+        };
+        let start = format!("{}.", key(card));
+        let mut last = None;
+        for file in files {
+            let name = file.map_err(failed)?.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&start) {
+                last = last.max(closed_at(&name));
+            }
+        }
+        match last {
+            Some(at) => try_read(&dir.join(format!("{start}{at}.json"))),
+            None => Ok(None),
+        }
+    }
+
     fn path(&self, key: &str) -> PathBuf {
         self.dir.join(format!("{key}.json"))
     }
@@ -100,6 +136,39 @@ impl Cards {
             card.report.is_some().then_some((at, card))
         });
         cards.collect()
+    }
+
+    /// All that there is about the queue with this home, also what is over. This changes nothing.
+    pub fn record(&self, home: &Path, now: Time) -> Result<Record, String> {
+        let is_own = |card: &Card| card.home.as_deref().map(Path::new) == Some(home);
+        // Read these first: a card that is closed in between is found twice then, and not missed.
+        let open = files(&self.dir)?.unwrap_or_default();
+        let open = open.iter().filter_map(|file| {
+            // Not a copy, and not one that is being written
+            read(file).filter(|card| *file == self.path(&key(card)) && is_own(card))
+        });
+        let open: Vec<Card> = open.collect();
+        let over = files(&self.dir.join("closed"))?;
+        let closed = over.iter().flatten().filter_map(|file| {
+            let closed_at = closed_at(&file.file_name()?.to_string_lossy())?;
+            let card = read(file).filter(is_own)?;
+            Some(Kept {
+                card,
+                closed_at: Some(closed_at),
+            })
+        });
+        let mut cards: Vec<Kept> = closed.collect();
+        let closed: Vec<String> = cards.iter().map(|kept| id(&kept.card)).collect();
+        let open = open.into_iter().filter(|card| !closed.contains(&id(card)));
+        cards.extend(open.map(|card| Kept {
+            card,
+            closed_at: None,
+        }));
+        Ok(Record {
+            // Without the directory, nobody has ever closed one.
+            since: over.map(|_| now - KEPT),
+            cards,
+        })
     }
 
     fn create_dirs(&self) -> Result<(), String> {
@@ -160,9 +229,35 @@ pub fn place_is_gone(card: &Card) -> bool {
     })
 }
 
+/// What is in a directory. `None` if it does not exist
+fn files(dir: &Path) -> Result<Option<Vec<PathBuf>>, String> {
+    let failed = |error| format!("cannot read {}: {error}", dir.display());
+    match fs::read_dir(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(error)),
+        Ok(files) => {
+            let paths = files.map(|file| file.map(|file| file.path()));
+            paths.collect::<io::Result<_>>().map(Some).map_err(failed)
+        }
+    }
+}
+
 /// `None` if this is no card, or cannot be read
 fn read(file: &Path) -> Option<Card> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
+}
+
+/// `None` only if there is no such file
+fn try_read(file: &Path) -> Result<Option<Card>, String> {
+    let failed = |why: String| format!("cannot read the card {}: {why}", file.display());
+    match fs::read(file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(error.to_string())),
+        Ok(text) => {
+            let card = serde_json::from_slice(&text);
+            card.map(Some).map_err(|error| failed(error.to_string()))
+        }
+    }
 }
 
 /// When the card in a file with this name was closed
@@ -292,6 +387,7 @@ impl Place {
                 blocks: None,
                 more: Vec::new(),
                 options: Vec::new(),
+                yes: None,
             },
             goal: about_goal.then(|| name.into()),
             stop: None,
@@ -303,6 +399,8 @@ impl Place {
             by: None,
             asked_at: now,
             worker: None,
+            to: None,
+            with: None,
             answers: Vec::new(),
             report: None,
             rest: Map::new(),
@@ -321,16 +419,21 @@ impl Place {
         let is_here = |other: &Card| other.dir.is_some() && other.dir == self.here;
         let card = cards.same(&self.card(name, about_goal, 0));
         let card = card.or_else(|| others().find(|other| is_here(other) || place_is_gone(other)));
-        card.ok_or_else(|| {
-            let what = if about_goal { "about " } else { "" };
-            let other = others().next().and_then(|other| other.home.or(other.dir));
-            let other = other.map(|place| format!(". There is one in {place}"));
-            format!(
-                "there is no open card {what}{name} {}{}",
-                self.in_words(),
-                other.unwrap_or_default()
-            )
-        })
+        card.ok_or_else(|| self.nothing(cards, name, about_goal))
+    }
+
+    /// That there is no such card here, for whoever has asked for it
+    pub fn nothing(&self, cards: &Cards, name: &str, about_goal: bool) -> String {
+        let same = |other: &Card| other.name == name && other.goal.is_some() == about_goal;
+        let others = || cards.all().into_iter().filter(same);
+        let what = if about_goal { "about " } else { "" };
+        let other = others().next().and_then(|other| other.home.or(other.dir));
+        let other = other.map(|place| format!(". There is one in {place}"));
+        format!(
+            "there is no open card {what}{name} {}{}",
+            self.in_words(),
+            other.unwrap_or_default()
+        )
     }
 
     /// Nobody knows this of another queue without its settings.
@@ -338,7 +441,8 @@ impl Place {
         let Some(queue) = queue.filter(|_| self.has(card)) else {
             return false;
         };
-        card.fit(queue.goal(&card.name), None, None) == Fit::Over
+        let goal = card.about().and_then(|id| queue.goal(id));
+        card.fit(goal, None, None) == Fit::Over
     }
 
     pub fn in_words(&self) -> &'static str {

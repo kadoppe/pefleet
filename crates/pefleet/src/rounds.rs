@@ -437,7 +437,7 @@ impl Engine {
                             self.log(&format!(
                                 "RUN waiting: cannot be cleaned up yet: {}. To take a goal out of the queue as it is: {}",
                                 with_reasons(&staying),
-                                self.settings.command("rm ID")
+                                self.settings.command("rm ID --keep")
                             ));
                         }
                         named = staying.unmerged;

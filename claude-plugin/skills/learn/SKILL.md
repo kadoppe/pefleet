@@ -37,7 +37,7 @@ Explain each step when it happens, in one or two sentences, and not everything a
 
 Do this before you add anything, in the language of the person and not only as a link:
 
-> **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. `/permissions` shows what is allowed, and in which mode sessions start.
+> **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. The one thing that it may allow by itself is its own command `pefleet card`, with which a worker writes down what you have to decide. `/permissions` shows what is allowed, and in which mode sessions start.
 
 Look for `PEFLEET_AGENT_ARGS` and `PEFLEET_AGENT_KIND` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Name what is set, because the first can switch off what the text says about asking, and with the second a worker may be another agent. A daemon that runs already may have been started with other values. Say that you change no permission unless they ask for it.
 
@@ -89,7 +89,7 @@ What can happen on the way:
 
 ## 7. Keep it or not, and clean up
 
-Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows which worktree to remove.
+Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows the worktree and the worker. Only if `pefleet help` lists `rm <id> [--keep]` does `rm` end them too, and `clean` before it does no harm.
 
 | | To keep the work | To throw it away |
 |---|---|---|
