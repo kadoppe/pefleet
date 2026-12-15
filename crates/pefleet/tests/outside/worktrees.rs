@@ -77,7 +77,7 @@ fn cleaning_up_waits_for_a_terminal_that_does_not_answer() {
         is_whole(s, "a");
         let said = s.run("list");
         assert!(said.contains("the terminal does not answer"), "{said}");
-        assert_eq!((s.closed(), s.notices()), (0, 0));
+        assert_eq!((s.asked_to_close(), s.notices()), (0, 0));
         s.refused("clean a");
         is_whole(s, "a");
 
@@ -104,11 +104,14 @@ fn a_worktree_stays_if_the_place_of_its_worker_cannot_be_closed() {
         let said = s.refused("clean a");
         assert!(said.contains("does not close its place"), "{said}");
         is_whole(s, "a");
+        assert!(s.asked_to_close() > 0);
+        assert_eq!(s.closed(), 0, "it has refused");
 
         s.on_close("exit 0");
         s.run("tidy");
         has_gone(s, "a");
         has_gone(s, "b");
+        assert_eq!(s.closed(), 2);
     });
 }
 
@@ -410,7 +413,7 @@ fn two_do_not_remove_the_same_worktree() {
         s.on_close(round);
         s.run("clean a");
         assert!(!s.worktree("a").exists());
-        assert_eq!((s.closed(), s.notices()), (1, 0));
+        assert_eq!((s.closed(), s.asked_to_close(), s.notices()), (1, 1, 0));
         assert!(!s.log().contains("KEEP"));
         s.run("tick");
         has_gone(s, "a");

@@ -99,9 +99,9 @@ calls() { cat "$STUB/calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 rex_calls() { cat "$STUB/rex-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 tmux_calls() { cat "$STUB/tmux-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 orca_calls() { cat "$STUB/orca-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
-# Places opened and closed for workers, whatever the backend
+# Places opened and really closed for workers, whatever the backend
 opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') + $(tmux_calls '^new-session ') + $(orca_calls '^terminal create ') )); }
-closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-pane ') + $(orca_calls '^terminal close ') )); }
+closed() { cat "$STUB/closed.log" 2>/dev/null | wc -l | tr -d ' '; }
 
 # Write step definitions (a JSON array) to a file and print its path
 steps_file() { printf '%s\n' "$1" > "$T/steps.json"; echo "$T/steps.json"; }

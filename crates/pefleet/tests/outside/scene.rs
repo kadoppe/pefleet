@@ -651,8 +651,14 @@ exec git \"$@\"",
             + self.stage.count("orca-calls.log", "terminal create ")
     }
 
-    /// How many places of workers were closed. In Herdr, the repository can have one too, whose name begins differently.
+    /// How many places of workers were closed. A request that the terminal has refused does not count.
     pub fn closed(&self) -> usize {
+        self.stage.calls("closed.log").len()
+    }
+
+    /// How often the terminal was asked to close the place of a worker, also if it has refused. In Herdr, the repository
+    /// can have a place too, whose name begins differently.
+    pub fn asked_to_close(&self) -> usize {
         self.stage.count("calls.log", "workspace close w")
             + self.stage.count("rex-calls.log", "kill ")
             + self.stage.count("tmux-calls.log", "kill-pane ")
