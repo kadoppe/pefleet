@@ -99,7 +99,8 @@ pub fn clear(grid: &mut Grid, place: Place) {
     }
 }
 
-/// A text in lines of this width, with one blank where its author has any. Only a word that is longer is taken apart.
+/// A text in lines of this width, with one blank where its author has any. Only what is longer
+/// and has no better place for an end, such as a long word, is taken apart.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let is_japanese = has_kana(text);
     let parts = text.lines().flat_map(|part| {
@@ -239,6 +240,9 @@ fn units(text: &str, is_japanese: bool) -> Vec<Unit> {
             let before = unit.text.chars().next_back().unwrap_or(' ');
             (is_narrow(ch) && is_narrow(before))
                 || crate::screen::width(ch) == 0
+                // Emoji that are drawn as one, and the color of a skin
+                || before == '\u{200d}'
+                || ('\u{1f3fb}'..='\u{1f3ff}').contains(&ch)
                 || CLOSING.contains(ch)
                 || OPENING.contains(before)
         });
@@ -268,25 +272,26 @@ enum Kind {
     Katakana,
     Opening,
     Closing,
-    /// One column wide, such as Latin letters
-    Narrow,
-    /// Two columns wide and not Japanese
+    /// Latin letters and digits, also wide ones, and everything else that is one column wide
+    Latin,
+    /// What else is two columns wide, such as Hangul or an emoji
     Other,
 }
 
 fn kind(ch: char) -> Kind {
     match ch {
-        // The small ke, as in counters, the mark that repeats a kanji, and the one that closes a letter
-        '\u{30f6}' | '\u{3005}' | '\u{3006}' => Kind::Kanji,
+        // The small ke, as in counters, the mark that repeats a kanji, the one that closes a letter, and zero
+        '\u{30f6}' | '\u{3005}'..='\u{3007}' => Kind::Kanji,
         '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}' => {
             Kind::Kanji
         }
         '\u{3041}'..='\u{309f}' => Kind::Hiragana,
-        // With the mark for a long vowel
-        '\u{30a1}'..='\u{30fa}' | '\u{30fc}' => Kind::Katakana,
+        // With the marks for a long vowel and for a letter once more
+        '\u{30a1}'..='\u{30fa}' | '\u{30fc}'..='\u{30fe}' => Kind::Katakana,
+        '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' => Kind::Latin,
         _ if OPENING.contains(ch) => Kind::Opening,
         _ if CLOSING.contains(ch) => Kind::Closing,
-        _ if crate::screen::width(ch) < 2 => Kind::Narrow,
+        _ if crate::screen::width(ch) < 2 => Kind::Latin,
         _ => Kind::Other,
     }
 }
@@ -453,6 +458,36 @@ mod tests {
                     "\u{30f3}\u{30b0}。",
                 ],
             ),
+            // A particle after a bracket is not left alone
+            (
+                "\u{3053}\u{306e}「\u{6c7a}\u{5b9a}」\u{306f}",
+                12,
+                vec!["\u{3053}\u{306e}", "「\u{6c7a}\u{5b9a}」\u{306f}"],
+            ),
+            // After a comma, also where less than that would fit
+            (
+                "\u{6f22}\u{306f}\u{6f22}、\u{307e}\u{305f}",
+                8,
+                vec!["\u{6f22}\u{306f}\u{6f22}、", "\u{307e}\u{305f}"],
+            ),
+            // Numbers, in kanji and in wide digits
+            (
+                "\u{3053}\u{308c}\u{306f}\u{4e8c}\u{3007}\u{4e8c}\u{516d}\u{5e74}\u{306e}\u{8a71}",
+                12,
+                vec![
+                    "\u{3053}\u{308c}\u{306f}",
+                    "\u{4e8c}\u{3007}\u{4e8c}\u{516d}\u{5e74}\u{306e}",
+                    "\u{8a71}",
+                ],
+            ),
+            (
+                "\u{5b8c}\u{4e86}\u{306f}１０００\u{4ef6}\u{3067}\u{3059}",
+                14,
+                vec![
+                    "\u{5b8c}\u{4e86}\u{306f}",
+                    "１０００\u{4ef6}\u{3067}\u{3059}",
+                ],
+            ),
         ] {
             assert_eq!(flow(text, width), lines);
             assert_eq!(wrap(text, width), lines);
@@ -461,28 +496,33 @@ mod tests {
 
     #[test]
     fn without_kana_wide_characters_fill_their_lines() {
-        // Chinese: "this is a test, please look"
-        let text =
-            "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}\u{8bd5}，\u{8bf7}\u{770b}\u{4e00}\u{4e0b}";
+        // Chinese: "a test, this is one"
+        let text = "\u{6d4b}\u{8bd5}，\u{8fd9}\u{662f}\u{4e00}\u{4e2a}";
         assert_eq!(
             flow(text, 12),
-            [
-                "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}",
-                "\u{8bd5}，\u{8bf7}\u{770b}\u{4e00}\u{4e0b}"
-            ]
+            ["\u{6d4b}\u{8bd5}，\u{8fd9}\u{662f}\u{4e00}", "\u{4e2a}"]
         );
     }
 
     #[test]
     fn a_mark_without_width_changes_nothing() {
-        // "ga" in two characters, then a kanji
-        let text = "\u{304b}\u{3099}\u{6f22}\u{5b57}\u{304b}\u{3099}\u{6f22}\u{5b57}";
+        // The first kanji has a mark that chooses its form, and the line does not end after the hiragana that follows.
+        let text = "\u{6b21}\u{306b}\u{53d6}\u{e0100}\u{308a}\u{8fbc}\u{307f}";
         assert_eq!(
-            flow(text, 8),
+            flow(text, 10),
             [
-                "\u{304b}\u{3099}\u{6f22}\u{5b57}\u{304b}\u{3099}",
-                "\u{6f22}\u{5b57}"
+                "\u{6b21}\u{306b}",
+                "\u{53d6}\u{e0100}\u{308a}\u{8fbc}\u{307f}"
             ]
         );
+    }
+
+    #[test]
+    fn emoji_that_are_drawn_as_one_stay_together() {
+        let (coder, thumb) = ("\u{1f469}\u{200d}\u{1f4bb}", "\u{1f44d}\u{1f3fd}");
+        let text = format!("ok {coder}{thumb} done");
+        assert_eq!(flow(&text, 5), ["ok", coder, thumb, "done"]);
+        assert_eq!(wrap(&text, 5), ["ok", coder, thumb, "done"]);
+        assert_eq!(flow(&format!("to {thumb}"), 5), ["to", thumb]);
     }
 }
