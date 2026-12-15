@@ -692,7 +692,7 @@ impl Goal {
 
     /// What the watchers found is about one stop.
     pub(crate) fn leave_stop(&mut self) {
-        self.del(&["watching", "watched_at", "errand_wait"]);
+        self.del(&["watching", "watched_at", "errand_wait", "next_move"]);
     }
 
     /// Wait for the turn to resume. `kept` is what the goal held until now, `taken` what it cannot have.
@@ -1002,7 +1002,7 @@ impl Queue {
                 approval[key] = value.clone();
             }
             g.push("approvals", approval);
-            g.del(&["gate_since", "released", "conditions", "look"]);
+            g.del(&["gate_since", "released", "conditions", "look", "next_move"]);
             g.del_in("adopted", "note");
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);

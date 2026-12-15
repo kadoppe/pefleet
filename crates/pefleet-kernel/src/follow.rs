@@ -1,0 +1,175 @@
+//! Who has the next move at a gate. A program, the follower, knows the service where the work is reviewed, and says it
+//! for all goals that are followed at once. This file has the words of its answer, which goals it is asked about, and
+//! what the queue keeps of it. The rules are in `decide/follow.rs`.
+
+use crate::config::Config;
+use crate::json::{self, get, int};
+use crate::queue::{Goal, Queue};
+use crate::rules::strings;
+use crate::status::{Status, Time};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Who has the next move
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Next {
+    /// Whoever runs the queue, for something other than the last step
+    You,
+    /// Only the merge is missing.
+    Merge,
+    /// Nothing more will happen there.
+    Over,
+    /// Somebody else, or a machine
+    Others,
+    /// Something is broken that the worker can repair.
+    Worker,
+}
+
+impl Next {
+    pub fn word(self) -> &'static str {
+        match self {
+            Next::You => "you",
+            Next::Merge => "merge",
+            Next::Over => "over",
+            Next::Others => "others",
+            Next::Worker => "worker",
+        }
+    }
+
+    fn of(word: &str) -> Option<Next> {
+        [
+            Next::You,
+            Next::Merge,
+            Next::Over,
+            Next::Others,
+            Next::Worker,
+        ]
+        .into_iter()
+        .find(|next| next.word() == word)
+    }
+
+    /// Does a person hear of news with this move?
+    pub(crate) fn tells(self) -> bool {
+        matches!(self, Next::You | Next::Merge | Next::Over)
+    }
+}
+
+/// What the follower says about one goal
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Move {
+    pub goal: String,
+    /// `None`: there is nothing to follow for this goal.
+    pub next: Option<Next>,
+    pub text: String,
+    pub url: Option<String>,
+    /// Names for what is new in it. A person hears of each one once for each stop.
+    pub news: Vec<String>,
+    /// With `over`: the commit of the branch of the goal that was found to be merged
+    pub commit: Option<String>,
+}
+
+/// A goal that the follower was asked about, with the `gate_since` of its stop
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    pub goal: String,
+    pub since: Value,
+}
+
+/// The longest text that is kept of an answer
+pub const TEXT_MAX: usize = 200;
+
+/// A text of the follower as the queue keeps it: on one line, without control characters, and not longer than
+/// [`TEXT_MAX`] characters
+pub fn clean(text: &str) -> String {
+    let text = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+    let text: String = text.take(TEXT_MAX).collect();
+    text.trim().into()
+}
+
+/// What the queue keeps of the last answer about a goal at its current stop
+#[derive(Clone, Debug, PartialEq)]
+pub struct NextMove {
+    /// `None` if there is nothing to follow
+    pub next: Option<Next>,
+    pub text: String,
+    pub url: Option<String>,
+    /// Since when `next` is this
+    pub since: Time,
+    /// When the follower last said it
+    pub at: Time,
+}
+
+impl Goal {
+    /// Is the follower asked about this goal? It is at a gate whose conditions are not being asked, and no step after
+    /// the gate may push. Before such a step, the pull requests are not what the person is asked about.
+    pub fn is_followed(&self) -> bool {
+        if !matches!(self.status(), Status::Gate { .. }) || self.asks_conditions() {
+            return false;
+        }
+        let later = (self.step_idx() + 1..self.step_count()).filter_map(|i| self.step(i));
+        !later.into_iter().any(|step| step.flag("push"))
+    }
+
+    /// The record of the last answer, if it is about the current stop. An older pefleet can have left one of another.
+    pub(crate) fn next_move_record(&self) -> Option<&Value> {
+        let record = self.get("next_move");
+        let current = record.is_object()
+            && matches!(self.status(), Status::Gate { .. })
+            && json::same(get(record, "gate_since"), self.get("gate_since"));
+        current.then_some(record)
+    }
+
+    /// The last answer of the follower at this stop, if it is followed. `None` if there is none yet, also without the
+    /// setting.
+    pub fn next_move(&self, config: &Config) -> Option<NextMove> {
+        if !config.follows || !self.is_followed() {
+            return None;
+        }
+        let record = self.next_move_record()?;
+        let text = |key| get(record, key).as_str().map(String::from);
+        Some(NextMove {
+            next: text("next").as_deref().and_then(Next::of),
+            text: text("text").unwrap_or_default(),
+            url: text("url"),
+            since: int(get(record, "since")),
+            at: int(get(record, "at")),
+        })
+    }
+
+    /// The news that a person has heard of at this stop
+    pub(crate) fn told(&self) -> Vec<String> {
+        let record = self.next_move_record();
+        let told = record.map(|record| get(record, "told"));
+        told.map_or(Vec::new(), |told| strings(told).collect())
+    }
+}
+
+impl Queue {
+    /// The goals that the follower is asked about
+    pub fn followed(&self) -> impl Iterator<Item = &Goal> {
+        self.goals.iter().filter(|goal| goal.is_followed())
+    }
+
+    /// When the follower was last asked, and why it was broken the last time, if it was
+    pub fn follow_record(&self) -> (Option<Time>, Option<String>) {
+        let record = self.top("follow");
+        let at = get(record, "at").as_i64();
+        let broken = get(record, "broken").as_str().map(String::from);
+        (at, broken)
+    }
+
+    /// Is it time to ask the follower?
+    pub fn follow_due(&self, config: &Config, now: Time) -> bool {
+        if !config.follows || self.followed().next().is_none() {
+            return false;
+        }
+        match self.follow_record().0 {
+            // The clock can have been set back.
+            Some(at) => !(0..config.watch_secs).contains(&(now - at)),
+            None => true,
+        }
+    }
+}

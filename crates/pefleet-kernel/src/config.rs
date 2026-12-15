@@ -34,6 +34,8 @@ pub struct Config {
     /// What `{{state}}` stands for in the note of a gate, with `{{id}}` for the ID of the goal. No setting of its own:
     /// it follows from where the state is. Empty if nobody has said it, and then `{{state}}` stays.
     pub goal_state: String,
+    /// Is a follower named, which says who has the next move at a gate?
+    pub follows: bool,
 }
 
 impl Default for Config {
@@ -58,6 +60,7 @@ impl Default for Config {
             approve_if: true,
             min_free: 5_000_000_000,
             goal_state: String::new(),
+            follows: false,
         }
     }
 }

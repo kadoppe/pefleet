@@ -598,6 +598,8 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "start",
         "slept",
         "disk",
+        "follow",
+        "followed",
         "learned",
         "reject",
         "continue",

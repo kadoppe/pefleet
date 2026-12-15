@@ -10,6 +10,7 @@ mod decide;
 pub mod disk;
 pub mod effect;
 pub mod event;
+pub mod follow;
 pub mod insights;
 pub mod issues;
 pub mod json;
