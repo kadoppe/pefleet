@@ -55,7 +55,7 @@ impl Signs {
 
             '▁' | '▂' | '▃' => (self.blocks, '.'),
             '▄' | '▅' | '▆' => (self.blocks, ':'),
-            '▇' | '█' | '▀' => (self.blocks, '|'),
+            '▇' | '█' | '▀' | '▌' => (self.blocks, '|'),
             '▒' => (self.blocks, '%'),
             '▓' | '■' | '▮' => (self.blocks, '#'),
             '░' => (self.blocks, '.'),

@@ -1,18 +1,16 @@
 //! Asking the tracker about issues. The program in `PEFLEET_TRACKER` knows one tracker and reports facts. What they mean
 //! is up to the kernel.
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use pefleet_kernel::issues::{Issue, Looked};
 use serde_json::{Value, json};
 
-use crate::drivers::program::{End, Program, Run};
+use crate::drivers::program::End;
 use crate::engine::Failure;
-use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::{extension, files, stop};
+use crate::{extension, stop};
 
 /// A person waits for the answer.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -39,20 +37,7 @@ pub fn look(settings: &Settings, items: &[&str]) -> Result<Looked, Failure> {
 
 /// The program, or why it cannot run
 pub fn program(settings: &Settings) -> Result<PathBuf, String> {
-    let name = &settings.tracker;
-    let Some(path) = files::find(settings, "extensions", name) else {
-        return Err(format!(
-            "PEFLEET_TRACKER is {name}, but there is no such extension"
-        ));
-    };
-    if !files::is_executable(&path) {
-        let (name, repair) = (
-            files::called(settings, &path),
-            files::make_executable(settings, &path),
-        );
-        return Err(format!("{name} is not executable. Repair: {repair}"));
-    }
-    Ok(path)
+    extension::named(settings, "PEFLEET_TRACKER", &settings.tracker)
 }
 
 /// An answer that is not complete counts as none.
@@ -65,39 +50,14 @@ fn broken(settings: &Settings, what: &str, why: &serde_json::Error) -> Failure {
 /// Run the program once.
 fn ask(settings: &Settings, what: &str, question: &Value) -> Result<Value, Failure> {
     let path = program(settings)?;
-    let name = files::called(settings, &path);
-    if let Some(needs) = extension::lacks(settings, &path) {
-        return told(format!("{name} cannot run: {needs}"));
-    }
-    let scratch = Scratch::new("tracker")?;
-    let (out, err) = (scratch.path().join("out"), scratch.path().join("err"));
-    let program = Program {
-        env: extension::environment_without_goal(settings),
-        ..Program::new(path)
-    };
-    let (args, input) = ([OsString::from(what)], question.to_string());
-    let end = Run {
-        dir: Some(&settings.cwd),
-        err: &err,
-        limit: LIMIT,
-        stop: settings.stop,
-        input: Some(input.as_bytes()),
-        may_leave_input: true,
-        ..Run::new(&program, &args, &out)
-    }
-    .run();
-    let said = || match extension::last_words(&extension::read(&err)) {
-        none if none.is_empty() => "it has written nothing to the standard error".into(),
-        words => words,
-    };
-    match end {
+    let said = extension::ask_once(settings, &path, what, &question.to_string(), LIMIT)?;
+    match said.end {
         End::Exited(0) => {
-            let answer = std::fs::read(&out).map_err(|error| error.to_string())?;
-            serde_json::from_slice(&answer).map_err(|why| broken(settings, what, &why))
+            serde_json::from_slice(&said.out).map_err(|why| broken(settings, what, &why))
         }
         End::Exited(30) => told(format!(
             "the tracker cannot be asked now. Try again later: {}",
-            said()
+            said.err
         )),
         End::TimedOut => told(format!(
             "the tracker has not answered within {} seconds. Try again later",
@@ -105,9 +65,10 @@ fn ask(settings: &Settings, what: &str, question: &Value) -> Result<Value, Failu
         )),
         End::Stopped => Err(Failure::Exit(stop::exit_code())),
         other => told(format!(
-            "{name} has no answer (exit code {}): {}",
+            "{} has no answer (exit code {}): {}",
+            said.name,
             other.code(),
-            said()
+            said.err
         )),
     }
 }

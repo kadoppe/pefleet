@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, and `issues.json` whether goals may be made from an issue.
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, `issues.json` whether goals may be made from an issue, and `cards.json` what belongs in a [card](../docs/OPERATING.md#everything-that-needs-you-in-one-place).
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json`, `insights.json` and `issues.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json` and `cards.json` is an array of cases:
 
 ```json
 {
@@ -75,6 +75,8 @@ the record goes away, and the log says so. Nothing else happens.
 and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
+
+`follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
 
 A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
 if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
@@ -208,6 +210,16 @@ This file is about whose text may become a goal. `issue` is an issue as a [track
 | `refuse` | It may not be used, and why |
 
 That an issue is taken only once is in `goals.json`.
+
+## `cards.json`
+
+This file is about the cards that say what a person has to decide. `text` is what an author writes, and `added` what pefleet adds to it. The cases have what differs, and `null` takes a key away:
+
+| List | Its cases |
+|---|---|
+| `texts` | Whether a text is taken. `refuse` is how each line of the refusal begins, and is empty if there is none. With `goal`, the card is about a goal |
+| `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over` |
+| `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
 
 ## Do the cases notice a broken rule?
 

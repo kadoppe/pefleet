@@ -389,6 +389,7 @@ impl Player {
                 why: tidying.then(|| "a file".into()),
             },
             Effect::RunConditions { .. }
+            | Effect::AskFollower { .. }
             | Effect::Notify { .. }
             | Effect::Log(_)
             | Effect::Reply(_)
@@ -1121,6 +1122,7 @@ fn goal_of(effect: &Effect) -> Option<&str> {
         | Effect::RunWatcher { goal, .. }
         | Effect::RemoveWorktree { goal, .. } => Some(goal),
         Effect::RunConditions { .. }
+        | Effect::AskFollower { .. }
         | Effect::Notify { .. }
         | Effect::Log(_)
         | Effect::Reply(_)

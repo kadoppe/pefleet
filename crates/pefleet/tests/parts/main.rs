@@ -17,6 +17,7 @@ use common::{Started, Temp, within};
 
 mod allow;
 mod author;
+mod cards;
 mod checks;
 mod claude;
 mod collect;
@@ -32,6 +33,7 @@ mod feedback;
 mod history;
 mod installed;
 mod layers;
+mod lists;
 mod orchestrate;
 mod own;
 mod packaging;

@@ -403,6 +403,7 @@ impl Engine {
                 Effect::RunConditions { goal, names } => {
                     self.run_conditions(queue, &goal, &names)?
                 }
+                Effect::AskFollower { goals } => self.ask_follower(queue, &goals)?,
                 Effect::RunWatcher {
                     goal,
                     index,

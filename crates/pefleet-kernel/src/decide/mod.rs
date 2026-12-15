@@ -4,6 +4,7 @@ mod change;
 mod check;
 mod conditions;
 mod disk;
+mod follow;
 mod goals;
 mod launch;
 mod person;
@@ -43,6 +44,13 @@ pub fn decide(
         Event::Start {} => work.start(),
         Event::Slept { secs } => work.slept(*secs),
         Event::Disk { rooms } => work.look_at_disks(rooms),
+        Event::Follow {} => work.follow(),
+        Event::Followed {
+            asked,
+            goals,
+            gone,
+            broken,
+        } => work.followed(asked, goals, gone, broken.as_deref()),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,

@@ -1,5 +1,6 @@
 //! What comes out of a decision
 
+use crate::follow::Asked;
 use crate::queue::Queue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,6 +44,9 @@ pub enum Effect {
     /// Run the conditions of the gate at which a goal is, in this order, until one does not agree. Answered by
     /// `ConditionsAnswered`
     RunConditions { goal: String, names: Vec<String> },
+    /// Ask the follower who has the next move at these gates. Answered by `Followed`, which repeats `goals`, or by nothing
+    /// if it cannot tell now
+    AskFollower { goals: Vec<Asked> },
     /// Tell a person
     Notify { title: String, body: String },
     /// A line for the log, without the time

@@ -2,6 +2,7 @@
 
 use crate::disk::Room;
 use crate::effect::What;
+use crate::follow::{self, Move};
 use crate::json::Map;
 use crate::queue::Stamp;
 use crate::status::{Time, Token};
@@ -27,6 +28,22 @@ pub enum Event {
     /// missing if the system does not say.
     Disk {
         rooms: Vec<Room>,
+    },
+    /// It may be time to ask the follower who has the next move at the gates.
+    Follow {},
+    /// What the follower has said. It has no stamp: an entry counts if its goal is still at the stop that it was asked
+    /// about.
+    Followed {
+        asked: Vec<follow::Asked>,
+        /// The answer, one entry for each goal that it could judge
+        #[serde(default)]
+        goals: Vec<Move>,
+        /// The goals whose worker the terminal says is gone, of those for which the answer is `worker`
+        #[serde(default)]
+        gone: Vec<String>,
+        /// Why the follower is broken. Then there is no answer.
+        #[serde(default)]
+        broken: Option<String>,
     },
 
     // --- Launching ---
@@ -362,6 +379,8 @@ impl Event {
             Event::Start {}
             | Event::Slept { .. }
             | Event::Disk { .. }
+            | Event::Follow {}
+            | Event::Followed { .. }
             | Event::Learned { .. }
             | Event::Launched { .. }
             | Event::LaunchFailed { .. }
@@ -613,6 +632,8 @@ impl Event {
             Event::Start { .. }
             | Event::Slept { .. }
             | Event::Disk { .. }
+            | Event::Follow { .. }
+            | Event::Followed { .. }
             | Event::Observed { .. }
             | Event::StartCheck { .. }
             | Event::Look { .. }

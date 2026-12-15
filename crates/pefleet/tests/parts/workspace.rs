@@ -1703,7 +1703,9 @@ fn deleting_a_branch_runs_no_hook_and_forgets_its_settings() {
 fn busy_git(f: &Fixture, words: &str, action: &str) -> Program {
     let text =
         format!("#!/bin/bash\ncase \"$*\" in *\"{words}\"*) {action} ;; esac\nexec git \"$@\"");
-    script(&f.t.join("busy-git"), &text)
+    // With the settings of the tests, or a merge needs a name that a machine without one does not have.
+    let path = script(&f.t.join("busy-git"), &text).path;
+    Program { path, ..git() }
 }
 
 fn hook(f: &Fixture, text: &str) -> PathBuf {

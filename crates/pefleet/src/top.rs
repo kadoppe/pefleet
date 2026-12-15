@@ -10,6 +10,7 @@ mod choice;
 mod details;
 mod full;
 mod heads;
+pub mod inbox;
 mod object;
 mod panels;
 mod past;

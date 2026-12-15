@@ -19,7 +19,7 @@ use crate::options::Done;
 use crate::place::{self, logical};
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::{allow, conf, daemon, facts, files, launch, queue_check, space, stop, tracker};
+use crate::{allow, conf, daemon, facts, files, follow, launch, queue_check, space, stop, tracker};
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
 /// whether it ignores the state, has the limit of those.
@@ -201,6 +201,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
     look_at_tracker(engine, probe, &mut report);
+    look_at_follower(engine, probe, queue.as_ref(), &mut report);
 
     // If goals use the terminal too, its own trouble has been said.
     let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
@@ -612,6 +613,39 @@ fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
     if settings.tracker_people.is_empty() {
         let why = "PEFLEET_TRACKER_PEOPLE is empty, so no goal can be made from an issue".into();
         let repair = "set it to the IDs of the people whose issues count, separated by blanks. As long as it is empty, `add` with `--from` and an issue of yours says what your ID is".into();
+        report.add(Scope::Later, Obstacle { why, repair });
+    }
+}
+
+/// The program that says who has the next move at the gates, if there is one. Without it, the gates are as they were.
+fn look_at_follower(engine: &Engine, probe: &Probe, queue: Option<&Queue>, report: &mut Report) {
+    let settings = &engine.settings;
+    if settings.follow.is_empty() {
+        return;
+    }
+    let repair =
+        || "set PEFLEET_FOLLOW to an extension that can run, or leave it empty".to_string();
+    let file = match follow::program(settings) {
+        Ok(file) => file,
+        Err(why) => {
+            let repair = repair();
+            return report.add(Scope::Later, Obstacle { why, repair });
+        }
+    };
+    for tool in files::needs(&file) {
+        let look = match settings.tool(&tool).look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let why = format!("{why} (needed by {})", settings.follow);
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            look => look,
+        };
+        report.look(Scope::Later, look);
+    }
+    let asked = queue.filter(|queue| queue.followed().next().is_some());
+    if let Some((_, Some(why))) = asked.map(Queue::follow_record) {
+        let why = format!("the follower was broken the last time it was asked: {why}");
+        let repair = format!("{}. The next round asks it again", repair());
         report.add(Scope::Later, Obstacle { why, repair });
     }
 }

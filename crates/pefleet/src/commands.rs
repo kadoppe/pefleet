@@ -29,9 +29,9 @@ use crate::place::quoted;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, author, change, conf, daemon, doctor, facts, files, history, insights, issues,
-    launch, list, opened, orchestrate, place, queue_check, queues, rounds, state, stop, tidy,
-    times, tokens, top, wait,
+    adopt, allow, author, card, cards, change, conf, daemon, doctor, facts, files, history, inbox,
+    insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds, state,
+    stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -53,7 +53,7 @@ const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 const WAIT_USAGE: &str = "usage: wait [--json] [--timeout-min N]";
 
 /// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
-const ALONE: [&str; 11] = [
+const ALONE: &[&str] = &[
     "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
 ];
 
@@ -108,6 +108,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "extension",
         "tidy",
         "issues",
+        "inbox",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
@@ -127,6 +128,9 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     if *command == "top" {
         // A thread that nobody waits for at the end takes the settings along.
         return show_top(engine, rest);
+    }
+    if *command == "inbox" {
+        return show_inbox(engine, rest);
     }
     let done = run_command(&mut engine, command, rest);
     // Whatever came of it ends for this reason, and the person has to hear it.
@@ -175,6 +179,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "continue" => resume(engine, rest),
         "accept" => accept(engine, rest),
         "adopt" => adopt::run(engine, rest),
+        "card" => card::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
         "tidy" => clean_up(engine, rest),
@@ -229,7 +234,11 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             }
         }
     };
-    match top::run(from, &wishes, local_time, &show_diff) {
+    ended(top::run(from, &wishes, local_time, &show_diff))
+}
+
+fn ended(view: Result<top::End, String>) -> Done {
+    match view {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
@@ -264,6 +273,52 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
         );
     }
     Ok(eyes)
+}
+
+/// Everything that needs the person, from all queues. Without a terminal, it is printed once.
+fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
+    need_nothing("inbox", rest.len())?;
+    let given = engine.settings.given.clone();
+    let cards = || cards::Cards::of(given.as_ref());
+    let git = engine.settings.git();
+    let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
+    // All that can ask or say something happens before there is a view.
+    let others = other_queues(&engine);
+    let own = need_queue(&engine).is_ok().then_some(engine.settings);
+    let (mut eyes, mut homes) = (Vec::new(), Vec::new());
+    for mut settings in own.into_iter().chain(others) {
+        // So that a signal also ends what is asked about another queue
+        settings.stop = Some(stop::listen());
+        let home = match queues::home_of(&settings) {
+            Ok(home) => home.to_string_lossy().into_owned(),
+            Err(error) => {
+                complain(&format!(
+                    "pefleet: cannot find {}: {error}",
+                    settings.home.display()
+                ));
+                continue;
+            }
+        };
+        homes.push(home.clone());
+        let name = settings.project_name().into();
+        let mut watcher = inbox::Watcher::new(settings, home.clone(), cards()?);
+        eyes.push(top::Eye {
+            name,
+            home,
+            look: Box::new(move |_| watcher.look()),
+        });
+    }
+    let all = cards()?;
+    eyes.push(top::Eye {
+        name: String::new(),
+        home: String::new(),
+        look: Box::new(move |_| inbox::others(&all, &homes)),
+    });
+    if top::has_terminal() {
+        return ended(top::inbox::run(eyes, local_time, &show_diff));
+    }
+    say(top::inbox::text(eyes)?.trim_end());
+    Ok(())
 }
 
 /// The only argument, the ID of a goal. Whatever else a person says would be ignored, and it can be a condition. The
@@ -554,6 +609,10 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    // Programs read the table, so this does not go with it either.
+    if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
+        complain(&sums);
+    }
     if let Err(why) = queue.check_usable() {
         // A daemon would not start either.
         complain(&format!(
@@ -628,6 +687,7 @@ fn gates(engine: &Engine) -> Done {
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
             "errand": goal.has_errand(),
+            "next_move": state::next_move(goal, &engine.settings.kernel),
             // Also why the gate is up to a person. A record of another stop says nothing about this one.
             "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
             "ask_person": goal.asks_person(),

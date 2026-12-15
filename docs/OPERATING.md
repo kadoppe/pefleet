@@ -220,6 +220,8 @@ You get a notification when a goal waits for you at a gate, when its worker is a
 
 **On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and pefleet needs it there for workers in Rex and tmux. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
 
+To see all that waits for you, with what it is about, use [`pefleet inbox`](#everything-that-needs-you-in-one-place).
+
 While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. It also stays for done goals that you have not merged yet, and for those that it cannot clean up, and names them in the log. The exception are goals that got to a step with `push`: their work may be merged on a server, in a way that pefleet does not see. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand, or before a parked goal has gone [back to its gate](PIPELINES.md#back-to-the-gate).
 
 ### A worker at a dialog
@@ -239,6 +241,104 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
   This comes from the documentation of Claude Code, which describes [the entry](https://code.claude.com/docs/en/auto-mode-config#turn-off-auto-mode-setup) and says that it [may be in any settings file](https://code.claude.com/docs/en/settings-reference#skilloverrides). We have not tried it in a session yet. It also takes away the command `/auto-mode-setup`, in your own sessions too. Auto mode itself stays as it is. pefleet does not change your settings.
 - While the worker is at a dialog, the goal keeps its slot and its resources, and its time limit goes on.
 - A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
+
+### Everything that needs you, in one place
+
+`pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. It only looks: you answer in the chat, or with the commands of pefleet.
+
+The text is a **card**, which the agent that looks after the queue writes [with `pefleet card`](#writing-a-card). A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
+
+- **On a wide terminal,** from 100 columns on, the list is beside the text. On a narrower one, it is above. Below 60 columns or 16 lines, there is only the list, and enter opens the text. At least 40 columns and 8 lines are needed.
+- **The order:** first what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. Within both groups, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
+- **The keys:** up and down choose, space and `b` scroll the text, `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), and `q` leaves.
+- **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
+- **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed.
+- **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now.
+- If its output goes to a program or a file, it prints everything once and ends.
+
+#### Writing a card
+
+A card is a JSON object for somebody who has forgotten all of it:
+
+```json
+{
+  "title": "Let search include tags?",
+  "about": "People cannot find a page by its tag. You asked for this on Monday. Only the results of the search change.",
+  "decide": "May this go onto main? After a yes, it lands at once.",
+  "recommend": "Yes. I read the diff, and the tests pass with the setting on and off.",
+  "unsure": "Nobody has tried it on a site with more than 10,000 pages.",
+  "more": ["https://example.com/web/issues/12"]
+}
+```
+
+```bash
+pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate, or a parked one
+pefleet card release-date card.json                     # a question that is about no goal
+pefleet card --close release-date                       # it has been answered
+```
+
+- All of the keys are required except `more`, which has links and files. A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
+- `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
+- The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
+- `--from` says where to answer. Otherwise it is the name of the project, or of the directory.
+- **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them.
+
+### Who has the next move
+
+A goal that waits at a gate for days often waits for somebody else: a reviewer, CI, or only the merge. With a **follower**, pefleet asks a program who has the next move at each gate, also if the worker of the goal is gone. pefleet comes with `follow/github`, which reads the pull requests that [`github/pr`](EXTENSIONS.md#shipped-watchers) has noted in `prs.json`. It only reads, and approves nothing. Switch it on in `pefleet.conf`:
+
+```bash
+PEFLEET_FOLLOW=follow/github
+```
+
+A project cannot set it for you. pefleet asks every `PEFLEET_WATCH_SECS` (5 minutes), in the round, about all goals at once, and waits up to 20 seconds for the answer. It asks about goals at a gate whose conditions have answered, if no step after the gate may push. Before such a step, the pull requests are not what you are asked about. Then `list` shows the answer under WAITING-ON:
+
+```text
+ID      STATUS  STEP              QUIET  WAITING-ON  NOTE
+search  gate    3/3 await-review  -      you         alice wants changes on #12, for 2h05m: https://github.com/o/r/pull/12; review the pull request
+tags    gate    3/3 await-review  -      others      1 of 3 merged; #15 waits for a review by bob, for 72h00m
+export  gate    3/3 await-review  -      the merge   #18 can be merged, for 40m10s: https://github.com/o/r/pull/18
+import  gate    3/3 await-review  -      its worker  waiting for review for 3h12m; working on an errand from github/ci: CI failed for ...
+! 1 goal waits for you, 1 for others, 1 for the merge, 1 for their worker
+```
+
+| WAITING-ON | Means |
+|---|---|
+| `you` | You have to do something other than the merge. Also when everything is merged (`over`), and then the note says how to approve |
+| `the merge` | Only the merge is missing |
+| `others` | Somebody else, or a machine such as CI. The note of the gate is left out, because it says what you have to review |
+| `its worker` | Something is broken that the worker can repair, or it is on an errand. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
+| `?` | The follower has not answered yet about this stop |
+
+The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates).
+
+**You are notified** once for each piece of news, and only if the move is yours, the merge or `over`: a review that wants changes, a draft, a pull request that can be merged, one that was closed. The same review again is no news, a second one is. The log has a line with `NEXT`, and [`wait`](#letting-an-agent-look-after-the-queue) the event `next`. The first answer at a stop is silent, because the gate itself was announced already. So switching this on sends nothing for the goals that wait already. During an errand, nobody is told. If the follower is broken, you are told once, until it answers again. If it cannot tell now, for example because GitHub does not answer, nobody is told, and what was known stays.
+
+`follow/github` needs the branch that the pull requests go into. It gets that as the requests do: the `target` that the goal got when its worktree was made, or else what `PEFLEET_BASE` (or `--base`) names, without the remote. So `origin/develop` stands for `develop`. If a pull request goes elsewhere, the follower says so.
+
+**A follower of your own** is a program in `extensions/` that is called as `NAME look`, at the top of the main checkout, with all settings in its environment and none about a goal. Its standard input is one object:
+
+```json
+{"goals": [{"goal": "search", "gate": "await-review", "since": 1797170530, "branch": "pefleet/search",
+  "target": "main", "repo": "/path/repo", "worktree": "/path/repo.worktrees/search", "state": "/path/repo/.pefleet/goals/search"}]}
+```
+
+It prints one object, with an entry for each goal that it can judge now:
+
+```json
+{"goals": [{"goal": "search", "next": "you", "text": "alice wants changes on #12",
+  "url": "https://github.com/o/r/pull/12", "news": ["changes:12@2026-12-14T09:12:00Z"], "commit": null}]}
+```
+
+| Key | Meaning |
+|---|---|
+| `next` | `you`, `merge`, `over`, `others` or `worker`, or `null` if there is nothing to follow for this goal |
+| `text` | Why, in one line. pefleet takes out control characters and keeps 200 characters. Agents read it through `wait`, so put no text of others in it, such as a title or a comment |
+| `url` | Where that is to be done, or `null` |
+| `news` | A name for each thing that is new in it. The same thing has the same name each time |
+| `commit` | With `over`, the commit of the goal's branch that was found to be merged. Otherwise `null` |
+
+A goal that it leaves out keeps what was known. Exit code `0` means that this is the answer, and `30` that it cannot tell now. Anything else, an answer in another form, or a word that pefleet does not know means that it is broken. [`pefleet-needs:`](EXTENSIONS.md#lines-about-the-extension-itself) counts as for every extension. All of this can [still change](STABILITY.md#not-yet).
 
 ### Letting an agent look after the queue
 
@@ -281,6 +381,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `dialog` | The worker is [at a dialog](#a-worker-at-a-dialog). If it stays there, the event `park` follows, or `errand_failed`. Nothing follows if it goes on. If it is on an errand, its goal may be at a gate that still waits for a person afterwards. The text of the first call says so |
 | `ready` | A parked goal now meets its completion conditions |
 | `done` | The goal is done, or a person has marked it as done |
+| `next` | A [follower](#who-has-the-next-move) says that the next move at a gate is yours. The text begins with `you`, `merge` or `over` |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |
 | `errand_failed` | An errand has failed |
 | `warning`, `error` | Something went wrong, or [little disk space](#when-little-disk-space-is-left) is left. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
@@ -290,4 +391,4 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `no_daemon` | No daemon is running |
 | `timeout` | Nothing happened within the limit. It always comes alone |
 
-These keys and events [keep their meaning](STABILITY.md), except for `opened`, which can still change. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+These keys and events [keep their meaning](STABILITY.md), except for `opened` and `next`, which can still change. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.

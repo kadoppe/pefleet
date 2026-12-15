@@ -43,6 +43,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 - Read what your own `approve`, `accept`, `continue` and other commands print, also on the standard error. Newer versions do not repeat it in `wait`, so nothing else tells you that the goal is done, or already at its next gate. Older ones end `wait` with it: then there is nothing more to do about it.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
+- `next`: a follower says that the next move at a gate is the person's, such as a review that wants changes or a pull request that can be merged. Tell them, with the address. `next_move` in `pefleet gates` has the same for each goal, and `others` there means that nobody here has to do anything yet.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - "Letting an agent look after the queue" in the documentation has all events.
@@ -60,6 +61,8 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
    - what is doubtful, with your opinion
    - what approving does here. In some pipelines it moves a local branch
    - your recommendation, and **one question**
+
+   If your version has [cards](#cards), the same points are in the card.
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.
 6. **"Yes, but ..." is one of two things.** If the person wants to see the change before the goal goes on, use `reject`. If the worker can do it in its next step, use `pefleet approve ID --tell "the text"`: the gate opens at once, and the next step that has a worker gets the text. Look at which step that is. If it lands the work, as `land` in the shipped pipelines does, a change of the code belongs into `reject --to impl`: with `--tell`, the check `trunk/land` parks the goal for another look, and no other goal lands meanwhile. If it publishes the work in another way, perhaps nobody looks in between. Say so, and ask which of the two they mean. Pass on what the person said and add no wishes of your own. The command refuses a text if no step with a worker follows, and then approves nothing. If `pefleet help` does not list `--tell`, your version does not have it: ask whether to approve without the text or to `reject` with it.
 
@@ -73,6 +76,19 @@ Read also how it wants to prove that it works, at a gate or while the goal goes 
 **At a gate that comes before the implementation,** `reject` it to the step that wrote the design, and say what is enough instead. You need not ask if that is its only fault, but tell the person. If they have to decide something else in it, ask that first, so that the goal goes back only once.
 
 If the goal has passed that point, do not send it back for this. All later steps would run again, and at a gate at the end the checking is done already. Tell the person. Do not type into the terminal of a worker.
+
+## Cards
+
+If `pefleet help` lists `card`, write a card for everything that the person has to decide: each gate after you have looked at it, each parked goal that you ask about, and each question of your own, such as whether you may delete something. The chat scrolls away, and the person has other sessions.
+
+- A card is a JSON file with the texts `title`, `about`, `decide`, `recommend` and `unsure`, and a list `more` with links and files if there are any. If something is missing, the command says what belongs there. Write it outside the repository, in the language of the person.
+- Write for somebody who has forgotten all of it. Name no earlier message, and no word that only this session uses. Begin `about` with what it is and who wanted it. One card is one question.
+- `recommend` is your own opinion after you have looked, and not what the worker says about its work. `unsure` has what you did not check.
+- For a goal, pass the commit that you noted before you read: `pefleet card --goal ID --commit SHA FILE`. If it is refused because the branch has moved, read what is new first. For a question of your own, give it a name: `pefleet card NAME FILE`.
+- **In the chat, say only that there is a new card, with its title.** Do not repeat the card, and do not ask again while it is open. Until the person has told you that they use `pefleet inbox`, put the whole report into the chat too, and mention the command once.
+- If the person asks what something was about, the card was not good enough. Answer, and write it anew.
+- No secrets in a card.
+- After an answer in the chat to a question without a goal: `pefleet card --close NAME`.
 
 ## A parked goal
 
