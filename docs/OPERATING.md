@@ -269,7 +269,7 @@ What you answer goes into the card, and the agent that looks after the queue get
 | `a` | Write a text |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
 
-After yes, no and an option, pefleet asks once more. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
+After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
 
 **Writing a text.** The lines at the bottom are for a few words, and enter sends them.
 
