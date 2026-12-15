@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=243-225106384
+GENERAL_TESTS=241-1290030853
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -2144,7 +2144,7 @@ transcript_background() {
      else empty end)' > "$dir/session-$id.jsonl"
 }
 
-test_idle_worker_with_a_background_command_is_not_nudged() {
+terminal_test_idle_worker_with_a_background_command_is_not_nudged() {
   export PEFLEET_IDLE_GRACE_SECS=60
   quiet p add a "A"; behave a silent
   quiet p tick; age_start a
@@ -2325,7 +2325,7 @@ test_reached_commit_is_that_of_the_goals_branch() {
   eq "$(git rev-parse pefleet/a)" "$(field a .reached.g.commit)"
 }
 
-test_home_with_an_ampersand() {
+terminal_test_home_with_an_ampersand() {
   mkdir -p "$T/a & b"; export PEFLEET_HOME="$T/a & b/state"; p init >/dev/null; setup_repo
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}}]')"
   quiet p tick; mkdir -p "$PEFLEET_HOME/goals/a"; touch "$PEFLEET_HOME/goals/a/a.md"
