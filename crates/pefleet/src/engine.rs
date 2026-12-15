@@ -214,9 +214,10 @@ impl Engine {
         Ok(())
     }
 
-    /// For the daemon: it has lost its home also if only the content is gone.
-    pub fn hold_on_to(&mut self, file: PathBuf) {
-        self.anchor = (file.clone(), number_of(&file).ok());
+    /// For the daemon: it has lost its home also if only the content is gone. `number` is that of the file which it has
+    /// open. By now, another one can be at the path.
+    pub fn hold_on_to(&mut self, file: PathBuf, number: Option<(u64, u64)>) {
+        self.anchor = (file, number);
     }
 
     /// Has the home been removed, moved or replaced since this process began? Then nothing more is to be done in it.
@@ -242,7 +243,8 @@ impl Engine {
     /// here and not from the [`Store`].
     ///
     /// It asks once it has the lock, because an answer from before would say nothing about the home that the lock is in.
-    /// If somebody replaces the home afterwards, the lock goes with the old one, and [`Locked::replace`] refuses.
+    /// If somebody replaces the home afterwards, the lock goes with the old one, and [`Locked::replace`] refuses, also if
+    /// the new one is a copy with a lock in it.
     pub fn lock(&self) -> Result<Locked<'_>, String> {
         let lock = self.store.lock()?;
         if self.has_lost_its_home() {
@@ -346,40 +348,43 @@ impl Engine {
     /// Tell the person that the queue cannot be used, once until it can be again. False if the home has been
     /// removed, moved or replaced: then the round ends, and so does the daemon.
     ///
-    /// `fault` is what the caller has come across. It can be gone by now, and then nobody hears of it. Only whether the
-    /// queue can be written cannot be seen by looking at it, so for that, the word of the caller counts.
+    /// `fault` is what the caller has come across. It can be gone by now, and then nobody hears of it. But nobody can see
+    /// by looking at the queue whether it can be written, so for that, the word of the caller counts.
     pub fn tell_outage(&self, fault: &Fault) -> bool {
         if self.is_lost() {
             return false;
         }
         let about = |outage: &Outage| (outage.trouble, outage.why.clone());
         let known = self.outage().as_ref().map(about);
-        let mut now = self.unusable();
+        // If nothing is wrong with the queue to look at, a write that has failed still counts.
+        let is_write = fault.trouble == Trouble::Write;
+        let look = || self.unusable().or_else(|| is_write.then(|| fault.clone()));
+        let mut now = look();
         let is_unreadable = |found: &Fault| matches!(found.trouble, Trouble::Read | Trouble::Newer);
-        // Nobody hears of what is gone a moment later. [`Engine::read`] has waited for that moment already.
-        let has_waited = is_unreadable(fault) && now.as_ref().is_some_and(is_unreadable);
-        if known.is_none() && now.is_some() && !has_waited {
-            now = self.pause(SECOND_LOOK).then(|| self.unusable()).flatten();
-            if now.is_none() {
-                return true;
-            }
+        // Nobody hears of what is gone a moment later. [`Engine::read`] has waited for that moment already, and for a
+        // write that fails, there is nothing to look at.
+        let needs_second_look = |now: &Fault| match now.trouble {
+            Trouble::Write => false,
+            Trouble::Damaged => true,
+            Trouble::Read | Trouble::Newer => !is_unreadable(fault),
+        };
+        if known.is_none() && now.as_ref().is_some_and(needs_second_look) {
+            now = self.pause(SECOND_LOOK).then(look).flatten();
         }
         // One outage can turn into another, such as when a person edits the queue while the disk is full, or repairs one
         // of two damaged goals.
-        let is_other = |now: &Option<Fault>| match (&known, now) {
-            (Some((Trouble::Damaged, then)), Some(now)) if now.trouble == Trouble::Damaged => {
-                *then != now.why
-            }
-            (Some((then, _)), Some(now)) => *then != now.trouble,
-            _ => false,
+        let is_other = |now: &Fault| match &known {
+            Some((Trouble::Damaged, then)) if now.trouble == Trouble::Damaged => *then != now.why,
+            Some((then, _)) => *then != now.trouble,
+            None => false,
         };
-        if is_other(&now) && self.pause(SECOND_LOOK) {
-            now = self.unusable();
+        if now.as_ref().is_some_and(is_other) && self.pause(SECOND_LOOK) {
+            now = look();
         }
         // It has been repaired since the caller looked. If there was an outage, the next look ends it.
-        if now.is_none() && fault.trouble != Trouble::Write {
+        let Some(now) = now else {
             return true;
-        }
+        };
         let is_new = known.is_none() || is_other(&now);
         let (is_due, text) = {
             let mut outage = self.outage();
@@ -387,7 +392,7 @@ impl Engine {
                 let since = outage
                     .as_ref()
                     .map_or_else(crate::engine::now, |old| old.since);
-                let Fault { trouble, why } = now.unwrap_or_else(|| fault.clone());
+                let Fault { trouble, why } = now;
                 *outage = Some(Outage {
                     since,
                     why,

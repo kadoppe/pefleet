@@ -27,6 +27,8 @@ pub struct Store {
 pub struct Locked<'a> {
     store: &'a Store,
     dir: PathBuf,
+    /// Its number in the file system. A copy of the directory has our PID too, but another number.
+    number: Option<u64>,
 }
 
 /// Locks of this process that it could not give back, such as on a full disk: the directory, and its number in the
@@ -133,7 +135,14 @@ impl Store {
             give_back_left(&dir).map_err(|error| failed(error.to_string()))?;
             match fs::create_dir(&dir) {
                 Ok(()) => match fs::write(dir.join("pid"), format!("{}\n", process::id())) {
-                    Ok(()) => return Ok(Locked { store: self, dir }),
+                    Ok(()) => {
+                        let number = number(&dir);
+                        return Ok(Locked {
+                            store: self,
+                            dir,
+                            number,
+                        });
+                    }
                     // pefleet.sh has taken the directory away. See `take_away`.
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(error) => {
@@ -198,9 +207,10 @@ impl Store {
 }
 
 impl Locked<'_> {
-    /// `pefleet.sh` may have taken the lock away. See [`Store::take_away`].
+    /// `pefleet.sh` may have taken the lock away, see [`Store::take_away`], or somebody has put another directory in
+    /// place of the one with the queue.
     fn is_ours(&self) -> bool {
-        owner_of(&self.dir) == process::id().to_string()
+        owner_of(&self.dir) == process::id().to_string() && number(&self.dir) == self.number
     }
 
     pub fn read(&self) -> Result<Queue, String> {

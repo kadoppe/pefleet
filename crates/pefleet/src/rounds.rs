@@ -322,7 +322,7 @@ impl Engine {
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
         self.notice_sleep();
-        self.hold_on_to(files::lock_file(&self.settings.home));
+        self.hold_on_to(files::lock_file(&self.settings.home), post.number());
         let pid = process::id();
         let config = &self.settings.kernel;
         let (limit, places) = (config.max_parallel, &config.places);

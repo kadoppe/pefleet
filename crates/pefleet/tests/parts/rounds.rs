@@ -931,6 +931,40 @@ fn an_answer_tells_nobody_of_a_damage_that_is_gone_a_moment_later() {
     assert_eq!(notices(&stage), 0);
 }
 
+/// The disk is full by the time of the repair. What waits to be written then waits for something else.
+#[test]
+fn a_damage_that_turns_into_a_failing_write_is_in_the_log() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let (engine, stop) = impatient(&stage, |settings, backend| {
+        happens_after(settings, backend, "open", |home| {
+            let sound = read(&home.join("queue.json"));
+            write(&home.with_file_name("sound.json"), &sound);
+            edit_queue(home, add_a_twin);
+        })
+    });
+    std::thread::scope(|scope| {
+        let round = scope.spawn(|| engine.tick());
+        wait_until_told(&stage);
+        begin_outage(&stage.home());
+        std::fs::rename(stage.dir.join("sound.json"), stage.queue()).unwrap();
+        let start = Instant::now();
+        while !log(&stage).contains("cannot write the queue")
+            && start.elapsed() < Duration::from_secs(20)
+        {
+            sleep(Duration::from_millis(10));
+        }
+        let said = log(&stage);
+        end_outage(&stage.home());
+        if !said.contains("cannot write the queue") {
+            stop.store(true, Ordering::Relaxed);
+        }
+        round.join().unwrap();
+        assert!(said.contains("cannot write the queue"), "{said}");
+    });
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+}
+
 /// What a launch has made gets into the queue next to a damaged goal. That does not mean that all is well again.
 #[test]
 fn a_launch_ends_next_to_a_damaged_goal() {
@@ -1029,23 +1063,48 @@ fn nothing_gets_into_a_home_that_comes_before_the_lock() {
     assert_eq!(notices(&stage), 0);
 }
 
-/// The other half of it: the home is still the same when the lock is there.
+/// The home is still the same when the lock is there. The new one can be a copy, with the lock in it.
 #[test]
 fn nothing_gets_into_a_home_that_comes_after_the_lock() {
+    for with_lock in [false, true] {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let engine = engine(&stage);
+        let queue = read(&stage.queue());
+        let settled = engine.settle(&Event::Start {}, &mut |_| {
+            let owner = read(&stage.home().join("queue.json.lock/pid"));
+            replace_home(&stage.home(), &queue);
+            if with_lock {
+                write(&stage.home().join("queue.json.lock/pid"), &owner);
+            }
+            Ok(())
+        });
+        assert!(settled.is_err());
+        assert_eq!(read(&stage.queue()), queue);
+    }
+}
+
+#[test]
+fn another_home_gets_no_lock() {
     let stage = Stage::new();
     add(&stage, "a", &two_steps());
     let engine = engine(&stage);
-    let queue = read(&stage.queue());
-    let start = Event::Start {};
-    let settled = engine.settle(&start, &mut |_| {
-        replace_home(&stage.home(), &queue);
-        Ok(())
-    });
-    assert!(settled.is_err());
-    assert_eq!(read(&stage.queue()), queue);
+    replace_home(&stage.home(), &read(&stage.queue()));
     let why = engine.lock().err().unwrap();
     assert!(why.contains("moved or replaced meanwhile"), "{why}");
     assert!(!stage.home().join("queue.json.lock").exists());
+}
+
+/// The home is replaced after the daemon has taken its place, and before its first round.
+#[test]
+fn a_daemon_holds_on_to_the_home_that_it_has_taken() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let mut engine = engine(&stage);
+    let post = pefleet::daemon::take(&stage.home()).unwrap();
+    replace_home(&stage.home(), &read(&stage.queue()));
+    engine.hold_on_to(stage.home().join("daemon.lock"), post.number());
+    assert!(engine.lock().is_err());
 }
 
 #[test]

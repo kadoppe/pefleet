@@ -199,6 +199,12 @@ impl Post {
         }
     }
 
+    /// How the file system knows the `daemon.lock` that we hold, whatever is at its path by now
+    pub fn number(&self) -> Option<(u64, u64)> {
+        let about = self.lock.metadata().ok()?;
+        Some((about.dev(), about.ino()))
+    }
+
     /// Let `daemon.pid` name this process. [`start`] takes that as the sign that the daemon runs, so nothing may
     /// fail after it.
     pub fn announce(&self) -> Result<(), String> {
