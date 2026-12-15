@@ -75,7 +75,7 @@ fn start_again(
     t: &dyn Terminal,
     stage: &Stage,
     old: &Place,
-) -> (Option<Result<Place, StartError>>, Vec<Fact>) {
+) -> (Result<Place, StartError>, Vec<Fact>) {
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec![],
@@ -199,10 +199,7 @@ fn agent_that_has_ended_is_started_once_more(kind: Kind) {
     let old = place_in(&facts);
     let before = stage.count("calls.log", "agent start");
     let (again, facts) = start_again(&*t, &stage, &old);
-    assert!(
-        matches!(again, Some(Err(StartError::Ended { .. }))),
-        "{again:?}"
-    );
+    assert!(matches!(again, Err(StartError::Ended { .. })), "{again:?}");
     assert_eq!(stage.count("calls.log", "agent start"), before + 1);
 
     // Herdr has a shell for it in the old pane. Elsewhere the place ends with the agent.
@@ -214,7 +211,7 @@ fn agent_that_has_ended_is_started_once_more(kind: Kind) {
     };
 
     stage.behave(NAME, "done");
-    let place = start_again(&*t, &stage, &old).0.unwrap().unwrap();
+    let place = start_again(&*t, &stage, &old).0.unwrap();
     assert_eq!(status(&*t, &place), Some(Status::Idle));
 }
 
@@ -223,7 +220,7 @@ fn agent_that_has_come_after_all_is_used(kind: Kind) {
     let t = terminal(kind, &stage);
     let place = start(&*t, &stage, &NOWHERE).0.unwrap();
     let (again, facts) = start_again(&*t, &stage, &place);
-    assert_eq!((again, facts), (Some(Ok(place)), vec![]));
+    assert_eq!((again, facts), (Ok(place), vec![]));
     assert_eq!(stage.count("calls.log", "agent start"), 1);
 }
 
@@ -231,7 +228,9 @@ fn nothing_is_started_again_without_an_answer(kind: Kind) {
     let stage = Stage::new();
     let place = start(&*terminal(kind, &stage), &stage, &NOWHERE).0.unwrap();
     let t = troubled(kind, &stage, "*", "exit 9");
-    assert_eq!(start_again(&*t, &stage, &place), (None, vec![]));
+    let (again, facts) = start_again(&*t, &stage, &place);
+    assert!(again.unwrap_err().may_run());
+    assert_eq!(facts, []);
     assert_eq!(stage.count("calls.log", "agent start"), 1);
 }
 
@@ -731,8 +730,13 @@ fn herdr_starts_nothing_again_where_something_runs() {
     assert_eq!(failed, Err("cannot start the agent: timeout".into()));
     assert_eq!(stage.count("calls.log", "agent start"), 1);
     let (again, told) = start_again(&herdr, &stage, &place_in(&facts));
-    assert_eq!(again, None);
-    assert_eq!(told, [info("something else runs in its pane")]);
+    let why = again.unwrap_err();
+    assert!(why.may_run());
+    assert_eq!(
+        why.why(),
+        "cannot start the agent again: something runs in its pane"
+    );
+    assert_eq!(told, []);
     assert_eq!(stage.count("calls.log", "agent start"), 1);
 
     // Nor if Herdr does not say what runs there

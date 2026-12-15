@@ -46,39 +46,31 @@ pub fn launch(
 }
 
 /// One more attempt a while after [`launch`] has failed for a reason that may pass. `opening.old` has the place in which
-/// that one left the goal. An agent that is there by now is used, and no other one starts beside it. `None` if nobody can
-/// tell that nothing runs there, so nothing was started.
+/// that one left the goal. An agent that is there by now is used, and no other one starts beside it. Nothing is started if
+/// nobody can tell that nothing runs there.
 pub fn launch_again(
     terminal: &dyn Terminal,
     opening: &Opening,
     checkout: Option<&Checkout>,
     pace: &Pace,
     tell: Tell,
-) -> Option<Result<Place, StartError>> {
+) -> Result<Place, StartError> {
     let old = opening.old.place;
     match terminal.state(&opening.old) {
-        Presence::NoAnswer => return None,
+        Presence::NoAnswer => {
+            return Err(StartError::Passing {
+                why: "cannot start the agent again: the terminal does not answer".into(),
+                may_run: true,
+            });
+        }
         Presence::Alive { .. } => {
-            let ready = terminal.wait_for_input(&opening.old);
-            return Some(ready.map(|()| old.clone()));
+            terminal.wait_for_input(&opening.old)?;
+            return Ok(old.clone());
         }
         Presence::Gone => {}
     }
-    let place = match terminal.open_again(opening) {
-        Ok(place) => place,
-        Err(why) => {
-            tell(Fact::Log(Level::Info, why.why()));
-            return None;
-        }
-    };
-    Some(start_in(
-        terminal,
-        opening,
-        place,
-        checkout,
-        (1, pace),
-        tell,
-    ))
+    let place = terminal.open_again(opening)?;
+    start_in(terminal, opening, place, checkout, (1, pace), tell)
 }
 
 /// Start the agent in a place that is there, with at most so many attempts.

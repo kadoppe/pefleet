@@ -88,6 +88,9 @@ fn a_second_failure_of_the_start_parks_the_goal() {
         assert_eq!(s.status("a"), "park");
         assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
         assert_eq!(s.prompts("a"), 0);
+        // It has ended, or never began.
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(!reason.contains("may be running"), "{reason}");
     });
 }
 
@@ -125,11 +128,11 @@ fn no_second_agent_starts_beside_one_that_is_slow() {
         s.run("add a A");
         s.behave("a", "start-slow");
         s.run("tick");
+        assert!(s.run("list").contains("may still be coming"));
         s.minute_passes("a");
         s.run("tick");
         assert_eq!(s.status("a"), "park");
         assert_eq!(s.starts("a"), 1, "{}", s.log());
-        assert!(s.log().contains("no other attempt"), "{}", s.log());
         let reason = s.goal("a")["park_reason"].to_string();
         assert!(reason.contains("may be running all the same"), "{reason}");
     });
@@ -152,6 +155,7 @@ fn a_goal_that_a_person_takes_back_before_the_other_attempt_is_left_alone() {
         s.run("add a A");
         s.agent_is_whole(false);
         s.run("tick");
+        assert!(s.goal("a")["failed_start"]["again_at"].is_number());
         let starts = s.starts("a");
         s.run("done a");
         assert!(s.goal("a")["failed_start"].is_null());

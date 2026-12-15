@@ -327,10 +327,14 @@ impl Terminal for Herdr {
     /// The shell stays when an agent ends, so the same pane can have the next one.
     fn open_again(&self, opening: &Opening) -> Result<Place, StartError> {
         let place = opening.old.place;
+        let still = |why: &str| StartError::Passing {
+            why: format!("cannot start the agent again: {why}"),
+            may_run: true,
+        };
         match self.is_free(place.pane().unwrap_or_default()) {
             Ok(true) => Ok(place.clone()),
-            Ok(false) => Err("something else runs in its pane".to_string().into()),
-            Err(NoAnswer) => Err(SILENT.to_string().into()),
+            Ok(false) => Err(still("something runs in its pane")),
+            Err(NoAnswer) => Err(still(SILENT)),
         }
     }
 
@@ -362,9 +366,10 @@ impl Terminal for Herdr {
         if end == End::TimedOut {
             // The agent may be running, and another attempt would type into it.
             let why = too_late("Herdr", self.limits.change);
-            return Err(StartError::Passing(format!(
-                "cannot start the agent: {why}"
-            )));
+            return Err(StartError::Passing {
+                why: format!("cannot start the agent: {why}"),
+                may_run: true,
+            });
         }
         Err(match error_code(&out) {
             // The agent is up but sits at a dialog. Another attempt would type into that.
@@ -375,9 +380,10 @@ impl Terminal for Herdr {
                 let why = code.unwrap_or_else(|| beginning(&out));
                 match ended.contains(&&*why) {
                     // Something may be slow to start in there, and another attempt would type into it.
-                    true if self.is_free(pane) != Ok(true) => {
-                        StartError::Passing(self.not_started(&why, worker))
-                    }
+                    true if self.is_free(pane) != Ok(true) => StartError::Passing {
+                        why: self.not_started(&why, worker),
+                        may_run: true,
+                    },
                     true => StartError::Ended {
                         why: self.not_started(&why, worker),
                         at_once: true,
@@ -401,7 +407,10 @@ impl Terminal for Herdr {
                 self.ready_secs
             )),
             Ok(Reader::Unknown) => StartError::Final(WHO_READS.into()),
-            Err(NoAnswer) => StartError::Passing(format!("cannot start the agent: {SILENT}")),
+            Err(NoAnswer) => StartError::Passing {
+                why: format!("cannot start the agent: {SILENT}"),
+                may_run: true,
+            },
         })
     }
 

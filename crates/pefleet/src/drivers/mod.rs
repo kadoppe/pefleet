@@ -131,9 +131,12 @@ pub enum StartError {
         /// Worth another attempt at once, like [`StartError::Retry`]?
         at_once: bool,
     },
-    /// A time limit is over, or something did not answer, which may pass. The agent can be there all the same, or still be
-    /// coming.
-    Passing(String),
+    /// A time limit is over, or something did not answer, which may pass.
+    Passing {
+        why: String,
+        /// Can the agent be there all the same, or still be coming?
+        may_run: bool,
+    },
 }
 
 impl StartError {
@@ -142,8 +145,12 @@ impl StartError {
             StartError::Retry(why)
             | StartError::Final(why)
             | StartError::Ended { why, .. }
-            | StartError::Passing(why) => why,
+            | StartError::Passing { why, .. } => why,
         }
+    }
+
+    pub fn may_run(&self) -> bool {
+        matches!(self, StartError::Passing { may_run: true, .. })
     }
 }
 
@@ -493,8 +500,8 @@ pub trait Terminal: Send + Sync {
     /// Open a place without taking the focus.
     fn open(&self, opening: &Opening) -> Result<Place, StartError>;
 
-    /// A place for another attempt, after one in the old place of `opening` has failed and its agent is gone. It fails if
-    /// something may still run there.
+    /// A place for another attempt, after one in the old place of `opening` has failed and its agent is gone. If something
+    /// may still run there, the error says so ([`StartError::may_run`]).
     fn open_again(&self, opening: &Opening) -> Result<Place, StartError> {
         self.open(opening)
     }

@@ -117,9 +117,10 @@ impl Engine {
             },
             // There may be a worker, and a second one must not start beside it.
             Presence::NoAnswer => {
-                let why = first.map_or(facts::NO_ANSWER.into(), |first| {
-                    self.no_other(id, &first.why)
-                });
+                let why = match first {
+                    Some(_) => drivers::may_run_after(facts::NO_ANSWER),
+                    None => facts::NO_ANSWER.into(),
+                };
                 return self.failed(queue, id, &seen, &why);
             }
             Presence::Gone => match self.new_worker(queue, id, &mut seen, cwd)? {
@@ -132,14 +133,6 @@ impl Engine {
             seen: seen.clone(),
             token: known.token.clone(),
         })
-    }
-
-    /// Say that there is no second attempt. Gives back the reason for the person who has to look.
-    fn no_other(&self, id: &str, first: &str) -> String {
-        self.log(&format!(
-            "INFO {id}: no other attempt, because nobody can tell that no agent runs there"
-        ));
-        drivers::may_run_after(first)
     }
 
     /// Prepare the place of a worker and start it. Returns the reason if that does not work.
@@ -200,16 +193,13 @@ impl Engine {
             worktree: &made.path,
         });
         let pace = self.pace();
-        let first = goal_in(&queue, id)?.failed_start();
+        let is_first = goal_in(&queue, id)?.failed_start().is_none();
         let launched = self.hear(id, &mut queue, seen, |tell| {
             let checkout = checkout.as_ref();
-            match &first {
-                None => delivery::launch(&*terminal, &opening, checkout, &pace, tell),
+            match is_first {
+                true => delivery::launch(&*terminal, &opening, checkout, &pace, tell),
                 // The first agent may have come after all.
-                Some(first) => {
-                    let again = delivery::launch_again(&*terminal, &opening, checkout, &pace, tell);
-                    again.unwrap_or_else(|| Err(self.no_other(id, &first.why).into()))
-                }
+                false => delivery::launch_again(&*terminal, &opening, checkout, &pace, tell),
             }
         })?;
         // Also after a failure: then a person may have to answer a dialog there.
@@ -217,9 +207,17 @@ impl Engine {
         if let Some(command) = terminal.how_to_look(&place) {
             self.log(&format!("INFO {id}: to look at the worker: {command}"));
         }
-        let failure = launched.err().map(|error| Failed {
-            may_pass: first.is_none() && self.may_pass(&error, build.as_ref()),
-            why: error.why(),
+        let failure = launched.err().map(|error| {
+            let may_pass = is_first && self.may_pass(&error, build.as_ref());
+            let may_run = error.may_run();
+            let why = error.why();
+            let why = match (may_run, may_pass) {
+                // A person who takes the goal back now would get a second agent beside it.
+                (true, true) => format!("{why} (the agent may still be coming)"),
+                (true, false) => drivers::may_run_after(&why),
+                (false, _) => why,
+            };
+            Failed { why, may_pass }
         });
         Ok((queue, failure))
     }
