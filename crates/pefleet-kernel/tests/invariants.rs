@@ -94,7 +94,7 @@ fn play_side_by_side(
 
 #[test]
 fn invariants_hold_in_random_sequences() {
-    let seen = play_side_by_side(360, |seed, witness| {
+    let seen = play_side_by_side(420, |seed, witness| {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
@@ -131,6 +131,7 @@ fn invariants_hold_in_random_sequences() {
         "MERGED",
         "a late answer",
         "A NEW WORKER",
+        "A USAGE LIMIT",
         "approve",
         "reject",
         "continue",
@@ -174,6 +175,8 @@ fn invariants_hold_in_random_sequences() {
         let count = seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
+    // Two workers have to meet a limit, although nobody starts once the first one has.
+    assert!(seen.contains_key("OVER FOR OTHERS"));
     for &reason in SHUT {
         let count = seen.get(reason).copied().unwrap_or(0);
         assert!(count >= 3, "{reason}: only {count} times");
@@ -312,6 +315,12 @@ fn is_in_use(queue: &Queue, goal: &Goal, config: &Config) -> bool {
     })
 }
 
+/// Has its worker met a usage limit that is not over, as far as anybody has seen?
+fn is_limited(goal: &Goal) -> bool {
+    let limit = goal.get("usage_limit");
+    !limit.is_null() && limit["over"] != true
+}
+
 /// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
 fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
     let park_holds = config.park_holds;
@@ -333,7 +342,15 @@ fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
         let new = *g.get("status") == "pending" && queue.unmet_after(g).is_empty();
         new || *g.get("status") == "waiting"
     };
+    // Another goal has met a usage limit.
+    let limited = |g: &Goal| {
+        queue
+            .goals()
+            .iter()
+            .any(|o| o.id() != g.id() && is_limited(o))
+    };
     let goals = goals.filter(waits).filter(|g| g.running_check().is_none());
+    let goals = goals.filter(|g| !limited(g));
     goals
         .filter(|g| {
             let holds = g.holds(park_holds);
@@ -418,6 +435,12 @@ impl Witness {
                     *self.seen.entry("LETS ANOTHER PASS".into()).or_default() += 1;
                 }
             }
+            if begins && !matches!(event, Event::Approve { .. } | Event::Accept { .. }) {
+                // A goal that has met a usage limit stands in the way until somebody has had an answer.
+                let mut limits = after.goals().iter().filter(|g| g.id() != goal.id());
+                let limits = limits.find(|g| is_limited(g));
+                assert!(limits.is_none(), "{} starts at a limit", goal.id());
+            }
             if begins && matches!(event, Event::Start {}) {
                 let active =
                     |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
@@ -431,6 +454,17 @@ impl Witness {
                     *self.seen.entry(kind).or_default() += 1;
                 }
             }
+        }
+        let limits = |queue: &Queue, over: bool| {
+            let goals = queue.goals().iter().map(|g| g.get("usage_limit"));
+            let goals = goals.filter(|limit| !limit.is_null() && (limit["over"] == true) == over);
+            goals.count()
+        };
+        if limits(after, false) > limits(before, false) {
+            *self.seen.entry("A USAGE LIMIT".into()).or_default() += 1;
+        }
+        if limits(after, true) > limits(before, true) {
+            *self.seen.entry("OVER FOR OTHERS".into()).or_default() += 1;
         }
         if matches!(
             event,

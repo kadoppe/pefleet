@@ -106,6 +106,25 @@ impl Player {
         !self.good && self.rng.chance(percent)
     }
 
+    /// What the model has said last. Seldom a limit, or nothing else would happen. But if one goal has met it, the next
+    /// one often does too.
+    fn said(&mut self) -> Option<Said> {
+        let at = self.now - self.rng.below(60) as i64;
+        let goals = self.queue.goals().iter();
+        let many = goals.filter(|g| !g.get("usage_limit").is_null()).count() > 0;
+        match self.rng.below(12) {
+            _ if many && self.rng.chance(75) => Some(Said::Limit { at, until: None }),
+            _ if many => Some(Said::Answer { at }),
+            0..2 => {
+                let until = at - 100 + self.rng.below(5000) as i64;
+                let until = self.rng.chance(60).then_some(until);
+                Some(Said::Limit { at, until })
+            }
+            2..5 => Some(Said::Answer { at }),
+            _ => None,
+        }
+    }
+
     fn token(&mut self) -> String {
         self.tokens += 1;
         format!("{:08x}", self.tokens)
@@ -1123,6 +1142,7 @@ impl Player {
                         background: self.rng.chance(15),
                         agents: self.rng.chance(15),
                         model: self.rng.chance(15),
+                        said: self.said(),
                     }),
                 })
             }

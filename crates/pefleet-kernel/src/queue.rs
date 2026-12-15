@@ -275,6 +275,15 @@ const REJECTED_BASES_KEYS: &[(&str, Type)] = &[
     ("commit", Type::Text),
     ("at", Type::Number),
 ];
+const USAGE_LIMIT_KEYS: &[(&str, Type)] = &[
+    ("token", Type::Text),
+    ("agent", Type::Text),
+    ("since", Type::Number),
+    ("at", Type::Number),
+    ("until", Type::Number),
+    ("again_at", Type::Number),
+    ("tries", Type::Number),
+];
 const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
 const OPENED: &[(&str, Type)] = &[(
     "opened",
@@ -348,6 +357,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("urgent_at", Type::Number),
     ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     ("other_branches", Type::Texts),
+    ("usage_limit", Type::Keys(USAGE_LIMIT_KEYS)),
     (
         "from",
         Type::Keys(&[("item", Type::Text), ("url", Type::Text)]),

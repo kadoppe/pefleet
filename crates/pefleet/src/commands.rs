@@ -1322,27 +1322,36 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
-    let goal = queue.goal(&id).filter(parked);
+    // One that waits for the end of a usage limit has its worker too.
+    let resumable = |goal: &&Goal| parked(goal) || goal.waits_for_reset().is_some();
+    let goal = queue.goal(&id).filter(resumable);
+    let stays = match goal.is_some_and(|goal| parked(&goal)) {
+        true => "The goal stays parked",
+        false => "The goal goes on waiting for the end of the usage limit",
+    };
     if let Some(why) = goal.and_then(|goal| facts::without_terminal(&engine.settings, goal)) {
         return told(format!(
-            "{id}: {why}. The goal stays parked. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
+            "{id}: {why}. {stays}. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
         ));
     }
     // If it is there, the goal must not get a second one.
     let no_answer = || {
         told(format!(
-            "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+            "{id}: {}, so nobody knows whether its worker is still there. {stays}. Try again when the terminal answers",
             facts::NO_ANSWER
         ))
     };
-    let mut alive = false;
+    // If it can be resumed only by now, nobody has looked for its worker. A request to one that is gone does no harm, and a
+    // second worker would.
+    let mut alive = goal.is_none();
     if let Some(goal) = goal {
         match facts::presence(&engine.settings, goal) {
             Presence::Alive { .. } => match facts::intruder(&engine.settings, goal) {
                 Ok(None) => alive = true,
                 Ok(Some(why)) => {
                     let why = facts::then_continue(&engine.settings, goal, &why);
-                    return told(format!("{id}: the goal stays parked, because {why}"));
+                    let stays = stays.replacen('T', "t", 1);
+                    return told(format!("{id}: {stays}, because {why}"));
                 }
                 Err(NoAnswer) => return no_answer(),
             },

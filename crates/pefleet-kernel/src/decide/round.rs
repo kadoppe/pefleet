@@ -3,7 +3,7 @@
 use super::{Done, Work};
 use crate::config::Config;
 use crate::effect::{Need, Refusal, What};
-use crate::event::{Facts, Record, Screen, Transcript, Worker};
+use crate::event::{Facts, Record, Said, Screen, Transcript, Worker};
 use crate::json::{int, truthy};
 use crate::queue::{Goal, Stamp, minutes};
 use crate::sleeps::Sleeps;
@@ -64,6 +64,11 @@ impl Look<'_> {
                 Ok(Some((t, quiet)))
             }
         }
+    }
+
+    /// What the model has said last to the worker, if the agent shows that
+    pub fn said(&self) -> Result<Option<Said>, Refusal> {
+        Ok(self.silence()?.and_then(|(transcript, _)| transcript.said))
     }
 
     /// Does a worker that looks busy show no sign of work? The status of an agent can stay "working" after its
@@ -217,6 +222,19 @@ impl Work<'_> {
     }
 
     fn reap(&mut self, id: &str, look: &Look, token: &str) -> Done {
+        // Before the worker can be gone or done, or the others that wait for the same would never hear of it.
+        let goal;
+        let look = match self.has_answered(id, look)? {
+            true => {
+                goal = self.goal(id).clone();
+                &Look {
+                    goal: &goal,
+                    sleeps: look.sleeps.clone(),
+                    ..*look
+                }
+            }
+            false => look,
+        };
         let worker = look.worker()?;
         let give_up = |work: &mut Self, why: &str| {
             work.give_up(id, why, false);
@@ -233,7 +251,14 @@ impl Work<'_> {
         // Without an answer there is no evidence either.
         let silent = *worker == Worker::NoAnswer || look.facts.git_silent;
         if !silent && (*worker != Worker::Working || look.settled()?) {
-            match look.screen()? {
+            let screen = look.screen()?;
+            // The worker can say so before the record of its agent does.
+            let limit = look.goal.usage_limit();
+            let is_trying = limit.is_some_and(|limit| limit.again_at.is_none());
+            if is_trying && *screen != Screen::Nothing {
+                self.limit_is_over(id);
+            }
+            match screen {
                 Screen::Human { human, .. } => return give_up(self, &human_decision(human)),
                 Screen::Done if !look.agent_running()? => {
                     let unmet = look.unmet()?.join("\n");
@@ -254,6 +279,12 @@ impl Work<'_> {
                 }
                 Screen::Done | Screen::Nothing => {}
             }
+        }
+
+        // Before the timeout, because the time at the limit is not that of the worker, and before the dialog, because an
+        // agent can show the limit as one.
+        if self.at_limit(id, look)? {
+            return Ok(());
         }
 
         let limit = match &look.goal.duty().timeout_min {

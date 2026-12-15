@@ -7,6 +7,7 @@ mod disk;
 mod follow;
 mod goals;
 mod launch;
+mod limit;
 mod person;
 mod round;
 mod watch;
@@ -264,6 +265,7 @@ pub fn decide(
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
     work.queue.end_counts();
+    work.queue.end_limits();
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
@@ -465,7 +467,12 @@ impl Work<'_> {
             self.give_up(id, &why, false);
             return Ok(());
         }
+        let limit = goal.usage_limit();
         self.use_token(id, token)?;
+        // The worker has finished a step in spite of a limit. The next request shows whether that still holds.
+        if limit.is_some() {
+            self.try_limit(id, limit);
+        }
         self.update(id, |g| {
             let step = g.step_name();
             g.set("agent", name.as_str());
@@ -518,9 +525,12 @@ impl Work<'_> {
                 let goal = self.goal(id);
                 let why = in_words(&self.queue.waiting_on(goal, self.config));
                 let step = goal.step_label();
-                self.log(format!(
-                    "WAIT {id}: step {step} waits for its resources ({why})"
-                ));
+                self.log(match self.held_by_limit(id) {
+                    Some(limit) if why.is_empty() => {
+                        format!("WAIT {id}: step {step} cannot start: {limit}")
+                    }
+                    _ => format!("WAIT {id}: step {step} waits for its resources ({why})"),
+                });
             }
             Pending | Running { .. } | Park { .. } | Other(_) => {}
         }
@@ -585,9 +595,12 @@ impl Work<'_> {
     /// What a command says when the next round goes on with a goal
     fn reply_next_round(&mut self, id: &str) {
         let step = self.goal(id).step_label();
-        self.reply(format!(
-            "{id}: the next round starts step {step} (use run or tick if no daemon is running)"
-        ));
+        self.reply(match self.held_by_limit(id) {
+            Some(limit) => format!("{id}: step {step} starts later, because {limit}"),
+            None => format!(
+                "{id}: the next round starts step {step} (use run or tick if no daemon is running)"
+            ),
+        });
     }
 }
 

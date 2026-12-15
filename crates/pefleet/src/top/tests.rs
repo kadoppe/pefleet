@@ -377,6 +377,12 @@ fn what_is_missing_is_said() {
     find(&grid, "✖ little disk space");
     find(&grid, "no new goal starts until 6 GB are free");
 
+    let mut limited = object();
+    limited["usage_limit"] = json!({"text": "the agent has reached its usage limit"});
+    let grid = draw(&limited);
+    find(&grid, "✖ usage limit");
+    find(&grid, "the agent has reached its usage limit");
+
     let empty = json!({"as_of": 1797172200, "daemon": {"since": 1797172100}, "goals": []});
     let grid = draw(&empty);
     find(&grid, "no goals. Add one: pefleet add ID");
@@ -1023,6 +1029,21 @@ fn a_goal_says_what_it_waits_for_and_what_it_does() {
         let page = [Page::Goal(name.into())];
         super::draw(&jam, &sized(&jam, (80, 24)), &page).grid
     };
+    let mut limited = jam.clone();
+    let faq = goals_of(&mut limited)
+        .iter_mut()
+        .find(|goal| goal["goal"] == "faq");
+    let since = jam["as_of"].as_i64().unwrap() - 7200;
+    faq.unwrap()["usage_limit"] = json!({"since": since, "until": null, "again_at": since + 9000,
+        "text": "the agent has reached its usage limit"});
+    let page = [Page::Goal("faq".into())];
+    let faq = super::draw(&limited, &sized(&limited, (80, 24)), &page).grid;
+    find(&faq, "(usage limit 2h00)");
+    find(&faq, "LIMIT    the agent has reached its usage limit");
+    let all = super::draw(&limited, &sized(&limited, (190, 44)), &[]).grid;
+    find(&all, "usage limit 2h00");
+    assert!(!all.text().contains("quiet 4m"));
+
     let faq = open("faq");
     find(&faq, "DOES     bash Run the tests (quiet 4m)");
     find(&faq, "LOOK     look at '=pf-faq'");

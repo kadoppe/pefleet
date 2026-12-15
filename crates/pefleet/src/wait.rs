@@ -69,6 +69,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     if is_first {
         let mut events = waiting(&queue, now());
         events.extend(shortage(&queue));
+        events.extend(usage_limit(&queue, now()));
         events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
@@ -438,7 +439,8 @@ impl Event {
             "WATCH" => "watch",
             "ERRAND" if text.starts_with("failed: ") => "errand_failed",
             "ERROR" => "error",
-            "WARN" => "warning",
+            // Only the ones that a person hears of
+            "WARN" | "LIMIT" => "warning",
             _ => return None,
         };
         let goal = goal.filter(|goal| !goal.is_empty());
@@ -534,6 +536,17 @@ fn shortage(queue: &Queue) -> Option<Event> {
     Some(Event::new("warning", None, shortage.since, text))
 }
 
+/// The same for a usage limit. The goals go on by themselves after it.
+fn usage_limit(queue: &Queue, now: Time) -> Option<Event> {
+    let limit = queue.longest_limit()?;
+    Some(Event::new(
+        "warning",
+        None,
+        limit.since,
+        limit.in_words(now),
+    ))
+}
+
 /// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
 fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     let daemon = if daemon { "the" } else { "no" };
@@ -552,7 +565,13 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     };
     let short = queue.shortage();
     let short = short.map_or(String::new(), |short| format!(", and {}", short.in_words()));
-    format!("nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}")
+    let limit = queue.longest_limit();
+    let limit = limit.map_or(String::new(), |limit| {
+        format!(", and {}", limit.in_words(now))
+    });
+    format!(
+        "nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}{limit}"
+    )
 }
 
 #[cfg(test)]

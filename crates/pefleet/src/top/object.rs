@@ -341,6 +341,7 @@ fn reason(goal: &Value) -> (String, String) {
     match all.first().map(|wait| text(wait, "kind")) {
         Some("slot") => ("a slot".into(), String::new()),
         Some("check") => ("a check".into(), String::new()),
+        Some("usage_limit") => ("the usage limit".into(), String::new()),
         Some("disk") => ("room on the disk".into(), String::new()),
         Some("after") => ("another goal".into(), String::new()),
         Some(other) => (other.into(), String::new()),

@@ -717,6 +717,21 @@ impl Session {
         self
     }
 
+    /// As Claude Code records a usage limit that is used up, and one for a moment if there is no `until`
+    pub fn meets_limit(self, at: i64, until: Option<i64>) -> Self {
+        let mut record = serde_json::json!({
+            "type": "assistant", "timestamp": time(at), "isApiErrorMessage": true, "error": "rate_limit",
+            "apiErrorStatus": 429, "isSidechain": false, "message": {"role": "assistant", "model": "<synthetic>",
+                "content": [{"type": "text", "text": "You've hit your weekly limit"}]}
+        });
+        if let Some(until) = until {
+            record["quotaLimits"] = serde_json::json!({
+                "status": "rejected", "resetsAt": DAY + until, "rateLimitType": "seven_day"
+            });
+        }
+        self.has(record)
+    }
+
     /// A record of any kind
     pub fn has(mut self, record: serde_json::Value) -> Self {
         self.0.push(record);

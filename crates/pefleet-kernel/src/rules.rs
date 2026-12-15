@@ -893,6 +893,8 @@ impl Queue {
         let full = self.open_errands() >= config.max_errands;
         let limit = full.then(|| "limit".to_string());
         let check = goal.running_check().map(|_| "check".to_string());
+        // A new worker would meet it, and so would the one that is there.
+        let usage = self.limit_for(goal, config);
         let taken = goal
             .needs_after_work()
             .into_iter()
@@ -901,6 +903,7 @@ impl Queue {
             .into_iter()
             .chain(check)
             .chain(taken.map(|r| format!("res:{r}")))
+            .chain(usage.map(|_| "usage-limit".to_string()))
             .collect()
     }
 
@@ -977,12 +980,15 @@ impl Queue {
     /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless others
     ///   have them by now
     /// - the next step has its resources: launching (held without a gap)
+    /// - its agent has reached a usage limit: waiting (with its resources, if it can have them all)
     /// - others hold all places of one of them, or need them and are ahead in line: waiting (releases everything
     ///   meanwhile)
     pub(crate) fn advance(&mut self, id: &str, config: &Config, now: Time) {
         let Some(goal) = self.goal(id) else { return };
         let held = self.held_from(goal, config);
         let taken = self.taken_at(goal, goal.step_idx() + 1, config);
+        let kept = goal.holds(config.park_holds);
+        let limited = self.limit_for(goal, config).is_some();
         self.update(id, |g| {
             g.del(&["idle_since", "park_reason"]);
             if g.step_idx() + 1 >= g.step_count() {
@@ -991,6 +997,8 @@ impl Queue {
             g.set("step", g.step_idx() + 1);
             if g.is_gate() {
                 g.enter_gate(now, &held);
+            } else if limited {
+                g.wait_turn(&kept, &taken);
             } else if g.can_have(&taken) {
                 g.set("status", "launching");
             } else {

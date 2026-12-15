@@ -30,6 +30,7 @@ use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
+use crate::queues::fingerprint;
 use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
@@ -104,6 +105,11 @@ PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
   printf 'end\0'
 } >&3
 "#;
+
+/// Stands for the agents that these settings start. It gets into the queue, and the arguments can have a secret in them.
+fn agent_of(kind: &str, args: &str) -> String {
+    fingerprint(format!("{kind}\n{args}").as_bytes())
+}
 
 type Environment = BTreeMap<OsString, OsString>;
 
@@ -602,6 +608,10 @@ impl Settings {
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
             backend,
             kernel: Config {
+                agent: agent_of(
+                    &read.text("PEFLEET_AGENT_KIND"),
+                    &read.text("PEFLEET_AGENT_ARGS"),
+                ),
                 max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
                 places: read.places("PEFLEET_PLACES")?,
                 park_holds: read.on("PEFLEET_PARK_HOLDS"),
