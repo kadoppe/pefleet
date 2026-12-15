@@ -13,7 +13,7 @@ use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
 use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Effect, Event, Goal, Origin, Queue, Status};
+use pefleet_kernel::{Event, Goal, Origin, Queue, Status};
 use serde_json::{Value, json};
 
 use crate::chain::Halt;
@@ -1258,6 +1258,7 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
         return Ok(false);
     }
     files::remove_goal_state(&engine.settings, id);
+    files::remove_reports(&engine.settings, id);
     drop(lock);
     if let Some(notes) = files::left_behind(&engine.settings, id) {
         return told(format!("cannot delete {}", notes.display()));
@@ -1285,23 +1286,56 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let goal = queue.goal(&id);
     let note = goal.and_then(|goal| adopted_note(&engine.settings, goal));
+    // From before the queue changes: whoever cleans up at this moment would leave everything as soon as the goal is gone.
+    let held = match goal.filter(|goal| !keep && tidy::leaves_something(goal)) {
+        Some(_) => match engine.hold_removal(&id) {
+            Ok(None) => {
+                let keep = engine.settings.command(&format!("rm {id} {KEEP}"));
+                return told(format!(
+                    "another pefleet is cleaning up after {id} at this moment, so nothing was done. Try again when it has ended. To take the goal out of the queue without waiting, and leave the rest as it is: {keep}"
+                ));
+            }
+            held => held,
+        },
+        None => Ok(None),
+    };
     let event = Event::Remove {
         seen: goal.map(Goal::stamp),
-        goal: id,
+        goal: id.clone(),
     };
-    let mut settled = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
+    let stopped = || engine.settings.stopped();
+    let interrupted = || Failure::Exit(stop::exit_code());
+    // The lock can take a while. Whoever has interrupted this meanwhile wants that nothing changes.
+    let settled = engine.settle(&event, &mut |_| match stopped() {
+        true => Err(interrupted()),
+        false => Ok(()),
+    });
+    let settled = match settled {
+        Err(_) if stopped() => return Err(interrupted()),
+        settled => settled.map_err(failure)?,
+    };
     // If two goals had this ID, both are gone.
-    let gone = settled.before.goals().iter();
-    let gone = gone.filter(|goal| settled.queue.goal(goal.id()).is_none());
-    let said: Vec<String> = match keep {
-        true => gone.flat_map(tidy::left_alone).collect(),
-        false => gone.flat_map(|goal| engine.leave(goal)).collect(),
-    };
-    let said = said.into_iter().chain(note);
-    settled.effects.extend(said.map(Effect::Reply));
+    let mut gone = settled.before.goals().to_vec();
+    gone.retain(|goal| goal.id() == id);
+    // This comes first. What follows can take long, and by then the directory can be that of a new goal.
     finish(engine, engine.follow(settled))?;
-    match engine.settings.stopped() {
-        true => Err(Failure::Exit(stop::exit_code())),
+    for goal in &gone {
+        match keep {
+            true => tidy::left_alone(goal).iter().for_each(|line| say(line)),
+            false => engine.leave(goal, &held),
+        }
+    }
+    if let Some(note) = note {
+        say(&note);
+    }
+    // The worker of a new goal with this ID reports there too. If nobody can tell, they stay, which does no harm.
+    if let Ok(lock) = engine.lock()
+        && lock.read().is_ok_and(|queue| queue.goal(&id).is_none())
+    {
+        files::remove_reports(&engine.settings, &id);
+    }
+    match stopped() {
+        true => Err(interrupted()),
         false => Ok(()),
     }
 }

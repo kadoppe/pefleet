@@ -1351,8 +1351,15 @@ fn rm_does_not_close_a_place_with_another_agent() {
 fn rm_keeps_the_worktree_for_a_goal_that_was_added_meanwhile() {
     play(|s| {
         parked(s);
-        s.on_close("\"$PEFLEET\" add a Again >/dev/null 2>&1");
+        s.on_close(
+            "\"$PEFLEET\" add a Again >/dev/null 2>&1
+            mkdir -p \"$PEFLEET_HOME/goals/a\" \"$PEFLEET_HOME/workers/a/new\"
+            echo new > \"$PEFLEET_HOME/goals/a/design.md\"",
+        );
         let said = s.run("rm a");
+        assert!(s.goal_dir("a").join("design.md").exists());
+        assert!(s.home().join("workers/a/new").exists());
+        assert!(!said.contains("worktree remove"), "{said}");
         assert_eq!(s.status("a"), "pending");
         assert!(s.worktree("a").join("work.txt").exists());
         assert!(said.contains("  Why: the goal a uses it\n"), "{said}");
@@ -1368,5 +1375,54 @@ fn rm_keeps_a_worktree_in_which_another_goal_works() {
         let said = s.run("rm a");
         assert!(s.worktree("a").exists());
         assert!(said.contains("  Why: the goal b uses it\n"), "{said}");
+    });
+}
+
+/// Each of the two would leave the rest to the other one.
+#[test]
+fn rm_does_nothing_while_another_pefleet_cleans_up() {
+    play_on_one_terminal(|s| {
+        parked(s);
+        s.run("done a");
+        s.on_close("\"$PEFLEET\" rm a > \"$STUB/said\" 2>&1; echo $? >> \"$STUB/said\"");
+        s.run("clean a");
+        let said = fs::read_to_string(s.stage.stub.join("said")).unwrap();
+        assert!(
+            said.contains("another pefleet is cleaning up after a"),
+            "{said}"
+        );
+        assert!(said.ends_with("\n1\n"), "{said}");
+        assert_eq!(s.status("a"), "done");
+        assert!(!s.worktree("a").exists());
+    });
+}
+
+/// Somebody kills `rm` while the terminal closes the place.
+#[test]
+fn rm_that_is_cut_off_has_said_what_it_was_about_to_end() {
+    play_on_one_terminal(|s| {
+        parked(s);
+        let place = s.goal("a")["workspace"].as_str().unwrap().to_string();
+        s.on_close("cp \"$PEFLEET_HOME/pefleet.log\" \"$STUB/log-then\"");
+        s.run("rm a");
+        let log = fs::read_to_string(s.stage.stub.join("log-then")).unwrap();
+        let line = format!("RM a: ending its place {place} and its worktree ");
+        assert!(log.contains(&line), "{log}");
+    });
+}
+
+/// The terminal has opened a place and given no answer, and there is no worktree by which to know the agent.
+#[test]
+fn rm_names_an_agent_whose_place_is_unknown() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        s.edit("a", "workspace", json!(null));
+        s.edit("a", "pane", json!(null));
+        let said = s.run("rm a");
+        assert!(said.contains("the agent pf-a in the pane "), "{said}");
+        assert_eq!(s.asked_to_close(), 0);
     });
 }

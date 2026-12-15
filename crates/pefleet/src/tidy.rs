@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -19,9 +20,10 @@ use pefleet_kernel::tidying::{self, BranchUse, Next};
 use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
+use crate::checks::Held;
 use crate::drivers::program::quoted;
 use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
-use crate::engine::{Engine, Failure, Fault, Refused, local_time, now};
+use crate::engine::{Engine, Failure, Fault, Refused, local_time, now, say};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
@@ -494,6 +496,13 @@ fn is_of_a_person(goal: &Goal) -> bool {
     was_there || !adopted("agent").is_null() && goal.text("workspace").is_none()
 }
 
+/// Can there be a worker or a worktree that pefleet has made for this goal? One that never started has neither.
+pub fn leaves_something(goal: &Goal) -> bool {
+    ["workspace", "worktree", "workdir"]
+        .iter()
+        .any(|key| goal.text(key).is_some())
+}
+
 /// What `rm --keep` says about what it leaves behind. Asks nobody.
 pub fn left_alone(goal: &Goal) -> Vec<String> {
     let place = goal.text("workspace").map(|place| {
@@ -507,12 +516,31 @@ pub fn left_alone(goal: &Goal) -> Vec<String> {
     place.into_iter().chain(worktree).collect()
 }
 
-/// Why a worktree stayed when its goal was removed, and what a person does with it
-fn stayed(goal: &Goal, worktree: &str, why: &str) -> String {
+/// Why a worktree stayed when its goal was removed
+enum Kept {
+    /// The goal with this ID uses it, so nobody is told to remove it.
+    For(String),
+    Because(String),
+}
+
+impl From<String> for Kept {
+    fn from(why: String) -> Self {
+        Kept::Because(why)
+    }
+}
+
+/// What a person hears about such a worktree. git itself refuses only for some of the reasons, and then `--force` helps,
+/// so this has to say what is lost.
+fn stayed(goal: &Goal, worktree: &str, kept: Kept) -> String {
+    let start = format!("The worktree and its branch are kept: {worktree}\n  Why: ");
+    let why = match kept {
+        Kept::For(other) => return format!("{start}the goal {other} uses it"),
+        Kept::Because(why) => why,
+    };
     let repo = goal.text("repo").unwrap_or(worktree);
     let (repo, place) = (quoted(Path::new(repo)), quoted(Path::new(worktree)));
     format!(
-        "The worktree and its branch are kept: {worktree}\n  Why: {why}\n  Once you have saved what you need from it: git -C {repo} worktree remove {place}\n  git refuses that while files are left there that are not committed. --force deletes them too"
+        "{start}{why}\n  If nobody needs it: first commit on a branch what you want to keep, because the rest is lost. Then: git -C {repo} worktree remove {place}\n  For files that are not committed, and for submodules, git wants --force"
     )
 }
 
@@ -617,52 +645,58 @@ impl Engine {
     /// and remove its worktree if nothing is lost with it. The branch stays, so it does not matter whether it is merged.
     /// Says what has become of both. The goal is gone in any case, so nothing here is a failure.
     ///
-    /// The files of its workers still have to be there, because some terminals find a worker by them.
-    pub fn leave(&self, goal: &Goal) -> Vec<String> {
-        let id = goal.id();
+    /// `held` is from [`Engine::hold_removal`], from before the goal left the queue. The reports of its workers still have
+    /// to be there, because some terminals find a worker by them.
+    pub fn leave(&self, goal: &Goal, held: &io::Result<Option<Held>>) {
+        if !leaves_something(goal) {
+            return;
+        }
         let (place, worktree) = (goal.text("workspace"), goal.text("worktree"));
-        if place.is_none() && worktree.is_none() {
-            return Vec::new();
+        // If this process dies now, nothing else tells what it has left.
+        let ours = worktree.filter(|_| !is_of_a_person(goal));
+        let what: Vec<String> = [("place", place), ("worktree", ours)]
+            .iter()
+            .filter_map(|(what, name)| name.map(|name| format!("its {what} {name}")))
+            .collect();
+        if !what.is_empty() {
+            self.log(&format!("RM {}: ending {}", goal.id(), what.join(" and ")));
         }
-        let held = self.hold_removal(id);
-        if let Ok(None) = held {
-            let what = [place, worktree].into_iter().flatten();
-            let what: Vec<&str> = what.collect();
-            return vec![format!(
-                "Another pefleet is cleaning up after {id} at this moment, so this one has left that alone. See whether something stays: {}",
-                what.join(", ")
-            )];
-        }
-        let mut said = Vec::new();
         // A person has said that nobody needs the worker, so it does not matter what it does.
         let ended = match place {
             Some(place) => self.close(goal, place),
             None => self.need_no_worker(goal).map(|()| false),
         };
         match (&ended, place) {
-            (Ok(true), Some(place)) => {
-                said.push(format!("Closed the place of its worker: {place}"))
-            }
+            (Ok(true), Some(place)) => say(&format!("Closed the place of its worker: {place}")),
             (Ok(_), _) => {}
             (Err(why), _) => {
                 let place = place.map_or(String::new(), |place| format!(" {place}"));
                 let look = facts::how_to_look(&self.settings, goal);
                 let look = look.map_or(String::new(), |look| format!("\n  To see it: {look}"));
-                said.push(format!(
+                say(&format!(
                     "The place of its worker{place} was not closed: {why}\n  The worker may still run, and pefleet does not end it any more. Close it yourself{look}"
                 ));
             }
         }
         let Some(worktree) = worktree else {
-            return said;
+            // Without a worktree, an agent whose place nobody has written down can also be that of another queue.
+            let taken = !get(goal.get("adopted"), "agent").is_null();
+            if place.is_none()
+                && !taken
+                && let Ok(Some(why)) = facts::intruder(&self.settings, goal)
+            {
+                say(&format!("pefleet knows no place of its worker. But {why}"));
+            }
+            return;
         };
+        let because = |why: String| Err(Kept::Because(why));
         let removed = match (held, ended) {
-            _ if is_of_a_person(goal) => Err(format!("it was {}", taken_over(goal))),
-            (Err(error), _) => Err(format!("cannot lock its removal: {error}")),
-            (_, Err(_)) => Err("its worker may still be at work there".into()),
+            _ if is_of_a_person(goal) => because(format!("it was {}", taken_over(goal))),
+            (Err(error), _) => because(format!("cannot lock its removal: {error}")),
+            (_, Err(_)) => because("its worker may still be at work there".into()),
             (Ok(_), Ok(_)) => self.remove_left(goal, Path::new(worktree)),
         };
-        said.push(match removed {
+        say(&match removed {
             Ok(()) => {
                 let branch = goal.text("branch");
                 let branch = branch.map_or(String::new(), |branch| {
@@ -670,16 +704,17 @@ impl Engine {
                 });
                 format!("Removed the worktree {worktree}{branch}")
             }
-            Err(why) => stayed(goal, worktree, &why),
+            Err(kept) => stayed(goal, worktree, kept),
         });
-        said
     }
 
     /// Remove the worktree of a goal that is not in the queue any more, unless something would be lost or another goal
     /// is there.
-    fn remove_left(&self, goal: &Goal, worktree: &Path) -> Result<(), String> {
+    fn remove_left(&self, goal: &Goal, worktree: &Path) -> Result<(), Kept> {
         let Some(repo) = goal.text("repo") else {
-            return Err("the queue did not name its repository".into());
+            return Err(Kept::Because(
+                "the queue did not name its repository".into(),
+            ));
         };
         let (worktrees, left) = (self.settings.worktrees(), setup::left_behind(goal));
         worktrees.removable(Path::new(repo), worktree, &left)?;
@@ -692,9 +727,9 @@ impl Engine {
             other.id() == goal.id() || places.any(|dir| real(Path::new(dir)).starts_with(&place))
         };
         if let Some(other) = queue.goals().iter().find(is_there) {
-            return Err(format!("the goal {} uses it", other.id()));
+            return Err(Kept::For(other.id().into()));
         }
-        worktrees.remove(Path::new(repo), worktree, &left)
+        Ok(worktrees.remove(Path::new(repo), worktree, &left)?)
     }
 
     /// Judge a goal without a worktree anew.

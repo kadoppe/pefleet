@@ -72,7 +72,7 @@ The ID of a goal that has left the queue like this cannot be used again while it
 - **The branch always stays**, merged or not.
 - **What was [taken over](#taking-over-existing-work) stays:** the agent, and a worktree that was there before. `rm` says how to end the agent. If pefleet has started another worker since, it closes that one.
 
-The goal leaves the queue in any case, and the exit code is `0`. `rm` says what it has closed and removed, and for what stays, why, and what you can do. pefleet does not look at it again.
+The goal leaves the queue also if something stays, and the exit code is `0` then too. `rm` says what it has closed and removed, and for what stays, why, and what you can do. pefleet does not look at it again. If you interrupt `rm` before the goal has left the queue, nothing changes. After that, the log has a line with `RM` that names the place and the worktree, and the exit code is another one. While another pefleet cleans up after the goal, `rm` does nothing and says so.
 
 `pefleet rm ID --keep` leaves the worker and the worktree as they are, for example if you want to go on there yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as the old worker is there. In Rex and tmux, this is so only if both would work in the same checkout.
 
