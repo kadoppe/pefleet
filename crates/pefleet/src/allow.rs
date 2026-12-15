@@ -427,7 +427,7 @@ const INSTRUCTIONS: &str = "Instructions for the agents:";
 const PROGRAMS: &str = "Runs on this machine, with your permissions:";
 const COPIED: &str = "Ignored files that each new worktree gets. The agent can read them:";
 /// What matters most is next to the question.
-const GROUPS: [&str; 5] = [OF_SETTINGS, OTHER, INSTRUCTIONS, COPIED, PROGRAMS];
+const GROUPS: &[&str] = &[OF_SETTINGS, OTHER, INSTRUCTIONS, COPIED, PROGRAMS];
 
 fn group(path: &str) -> &'static str {
     let top = path.split('/').next().unwrap_or_default();

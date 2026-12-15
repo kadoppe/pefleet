@@ -717,7 +717,7 @@ fn refusal_json(refusal: &Refusal, expected: &Value) -> Value {
     actual
 }
 
-const STATES: [&str; 10] = [
+const STATES: &[&str] = &[
     "pending",
     "waiting",
     "launching",
@@ -730,7 +730,7 @@ const STATES: [&str; 10] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 30] = [
+const EVENTS: &[&str] = &[
     "learned",
     "launched",
     "launch_failed",
@@ -764,7 +764,7 @@ const EVENTS: [&str; 30] = [
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 11] = [
+const COMMANDS: &[&str] = &[
     "approve",
     "reject",
     "continue",
@@ -819,7 +819,7 @@ fn check_coverage(covered: &BTreeSet<(String, String)>) {
         events.iter().flat_map(pair).collect()
     };
     let mut missing = Vec::new();
-    for (event, state) in [pairs(&EVENTS, &STATES), pairs(&COMMANDS, &CHECKS)].concat() {
+    for (event, state) in [pairs(EVENTS, STATES), pairs(COMMANDS, &CHECKS)].concat() {
         if !covered.contains(&(event.into(), state.into())) {
             missing.push(format!("{event} of {state}"));
         }

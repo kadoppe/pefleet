@@ -34,7 +34,7 @@ use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 41] = [
+const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),

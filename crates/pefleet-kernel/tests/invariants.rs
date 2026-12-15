@@ -13,7 +13,7 @@ use std::thread;
 
 /// What keeps the conditions from opening a gate: the beginning of each reason. The sequences seldom lead to warnings,
 /// so `spec/` has to do for those.
-const SHUT: [&str; 8] = [
+const SHUT: &[&str] = &[
     "the settings turn conditions off",
     "a person wants to decide",
     "it has been rejected before",

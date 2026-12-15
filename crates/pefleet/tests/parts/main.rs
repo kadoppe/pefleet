@@ -32,6 +32,7 @@ mod feedback;
 mod history;
 mod installed;
 mod layers;
+mod lists;
 mod orchestrate;
 mod own;
 mod packaging;
