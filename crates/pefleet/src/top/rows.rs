@@ -99,40 +99,29 @@ pub fn clear(grid: &mut Grid, place: Place) {
     }
 }
 
-/// A text in lines of this width. Only a word that is longer is taken apart.
+/// A text in lines of this width, with one blank where its author has any. Only a word that is longer is taken apart.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
-    let width = width.max(1);
-    let mut lines = Vec::new();
-    for part in text.lines() {
-        let mut line = String::new();
-        for word in part.split_whitespace() {
-            if !line.is_empty() && columns(&line) + 1 + columns(word) > width {
-                lines.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            for ch in word.chars() {
-                if columns(&line) + crate::screen::width(ch) > width {
-                    lines.push(std::mem::take(&mut line));
-                }
-                line.push(ch);
-            }
-        }
-        if !line.is_empty() {
-            lines.push(line);
-        }
-    }
-    lines
+    let is_japanese = has_kana(text);
+    let parts = text.lines().flat_map(|part| {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        fill(&words.join(" "), width.max(1), is_japanese)
+    });
+    parts.collect()
 }
 
 /// No line begins with one of these, and none ends with one of the others. The numbers are the small kana of Japanese.
 const CLOSING: &str = "、。，．・：；？！」』）］｝〉》〕】〟’”…‥ーゝゞ々\u{3041}\u{3043}\u{3045}\u{3047}\u{3049}\u{3063}\u{3083}\u{3085}\u{3087}\u{308e}\u{30a1}\u{30a3}\u{30a5}\u{30a7}\u{30a9}\u{30c3}\u{30e3}\u{30e5}\u{30e7}\u{30ee}\u{30f5}\u{30f6},.:;?!)]}%";
 const OPENING: &str = "「『（［｛〈《〔【〝‘“([{";
 
+/// One of these hiragana alone between two kanji is mostly the middle of a word: i, ki, gi, shi, ji, chi, bi, mi, ri, e,
+/// ke, ge, se, ze, re, me, be. Particles such as ni and de are not among them.
+const JOINING: &str = "\u{3044}\u{304d}\u{304e}\u{3057}\u{3058}\u{3061}\u{3073}\u{307f}\u{308a}\u{3048}\u{3051}\u{3052}\u{305b}\u{305c}\u{308c}\u{3081}\u{3079}";
+
 /// A text in lines of this width, as its author has written it: empty lines stay, and so does what a line is moved to
-/// the right. Between wide characters, a line can end anywhere, because Japanese has no blanks between words.
+/// the right. Japanese has no blanks between words, so there a line ends between phrases, see [`Gap`]. Other texts in
+/// wide characters, such as Chinese, can end a line between any two of them.
 pub fn flow(text: &str, width: usize) -> Vec<String> {
+    let is_japanese = has_kana(text);
     let mut lines = Vec::new();
     for part in text.trim_end().lines() {
         let part = part.replace('\t', "    ");
@@ -141,65 +130,206 @@ pub fn flow(text: &str, width: usize) -> Vec<String> {
         // With hardly any room, the text needs it more.
         let indent = " ".repeat(indent.min(width / 3));
         let room = width.saturating_sub(indent.len()).max(2);
-        // With its width, because a line can be very long
-        let (mut line, mut wide) = (String::new(), 0);
-        for (blanks, unit) in units(words) {
-            if !line.is_empty() && wide + blanks + columns(&unit) > room {
-                lines.push(format!("{indent}{}", std::mem::take(&mut line)));
-                wide = 0;
-            }
-            if !line.is_empty() {
-                line.push_str(&" ".repeat(blanks));
-                wide += blanks;
-            }
-            // Only what is longer than a line is taken apart, such as an address.
-            for ch in unit.chars() {
-                if wide + crate::screen::width(ch) > room {
-                    lines.push(format!("{indent}{}", std::mem::take(&mut line)));
-                    wide = 0;
-                }
-                line.push(ch);
-                wide += crate::screen::width(ch);
-            }
+        let filled = fill(words, room, is_japanese);
+        if filled.is_empty() {
+            lines.push(String::new());
         }
-        lines.push(match line.is_empty() {
-            true => line,
-            false => indent + &line,
-        });
+        lines.extend(filled.iter().map(|line| format!("{indent}{line}")));
     }
     lines
 }
 
-/// What has to stay together on a line, each with the number of blanks before it
-fn units(text: &str) -> Vec<(usize, String)> {
-    let mut units: Vec<(usize, String)> = Vec::new();
+/// One line of a text in as many as it needs
+fn fill(text: &str, room: usize, is_japanese: bool) -> Vec<String> {
+    let mut lines = Lines {
+        room,
+        done: Vec::new(),
+        line: String::new(),
+        wide: 0,
+    };
+    lines.place(&units(text, is_japanese), Gap::Phrase);
+    if !lines.line.is_empty() {
+        lines.done.push(lines.line);
+    }
+    lines.done
+}
+
+struct Lines {
+    room: usize,
+    done: Vec<String>,
+    line: String,
+    /// The columns of `line`, because it can be very long
+    wide: usize,
+}
+
+impl Lines {
+    /// Keep together what is between two gaps of this kind or a better one, if it fits on a line.
+    fn place(&mut self, units: &[Unit], gap: Gap) {
+        for chunk in units.chunk_by(|_, next| next.gap < gap) {
+            let wide: usize = chunk.iter().map(|unit| columns(&unit.text)).sum();
+            // Only the first of them can have blanks before it.
+            let blanks = chunk[0].blanks;
+            if !self.line.is_empty() && self.wide + blanks + wide > self.room {
+                self.end_line();
+            }
+            if !self.line.is_empty() {
+                self.line.push_str(&" ".repeat(blanks));
+                self.wide += blanks;
+            }
+            match gap {
+                Gap::Phrase if wide > self.room => self.place(chunk, Gap::Word),
+                Gap::Word if wide > self.room => self.place(chunk, Gap::Inside),
+                _ => chunk.iter().for_each(|unit| self.push(&unit.text)),
+            }
+        }
+    }
+
+    /// Only what is longer than a line is taken apart here, such as an address.
+    fn push(&mut self, text: &str) {
+        for ch in text.chars() {
+            let wide = crate::screen::width(ch);
+            if !self.line.is_empty() && self.wide + wide > self.room {
+                self.end_line();
+            }
+            self.line.push(ch);
+            self.wide += wide;
+        }
+    }
+
+    fn end_line(&mut self) {
+        self.done.push(std::mem::take(&mut self.line));
+        self.wide = 0;
+    }
+}
+
+/// How good a place is for the end of a line, the best one last
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+enum Gap {
+    /// Inside a word, so only if that is longer than a line
+    Inside,
+    /// Between words of one phrase, so only if that is longer than a line
+    Word,
+    /// Between phrases, or at a blank
+    Phrase,
+}
+
+/// What has to stay together on a line
+struct Unit {
+    /// How many blanks are before it
+    blanks: usize,
+    /// What is between the unit before and this one
+    gap: Gap,
+    text: String,
+}
+
+fn units(text: &str, is_japanese: bool) -> Vec<Unit> {
+    let mut units: Vec<Unit> = Vec::new();
     let mut blanks = 0;
+    // The last two characters, without those that have no width
+    let mut before = [' '; 2];
     for ch in text.chars() {
         if ch == ' ' {
             blanks += 1;
+            before = [before[1], ch];
             continue;
         }
         let is_narrow = |ch: char| crate::screen::width(ch) < 2;
         let last = units.last_mut().filter(|_| blanks == 0);
-        let last = last.filter(|(_, unit)| {
-            let before = unit.chars().next_back().unwrap_or(' ');
+        let last = last.filter(|unit| {
+            let before = unit.text.chars().next_back().unwrap_or(' ');
             (is_narrow(ch) && is_narrow(before))
                 || crate::screen::width(ch) == 0
                 || CLOSING.contains(ch)
                 || OPENING.contains(before)
         });
         match last {
-            Some((_, unit)) => unit.push(ch),
-            None => units.push((blanks, ch.into())),
+            Some(unit) => unit.text.push(ch),
+            None => units.push(Unit {
+                blanks,
+                gap: match is_japanese && blanks == 0 {
+                    true => gap(before, ch),
+                    false => Gap::Phrase,
+                },
+                text: ch.into(),
+            }),
         }
         blanks = 0;
+        if crate::screen::width(ch) > 0 {
+            before = [before[1], ch];
+        }
     }
     units
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Kanji,
+    Hiragana,
+    Katakana,
+    Opening,
+    Closing,
+    /// One column wide, such as Latin letters
+    Narrow,
+    /// Two columns wide and not Japanese
+    Other,
+}
+
+fn kind(ch: char) -> Kind {
+    match ch {
+        // The small ke, as in counters, the mark that repeats a kanji, and the one that closes a letter
+        '\u{30f6}' | '\u{3005}' | '\u{3006}' => Kind::Kanji,
+        '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}' => {
+            Kind::Kanji
+        }
+        '\u{3041}'..='\u{309f}' => Kind::Hiragana,
+        // With the mark for a long vowel
+        '\u{30a1}'..='\u{30fa}' | '\u{30fc}' => Kind::Katakana,
+        _ if OPENING.contains(ch) => Kind::Opening,
+        _ if CLOSING.contains(ch) => Kind::Closing,
+        _ if crate::screen::width(ch) < 2 => Kind::Narrow,
+        _ => Kind::Other,
+    }
+}
+
+/// Only Japanese has them, so this tells it from Chinese.
+fn has_kana(text: &str) -> bool {
+    text.chars()
+        .any(|ch| matches!(ch, '\u{3041}'..='\u{309f}' | '\u{30a1}'..='\u{30fa}'))
+}
+
+/// What is between two characters of a Japanese text. The first one of the three is only there to understand the second.
+/// Most phrases end with hiragana, which are particles and endings, and begin with something else.
+fn gap([earlier, before]: [char; 2], after: char) -> Gap {
+    let (last, next) = (kind(before), kind(after));
+    if "、。，．！？：；".contains(before) {
+        return Gap::Phrase;
+    }
+    match (last, next) {
+        // A particle that belongs to what is in brackets
+        (Kind::Closing, Kind::Hiragana) => Gap::Word,
+        (Kind::Closing, _) | (_, Kind::Opening) => Gap::Phrase,
+        (Kind::Other, _) | (_, Kind::Other) => Gap::Phrase,
+        // The small tsu is never the end of a word.
+        _ if before == '\u{3063}' => Gap::Inside,
+        // This wo is always a particle.
+        _ if before == '\u{3092}' => Gap::Phrase,
+        (_, Kind::Hiragana) => Gap::Inside,
+        // The polite o and go belong to the next word.
+        (Kind::Hiragana, _) if "\u{304a}\u{3054}".contains(before) => Gap::Word,
+        (Kind::Hiragana, Kind::Kanji)
+            if kind(earlier) == Kind::Kanji && JOINING.contains(before) =>
+        {
+            Gap::Word
+        }
+        (Kind::Hiragana, _) => Gap::Phrase,
+        _ if last == next => Gap::Inside,
+        _ => Gap::Word,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::flow;
+    use super::{flow, wrap};
 
     #[test]
     fn a_text_without_blanks_fills_its_lines() {
@@ -233,5 +363,126 @@ mod tests {
         assert_eq!(lines, ["see", "https://ex", "ample.com/", "a/b"]);
         // Also with no room at all, this ends.
         assert_eq!(flow("ＡＢ", 0), ["Ａ", "Ｂ"]);
+    }
+
+    #[test]
+    fn a_japanese_line_ends_between_phrases() {
+        for (text, width, lines) in [
+            // After a comma, and after a full stop, also before hiragana
+            (
+                "\u{306f}\u{3044}、\u{305d}\u{3046}\u{3067}\u{3059}。\u{307e}\u{305f}",
+                12,
+                vec![
+                    "\u{306f}\u{3044}、",
+                    "\u{305d}\u{3046}\u{3067}\u{3059}。",
+                    "\u{307e}\u{305f}",
+                ],
+            ),
+            // After a particle: before kanji, katakana and Latin letters
+            (
+                "\u{4eca}\u{65e5}\u{306f}\u{5929}\u{6c17}",
+                8,
+                vec!["\u{4eca}\u{65e5}\u{306f}", "\u{5929}\u{6c17}"],
+            ),
+            (
+                "\u{7d50}\u{679c}\u{3068}\u{30c6}\u{30b9}\u{30c8}",
+                10,
+                vec!["\u{7d50}\u{679c}\u{3068}", "\u{30c6}\u{30b9}\u{30c8}"],
+            ),
+            (
+                "\u{4f5c}\u{696d}\u{306f}queue",
+                8,
+                vec!["\u{4f5c}\u{696d}\u{306f}", "queue"],
+            ),
+            // What is in brackets goes to the next line whole, and its particle with it
+            (
+                "\u{6b21}\u{306e}「\u{30d6}\u{30e9}\u{30f3}\u{30c1}」\u{3092}\u{898b}\u{308b}",
+                14,
+                vec![
+                    "\u{6b21}\u{306e}",
+                    "「\u{30d6}\u{30e9}\u{30f3}\u{30c1}」\u{3092}",
+                    "\u{898b}\u{308b}",
+                ],
+            ),
+            (
+                "\u{3053}\u{306e}「\u{6c7a}\u{5b9a}」\u{306f}",
+                10,
+                vec!["\u{3053}\u{306e}", "「\u{6c7a}\u{5b9a}」\u{306f}"],
+            ),
+            // After wo, also before hiragana
+            (
+                "\u{305d}\u{308c}\u{3092}\u{3059}\u{308b}",
+                8,
+                vec!["\u{305d}\u{308c}\u{3092}", "\u{3059}\u{308b}"],
+            ),
+            // Words with hiragana in the middle, and one with the polite o
+            (
+                "\u{6b21}\u{306b}\u{53d6}\u{308a}\u{8fbc}\u{307f}",
+                10,
+                vec!["\u{6b21}\u{306b}", "\u{53d6}\u{308a}\u{8fbc}\u{307f}"],
+            ),
+            (
+                "\u{6b21}\u{306b}\u{547c}\u{3073}\u{51fa}\u{3057}",
+                10,
+                vec!["\u{6b21}\u{306b}", "\u{547c}\u{3073}\u{51fa}\u{3057}"],
+            ),
+            (
+                "\u{7db1}\u{3092}\u{5f15}\u{3063}\u{5f35}\u{308b}",
+                10,
+                vec!["\u{7db1}\u{3092}", "\u{5f15}\u{3063}\u{5f35}\u{308b}"],
+            ),
+            (
+                "\u{898b}\u{308b}\u{6642}\u{306e}\u{304a}\u{77e5}\u{3089}\u{305b}",
+                14,
+                vec![
+                    "\u{898b}\u{308b}",
+                    "\u{6642}\u{306e}\u{304a}\u{77e5}\u{3089}\u{305b}",
+                ],
+            ),
+            // A phrase that is longer than a line ends between its words, and a word that is longer inside of it
+            (
+                "\u{30c6}\u{30b9}\u{30c8}\u{7d50}\u{679c}\u{306f}",
+                8,
+                vec!["\u{30c6}\u{30b9}\u{30c8}", "\u{7d50}\u{679c}\u{306f}"],
+            ),
+            (
+                "\u{30d7}\u{30ed}\u{30b0}\u{30e9}\u{30df}\u{30f3}\u{30b0}。",
+                10,
+                vec![
+                    "\u{30d7}\u{30ed}\u{30b0}\u{30e9}\u{30df}",
+                    "\u{30f3}\u{30b0}。",
+                ],
+            ),
+        ] {
+            assert_eq!(flow(text, width), lines);
+            assert_eq!(wrap(text, width), lines);
+        }
+    }
+
+    #[test]
+    fn without_kana_wide_characters_fill_their_lines() {
+        // Chinese: "this is a test, please look"
+        let text =
+            "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}\u{8bd5}，\u{8bf7}\u{770b}\u{4e00}\u{4e0b}";
+        assert_eq!(
+            flow(text, 12),
+            [
+                "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}",
+                "\u{8bd5}，\u{8bf7}\u{770b}\u{4e00}\u{4e0b}"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mark_without_width_changes_nothing() {
+        // "ga" in two characters, then a kanji
+        let text = "\u{304b}\u{3099}\u{6f22}\u{5b57}\u{304b}\u{3099}\u{6f22}\u{5b57}";
+        assert_eq!(
+            flow(text, 8),
+            [
+                "\u{304b}\u{3099}\u{6f22}\u{5b57}\u{304b}\u{3099}",
+                "\u{6f22}\u{5b57}"
+            ]
+        );
     }
 }
