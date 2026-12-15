@@ -150,7 +150,8 @@ for pid in $pids; do wait "$pid" 2>/dev/null; done; running=""
 for ((i = 0; i < n; i++)); do
   jq -s -e 'length == 1 and (.[0].data | type) == "object"' "$dir/answer.$i" >/dev/null 2>&1
   code=$?; not_killed "$code"
-  if [ "$code" -ne 0 ]; then echo "cannot ask GitHub: $(grep . "$dir/err.$i" | tail -1 | grep . || echo "no answer")" >&2; continue; fi
+  # The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+  if [ "$code" -ne 0 ]; then echo "cannot ask GitHub: $(sed '/^hint: /,$d' "$dir/err.$i" | grep . | tail -1 | grep . || echo "no answer")" >&2; continue; fi
   answered=1
   jq -c --rawfile urls "$dir/urls.$i" '
     def sound: type == "object" and (.number | type) == "number" and (.headRefOid | type == "string" and test("^[0-9a-f]{40,64}$"))

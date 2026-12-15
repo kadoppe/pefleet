@@ -2,6 +2,8 @@
 # Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
 # If $STUB/gh-logged-out exists, auth status fails. If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is, and so does the call that creates a review.
 # Calls that begin with the text in $STUB/gh-silent succeed and print nothing to stdout.
+# If $STUB/gh-error exists, GitHub refuses pr view, pr close and the queries about pull requests, with the text in it as the reason.
+# If it is empty, they fail and only print the hint.
 #
 # Optional fields of a pull request, for api graphql:
 #   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
@@ -27,8 +29,22 @@
 # plain arrays there, and the last two come in pages of two, as the list of issues does.
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
-# The real one does this in the environment of a coding agent, also if it has no answer.
-[ "$1 ${2:-}" != "pr view" ] || echo "hint: there is something else you could do" >&2
+# The real one prints this in the environment of a coding agent, after some calls about a pull request. It is the last
+# thing on stderr, and behind a refused merge too. Not if the connection broke. This one prints it after more calls than
+# gh 2.107 does, such as queries, so that no script relies on which ones these are.
+hint() {
+  cat >&2 <<'END'
+hint: there is something else you could do:
+    gh something else --resource https://github.invalid/pull/1
+  - It prints something.
+
+  - See `gh something else --help` for more.
+END
+}
+[ "$1 ${2:-}" != "pr view" ] || trap hint EXIT
+[ ! -e "$STUB/gh-error" ] || case "$*" in *" --input -") ;; "pr view "*|"pr close "*|"api graphql "*)
+  trap hint EXIT; [ ! -s "$STUB/gh-error" ] || echo "gh: $(cat "$STUB/gh-error")" >&2; exit 1 ;;
+esac
 [ ! -e "$STUB/gh-silent" ] || case "$*" in "$(cat "$STUB/gh-silent")"*) exit 0 ;; esac
 prs="$STUB/gh.json"; [ -e "$prs" ] || echo '[]' > "$prs"
 change() { jq --arg u "$1" "map(if .url == \$u then $2 else . end)" "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs"; }
@@ -74,8 +90,7 @@ merging() {
   for arg in "$@"; do case "$arg" in url=*) url="${arg#*=}" ;; id=*) id="${arg#*=}" ;; head=*) head="${arg#*=}" ;; method=*) method="${arg#*=}" ;; esac; done
   [ "$what" != merge ] || url=$(jq -r --arg id "$id" '.[] | select("PR_\(.url | split("/") | last)" == $id) | .url' "$prs")
   case "$url" in "https://$host/"*) ;; *) echo "fake-gh: $url is not on the host $host" >&2; exit 1 ;; esac
-  # The real one does this in the environment of a coding agent, but not for every command.
-  echo "hint: there is something else you could do" >&2
+  trap hint EXIT
   [ ! -e "$STUB/gh-answer-$what" ] || { cat "$STUB/gh-answer-$what"; return; }
   pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
   case "$what" in
@@ -103,7 +118,7 @@ merging() {
         case "$method" in MERGE|SQUASH|REBASE) ;; *) echo "fake-gh: no such method: $method" >&2; exit 2 ;; esac
         case "$arg" in slow|late) false ;; esac && change "$url" '.state = "MERGED"'
         [ "$arg" != die ] || touch "$STUB/gh-down"
-        case "$arg" in die|lost|late) echo "unexpected EOF" >&2; exit 1 ;; esac
+        case "$arg" in die|lost|late) trap - EXIT; echo "unexpected EOF" >&2; exit 1 ;; esac
         out='{"data":{"mergePullRequest":{"clientMutationId":null}}}'
       fi ;;
   esac
@@ -160,8 +175,7 @@ graphql() {
     esac
   done
   case "$url" in "https://$host/"*) ;; *) echo "fake-gh: $url is not on the host $host" >&2; exit 1 ;; esac
-  # The real one does this in the environment of a coding agent, but not for every command.
-  echo "hint: there is something else you could do" >&2
+  trap hint EXIT
   [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
   pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
   [ -n "$pr" ] || { echo '{"data":{"resource":null}}'; return; }
