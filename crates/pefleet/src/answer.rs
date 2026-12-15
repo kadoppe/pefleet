@@ -19,7 +19,7 @@ use crate::inbox::{given, given_at_gate};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::store::Store;
-use crate::verdicts::{self, At};
+use crate::verdicts::{self, At, Seen};
 use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
@@ -155,7 +155,13 @@ impl<'a> AtGate<'a> {
         let goal = self.goal()?;
         no_errand(&goal)?;
         self.same_card(&goal, &tip, &files)?;
-        self.put(Ok(commit))
+        // The question has named it, and somebody can have given the goal other steps.
+        let next = goal.step(goal.step_idx() + 1).map(|step| step.name());
+        if next.as_deref() != self.entry["verdict"]["next"].as_str() {
+            return Err("Another step comes next by now. Nothing was approved.".into());
+        }
+        let files = &files;
+        self.put(Ok(Seen { commit, files }))
     }
 
     /// Sending work back is right also if there is more of it by now. So only the stop has to be the same.
@@ -169,7 +175,7 @@ impl<'a> AtGate<'a> {
         self.put(Err(feedback))
     }
 
-    fn put(&self, answer: Result<Option<&str>, &str>) -> Result<Value, String> {
+    fn put(&self, answer: Result<Seen, &str>) -> Result<Value, String> {
         let own = verdicts::put(&self.settings.verdicts, self.at, answer)?;
         Ok(given_at_gate(&own))
     }

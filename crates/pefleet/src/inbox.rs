@@ -222,6 +222,21 @@ struct Gates<'a> {
     files: Files<'a>,
 }
 
+impl Gates<'_> {
+    /// What `needs_person` says about a goal at a gate, for one that needs nobody now, but has an answer to be applied
+    fn still_answered(&self, goal: &Goal) -> Option<Value> {
+        let Stop { gate, since, .. } = Stop::of(goal).filter(|stop| stop.gate.is_some())?;
+        let (gate, since) = (gate?, since?);
+        let at = At {
+            goal: goal.id(),
+            gate: &gate,
+            since,
+        };
+        self.files.waiting(at)?;
+        Some(json!({"why": "gate", "since": since, "text": null, "gate": gate, "commit": null}))
+    }
+}
+
 /// The goals of a queue that need a person, with their cards
 fn of_queue(
     settings: &Arc<Settings>,
@@ -245,7 +260,9 @@ fn of_queue(
     let mut entries = Vec::new();
     for goal in queue.goals() {
         let id = goal.id();
-        let Some(needs) = needs_person(settings, queue, goal) else {
+        // Also while a yes or no waits for an errand to end, so that the person can take it back
+        let needs = needs_person(settings, queue, goal).or_else(|| gates.still_answered(goal));
+        let Some(needs) = needs else {
             continue;
         };
         // The worker asks something itself then, and gets its answer where it asks.

@@ -128,6 +128,11 @@ impl Entry<'_> {
         (&needs["gate"], &needs["since"])
     }
 
+    /// The same as text, with the goal
+    fn visit(&self) -> String {
+        format!("{}\n{:?}", self.key, self.stop())
+    }
+
     /// The commit and the other files that a yes at a gate is for. `None` if nobody knows them at the moment
     fn work(&self) -> Option<(&Value, &Value)> {
         let work = (&self.value["commit"], &self.value["files"]);
@@ -389,7 +394,9 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
             (text, true)
         }
         "to_apply" | "applying" if is_old => {
-            let text = format!("Not applied for {at}. pefleet.log says why.");
+            let text = format!(
+                "Not applied for {at}. A round waits for checks, and a yes waits for an errand of the worker. If it is neither, look into pefleet.log."
+            );
             (text, true)
         }
         "to_apply" => (format!("{at} ago. The next round applies it."), false),
@@ -585,7 +592,7 @@ impl Held {
     /// one stop of the goal.
     fn draft(&self) -> String {
         match self.rejects {
-            true => format!("{}\n{:?}", self.key, self.entry().stop()),
+            true => self.entry().visit(),
             false => self.key.clone(),
         }
     }
@@ -648,8 +655,9 @@ struct Reader {
     drafts: BTreeMap<String, String>,
     /// The answers that this view has taken
     given: Vec<Value>,
-    /// The chosen goal at a gate, and its work as it was when the person began to read
-    read: Option<(String, Value, Value)>,
+    /// For each stop of a goal at a gate, its work as it was when the person began to read. It stays when the goal is out of
+    /// the list for a while, such as during an errand.
+    read: BTreeMap<String, (Value, Value)>,
     /// Is the work another one by now? Then there is no yes until they have looked again.
     has_changed: bool,
 }
@@ -691,6 +699,12 @@ impl Reader {
                 );
             }
             (Mode::Ask(held, Say::Yes), Some(at))
+                if entries[at].value["verdict"]["next"] != held.value["verdict"]["next"] =>
+            {
+                self.mode = Mode::Look;
+                self.note = Some("Another step comes next by now. Nothing was approved.".into());
+            }
+            (Mode::Ask(held, Say::Yes), Some(at))
                 if held.entry().is_for_pefleet() && !entries[at].offers("yes") =>
             {
                 self.mode = Mode::Look;
@@ -721,27 +735,27 @@ impl Reader {
     /// Is the work of the chosen goal still the one that the person has begun to read?
     fn compare(&mut self, entry: Option<&Entry>) {
         let Some(entry) = entry.filter(|entry| entry.is_for_pefleet()) else {
-            self.forget_work();
+            self.has_changed = false;
             return;
         };
-        let stop = format!("{}\n{:?}", entry.key, entry.stop());
-        if self.read.as_ref().is_some_and(|(of, ..)| *of != stop) {
-            self.forget_work();
-        }
         // While git is silent, nobody knows, and there is no yes anyway.
         let Some((commit, files)) = entry.work() else {
+            // Not what was true of another goal
+            let then = self.read.get(&entry.visit());
+            self.has_changed &= then.is_some();
             return;
         };
-        let (_, then, then_files) = self
-            .read
-            .get_or_insert_with(|| (stop, commit.clone(), files.clone()));
+        let then = self.read.entry(entry.visit());
+        let (then, then_files) = then.or_insert_with(|| (commit.clone(), files.clone()));
         self.has_changed = (&*then, &*then_files) != (commit, files);
     }
 
-    /// The person looks at it anew.
-    fn forget_work(&mut self) {
-        self.read = None;
-        self.has_changed = false;
+    /// The person looks at this one anew.
+    fn read_again(&mut self, entry: Option<&Entry>) {
+        if let Some(entry) = entry {
+            self.read.remove(&entry.visit());
+        }
+        self.compare(entry);
     }
 
     fn is_new(&self, entry: &Entry) -> bool {
@@ -809,15 +823,14 @@ impl Reader {
             Key::Char('G') => last,
             _ => self.at,
         };
-        // Also if there is no other entry to go to
-        if let Key::Up | Key::Down | Key::Char('j' | 'k' | 'g' | 'G') = key {
-            self.forget_work();
-            self.compare(entries.get(self.at));
-        }
         if to != self.at {
             self.chosen = Some(entries[to].key.clone());
             self.top = 0;
             self.settle(entries);
+        }
+        // Also if there is no other entry to go to
+        if let Key::Up | Key::Down | Key::Char('j' | 'k' | 'g' | 'G') = key {
+            self.read_again(entries.get(self.at));
         }
         let half = (self.page / 2).max(1);
         match key {
@@ -1496,8 +1509,7 @@ fn show(
                             return Ok(why_gone(&screen));
                         }
                         // If there is something new since the last picture, that is not what they have looked for.
-                        reader.forget_work();
-                        reader.compare(entries.get(reader.at));
+                        reader.read_again(entries.get(reader.at));
                         // The other keys are from before the diff.
                         break;
                     }

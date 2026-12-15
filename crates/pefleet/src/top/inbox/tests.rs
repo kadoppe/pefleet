@@ -790,3 +790,29 @@ fn a_gate_says_what_became_of_the_answer_and_why_there_is_no_yes() {
     view.say("n", None);
     assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "Faster"));
 }
+
+#[test]
+fn a_question_ends_when_another_step_comes_next() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    view.say("y", None);
+    view.entries(0)[0]["verdict"]["next"] = "publish".into();
+    assert!(view.text().contains("Another step comes next by now."));
+    assert_eq!(view.say("\r", None), []);
+}
+
+#[test]
+fn work_that_changes_while_its_goal_is_out_of_the_list_is_noticed() {
+    let mut view = View::new((140, 40));
+    view.entries(0).truncate(1);
+    view.entries(1).clear();
+    view.entries(2).clear();
+    view.draw();
+    // An errand makes another commit.
+    let entry = view.entries(0).remove(0);
+    view.draw();
+    view.entries(0).push(entry);
+    new_commit(&mut view);
+    assert!(view.text().contains("changed while you were reading"));
+    assert_eq!(view.say("y\r", None), []);
+}

@@ -296,7 +296,8 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 A no needs only the same gate and a daemon, because sending work back is right also if there is more of it by now.
 
 - If the work changes while you read, `y` stops working until you have looked again: press `d` for the diff, or choose the entry anew with `j`, `k`, `g` or `G`.
-- The next round of the daemon applies the answer. If there is another commit by then, it does not count. The entry says so, and you can answer again. A change of the other files after your enter goes unnoticed, so do not edit a design that you have just approved.
+- The next round of the daemon applies the answer. If a watcher has sent the worker on an [errand](EXTENSIONS.md#watching-goals-that-wait) meanwhile, a yes waits until that has ended. If there is another commit by then, or one of these files is different, it does not count. The entry says so, and you can answer again.
+- A goal without a branch has no commit, so only its files are compared.
 - To go back to another step, or to say yes and [tell the worker something](GATES.md#approving-and-rejecting), use the commands, or `a` to let the agent do it.
 
 **Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards and that of the verdicts, as it can also run `pefleet approve`.

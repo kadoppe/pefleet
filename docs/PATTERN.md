@@ -1594,10 +1594,11 @@ The form of a verdict is promised.
 
 Such a yes lands work, and a key is quicker than a thought. So the view remembers what it has shown: the stop, the
 card, the commit, and the files that the last step had to write. All of that is looked up again when the person
-confirms, and any difference is a refusal with its reason. The commit goes into the verdict, so the round compares it
-once more. It cannot do that with the files, which a verdict does not name: for up to a round, a changed design goes
-unnoticed. Without a daemon there is no answer at all, because the file could count days later. A no compares only the
-stop, since more work does not make it wrong.
+confirms, and any difference is a refusal with its reason. The commit and a fingerprint of the files go into the
+verdict, so the round compares them once more. That matters because a watcher can send the worker on an errand after
+the yes, which waits until the errand has ended. Without a daemon nobody can answer, because the file would lie there
+until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
+compares only the stop, since more work does not make it wrong.
 
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,

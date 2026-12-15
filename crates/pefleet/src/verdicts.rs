@@ -15,7 +15,7 @@ use std::process;
 
 use pefleet_kernel::event::Stop;
 use pefleet_kernel::json::Map;
-use pefleet_kernel::{Event, Kind, Origin, Refusal, Time, decide};
+use pefleet_kernel::{Event, Kind, Origin, Queue, Refusal, Time, decide};
 use serde_json::{Deserializer, Value, json};
 
 use crate::chain::{Chain, Halt, contain};
@@ -137,6 +137,16 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             }
             _ => {}
         }
+        // Whatever else is against it goes first.
+        if has_other_files(engine, &queue, &event, &claimed)
+            && decide(&queue, &event, &engine.settings.kernel, now()).is_ok()
+        {
+            let text =
+                "a file that the last step had to write, such as a design, has changed since"
+                    .into();
+            let kind = Kind::No;
+            return Err(Halt::Refused(Refusal { kind, text }));
+        }
         Ok(engine.settle(&event, &mut |_| Ok(()))?)
     });
     match settled {
@@ -154,6 +164,22 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         }
     }
     Ok(())
+}
+
+/// Is this a yes from `inbox` that was given for other files than those that are there now? They need not be on the branch,
+/// so the commit says nothing about them. An errand can have changed them since, for example.
+fn has_other_files(engine: &Engine, queue: &Queue, event: &Event, file: &Path) -> bool {
+    let Event::Approve { goal, .. } = event else {
+        return false;
+    };
+    let verdict: Option<Value> = fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let seen = verdict.as_ref().and_then(|verdict| verdict[FILES].as_str());
+    let (Some(seen), Some(goal)) = (seen, queue.goal(goal)) else {
+        return false;
+    };
+    facts::artifacts(&engine.settings, goal) != seen
 }
 
 /// Is this an approval for the current stop of a goal whose worker is on an errand? It has to wait, because the
@@ -269,6 +295,15 @@ fn is_full(commit: &str) -> bool {
 
 // --- What the person answers in `inbox` ---------------------------------------------
 
+/// The key with the fingerprint of the files that the person has seen. Only `inbox` writes it, and it is not promised.
+const FILES: &str = "inbox_files";
+
+/// What the person says yes to: the commit, if the goal has a branch, and the fingerprint of the files of its last step
+pub struct Seen<'a> {
+    pub commit: Option<&'a str>,
+    pub files: &'a str,
+}
+
 /// The stop of a goal at a gate that an answer in `inbox` is for
 #[derive(Clone, Copy)]
 pub struct At<'a> {
@@ -360,18 +395,18 @@ fn own(file: &Path) -> Option<Own> {
     })
 }
 
-/// Write the answer of the person for this stop. With `Ok`, it is a yes, for this commit or for work without one, and with
-/// `Err` a no with what has to change. The caller has made sure that nobody else answers in `inbox` at this moment.
-pub fn put(dir: &Path, at: At, answer: Result<Option<&str>, &str>) -> Result<Own, String> {
+/// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err` a no with what has to change. The caller has made sure that nobody else answers in `inbox` at this moment.
+pub fn put(dir: &Path, at: At, answer: Result<Seen, &str>) -> Result<Own, String> {
     if Files::of(dir).waiting(at).is_some() {
         return Err("It has an answer already.".into());
     }
     let mut verdict =
         json!({"goal": at.goal, "gate": at.gate, "since": at.since, "source": "inbox"});
     match answer {
-        Ok(commit) => {
+        Ok(seen) => {
             verdict["verdict"] = "approve".into();
-            if let Some(commit) = commit {
+            verdict[FILES] = seen.files.into();
+            if let Some(commit) = seen.commit {
                 verdict["commit"] = commit.into();
             }
         }

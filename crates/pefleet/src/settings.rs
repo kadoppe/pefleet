@@ -688,6 +688,7 @@ impl Settings {
         });
         // `pefleet.conf` may have set relative ones.
         self.home = self.cwd.join(&self.home);
+        self.verdicts = self.cwd.join(&self.verdicts);
         self.kernel.goal_state = files::goal_state_pattern(&self.home);
         self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));
     }

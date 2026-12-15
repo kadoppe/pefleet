@@ -393,6 +393,7 @@ fn a_terminal_that_an_agent_has_opened_takes_no_answers() {
             send(&mut view, "nno");
             send_later(&mut view, "\r");
             thread::sleep(Duration::from_millis(500));
+            assert_eq!(verdicts(s), [""; 0]);
             assert_eq!(s.step("search"), "2/3 look");
             assert!(!s.log().contains("VERDICT"), "{}", s.log());
             write_card(s, TITLE);
@@ -583,7 +584,7 @@ fn a_card_that_was_not_read_gets_no_yes() {
         s.run(&format!("card --goal search --commit {tip} card.json"));
         send(&mut view, "\r");
         inbox.signal(libc::SIGCONT);
-        view.wait_until_it_shows("The card has changed.");
+        view.wait_until_it_shows("The card has changed. Read it, and answer again.");
         assert_eq!(s.step("search"), "2/3 look");
 
         // A card about other work says nothing about this one.
@@ -631,7 +632,7 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         let mut daemon = waiting_daemon(s);
         // It is there, but makes no round.
         daemon.signal(libc::SIGSTOP);
-        let (mut view, _inbox) = s.view("inbox");
+        let (mut view, mut inbox) = s.view("inbox");
         // A text for the agent is another answer, and stays when this one goes.
         view.wait_until_it_shows("a write");
         send(&mut view, "a");
@@ -676,9 +677,58 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         daemon.signal(libc::SIGSTOP);
         send_later(&mut view, "\r");
         view.wait_until_it_shows("no: this");
+        inbox.signal(libc::SIGSTOP);
         std::fs::remove_file(s.home().join("verdicts").join(&verdicts(s)[0])).unwrap();
         send(&mut view, "u");
+        inbox.signal(libc::SIGCONT);
         view.wait_until_it_shows("Too late: pefleet has it already.");
         daemon.signal(libc::SIGCONT);
+    });
+}
+
+#[test]
+fn a_yes_that_waits_for_an_errand_is_not_for_the_design_that_comes_out_of_it() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        // The yes comes while the watcher looks.
+        let (started, go) = (s.dir().join("started"), s.dir().join("go"));
+        s.extension(
+            "ci",
+            &format!(
+                "touch '{}'; until [ -e '{}' ]; do sleep 0.1; done; printf 'ci:1\\nFix it\\n'; exit 10",
+                started.display(),
+                go.display()
+            ),
+        );
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "done_when": {"artifacts": ["{{state}}/design.md"]}},
+            {"name": "look", "type": "gate", "watch": ["ci"]},
+        ]));
+        s.run("add search A --steps-file steps.json");
+        let design = s.goal_dir("search").join("design.md");
+        write(&design, "one");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let _daemon = s.daemon();
+        s.wait_until("the watcher looks", || started.exists());
+        s.behave("search", "working");
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(&mut view, "Then it is done.");
+        view.wait_until_it_shows("The next round applies it.");
+        write(&go, "");
+        s.wait_until("the errand", || {
+            s.goal("search")["errand"]["sent_at"].is_number()
+        });
+        // Nobody else has to do anything, but this can still be taken back.
+        thread::sleep(Duration::from_millis(1500));
+        let screen = view.wait_until_it_shows("The next round applies it.");
+        assert!(screen.contains("u take back"), "{screen}");
+        write(&design, "two");
+        s.extension("ci", "exit 0");
+        s.finish("search");
+        s.wait_until("the yes is refused", || {
+            s.log().contains("VERDICT ignored: inbox-search-")
+        });
+        assert_eq!(s.step("search"), "2/2 look");
+        view.wait_until_it_shows("such as a design, has changed since");
     });
 }
