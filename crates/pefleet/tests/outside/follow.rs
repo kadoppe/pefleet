@@ -331,3 +331,22 @@ fn after_a_squash_the_worktree_and_the_place_go_and_the_branch_stays() {
         assert!(s.log().contains(why), "{}", s.log());
     });
 }
+
+#[test]
+fn a_rejection_after_the_merge_is_not_overruled_by_it() {
+    play_on_one_terminal(|s| {
+        merged_on_github(s);
+        s.set("PEFLEET_FOLLOW_APPROVES", "1");
+        // A question, which needs no commit. The answer is only on the screen.
+        s.run("reject a why");
+        s.run("tick");
+        s.finish("a");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        let list = s.run("list");
+        let why = "the work has not changed since it was rejected or reset";
+        assert!(list.contains(why), "{list}");
+        assert!(s.worktree("a").exists());
+    });
+}

@@ -1719,8 +1719,10 @@ whoever merged it has answered that. So a setting lets the gate open then. It is
 unlike conditions, because goals keep the steps that they came with, and those that wait now are the ones that it is
 for. It is off at first, because the goal goes on without anybody here having said so. The merge speaks for one
 commit, and for one gate: a second gate after it is about something else, such as what came of the merge. And it does
-not speak for a step that may push, so the follower is never asked before such a step. A rejection or a warning from
-before does not count, unlike for conditions: rejecting is how a person answers a review, and the merge came after it.
+not speak for a step that may push, so the follower is never asked before such a step. A warning from
+before does not count, unlike for conditions, and neither does a rejection that has led to another commit: rejecting is
+how a person answers a review, and the merge came after it. If the commit is still the same, the person may have asked
+something after the merge, and the answer is only on the screen. So the goal remembers with which commit it went back.
 It approves the gate and does not end the goal, because somebody who puts steps after a gate wants them to run.
 
 ### Who merges

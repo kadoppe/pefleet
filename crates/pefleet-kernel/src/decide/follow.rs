@@ -2,11 +2,11 @@
 
 use super::Work;
 use crate::effect::Effect;
-use crate::event::{By, Origin};
+use crate::event::Origin;
 use crate::follow::{Asked, Move, Next, clean};
-use crate::json::{self, get, items, text};
+use crate::json::{self, get};
 use crate::queue::Goal;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 /// The whole answer of the follower, with what the caller has found out after it
@@ -73,7 +73,9 @@ impl Work<'_> {
                 continue;
             }
             let mut held = None;
-            if self.config.follow_approves && answer.next == Some(Next::Over) {
+            // Its worker may still change the result during an errand. The next answer after that counts.
+            let settled = !self.goal(&answer.goal).has_errand();
+            if self.config.follow_approves && answer.next == Some(Next::Over) && settled {
                 // git has not answered, so nobody can tell now. The next look decides.
                 let Some(tip) = said.tips.get(&answer.goal) else {
                     continue;
@@ -104,13 +106,9 @@ impl Work<'_> {
     }
 
     /// Why a gate stays closed although everything is merged. `commit` is what was found to be merged, and `tip` where
-    /// the branch is. What else keeps conditions from opening a gate does not count here: whoever has merged the work
-    /// has decided about it, whether it was rejected before or a check has warned.
+    /// the branch is. A warning of a check does not count here, unlike for conditions: whoever has merged the work has
+    /// decided about it. Nor does a rejection, if the work has changed after it.
     fn why_held(&self, goal: &Goal, commit: Option<&str>, tip: &str) -> Option<String> {
-        // It may still change the result.
-        if goal.has_errand() {
-            return Some("its worker is on an errand".into());
-        }
         if goal.asks_person() {
             return Some("a person wants to decide".into());
         }
@@ -127,14 +125,16 @@ impl Work<'_> {
         if commit != tip {
             return Some("its branch is not at the commit that was merged".into());
         }
-        // One merge answers one gate. The next one is about something else, such as what came of the merge.
-        let same_merge = |approval: &&Value| {
-            By::of(get(approval, "via").as_str().unwrap_or_default()) == By::Follower
-                && get(approval, "commit") == commit
-        };
-        let before = items(goal.get("approvals")).iter().rfind(same_merge)?;
-        let gate = text(get(before, "gate"));
-        Some(format!("the same merge has already opened {gate}"))
+        // The person wanted something else. If that did not need a commit, the answer may be only on the screen.
+        if goal.turned_down() == Some(commit) {
+            return Some("the work has not changed since it was rejected or reset".into());
+        }
+        // One merge answers one gate, whoever has opened that. The next one is about something else, such as what came
+        // of the merge.
+        let gate = goal.gate_since_push()?;
+        Some(format!(
+            "a merge opens only one gate, and the goal has passed {gate} since its last step that may push"
+        ))
     }
 
     /// Everything is merged, and nothing speaks against going on.

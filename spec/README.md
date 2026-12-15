@@ -35,7 +35,7 @@ Every file except `states.json`, `views.json`, `problems.json`, `insights.json`,
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
-| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
+| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions and followers there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
 | `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |

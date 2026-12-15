@@ -294,11 +294,7 @@ fn with_worktree(
 ) -> Verdict {
     let merged = match landed {
         // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
-        Ok(Landed::In(proof))
-            if !proof.has_commits
-                && !goal.approved_at_the_end()
-                && goal.merged_commit() != Some(&proof.commit) =>
-        {
+        Ok(Landed::In(proof)) if !proof.has_commits && !goal.approved_at_the_end() => {
             return by_hand("it has no commits");
         }
         Ok(Landed::In(proof)) => format!("in {}", proof.into),

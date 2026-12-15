@@ -1345,7 +1345,13 @@ fn what_somebody_else_has_found_to_be_merged_counts_for_exactly_that_commit() {
     assert_eq!(f.landed(&work("a")), not_yet());
     assert_eq!(f.landed(&said(&start)), not_yet(), "an older commit");
     assert_eq!(f.landed(&said(&tip)), merged);
-    for (branch, expected) in [("last", merged), ("other", not_yet())] {
+    run_git(&f.repo, &["branch", "first", &start]);
+    let places = [
+        ("last", merged.clone()),
+        ("first", merged),
+        ("other", not_yet()),
+    ];
+    for (branch, expected) in places {
         run_git(&dir, &["switch", "-q", branch]);
         assert_eq!(f.landed(&said(&tip)), expected, "{branch}");
     }

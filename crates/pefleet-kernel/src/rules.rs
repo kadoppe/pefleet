@@ -250,6 +250,31 @@ impl Goal {
         get(arrival, "commit").as_str().unwrap_or_default()
     }
 
+    /// The commit of the last arrival at any step. A goal that goes back leaves it behind, so this is the work that was
+    /// not good enough.
+    pub(crate) fn turn_down(&mut self) {
+        let arrivals = self.get("reached").as_object();
+        let last = arrivals.and_then(|all| all.values().max_by_key(|it| int(get(it, "at"))));
+        let commit = last.map_or(Value::Null, |it| get(it, "commit").clone());
+        match commit.is_string() {
+            true => self.set("turned_down", commit),
+            false => self.del(&["turned_down"]),
+        }
+    }
+
+    /// The commit at which the goal was rejected or reset the last time
+    pub(crate) fn turned_down(&self) -> Option<&str> {
+        self.get("turned_down").as_str()
+    }
+
+    /// The last gate that the goal has passed after its last step that may push. What it has pushed was the question
+    /// there.
+    pub(crate) fn gate_since_push(&self) -> Option<String> {
+        let before = (0..self.step_idx()).rev().filter_map(|i| self.step(i));
+        let mut since = before.take_while(|step| !step.flag("push"));
+        since.find(Step::is_gate).map(|gate| gate.name())
+    }
+
     /// Who approved the last gate. `None` before the first approval
     pub fn approved_by(&self) -> Option<By<'_>> {
         let last = items(self.get("approvals")).last()?;
@@ -1070,6 +1095,7 @@ impl Queue {
                        "source": by.source, "via": by.via}),
             );
             let gate = g.watch_gate_name();
+            g.turn_down();
             g.drop_warnings(&gate);
             g.cancel_check();
             g.end_errand("cancelled", None, now);

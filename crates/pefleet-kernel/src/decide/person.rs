@@ -563,6 +563,7 @@ impl Work<'_> {
             }
             if status == "pending" {
                 g.leave_stop();
+                g.turn_down();
                 // What was committed before says nothing about the work that begins now.
                 if !g.get("base_commit").is_null() {
                     g.set("reset_at", now);

@@ -1333,6 +1333,40 @@ fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good(
 }
 
 #[test]
+fn a_merge_opens_no_gate_while_git_does_not_say_where_the_branch_is() {
+    let stage = Stage::new();
+    at_a_gate(&stage);
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    edit(&stage, "a", json!({"repo": repo, "branch": "main"}));
+    let tip = run_git(&repo, &["rev-parse", "main"]);
+    let says = json!({"goals": [{"goal": "a", "next": "over", "text": "#12 is merged", "url": null,
+        "news": ["over:12"], "commit": tip.trim()}]});
+    let follower = stage.home().join("extensions/follow/x");
+    std::fs::create_dir_all(follower.parent().unwrap()).unwrap();
+    script(
+        &follower,
+        &format!("#!/bin/bash\ncat > /dev/null\necho '{says}'"),
+    );
+    let settings = [
+        ("PEFLEET_FOLLOW", "follow/x"),
+        ("PEFLEET_FOLLOW_APPROVES", "1"),
+        ("PEFLEET_WATCH_SECS", "0"),
+    ];
+    let mut engine = Engine::new(stage.settings_for_rounds(&settings));
+    engine.settings.git_limit = Duration::from_millis(300);
+    let silence = Silence::new(&repo);
+    engine.follow_gates();
+    let waits = goal(&stage, "a");
+    assert_eq!(waits["status"], "gate");
+    assert!(waits["next_move"].is_null(), "{waits}");
+    silence.end();
+    engine.settings.git_limit = Duration::from_secs(60);
+    engine.follow_gates();
+    assert!(log(&stage).contains("OPEN a: "), "{}", log(&stage));
+}
+
+#[test]
 fn a_worktree_that_cannot_be_created_in_time_parks_its_goal_and_no_other() {
     let stage = Stage::new();
     let repo = stage.dir.join("repo");

@@ -357,9 +357,10 @@ The branch of the goal has to be at the commit that was merged. With a newer com
 - a later step of the goal may push. The follower is not asked about such a gate, so approve it yourself.
 - you have used `ask-person` for this goal, or `PEFLEET_APPROVE_IF=0` for all.
 - the goal has come [back to the gate](PIPELINES.md#back-to-the-gate) because a later step needs you.
-- the same merge has already opened an earlier gate of the goal. A second gate asks about something else, such as what came of the merge.
+- the goal has passed another gate since its last step that may push, whoever opened that. One merge opens one gate, and a second gate asks about something else, such as what came of the merge.
+- you have rejected or reset the goal, and the work has not changed since. Then the answer of the worker may be only on the screen.
 
-`list` says why a gate stays shut although everything is merged. That the goal was rejected before, or that a check has left a warning, does not matter here: whoever merged the work has decided about it.
+`list` says why a gate stays shut, except before a step that may push, and while git does not answer. A rejection that has led to new commits does not matter here, and neither does a warning of a check: whoever merged the work has decided about it.
 
 You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. Once the goal is done, the next round [cleans up](WORKTREES.md#cleaning-up) after it, also after a squash or a rebase: the worktree goes with the files that git ignores, and the place of the worker is closed. The branch stays then, because git cannot prove the merge.
 
