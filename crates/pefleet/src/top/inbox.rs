@@ -1607,7 +1607,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
             _ => None,
         });
         let above = there.next().unwrap_or(0);
-        let below = entries.len() - 1 - there.last().unwrap_or(above);
+        let below = entries.len() - 1 - there.next_back().unwrap_or(above);
         let text = match (above, below) {
             (0, below) => format!("{below} more below"),
             (above, 0) => format!("{above} more above"),

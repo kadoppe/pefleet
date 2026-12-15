@@ -330,7 +330,8 @@ fn walk(view: &mut View, ranks: &[(i64, usize)]) {
         let shown = format!("{:?}, at {at}:\n{}\n{count:?}", view.size, lines.join("\n"));
         let (mut under, mut titles, mut entries, mut chosen) = ("", Vec::new(), Vec::new(), None);
         for line in lines.iter().filter(|line| !line.is_empty()) {
-            let rank = line[line.starts_with('▌').then_some('▌'.len_utf8()).unwrap_or(1)..]
+            let rank = line
+                .trim_start_matches(['▌', ' '])
                 .strip_prefix('r')
                 .and_then(|rest| rest.split('-').next()?.parse::<i64>().ok());
             match rank {
