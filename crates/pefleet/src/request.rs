@@ -363,10 +363,19 @@ impl Requests<'_> {
         Ok(lines.join("\n"))
     }
 
-    /// How the worker of a goal calls `card` where it is. It is allowed to run what begins exactly like this, so the request
-    /// and the launch both take it from here. In another repository than that of the queue, it has to name the queue, also
-    /// if git does not say which one this is.
-    pub fn card_command(&self, goal: &Goal) -> String {
+    /// Every way in which a request can call `card`, for the permission of a worker. That counts from its start on, and a
+    /// later request can come from a process with another environment, or at a time when git does not answer.
+    pub fn card_commands(&self) -> [String; 2] {
+        let settings = self.settings;
+        let own = || settings.cwd.join(&settings.home);
+        let home = settings.given_home().map_or_else(own, Path::to_path_buf);
+        let named = format!("PEFLEET_HOME={} pefleet card", in_double_quotes(&home));
+        ["pefleet card".into(), named]
+    }
+
+    /// How the worker of a goal calls `card` where it is. In another repository than that of the queue, it has to name the
+    /// queue, also if git does not say which one this is.
+    fn card_command(&self, goal: &Goal) -> String {
         let settings = self.settings;
         let dir = alt(goal.get("worktree"), goal.get("cwd"));
         let dir = Path::new(dir.as_str().unwrap_or("."));
@@ -375,12 +384,11 @@ impl Requests<'_> {
             (None, None) => dir == settings.cwd,
             (its, ours) => its == ours,
         };
-        let home = match settings.given_home() {
-            Some(home) => home.to_path_buf(),
-            None if finds_queue() => return "pefleet card".into(),
-            None => settings.cwd.join(&settings.home),
-        };
-        format!("PEFLEET_HOME={} pefleet card", in_double_quotes(&home))
+        let [plain, named] = self.card_commands();
+        match settings.given_home().is_none() && finds_queue() {
+            true => plain,
+            false => named,
+        }
     }
 
     /// What a worker has to know about the gate after its step, and the card that it has to write for it
@@ -403,7 +411,7 @@ impl Requests<'_> {
         };
         let card = self.card_command(goal);
         format!(
-            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces and no secrets.
+            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 {card} --goal {id}{commit} - <<'CARD'
 title: the question, on one line of at most 100 characters

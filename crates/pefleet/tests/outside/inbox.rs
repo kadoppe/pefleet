@@ -599,3 +599,39 @@ fn the_agent_hears_in_which_language_the_person_reads() {
         assert!(s.refused("card --language card.json").contains("usage: "));
     });
 }
+
+/// Its worker has the permission from its start, and another process can send it the next request.
+#[test]
+fn a_worker_may_still_write_its_card_if_the_home_is_named_in_another_way() {
+    for named_first in [true, false] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            let home = s.dir().join(".pefleet");
+            let name = |named: bool| if named { home.to_str().unwrap() } else { "" };
+            s.set("PEFLEET_HOME", name(named_first));
+            s.run("init");
+            s.steps(&json!([{"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}]));
+            s.run("add search 'Include tags' --steps-file steps.json");
+            s.behave("search", "working");
+            s.run("tick");
+            s.finish("search");
+            s.run("tick");
+            s.set("PEFLEET_HOME", name(!named_first));
+            s.behave("search", "working");
+            s.run("reject search 'Again'");
+            s.run("tick");
+            assert_eq!(s.opened(), 1);
+            let request = s.last_request("search");
+            let line = request
+                .lines()
+                .find(|line| line.contains("pefleet card --goal "));
+            let (command, _) = line.unwrap().split_once(" --goal ").unwrap();
+            assert_eq!(command == "pefleet card", named_first);
+            let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
+            assert!(
+                calls.contains(&format!("--allowedTools=Bash({command}:*)")),
+                "{command}\n{calls}"
+            );
+        });
+    }
+}

@@ -120,7 +120,7 @@ For all: DIR/home/goals/a
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this step you may create and switch to other branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
-- After this step, the goal waits for a person at the gate `review`. After a yes, the step `late` begins. Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces and no secrets.
+- After this step, the goal waits for a person at the gate `review`. After a yes, the step `late` begins. Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
@@ -149,7 +149,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.
-- After this step, the goal waits for a person at the gate `review`. After a yes, it is done. The person is told there: "look at DIR/home/goals/a/x.md and the rest". Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces and no secrets.
+- After this step, the goal waits for a person at the gate `review`. After a yes, it is done. The person is told there: "look at DIR/home/goals/a/x.md and the rest". Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
 title: the question, on one line of at most 100 characters

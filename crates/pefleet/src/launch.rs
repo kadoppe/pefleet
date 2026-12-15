@@ -1,6 +1,7 @@
 //! Creating the worker of a goal if there is none, and giving it the current step.
 
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Event, Fact, Goal, Queue, Stamp};
@@ -162,12 +163,21 @@ impl Engine {
             settings,
             git: &git,
         };
-        let allowed = [requests.card_command(goal)];
+        let launch = |allowed: &[String]| {
+            let own_args = goal.text("agent_args");
+            settings.harness().launch(own_args, allowed)
+        };
+        // Without a permission, a goal may stop before its gate. With one that the terminal cannot pass on, it would not start.
+        let mut allowed = requests.card_commands().to_vec();
+        allowed.retain(|command| {
+            let refused = terminal.refuses(&launch(slice::from_ref(command)));
+            refused.is_none()
+        });
         let opening = Opening {
             label: &format!("pefleet:{id}"),
             dir: &prepared.dir,
             old: old.worker(),
-            launch: &settings.harness().launch(goal.text("agent_args"), &allowed),
+            launch: &launch(&allowed),
         };
         let checkout = prepared.worktree.as_ref().map(|made| Checkout {
             repo: &made.repo,
