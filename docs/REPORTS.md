@@ -25,7 +25,7 @@ total          -       1h48m    5m12s    -       3h12m  6m40s    -
 | WORKING | The worker had the step. This includes the launch, the setup and the checks |
 | WAITING | The goal waited for a slot or a resource before a step |
 | PARKED, GATE | It waited for a person |
-| ERRANDS | The worker was on an [errand](EXTENSIONS.md#watching-goals-that-wait). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
+| ERRANDS | The worker was on an [errand](EXTENSIONS.md#watching-goals-that-wait), also one for [a card](OPERATING.md#asking-the-worker-for-a-card). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
 
 - Time passes by the clock, also while no daemon is running. The end of a step counts from the round that notices it, and a parked goal counts as parked even if its worker goes on.
 - The time before the first start does not count, nor does the time after `reset` until the next start. What was recorded before a `reset` stays. `continue` has the same effect as `reset` if the goal is at its first step and its worker is gone.

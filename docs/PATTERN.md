@@ -1797,6 +1797,20 @@ crash in the middle, the next daemon finds an errand that has failed, and not a 
 the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
 damage it. The session can also be the reason why the worker ended.
 
+**A person can ask for an errand too: for the card that a goal at its gate does not have.** The worker knows the work best,
+and is idle. It is the same record, with the same token, declaration, nudge and timeout, but it changes nothing, and that decides the rest:
+
+- It needs no resources, no watchers and no checks, and leaves the warnings and the time of arrival at the gate alone. It is complete
+  when there is a card about the work as it is now.
+- Uncommitted changes do not count. They can be those of the person, and a worker that heard of them would commit them or take them back.
+- Nobody can hold a worker back from a commit. So the errand keeps the commit at which it began, and the person hears if the branch
+  has moved. The yes is refused meanwhile, as in every errand.
+- The command only notes the wish, and the rounds send the errand. So there is one place that sends, the limit holds for many wishes
+  too, and one that waits survives a crash. The wish is for this stop: it goes with the gate, or once somebody has written a card.
+- Nothing asks by itself, and a failure is not tried again by itself. A card costs the tokens for reading the work, and only
+  the person knows whether they need it.
+- A worker does not replace the card of somebody who has looked at its work.
+
 ### Who has the next move
 
 At a gate that waits for days, the move is often not that of the person: a reviewer has to look, CI runs, or only

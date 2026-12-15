@@ -272,15 +272,14 @@ fn only_whoever_looks_after_the_queue_asks() {
         let refused = s.refused("card --ask --all");
         assert!(refused.contains("PEFLEET_MAX_ERRANDS is 0"), "{refused}");
         s.set("PEFLEET_MAX_ERRANDS", "2");
-        let session = s.goal("search")["session"].clone();
-        if let Some(session) = session.as_str() {
-            s.set("CLAUDE_CODE_SESSION_ID", session);
-            let refused = s.refused("card --ask --all");
-            assert!(
-                refused.contains("the session of the worker of search"),
-                "{refused}"
-            );
-        }
+        // The name of the transcript is the session of the worker.
+        s.transcript("search");
+        s.set("CLAUDE_CODE_SESSION_ID", "search");
+        let refused = s.refused("card --ask --all");
+        assert!(
+            refused.contains("the session of the worker of search"),
+            "{refused}"
+        );
         assert!(s.goal("search")["card_wish"].is_null());
     });
 }
@@ -394,6 +393,19 @@ fn a_yes_in_the_view_waits_until_the_card_is_there() {
         view.wait_until_it_shows("ABOUT");
         say_yes(&mut view, "Next: again.");
         s.wait_until("the gate opens", || s.step("search") == "3/3 again");
+    });
+}
+
+#[test]
+fn a_rejection_does_not_wait_for_the_card() {
+    play_on_one_terminal(|s| {
+        asked(s);
+        s.run("reject search 'Not yet'");
+        assert_eq!(results(s, "search"), ["cancelled"], "{}", s.log());
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(s.step("search"), "1/3 impl");
+        assert!(s.goal("search")["card_failed"].is_null());
     });
 }
 
