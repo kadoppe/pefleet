@@ -572,7 +572,10 @@ impl Witness {
                 via: "cli".into(),
             };
             assert!(possible(Event::Finish { goal: goal_id() }));
-            assert!(possible(Event::Reset { goal: goal_id() }));
+            assert!(possible(Event::Reset {
+                goal: goal_id(),
+                commit: String::new()
+            }));
             if let Status::Gate { errand, .. } = goal.status() {
                 let text = "again".into();
                 assert!(possible(Event::Reject {
@@ -909,7 +912,7 @@ impl Witness {
             let was = before.goal(goal.id());
             let came = was.is_none_or(|was| {
                 was.step_idx() != goal.step_idx()
-                    || matches!(event, Event::Reset { goal: id } if id == goal.id())
+                    || matches!(event, Event::Reset { goal: id, .. } if id == goal.id())
             });
             if came {
                 self.asked.remove(goal.id());

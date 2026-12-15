@@ -211,6 +211,7 @@ impl Work<'_> {
                 ),
             }));
         };
+        self.update(id, |g| g.turn_down(commit));
         self.queue
             .reject(id, position, feedback, self.config, self.now, by);
         let step = self.goal(id).step_label();
@@ -529,7 +530,8 @@ impl Work<'_> {
     }
 
     /// Begin again. Unlike a goal whose worker is gone, this one owes nothing to what was done before.
-    pub fn reset(&mut self, id: &str) -> Done {
+    pub fn reset(&mut self, id: &str, commit: &str) -> Done {
+        self.update(id, |g| g.turn_down(commit));
         self.mark(id, "pending")?;
         self.update(id, |g| g.del(&["parked_at"]));
         Ok(())
@@ -563,7 +565,6 @@ impl Work<'_> {
             }
             if status == "pending" {
                 g.leave_stop();
-                g.turn_down();
                 // What was committed before says nothing about the work that begins now.
                 if !g.get("base_commit").is_null() {
                     g.set("reset_at", now);

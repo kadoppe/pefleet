@@ -155,7 +155,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
-| `turned_down` | The commit of the goal when it was last rejected or reset. A merge of that commit [opens no gate](OPERATING.md#gates-that-open-after-the-merge) |
+| `turned_down` | Where the branch was when the goal was last rejected or reset, or, if git did not say, the commit of its last arrival at a step. A merge of that commit [opens no gate](OPERATING.md#gates-that-open-after-the-merge) |
 | `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
 | `from` | The [issue](ISSUES.md) that the goal was made from: its `item`, a name that never changes, and its `url` |

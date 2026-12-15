@@ -334,19 +334,32 @@ fn after_a_squash_the_worktree_and_the_place_go_and_the_branch_stays() {
 
 #[test]
 fn a_rejection_after_the_merge_is_not_overruled_by_it() {
-    play_on_one_terminal(|s| {
-        merged_on_github(s);
-        s.set("PEFLEET_FOLLOW_APPROVES", "1");
-        // A question, which needs no commit. The answer is only on the screen.
-        s.run("reject a why");
-        s.run("tick");
-        s.finish("a");
-        s.run("tick");
-        s.run("tick");
-        assert_eq!(s.status("a"), "gate", "{}", s.log());
-        let list = s.run("list");
-        let why = "the work has not changed since it was rejected or reset";
-        assert!(list.contains(why), "{list}");
-        assert!(s.worktree("a").exists());
-    });
+    for (back, text) in [("reject", " why"), ("reset", "")] {
+        play_on_one_terminal(|s| {
+            merged_on_github(s);
+            s.set("PEFLEET_FOLLOW_APPROVES", "1");
+            // The worker was asked for another commit at the gate, so the goal has not arrived with the one that was merged.
+            let worktree = s.worktree("a");
+            s.git(&format!(
+                "-C {} commit -q --allow-empty -m more",
+                worktree.display()
+            ));
+            let pulls = s.stage.stub.join("gh.json");
+            let mut pull: Value =
+                serde_json::from_str(&std::fs::read_to_string(&pulls).unwrap()).unwrap();
+            pull[0]["headRefOid"] = s.tip("pefleet/a").trim().into();
+            write(&pulls, &pull.to_string());
+            // A question, which needs no commit. The answer is only on the screen.
+            s.run(&format!("{back} a{text}"));
+            s.run("tick");
+            s.finish("a");
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status("a"), "gate", "{}", s.log());
+            let list = s.run("list");
+            let why = "the work has not changed since it was rejected or reset";
+            assert!(list.contains(why), "{list}");
+            assert!(worktree.exists());
+        });
+    }
 }

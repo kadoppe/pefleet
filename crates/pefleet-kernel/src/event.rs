@@ -229,7 +229,7 @@ pub enum Event {
         by: Origin,
         #[serde(default)]
         stop: Option<Stop>,
-        /// The commit of the branch now, or nothing. Only a `stop` with a commit needs it.
+        /// The commit of the branch now, or nothing. A `stop` with a commit needs it.
         #[serde(default)]
         commit: String,
     },
@@ -259,6 +259,9 @@ pub enum Event {
     },
     Reset {
         goal: String,
+        /// The commit of the branch now, or nothing
+        #[serde(default)]
+        commit: String,
     },
     /// Put a goal first in line, or no longer. Only a command of a person leads to this. It is about no state of the
     /// goal, so it has no stamp, and it makes no answer stale that is under way.

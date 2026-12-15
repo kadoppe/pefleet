@@ -250,9 +250,12 @@ impl Goal {
         get(arrival, "commit").as_str().unwrap_or_default()
     }
 
-    /// The commit of the last arrival at any step. A goal that goes back leaves it behind, so this is the work that was
-    /// not good enough.
-    pub(crate) fn turn_down(&mut self) {
+    /// The goal goes back, so the work at this commit was not good enough. If nobody knows where the branch is, that of
+    /// the last arrival at any step counts.
+    pub(crate) fn turn_down(&mut self, commit: &str) {
+        if !commit.is_empty() {
+            return self.set("turned_down", commit);
+        }
         let arrivals = self.get("reached").as_object();
         let last = arrivals.and_then(|all| all.values().max_by_key(|it| int(get(it, "at"))));
         let commit = last.map_or(Value::Null, |it| get(it, "commit").clone());
@@ -1095,7 +1098,6 @@ impl Queue {
                        "source": by.source, "via": by.via}),
             );
             let gate = g.watch_gate_name();
-            g.turn_down();
             g.drop_warnings(&gate);
             g.cancel_check();
             g.end_errand("cancelled", None, now);

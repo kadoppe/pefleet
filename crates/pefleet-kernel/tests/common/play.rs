@@ -835,7 +835,10 @@ impl Player {
                     goal: id,
                     seen: Some(goal.stamp()),
                 },
-                1 => Event::Reset { goal: id },
+                1 => Event::Reset {
+                    goal: id,
+                    commit: String::new(),
+                },
                 2 => self.adopt(),
                 _ => Event::Clean {
                     goal: id,
@@ -845,7 +848,10 @@ impl Player {
             _ if self.calm && self.rng.chance(90) => return None,
             _ => match self.rng.below(8) {
                 0 => Event::Finish { goal: id },
-                1 => Event::Reset { goal: id },
+                1 => Event::Reset {
+                    goal: id,
+                    commit: String::new(),
+                },
                 2 => Event::Remove {
                     goal: id,
                     seen: Some(goal.stamp()),
