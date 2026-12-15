@@ -31,6 +31,8 @@ pub struct Stay {
     pub index: usize,
     pub of: usize,
     pub gate: bool,
+    /// It waited for a quick decision.
+    pub quick_decision: bool,
     pub resources: Vec<String>,
     pub state: State,
     pub from: Time,
@@ -75,6 +77,7 @@ impl Stay {
             index: line.index,
             of: line.of,
             gate: line.gate,
+            quick_decision: line.quick_decision,
             resources: line.resources,
             state: line.state?,
             from,

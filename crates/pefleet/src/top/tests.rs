@@ -1542,3 +1542,45 @@ fn a_letter_for_a_step_cannot_steer_the_terminal() {
         assert!(!picture(&object, &plain).text().contains('\u{1b}'));
     }
 }
+
+#[test]
+fn quick_decisions_come_first_among_what_needs_a_person() {
+    let order = |object: &Value| {
+        let needs = super::panels::needs(object);
+        let goals = needs.iter().filter_map(|need| need.goal);
+        let names = goals.map(|goal| goal["goal"].as_str().unwrap().to_string());
+        names.collect::<Vec<_>>()
+    };
+    let mut object = object();
+    let before = order(&object);
+    let last = before.last().unwrap().clone();
+    assert!(before.len() > 1);
+    let goals = object["goals"].as_array_mut().unwrap();
+    let goal = goals.iter_mut().find(|goal| goal["goal"] == *last).unwrap();
+    goal["needs_person"]["quick_decision"] = json!(true);
+    assert_eq!(order(&object)[0], last);
+    assert_eq!(order(&object)[1..], before[..before.len() - 1]);
+    find(&draw(&object), " quick ");
+    find(&small(&object), "quick");
+}
+
+#[test]
+fn a_quick_decision_that_holds_up_others_stays_inside_of_the_panel() {
+    let mut object = object();
+    let goals = (0..12).map(|n| {
+        let name = format!("search-results-tags-{n:02}");
+        json!({"goal": name, "status": "gate", "step": "decide", "steps": [], "holds_up": ["a", "b", "c"],
+            "needs_person": {"why": "gate", "since": 1797165000, "text": "", "gate": "decide", "commit": null,
+                "quick_decision": true}})
+    });
+    object["goals"] = goals.collect();
+    for (width, has_room) in [(110, false), (140, true)] {
+        let grid = picture(&object, &sized(&object, (width, 38)));
+        let text = grid.text();
+        let (_, y) = find(&grid, " quick ");
+        assert_eq!(grid.cell(width - 1, y).unwrap().ch, '│', "{text}");
+        let line = text.lines().nth(y).unwrap();
+        assert_eq!(line.contains("holds up 3"), has_room, "{text}");
+        assert_eq!(line.contains("hold"), has_room, "{text}");
+    }
+}

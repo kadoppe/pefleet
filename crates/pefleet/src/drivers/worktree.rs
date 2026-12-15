@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use super::git::{Listed, Repo};
 use super::include::{self, Include};
-use super::program::{End, Program, Run};
+use super::program::{End, Program, Run, quoted};
 use super::{
     Fact, Foresight, Inspection, Landed, Level, Look, Made, Obstacle, Predecessor, Prepared, Probe,
     Proof, StartsFrom, Tell, Work, Workspace, WorkspaceSpec, last_words, merges, version_in,
@@ -645,6 +645,116 @@ impl Worktrees {
         own_base(spec).unwrap_or(&self.base)
     }
 
+    /// If git has refused a worktree because another one uses the branch: what is in that one, and what a person can do.
+    /// pefleet does nothing about it itself, because it can belong to another tool, which may still need it.
+    fn about_holder(
+        &self,
+        spec: &WorkspaceSpec,
+        top: &Path,
+        place: &Path,
+        refusal: &str,
+    ) -> Option<String> {
+        // With a limit of its own. If the holder does not answer, that must not hide why the goal cannot start.
+        let mut git = self.git.within(self.limit, &self.scratch);
+        // Somebody may be using git there at this moment.
+        git.env
+            .push(("GIT_OPTIONAL_LOCKS".into(), Some("0".into())));
+        let asking = Worktrees {
+            git,
+            ..self.clone()
+        };
+        let repo = asking.repo(top);
+        let listed = repo.worktrees();
+        // In a rebase or a bisect, the list does not say which branch that is, but the refusal has the path.
+        let others = || listed.iter().filter(|known| known.path != place);
+        let has_branch = |known: &&Listed| known.branch.as_ref() == Some(&spec.branch);
+        let is_named = |known: &&Listed| refusal.contains(&format!("'{}'", known.path.display()));
+        let holder = others()
+            .find(has_branch)
+            .or_else(|| others().find(is_named))?;
+        let dir = &holder.path;
+
+        let gone = is_gone(dir);
+        let changes = match gone {
+            true => None,
+            false => asking.repo(dir).changes(),
+        };
+        let files = match changes {
+            _ if gone => "The directory of that worktree is gone".into(),
+            Some(0) => "That worktree has no uncommitted changes".into(),
+            Some(1) => "That worktree has 1 uncommitted or untracked file".into(),
+            Some(n) => format!("That worktree has {n} uncommitted or untracked files"),
+            None => "git does not say whether that worktree has uncommitted changes".into(),
+        };
+        let branch = holder.branch.as_deref();
+        let head = holder.head.as_deref().unwrap_or("HEAD");
+        let commits = match (repo.commits_only_on(head, branch), branch) {
+            (Some(0), _) => "It has no commits that are nowhere else".into(),
+            (Some(1), Some(_)) => {
+                "It has 1 commit that is nowhere else, which stays on this branch".into()
+            }
+            (Some(n), Some(_)) => {
+                format!("It has {n} commits that are nowhere else, which stay on this branch")
+            }
+            (Some(n), None) => format!("Commits there that no branch or tag has: {n}"),
+            (None, _) => "git does not say whether it has commits that are nowhere else".into(),
+        };
+
+        let path = quoted(dir);
+        let (lock, unlock) = match holder.locked {
+            true => (
+                "It is locked, and `git worktree list --verbose` may say why. ",
+                format!("`git worktree unlock {path}` and "),
+            ),
+            false => ("", String::new()),
+        };
+        let remove = format!(
+            "{unlock}`git worktree remove {path}`, which also deletes the files that git ignores"
+        );
+        // The main checkout, or the one that the goal starts from
+        let has_to_stay = listed.first() == Some(holder) || dir == top;
+        let advice = if has_to_stay {
+            let end = match branch {
+                Some(_) => "",
+                None => "end the rebase or bisect there, and ",
+            };
+            format!("This checkout has to stay, so {end}switch to another branch there")
+        } else if gone {
+            format!("{lock}If it is not on a disk that is missing now, use {remove}")
+        } else if branch.is_none() {
+            format!(
+                "{lock}It is in the middle of something, such as a rebase. End that there first. Then, if nobody works \
+                 there, use {remove}"
+            )
+        } else if changes.is_none() {
+            format!("{lock}Look at what is there. If nobody needs it, use {remove}")
+        } else if changes != Some(0) {
+            format!("{lock}If nobody works there, commit or delete these files, then use {remove}")
+        } else if let Err(why) = match holder.locked {
+            // Nobody has to hear of the lock twice, but of all that it would hide.
+            true => asking.loses_nothing(top, dir, true),
+            false => asking.removable(top, dir),
+        } {
+            // This works whatever is in there, and nothing is lost.
+            format!(
+                "{lock}Do not just remove it: {why}. If nobody works there, `git -C {path} switch --detach` frees the \
+                 branch and leaves everything in place"
+            )
+        } else {
+            format!("{lock}If nobody works there, use {remove}")
+        };
+        // Nobody may make a new branch for work that was taken over.
+        let other_branch = match spec.adopted {
+            true => "",
+            false => {
+                " Or set another `branch` for the goal in queue.json, which starts without the commits of this one."
+            }
+        };
+        Some(format!(
+            "{files}. {commits}. {advice}.{other_branch} Then use continue"
+        ))
+    }
+
     /// Continue from a branch whose worktree is gone.
     fn continue_branch(
         &self,
@@ -661,7 +771,12 @@ impl Worktrees {
             false => self.plan(spec, top, tell)?.into_iter().next(),
         };
         self.need_answers(top)?;
-        self.add(top, place, &[&wt, branch])?;
+        self.add(top, place, &[&wt, branch]).map_err(|why| {
+            match self.about_holder(spec, top, place, &why) {
+                Some(more) => format!("{why}. {more}"),
+                None => why,
+            }
+        })?;
         let text = format!("created the worktree {wt} from the existing branch {branch}");
         tell(Fact::Log(Level::Info, text));
         if let Some(first) = start

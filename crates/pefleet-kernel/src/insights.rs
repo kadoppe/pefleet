@@ -158,6 +158,9 @@ pub struct NotStarted {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Person {
     pub gate_secs: i64,
+    /// The part of that for quick decisions, and how many goals it was
+    pub quick_secs: i64,
+    pub quick_goals: usize,
     pub parked_secs: i64,
     /// How long nobody worked although a daemon ran, and a goal was at a gate or parked
     pub alone_secs: i64,
@@ -172,6 +175,7 @@ pub struct PersonWait {
     pub step: String,
     /// `gate` or `parked`
     pub state: State,
+    pub quick_decision: bool,
     pub secs: i64,
     /// Is it there now, whenever the period ended?
     pub still: bool,
@@ -350,7 +354,8 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
     walk(past, &stays, config, period, &mut found, &mut steps);
     for wait in &mut found.person.waits {
         let same = |stay: &Stay| {
-            (&stay.goal, &stay.step, stay.state) == (&wait.goal, &wait.step, wait.state)
+            (&stay.goal, &stay.step, stay.state, stay.quick_decision)
+                == (&wait.goal, &wait.step, wait.state, wait.quick_decision)
         };
         wait.still = now.iter().any(same);
     }
@@ -582,7 +587,8 @@ fn walk(
     let mut ready = None;
     let mut ready_secs = Some(0);
     let mut not_started_secs = Some(0_i64);
-    let mut for_person: BTreeMap<(&str, &str, State), (i64, Time)> = BTreeMap::new();
+    let mut for_person: BTreeMap<(&str, &str, State, bool), (i64, Time)> = BTreeMap::new();
+    let mut quick_goals: BTreeSet<&str> = BTreeSet::new();
     let mut waiting: BTreeMap<Why, (i64, BTreeSet<String>)> = BTreeMap::new();
     for stretch in cuts.windows(2) {
         let (from, secs) = (stretch[0], stretch[1] - stretch[0]);
@@ -624,12 +630,19 @@ fn walk(
                 }
             }
             if matches!(stay.state, State::Gate | State::Parked) {
-                let place = (stay.goal.as_str(), stay.step.as_str(), stay.state);
+                let quick = stay.quick_decision;
+                let place = (stay.goal.as_str(), stay.step.as_str(), stay.state, quick);
                 let (sum, _) = for_person.entry(place).or_insert((0, stay.from));
                 *sum += secs;
             }
             match stay.state {
-                State::Gate => found.person.gate_secs += secs,
+                State::Gate => {
+                    found.person.gate_secs += secs;
+                    if stay.quick_decision {
+                        found.person.quick_secs += secs;
+                        quick_goals.insert(&stay.goal);
+                    }
+                }
                 State::Parked => found.person.parked_secs += secs,
                 State::Waiting => {
                     let why = cause(stay, &here, places, full, config);
@@ -656,16 +669,19 @@ fn walk(
     let mut waits: Vec<_> = for_person.into_iter().collect();
     // Of those that were there for the whole period, the one that came first has waited longest.
     waits.sort_by_key(|(_, (secs, since))| (Reverse(*secs), *since));
-    let waits = waits
-        .into_iter()
-        .map(|((goal, step, state), (secs, _))| PersonWait {
-            goal: goal.into(),
-            step: step.into(),
-            state,
-            secs,
-            still: false,
-        });
+    let waits =
+        waits.into_iter().map(
+            |((goal, step, state, quick_decision), (secs, _))| PersonWait {
+                goal: goal.into(),
+                step: step.into(),
+                state,
+                quick_decision,
+                secs,
+                still: false,
+            },
+        );
     found.person.waits = waits.collect();
+    found.person.quick_goals = quick_goals.len();
     let waiting = waiting.into_iter().map(|(why, (secs, goals))| {
         let (before, kind, name, used_by, holder, slots_full) = why;
         Waiting {

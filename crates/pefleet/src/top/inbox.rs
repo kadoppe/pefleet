@@ -430,7 +430,13 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         _ if entry.value["closed_at"].is_i64() => "done".into(),
         _ if entry.rank == 3 => "answered".into(),
         "card" => lasts("open"),
-        "gate" => lasts(&format!("at {}", text_of(needs, "gate"))),
+        "gate" => {
+            let quick = match needs["quick_decision"] == true {
+                true => ", a quick decision",
+                false => "",
+            };
+            lasts(&format!("at {}", text_of(needs, "gate"))) + quick
+        }
         "park" => lasts("parked"),
         "ready" => format!("{}, meets its conditions by now", lasts("parked")),
         "dialog" => lasts("at a dialog"),
@@ -470,16 +476,19 @@ fn problems(objects: &[&Value], names: &[String], now: i64) -> Vec<(String, bool
 }
 
 fn how_many(entries: &[Entry], problems: &[(String, bool)]) -> String {
-    let first = entries.iter().filter(|entry| entry.rank == 1).count();
+    let of_rank = |rank| entries.iter().filter(|entry| entry.rank == rank).count();
     // What was answered does not need the person any more.
     let all = entries.iter().filter(|entry| entry.rank <= 2).count();
-    match (all, first) {
-        (0, _) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
-        (0, _) => "nothing needs you".into(),
-        (1, 0) => "1 needs you".into(),
-        (all, 0) => format!("{all} need you"),
-        (1, _) => "1 needs you, and goes first".into(),
-        (all, first) => format!("{all} need you, {first} first"),
+    match (all, of_rank(0), of_rank(1)) {
+        (0, ..) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
+        (0, ..) => "nothing needs you".into(),
+        (1, 0, 0) => "1 needs you".into(),
+        (1, 0, _) => "1 needs you, and goes first".into(),
+        (1, ..) => "1 needs you, a quick decision".into(),
+        (all, 0, 0) => format!("{all} need you"),
+        (all, 0, first) => format!("{all} need you, {first} first"),
+        (all, quick, 0) => format!("{all} need you, {quick} quick"),
+        (all, quick, first) => format!("{all} need you, {quick} quick, {first} first"),
     }
 }
 
@@ -1068,6 +1077,7 @@ fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
                 lines.push(Line::Blank);
             }
             lines.push(Line::Title(match entry.rank {
+                0 => "QUICK DECISIONS",
                 1 => "NEEDS YOU FIRST",
                 3 => "YOU HAVE ANSWERED",
                 4 => "CLOSED WITH A REPORT",

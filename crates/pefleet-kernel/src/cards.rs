@@ -341,12 +341,16 @@ impl Card {
     }
 }
 
-/// Where a goal that needs a person comes: 1 before 2, and within both the oldest first. The number of those that wait does
+/// Where a goal that needs a person comes: 0, 1 and then 2, and within each the oldest first. A quick decision is 0,
+/// because it takes a minute, and whatever comes after it loses no more than that. Of the others, the number of those that wait does
 /// not count, because it changes all the time, and the list would move while somebody reads it. A worker at a dialog keeps
 /// its slot, and is parked soon.
 pub fn rank(goal: &Goal, holds_up: bool) -> u8 {
-    let is_first = holds_up || goal.is_urgent() || goal.at_dialog().is_some();
-    rank_if(is_first)
+    let at_dialog = goal.at_dialog().is_some();
+    if goal.needs_quick_decision() && !at_dialog {
+        return 0;
+    }
+    rank_if(holds_up || goal.is_urgent() || at_dialog)
 }
 
 /// The same for a question that is about no goal

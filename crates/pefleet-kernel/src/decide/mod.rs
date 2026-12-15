@@ -529,12 +529,17 @@ impl Work<'_> {
     /// Tell a person that a goal waits for them.
     fn announce_gate(&mut self, id: &str) {
         let (place, body) = self.gate_in_words(id);
-        self.log(format!("GATE {id}: waiting for a person at {place}"));
+        let what = self.goal(id).gate_waits_for();
+        self.log(format!("GATE {id}: waiting for {what} at {place}"));
         self.notify_gate(id, body);
     }
 
     fn notify_gate(&mut self, id: &str, body: String) {
-        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+        let title = match self.goal(id).needs_quick_decision() {
+            true => format!("pefleet: {id} needs a quick decision"),
+            false => format!("pefleet: {id} is waiting at a gate"),
+        };
+        self.notify(title, body);
     }
 
     /// The gate of a goal for the log, and for a notification

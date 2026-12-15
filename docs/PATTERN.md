@@ -1605,6 +1605,21 @@ view takes none in a terminal that an agent has opened, and it says which answer
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
 
+### Gates that take a minute
+
+A person who is asked for twenty things begins with the one that is first, and the short ones among them wait as long
+as the reviews. So what takes a minute comes before everything else, also before what holds up other goals: whatever
+is behind it loses little.
+
+The pipeline says which gates these are. pefleet cannot find out: the last gate of a pipeline can be a look at a
+trial or the review of a pull request, and a small change is not always a small decision. A wrong guess would put
+reviews first, and nobody could correct it. Whoever wrote the gate knows what it asks for. An agent could say it in
+a card, but the notification comes before any card, and goals without a card are the ones that get forgotten.
+
+The mark only changes what people see. No rule about the queue reads it, so a wrong one costs attention and nothing
+else. If a check sends a goal back to its gate for another look, the mark does not count, because
+somebody has to find out what has changed.
+
 ### The daemon while goals wait for a person
 
 There are two views on when the daemon should end: when no goal can move on automatically, or only

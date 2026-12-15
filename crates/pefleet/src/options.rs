@@ -12,9 +12,9 @@ use serde_json::Value;
 
 use crate::chain::{Chain, Halt};
 use crate::drivers::delivery::SHORTEN;
+use crate::drivers::program::quoted;
 use crate::drivers::terminals;
 use crate::engine::{Engine, Failure, Fault};
-use crate::place::quoted;
 use crate::settings::Settings;
 use crate::{files, stop, store};
 
