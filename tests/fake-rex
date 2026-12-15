@@ -10,6 +10,7 @@
 #   down             if this file exists, ls finds no server. Without --autostart=false, ls fails here in any case
 #   unreachable      if this file exists, every call fails, but not because there is no server
 #   on-close         a script of the test that runs before a session is killed. If it fails, the session stays
+#   closed.log       the sessions that were really killed, one per line
 #   no-tab-rename    if this file exists, window rename fails
 set -u
 STUB="${STUB:?STUB is not set}"
@@ -56,7 +57,8 @@ case "${words[*]:0:1}" in
     echo "{\"session_id\":\"session:$n\",\"initial_windows\":[{\"block_ids\":[\"block:$n\"]}]}" ;;
   kill)
     [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || fail "not killed"
-    rm -f "$STUB/blocks/block:${words[1]#session:}" ;;
+    killed="$STUB/blocks/block:${words[1]#session:}"
+    [ ! -f "$killed" ] || { rm -f "$killed" && echo "${words[1]}" >> "$STUB/closed.log"; } ;;
   block)
     case "${words[1]} ${words[2]:-}" in
       "ls ")

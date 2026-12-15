@@ -10,7 +10,9 @@ prs="$PEFLEET_GOAL_STATE/prs.json"
 jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and all(.url, .branch, .state; type == "string")))' "$prs" >/dev/null \
   || { echo "$prs is not what github/pr writes" >&2; exit 1; }
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
-later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+reason() { sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "no answer"; }
+later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
 
 # The baseRefOid of a pull request can be older than the commit at its base. The target of baseRef is not.
 # shellcheck disable=SC2016

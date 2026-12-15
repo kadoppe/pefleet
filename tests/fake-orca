@@ -13,6 +13,7 @@
 #   orca-closed/          what was closed, moved out of the way
 #   unreachable           if this file exists, Orca is not running
 #   on-close              a script of the test that runs before a terminal is closed. If it fails, the terminal stays
+#   closed.log            the terminals that were really closed, one per line
 #   orca-unknown          how many more calls say that Orca does not know the worktree
 #   orca-late             how many more calls of `terminal create` say that. Orca knows the repository
 #   orca-repos            the paths of the repositories that were added, for `repo list`
@@ -180,7 +181,7 @@ case "$what" in
     is_there "$handle" || refuse terminal_handle_stale
     [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || refuse terminal_close_failed
     # The agent ends with its terminal. fake-ps and fake-claude find it here
-    mv "$STUB/orca/$handle" "$STUB/orca-closed/$$.$RANDOM"
+    mv "$STUB/orca/$handle" "$STUB/orca-closed/$$.$RANDOM" && echo "$handle" >> "$STUB/closed.log"
     done_with "{\"close\": {\"handle\": \"$handle\", \"ptyKilled\": true}}" ;;
   *) echo "stub: unsupported call: $call" >&2; exit 2 ;;
 esac
