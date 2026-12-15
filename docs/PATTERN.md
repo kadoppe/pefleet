@@ -1576,6 +1576,22 @@ Cards of other queues are left alone. To find out whether one of them is over, p
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
 hides what is over, and the next command for that queue tidies it away.
 
+The person can answer where they read the card. The answer goes into the card, and an agent reads it there. pefleet
+does not carry it out: a question can be about anything, and only the one who has asked knows what follows from a
+yes. Nothing is typed into the chat of the agent either, because pefleet cannot see whether something else has the
+keys there.
+
+An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
+then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
+the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the
+answer, so nobody acts on that line.
+
+An answer proves little about who gave it. Workers run as the same user, so whatever the view can write, they can
+write too. A password or a signature in between would be in their reach as well. So no command gives an answer, the
+view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
+protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
+where the worker has no login.
+
 ### The daemon while goals wait for a person
 
 There are two views on when the daemon should end: when no goal can move on automatically, or only

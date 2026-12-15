@@ -74,18 +74,24 @@ Usage: pefleet <command> [arguments]
                            terminal has. --from shows what `state` has written to FILE.
                            --all shows all queues as `state --all` does, and tab chooses one
   inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
-                           card. Changes nothing. Without a terminal, it is printed once
+                           card, and answer there. Without a terminal, it is printed once
   card --goal ID [--commit SHA] [--from TEXT] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. FILE is JSON, or - for the standard input. --commit is the one that you have
                            read, and is required if the goal has a branch. --from says where to answer
   card <name> [--from TEXT] FILE
                            the same for a question of your own
-  card --close <name> | --close --goal ID
-                           take a card away. One about a goal goes by itself when the goal moves on
+  card --take <name> [--again] | --take --goal ID [--again]
+                           for the agent: print what the person has answered in `inbox`, as JSON. Once, or with --again
+                           also if another session has had it
+  card --close <name> [--say TEXT] | --close --goal ID [--say TEXT]
+                           take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
+                           shows the person for a day what came of their answer
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news
+  wait --card NAME [--card NAME]... [--timeout-min N]
+                           end as soon as the person has answered one of these cards. Needs no queue
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
