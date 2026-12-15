@@ -627,6 +627,12 @@ mod tests {
         for (entry, event, goal, text) in [
             ("DONE a", "done", Some("a"), ""),
             (
+                "LIMIT a: the agent has reached its usage limit",
+                "warning",
+                Some("a"),
+                "the agent has reached its usage limit",
+            ),
+            (
                 "MARK a: set to done by a person",
                 "done",
                 Some("a"),
