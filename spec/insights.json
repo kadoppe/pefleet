@@ -2452,6 +2452,47 @@
     ]
   },
   {
+    "name": "cards from the worker of the step before: they wait from when the goal is at the gate. If the step began anew in between, the card is not about that gate, and before the goal is there, nobody can answer",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}, {"name": "land"}],
+    "lines": [
+      [900, "ready", "start", "work", "working"],
+      [900, "better", "start", "work", "working"],
+      [900, "open", "start", "work", "working"],
+      [900, "anew", "start", "work", "working"],
+      [1000, "ready", "fix", "work", "working", {"check": "c"}],
+      [1000, "anew", "launch", "work", "starting"],
+      [1010, "anew", "start", "work", "working"],
+      [1100, "ready", "arrive", "look", "gate"],
+      [1100, "better", "arrive", "look", "gate"],
+      [1100, "anew", "arrive", "look", "gate"],
+      [1300, "ready", "approve", "land", "working"],
+      [1300, "better", "approve", "land", "working"],
+      [1500, "open", "arrive", "look", "gate"]
+    ],
+    "cards": [
+      {"name": "ready", "gate": "look", "after": 900, "asked": 950, "closed": 1800},
+      {"name": "better", "gate": "look", "since": 1100, "asked": 950, "closed": 1800},
+      {"name": "open", "gate": "look", "after": 900, "asked": 950},
+      {"name": "anew", "gate": "look", "after": 900, "asked": 950, "closed": 1010},
+      {"name": "ends-with", "question": true, "with": "gone", "asked": 950}
+    ],
+    "looks": [
+      {
+        "from": 900,
+        "to": 1400,
+        "expect": {"cards": {
+          "written": 5, "answered": 2, "decided": 2, "to_answer": {"median_secs": 200, "longest_secs": 200}, "unanswered": 0, "waiting": [],
+          "without_card": {"gates": 1, "secs": 300, "longest_secs": 300, "before_card_secs": 0}
+        }}
+      },
+      {
+        "from": 1400,
+        "to": 2000,
+        "expect": {"cards": {"answered": 0, "unanswered": 0, "waiting": [{"name": "open", "goal": "open", "secs": 500}], "without_card": {"gates": 1, "secs": 600}}}
+      }
+    ]
+  },
+  {
     "name": "cards from a period may have been deleted: their numbers are not known there, and the others are. A goal whose card is open does not wait if the queue says that it has moved on",
     "steps": [{"name": "work"}, {"name": "look", "type": "gate"}],
     "lines": [

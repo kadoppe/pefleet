@@ -653,6 +653,10 @@ struct CardOf {
     question: bool,
     gate: Option<String>,
     since: Option<i64>,
+    /// When the step before the gate began, if the card was written there
+    after: Option<i64>,
+    /// The goal with which a question ends
+    with: Option<String>,
     asked: i64,
     /// Each as `[at, taken_at]`
     #[serde(default)]
@@ -712,12 +716,12 @@ fn insight_data() {
 fn record_of(case: &History) -> Record {
     let cards = case.cards.iter().map(|card| {
         let why = if card.gate.is_some() { "gate" } else { "park" };
-        let stop = json!({"why": why, "gate": card.gate, "since": card.since});
+        let stop = json!({"why": why, "gate": card.gate, "since": card.since, "after": card.after});
         let answer = |(at, taken): &(i64, Option<i64>)| json!({"answer": "text", "text": "a", "at": at, "via": "", "taken_at": taken});
         let answers: Vec<Value> = card.answers.iter().map(answer).collect();
         let whole = json!({"name": card.name, "title": "T", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
             "goal": (!card.question).then_some(&card.name), "stop": if card.question { Value::Null } else { stop },
-            "from": "", "asked_at": card.asked, "answers": answers});
+            "with": card.with, "from": "", "asked_at": card.asked, "answers": answers});
         Kept {
             card: serde_json::from_value(whole).expect(&case.name),
             closed_at: card.closed,

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::cards::{Card, Stop};
+use crate::cards::{Card, Fit, Stop};
 use crate::insights::Period;
 use crate::past::{Past, Stay};
 use crate::queue::Queue;
@@ -40,7 +40,7 @@ pub struct CardInsights {
     pub answered: usize,
     /// The part of that without an answer in the card: the goal left the stop because of a decision.
     pub decided: usize,
-    /// From the card to its first answer. None if there was no answer
+    /// From the card to its first answer, but not from before the goal was at its gate. None if there was no answer
     pub to_answer: Option<Spread>,
     /// How many cards ended in another way: they were closed, or their goal was removed, for example
     pub unanswered: usize,
@@ -132,16 +132,31 @@ pub(crate) fn halts(stays: &[Stay]) -> Vec<Halt> {
 }
 
 impl Halt {
-    /// Was this card written about it? The goal was there at that moment.
-    fn has(&self, card: &Card) -> bool {
+    /// Was this card written about it? The goal was there at that moment, or the worker wrote it in the step before, and
+    /// the goal came from there without a detour.
+    fn has(&self, card: &Card, past: &Past) -> bool {
         let Some(stop) = &card.stop else {
             return false;
         };
         card.goal.as_ref() == Some(&self.goal)
             && self.gate == (stop.why == "gate")
             && (!self.gate || stop.gate.as_ref() == Some(&self.step))
-            && self.from <= card.asked_at
-            && self.to.is_none_or(|to| card.asked_at <= to)
+            && match stop.after {
+                Some(after) => {
+                    let mut lines = past.moves.iter();
+                    after <= self.from
+                        && !lines.any(|line| {
+                            line.goal == self.goal
+                                && line.event != "fix"
+                                && (after + 1..self.from).contains(&line.at)
+                        })
+                }
+                None => {
+                    // A better text for such a card keeps the time of the first one, which can be from before the gate.
+                    let then = stop.since.map_or(card.asked_at, |at| at.max(card.asked_at));
+                    self.from <= then && self.to.is_none_or(|to| then <= to)
+                }
+            }
     }
 
     /// Did it end with a decision about the goal? The history does not say whether that was the person, a verdict from
@@ -203,10 +218,12 @@ fn end(kept: &Kept, halt: Option<&Halt>, past: &Past, queue: &Queue) -> End {
         // Its goal has left at some time before that.
         (_, Some(_)) if card.goal.is_some() && halt.is_none() => End::Unknown,
         (_, Some(closed)) => End::Other(closed),
-        _ if halt.is_some() || card.goal.is_none() => End::Not,
+        _ if halt.is_some() => End::Not,
         _ => {
-            let goal = card.goal.as_deref().and_then(|goal| queue.goal(goal));
-            match goal.and_then(Stop::of) == card.stop {
+            let goal = card.about().and_then(|goal| queue.goal(goal));
+            // Before the goal is at its gate, there is nothing to decide.
+            let is_there = card.goal.is_none() || goal.and_then(Stop::of).is_some();
+            match is_there && card.fit(goal, None, None) != Fit::Over {
                 true => End::Not,
                 false => End::Unknown,
             }
@@ -234,11 +251,13 @@ pub(crate) fn find(
     for kept in cards.filter(|kept| kept.card.asked_at < period.to) {
         let card = &kept.card;
         found.written += usize::from(is_in(card.asked_at));
-        let at = halts.iter().rposition(|halt| halt.has(card));
+        let at = halts.iter().rposition(|halt| halt.has(card, past));
         if let Some(at) = at {
             let first = first_card.entry(at).or_insert(card.asked_at);
             *first = card.asked_at.min(*first);
         }
+        // A card that was there before its goal could not be answered yet.
+        let asked = at.map_or(card.asked_at, |at| halts[at].from.max(card.asked_at));
         let ended = match end(kept, at.map(|at| &halts[at]), past, queue) {
             End::Answer(at) | End::Decision(at) | End::Other(at) if at >= period.to => End::Not,
             End::Answer(at) | End::Decision(at) | End::Other(at) if at < period.from => {
@@ -248,14 +267,15 @@ pub(crate) fn find(
         };
         match ended {
             End::Answer(at) | End::Decision(at) => {
-                to_answer.push((at - card.asked_at).max(0));
+                to_answer.push((at - asked).max(0));
                 found.decided += usize::from(matches!(ended, End::Decision(_)));
             }
             End::Other(_) => found.unanswered += 1,
+            End::Not if asked >= period.to => {}
             End::Not => found.waiting.push(CardWait {
                 name: card.name.clone(),
                 goal: card.goal.clone(),
-                secs: period.to - card.asked_at,
+                secs: period.to - asked,
             }),
             End::Unknown => {}
         }
