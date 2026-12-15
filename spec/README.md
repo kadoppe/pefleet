@@ -183,7 +183,7 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 
 ## `insights.json`
 
-This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and `looks`: what is found when somebody looks at a period.
+This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or both of `looks`, what is found when somebody looks at a period, and `compares`, what is found when somebody compares two.
 
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
 `index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.
@@ -196,6 +196,14 @@ A line is an object as in the file, or short: `[100, "a", "launch", "one", "star
 | `as_of` | When the queue was read. What the history says after that is right, and not the queue. If it is missing, that is all of the history |
 | `expect` | What `pefleet insights --json` prints. Keys that are not named here are not compared, but an array has to have all of its entries |
 | `causes` | The causes that are worth a line of their own, and the seconds of all others |
+
+| Key of a comparison | Meaning |
+|---|---|
+| `before`, `after` | The two periods, each as `[from, to]` |
+| `config`, `goals`, `as_of` | As for a look |
+| `expect` | What `pefleet insights --compare-since TIME --json` prints, compared like that of a look |
+| `has` | Some of the `numbers`. The others are not compared |
+| `lacks` | Values of `what` that none of the `numbers` has |
 
 ## `issues.json`
 

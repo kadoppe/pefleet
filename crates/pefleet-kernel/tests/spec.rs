@@ -1,5 +1,6 @@
 //! Runs the rule data in `spec/`. `spec/README.md` describes the format.
 
+use pefleet_kernel::compare::compare;
 use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::same;
 use pefleet_kernel::past::Past;
@@ -542,7 +543,32 @@ struct History {
     #[serde(default)]
     steps: Value,
     lines: Vec<Value>,
+    #[serde(default)]
     looks: Vec<Look>,
+    #[serde(default)]
+    compares: Vec<Compare>,
+}
+
+/// Two periods side by side
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Compare {
+    before: [i64; 2],
+    after: [i64; 2],
+    #[serde(default)]
+    config: Config,
+    #[serde(default)]
+    goals: Vec<Value>,
+    #[serde(default)]
+    as_of: i64,
+    #[serde(default)]
+    expect: Value,
+    /// Some of the numbers
+    #[serde(default)]
+    has: Vec<Value>,
+    /// What no number is about
+    #[serde(default)]
+    lacks: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -572,16 +598,65 @@ fn insight_data() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+/// The queue as it is now. A goal without steps has those of the case.
+fn queue_of(case: &History, goals: &[Value]) -> Queue {
+    let mut goals = goals.to_vec();
+    for goal in &mut goals {
+        let goal = goal.as_object_mut().expect("a goal is an object");
+        goal.entry("steps").or_insert_with(|| case.steps.clone());
+    }
+    Queue::from_json(json!({"goals": goals})).expect(&case.name)
+}
+
+#[test]
+fn comparison_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/insights.json")).unwrap();
+    let cases: Vec<History> = serde_json::from_str(&text).expect("insights.json");
+    let wrong: Vec<String> = cases.iter().flat_map(wrong_comparisons).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    assert!(cases.iter().any(|case| !case.compares.is_empty()));
+}
+
+fn wrong_comparisons(case: &History) -> Vec<String> {
+    let past = Past::read(whole_lines(case).into_iter());
+    let name = &case.name;
+    let mut wrong = Vec::new();
+    for (i, two) in case.compares.iter().enumerate() {
+        let queue = queue_of(case, &two.goals);
+        let look =
+            |[from, to]: [i64; 2]| find(&past, &queue, &two.config, Period { from, to }, two.as_of);
+        let found = json!(compare(look(two.before), look(two.after)));
+        if let Some(path) = differs(&two.expect, &found) {
+            wrong.push(format!(
+                "insights.json: {name}\ncomparison {i}, at {path}\nexpected: {}\nactual:   {found}",
+                two.expect
+            ));
+        }
+        let numbers = found["numbers"].as_array().unwrap();
+        for number in &two.has {
+            if !numbers.iter().any(|one| differs(number, one).is_none()) {
+                let all = &found["numbers"];
+                wrong.push(format!(
+                    "insights.json: {name}\ncomparison {i} does not have {number}\nactual: {all}"
+                ));
+            }
+        }
+        for what in &two.lacks {
+            if numbers.iter().any(|one| one["what"] == **what) {
+                wrong.push(format!(
+                    "insights.json: {name}\ncomparison {i} has a number about {what}"
+                ));
+            }
+        }
+    }
+    wrong
+}
+
 fn wrong_looks(case: &History) -> Vec<String> {
     let past = Past::read(whole_lines(case).into_iter());
     let mut wrong = Vec::new();
     for (i, look) in case.looks.iter().enumerate() {
-        let mut goals = look.goals.clone();
-        for goal in &mut goals {
-            let goal = goal.as_object_mut().expect("a goal is an object");
-            goal.entry("steps").or_insert_with(|| case.steps.clone());
-        }
-        let queue = Queue::from_json(json!({"goals": goals})).expect(&case.name);
+        let queue = queue_of(case, &look.goals);
         let period = Period {
             from: look.from,
             to: look.to,
