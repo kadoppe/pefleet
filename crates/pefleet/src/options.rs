@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::chain::{Chain, Halt};
 use crate::drivers::delivery::SHORTEN;
 use crate::drivers::terminals;
-use crate::engine::{Engine, Failure};
+use crate::engine::{Engine, Failure, Fault};
 use crate::place::quoted;
 use crate::settings::Settings;
 use crate::{files, stop, store};
@@ -80,7 +80,7 @@ pub fn failure(halt: impl Into<Halt>) -> Failure {
         }) => Failure::Lines(text),
         Halt::Refused(Refusal { text: why, .. })
         | Halt::Overtaken(why)
-        | Halt::NoQueue(why)
+        | Halt::NoQueue(Fault { why, .. })
         | Halt::Crash(why) => Failure::Told(why),
         Halt::Stopped => Failure::Exit(stop::exit_code()),
     }

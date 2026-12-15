@@ -2,6 +2,7 @@
 
 use crate::common;
 
+use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -844,22 +845,88 @@ fn a_launch_that_crashes_is_parked_when_its_damaged_goal_is_repaired() {
     }
 }
 
+/// Whoever reads the queue next finds the first of these texts, the next read finds the second one, and so on. `then`
+/// happens while the last text is being read, so it comes after that look and before anything that follows from it. It
+/// needs no clock: each text is in a pipe, and a reader waits there until the writer has put the next one in place.
+fn next_looks_find(home: &Path, texts: Vec<String>, then: impl FnOnce() + Send + 'static) {
+    let file = home.join("queue.json");
+    let pipes: Vec<PathBuf> = (0..texts.len())
+        .map(|n| home.with_file_name(format!("look-{n}")))
+        .collect();
+    let made = process::Command::new("mkfifo").args(&pipes).status();
+    assert!(made.unwrap().success());
+    let mut pipes = pipes.into_iter();
+    std::fs::rename(pipes.next().unwrap(), &file).unwrap();
+    std::thread::spawn(move || {
+        let mut then = Some(then);
+        for text in texts {
+            // This returns when somebody has opened it to read.
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            match pipes.next() {
+                Some(next) => std::fs::rename(next, &file).unwrap(),
+                None => then.take().unwrap()(),
+            }
+            pipe.write_all(text.as_bytes()).unwrap();
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Flaw {
+    /// The rules cannot work with it.
+    Twin,
+    /// Only a part of the file is there, as while an editor saves it.
+    Half,
+}
+
+/// Let the next looks at the queue find these flaws. After that, it is as it was.
+fn repaired_after(home: &Path, flaws: &[Flaw]) {
+    let file = home.join("queue.json");
+    let sound = read(&file);
+    edit_queue(home, add_a_twin);
+    let twin = read(&file);
+    let half = sound[..sound.len() / 2].to_string();
+    let texts = flaws.iter().map(|flaw| match flaw {
+        Flaw::Twin => twin.clone(),
+        Flaw::Half => half.clone(),
+    });
+    let repaired = home.with_file_name("repaired");
+    write(&repaired, &sound);
+    next_looks_find(home, texts.collect(), move || {
+        std::fs::rename(repaired, file).unwrap();
+    });
+}
+
+/// Wherever the repair comes between two looks
 #[test]
 fn nobody_hears_of_a_damage_that_is_gone_a_moment_later() {
+    use Flaw::{Half, Twin};
+    let cases: [&[Flaw]; 4] = [&[Twin], &[Twin, Twin], &[Twin, Half], &[Half, Half]];
+    for (n, flaws) in cases.into_iter().enumerate() {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let engine = engine(&stage);
+        repaired_after(&stage.home(), flaws);
+        engine.tick();
+        engine.tick();
+        assert_eq!(goal(&stage, "a")["status"], "running", "case {n}");
+        assert!(!log(&stage).contains("ERROR"), "case {n}: {}", log(&stage));
+        assert_eq!(notices(&stage), 0, "case {n}");
+    }
+}
+
+/// The same when an answer comes across the damage
+#[test]
+fn an_answer_tells_nobody_of_a_damage_that_is_gone_a_moment_later() {
     let stage = Stage::new();
     add(&stage, "a", &two_steps());
-    let engine = engine(&stage);
-    let sound = read(&stage.queue());
-    edit_queue(&stage.home(), add_a_twin);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            sleep(Duration::from_millis(200));
-            write(&stage.queue(), &sound);
-        });
-        engine.tick();
+    let (engine, _) = impatient(&stage, |settings, backend| {
+        happens_after(settings, backend, "send", |home| {
+            repaired_after(home, &[Flaw::Twin]);
+        })
     });
     engine.tick();
-    assert_eq!(goal(&stage, "a")["status"], "running");
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
     assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
     assert_eq!(notices(&stage), 0);
 }
@@ -893,17 +960,6 @@ fn wait_until_told(stage: &Stage) {
     }
 }
 
-/// Break the queue, as while an editor saves it, and repair it a moment later.
-fn save_slowly(home: &Path) {
-    let file = home.join("queue.json");
-    let whole = read(&file);
-    write(&file, &whole[..whole.len() / 2]);
-    std::thread::spawn(move || {
-        sleep(Duration::from_millis(200));
-        write(&file, &whole);
-    });
-}
-
 #[test]
 fn nobody_hears_of_a_queue_that_is_being_saved() {
     let stage = Stage::new();
@@ -913,7 +969,7 @@ fn nobody_hears_of_a_queue_that_is_being_saved() {
             // Only once: by the next call, the launch has been written.
             if !home.join("saved").exists() {
                 write(&home.join("saved"), "");
-                save_slowly(home);
+                repaired_after(home, &[Flaw::Half]);
             }
         })
     };
@@ -922,11 +978,19 @@ fn nobody_hears_of_a_queue_that_is_being_saved() {
     engine.tick();
     assert!(stage.home().join("saved").exists());
     assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
-    save_slowly(&stage.home());
+    repaired_after(&stage.home(), &[Flaw::Half]);
     engine.tick();
     assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
     assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
     assert_eq!(notices(&stage), 0);
+}
+
+/// Put another home with the same queue in place of this one.
+fn replace_home(home: &Path, queue: &str) {
+    let (new, moved) = (home.with_file_name("new"), home.with_file_name("moved"));
+    write(&new.join("queue.json"), queue);
+    std::fs::rename(home, moved).unwrap();
+    std::fs::rename(new, home).unwrap();
 }
 
 #[test]
@@ -936,15 +1000,52 @@ fn nothing_gets_into_another_home() {
         add(&stage, id, &two_steps());
     }
     let (engine, _) = impatient(&stage, AFTER_SEND);
-    let (home, moved) = (stage.home(), stage.dir.join("moved"));
     tick_in_outage(&stage, &engine, || {
-        std::fs::create_dir(stage.dir.join("new")).unwrap();
-        std::fs::copy(stage.queue(), stage.dir.join("new/queue.json")).unwrap();
-        std::fs::rename(&home, &moved).unwrap();
-        std::fs::rename(stage.dir.join("new"), &home).unwrap();
+        replace_home(&stage.home(), &read(&stage.queue()));
     });
     assert_eq!(goal(&stage, "a")["status"], "launching");
     assert_eq!(goal(&stage, "b")["status"], "pending", "the round is over");
+}
+
+/// The round has read the queue and not locked it yet. No look at the home from before can help here.
+#[test]
+fn nothing_gets_into_a_home_that_comes_before_the_lock() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+    }
+    let (engine, _) = impatient(&stage, |settings, backend| {
+        happens_after(settings, backend, "send", |home| {
+            let queue = read(&home.join("queue.json"));
+            write(&home.with_file_name("then.json"), &queue);
+            let (text, home_then) = (queue.clone(), home.to_path_buf());
+            next_looks_find(home, vec![text], move || replace_home(&home_then, &queue));
+        })
+    });
+    engine.tick();
+    assert!(stage.dir.join("moved").exists());
+    assert_eq!(read(&stage.queue()), read(&stage.dir.join("then.json")));
+    assert!(!stage.home().join("queue.json.lock").exists());
+    assert_eq!(notices(&stage), 0);
+}
+
+/// The other half of it: the home is still the same when the lock is there.
+#[test]
+fn nothing_gets_into_a_home_that_comes_after_the_lock() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    let queue = read(&stage.queue());
+    let start = Event::Start {};
+    let settled = engine.settle(&start, &mut |_| {
+        replace_home(&stage.home(), &queue);
+        Ok(())
+    });
+    assert!(settled.is_err());
+    assert_eq!(read(&stage.queue()), queue);
+    let why = engine.lock().err().unwrap();
+    assert!(why.contains("moved or replaced meanwhile"), "{why}");
+    assert!(!stage.home().join("queue.json.lock").exists());
 }
 
 #[test]

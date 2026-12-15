@@ -1196,7 +1196,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
 /// Delete the files of a goal that is not in the queue any more. False if there is nothing to delete.
 fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     // Nobody can add a goal with this ID meanwhile.
-    let lock = engine.store.lock()?;
+    let lock = engine.lock()?;
     let gone = lock.read()?.goal(id).is_none();
     if !gone || files::left_behind(&engine.settings, id).is_none() {
         return Ok(false);
