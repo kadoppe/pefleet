@@ -4,6 +4,18 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-15
+
+### Added
+
+- With `PEFLEET_FOLLOW=follow/github`, pefleet asks every `PEFLEET_WATCH_SECS` who has the next move at each gate: you, others, the merge or the worker. It also does so for goals whose worker is gone. `list` shows the answer under WAITING-ON, with a line of sums on the standard error, and `gates` and `state` have it as `next_move`. You are notified once when the move comes to you, and `wait` has the event `next`. The first answer at a gate is silent, so switching it on sends nothing. All of this can still change, and only the name of the setting is promised. Without the setting, nothing changes, except that `gates` and `state` have `next_move` as `null`.
+- `pefleet inbox` shows everything that needs you, from all your queues, on the whole screen: goals at a gate, parked ones, workers at a dialog, and questions that are about no goal. Keep it open beside the chat. What holds up other goals comes first. [Everything that needs you, in one place](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#everything-that-needs-you-in-one-place) says more.
+- `pefleet card` writes down what you have to decide, for somebody who has forgotten all of it: what it is about, what to decide, what is recommended, and what was not checked. `inbox` shows this text, and warns if the work has changed since. The skill `operate` lets the agent that looks after your queue write one for each question. Both commands can still change.
+
+### Fixed
+
+- In Herdr and Orca, a new goal no longer takes over the agent of a removed goal with the same ID, or in Herdr that of another queue. Such a goal got no worktree, and was parked with a reason like `prompts/impl.md uses {{base}}, but the goal has none`, or its request went to the old agent. Now nothing is typed into that agent, the goal is parked, and the reason names the agent and says what to do. `continue` refuses as long as the agent is there. [An agent that belongs to another goal](https://github.com/kadoppe/pefleet/blob/main/docs/TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) says more.
+
 ## 0.11.0 - 2026-12-15
 
 ### What you have to do

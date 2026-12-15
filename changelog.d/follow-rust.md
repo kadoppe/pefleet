@@ -1,3 +1,0 @@
-### Added
-
-- With `PEFLEET_FOLLOW=follow/github`, pefleet asks every `PEFLEET_WATCH_SECS` who has the next move at each gate: you, others, the merge or the worker. It also does so for goals whose worker is gone. `list` shows the answer under WAITING-ON, with a line of sums on the standard error, and `gates` and `state` have it as `next_move`. You are notified once when the move comes to you, and `wait` has the event `next`. The first answer at a gate is silent, so switching it on sends nothing. All of this can still change, and only the name of the setting is promised. Without the setting, nothing changes, except that `gates` and `state` have `next_move` as `null`.
