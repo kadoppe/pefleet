@@ -139,16 +139,23 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     let done = run_command(&mut engine, command, rest);
     // Whatever came of it ends for this reason, and the person has to hear it.
-    match engine.settings.refusal.get() {
+    let done = match engine.settings.refusal.get() {
         Some(why) => return told(why),
-        None => done?,
-    }
-    if MOVES_GOALS.contains(command)
+        None => done,
+    };
+    // Without a text, the failure came after the decision, such as a request that did not arrive. A signal is another matter.
+    let has_moved = match &done {
+        Ok(()) => true,
+        Err(Failure::Exit(_)) => !engine.settings.stopped(),
+        Err(_) => false,
+    };
+    if has_moved
+        && MOVES_GOALS.contains(command)
         && let Some(hint) = wait::hint(&engine)
     {
         complain(&hint);
     }
-    Ok(())
+    done
 }
 
 fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {

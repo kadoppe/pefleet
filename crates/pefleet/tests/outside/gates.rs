@@ -125,6 +125,11 @@ fn an_agent_hears_after_its_command_that_nobody_waits() {
         s.run("tick");
         s.run("tick");
         assert_eq!(s.status("b"), "park");
+        s.behave("b", "nodeliver");
+        let said = s.refused("continue b 'go on'");
+        assert_eq!(hints(&said), 1, "the request did not arrive: {said}");
+        assert_eq!(hints(&s.refused("continue c")), 0, "there is no such goal");
+        s.behave("b", "human");
         assert_eq!(hints(&s.run("continue b 'go on'")), 1);
         s.run("tick");
         assert_eq!(s.status("b"), "park");
