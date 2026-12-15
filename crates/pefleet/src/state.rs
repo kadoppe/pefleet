@@ -497,6 +497,11 @@ pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<V
     if goal.has_errand() && goal.at_dialog().is_none() {
         return None;
     }
+    need(settings, queue, goal)
+}
+
+/// The same as if there was no errand
+pub fn need(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
     let (why, since) = match (goal.for_person(), goal.status()) {
         (Some((ForPerson::Dialog, since)), _) => ("dialog", since),
         (Some((ForPerson::Gate, since)), _) => ("gate", since),
@@ -528,7 +533,8 @@ pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<V
         alt(get(reached, "commit"), &Value::Null)
     });
     Some(json!({"why": why, "since": since, "text": text,
-        "gate": gate, "commit": commit}))
+        "gate": gate, "commit": commit,
+        "quick_decision": why == "gate" && goal.needs_quick_decision()}))
 }
 
 /// A check that does not end, although nobody waits for its answer any more. It keeps its resources. A goal that still

@@ -12,6 +12,7 @@ pub mod git;
 pub mod github;
 pub mod herdr;
 pub mod include;
+pub mod leftovers;
 mod merges;
 pub mod orca;
 pub mod processes;
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use leftovers::Marks;
 use program::{End, Program};
 
 /// Where a worker is, in words that only its terminal understands. The queue stores both.
@@ -603,6 +605,9 @@ pub trait Handover {
 
     /// The command with which a person does the same as `rename`, to undo what pefleet has done.
     fn undo(&self, target: &str, name: Option<&str>) -> String;
+
+    /// The command with which a person ends the agent in this pane. pefleet never does that itself.
+    fn end(&self, pane: &str) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -697,8 +702,10 @@ pub trait Harness: Send + Sync {
     /// the work, and also whether it is logged in if that is not known. Says where to look.
     fn to_look_at(&self, dir: &Path, login: &Login) -> String;
 
-    /// The arguments of the setting, and after them those of the goal, so that these win.
-    fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
+    /// The arguments of the setting, and after them those of the goal, so that these win. `allowed` are beginnings of
+    /// commands that the worker may run without asking a person, on top of what that person allows. An agent about which
+    /// nothing is known gets no such permission.
+    fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec;
 
     /// The program of the agent as it is now. `None` if it cannot be found.
     fn build(&self) -> Option<Build>;
@@ -750,6 +757,11 @@ pub trait Harness: Send + Sync {
     /// The session that has run a command with these variables, if an agent of this kind says so. It goes into the log,
     /// so it is on one line and without blanks.
     fn asker(&self, _variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        None
+    }
+
+    /// The same for the session with this record
+    fn asker_of(&self, _session: &Path) -> Option<String> {
         None
     }
 
@@ -879,11 +891,12 @@ pub trait Workspace: Send + Sync {
     fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String>;
 
     /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
-    /// so that whoever has to end something else first can ask before that.
-    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+    /// so that whoever has to end something else first can ask before that. `left` is what the setup has left there. It
+    /// is no loss if nobody has changed it.
+    fn removable(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String>;
 
-    /// Remove the directory, but not what is committed. Fails if something would be lost.
-    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+    /// Remove the directory, but not what is committed. Fails if something would be lost, as above.
+    fn remove(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String>;
 
     /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
     /// asking for all at once is much faster. An answer is why nobody can tell now if that is so for this one, and all
@@ -909,6 +922,8 @@ pub struct Work {
     pub since: i64,
     /// The worktree, if there still is one
     pub worktree: Option<PathBuf>,
+    /// A commit that somebody else has found to be merged, where the tool itself may not see it
+    pub merged: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -917,6 +932,11 @@ pub enum Landed {
     /// Not merged, or in a way that cannot be proved. Never because something did not answer, or because the branch
     /// went away meanwhile
     NotYet {
+        into: String,
+    },
+    /// The tool cannot prove it, but the branch is at the commit of `merged`, and its worktree has nothing else. That is
+    /// enough to remove the worktree, and not to delete the branch.
+    Said {
         into: String,
     },
     /// The branch does not exist any more.
@@ -995,6 +1015,8 @@ pub struct WorkspaceSpec {
     pub recorded: Option<PathBuf>,
     /// The worktree may be on another branch by now.
     pub may_stray: bool,
+    /// Where else the goal has worked. If the worktree is still on one of these and must not be, it is switched back.
+    pub other_branches: Vec<String>,
     /// The branch was there before the goal, so it is never created.
     pub adopted: bool,
     pub base: Option<String>,

@@ -4,8 +4,10 @@ use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
+use pefleet::engine::local_time;
 use serde_json::json;
 
+use crate::common::write;
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
@@ -143,6 +145,80 @@ fn the_place_stays_open_if_the_worktree_stays() {
         s.git(&format!("worktree unlock '{}'", worktree.display()));
         s.run("clean a");
         assert!(!worktree.exists());
+    });
+}
+
+/// A worker that has its goal done and commits nothing but its own file, although there are others
+#[track_caller]
+fn gets_done_with_only_its_own_file(s: &Scene, id: &str) {
+    let worktree = s.worktree(id);
+    fs::write(worktree.join(format!("{id}.txt")), "").unwrap();
+    let worktree = worktree.display();
+    s.git(&format!("-C '{worktree}' add {id}.txt"));
+    s.git(&format!("-C '{worktree}' commit -q -m {id}"));
+    s.run("tick");
+    assert_eq!(s.status(id), "done");
+}
+
+/// The setup copies skills for the agent, and git does not ignore them.
+#[test]
+fn files_that_the_setup_has_left_do_not_keep_a_worktree() {
+    play_on_one_terminal(|s| {
+        // Otherwise nobody gets done beside these files.
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        let skills = "mkdir -p .agent/skills && echo one > .agent/skills/one.md";
+        s.set("PEFLEET_WORKTREE_SETUP", skills);
+        s.set("PEFLEET_WATCH_SECS", "0");
+        // As in `merged`
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.repository();
+        for id in ["a", "b", "c", "d"] {
+            s.run(&format!("add {id} 'goal {id}'"));
+            s.behave(id, "done");
+            s.run("tick");
+            gets_done_with_only_its_own_file(s, id);
+        }
+        let skills = |id: &str| s.worktree(id).join(".agent/skills");
+        assert!(skills("a").join("one.md").exists());
+        fs::write(skills("c").join("one.md"), "changed").unwrap();
+        fs::write(skills("d").join("two.md"), "added").unwrap();
+
+        s.run("clean a");
+        assert!(!s.worktree("a").exists());
+        for id in ["b", "c", "d"] {
+            s.git(&format!("merge -q --no-edit pefleet/{id}"));
+        }
+        s.run("tick");
+        has_gone(s, "b");
+        for id in ["c", "d"] {
+            is_whole(s, id);
+            let said = s.refused(&format!("clean {id}"));
+            assert!(said.contains("uncommitted or untracked files"), "{said}");
+            assert!(skills(id).join("one.md").exists());
+        }
+    });
+}
+
+/// The second run finds what the first one has left.
+#[test]
+fn files_of_a_setup_that_had_to_run_twice_do_not_keep_a_worktree() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        let fixed = s.home().join("fixed");
+        let setup = format!("echo one > skill.md; test -e '{}'", fixed.display());
+        s.set("PEFLEET_WORKTREE_SETUP", &setup);
+        s.run("add a A");
+        s.behave("a", "done");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        fs::write(fixed, "").unwrap();
+        s.run("continue a");
+        s.run("tick");
+        gets_done_with_only_its_own_file(s, "a");
+        assert!(s.worktree("a").join("skill.md").exists());
+        s.run("clean a");
+        assert!(!s.worktree("a").exists());
     });
 }
 
@@ -537,6 +613,54 @@ fn a_worktree_that_is_not_whole_is_not_taken_over() {
 }
 
 #[test]
+fn whoever_has_the_branch_in_another_worktree_hears_what_is_there_and_what_to_do() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        // As Claude Code does for a subagent
+        s.git("worktree add -q -b pefleet/a .claude/worktrees/agent-1");
+        let held = s.dir().join(".claude/worktrees/agent-1");
+        let held = held.canonicalize().unwrap();
+        let path = held.to_str().unwrap();
+        let reason = || s.goal("a")["park_reason"].as_str().unwrap().to_string();
+
+        s.run("add a A");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let said = reason();
+        for part in [
+            format!("'{path}'. That worktree has no uncommitted changes"),
+            "no commits that are nowhere else".into(),
+            format!("If nobody works there, use `git worktree remove {path}`"),
+        ] {
+            assert!(said.contains(&part), "{part}: {said}");
+        }
+
+        write(&held.join("old.txt"), "old\n");
+        s.git("-C .claude/worktrees/agent-1 add old.txt");
+        s.git("-C .claude/worktrees/agent-1 commit -q -m old");
+        write(&held.join("new.txt"), "new\n");
+        s.run("continue a");
+        s.run("tick");
+        let said = reason();
+        for part in [
+            "has 1 uncommitted or untracked file. It has 1 commit that is nowhere else",
+            "commit or delete these files",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(held.join("new.txt").exists());
+
+        // The other way out
+        s.edit("a", "branch", "other".into());
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert!(s.has_branch("other"));
+        assert!(held.join("new.txt").exists(), "pefleet leaves it alone");
+    });
+}
+
+#[test]
 fn nothing_can_wait_for_a_goal_that_has_left() {
     play_on_one_terminal(|s| {
         merged(s, &["a", "b"]);
@@ -570,7 +694,7 @@ fn add_again_beside_the_old_agent(s: &mut Scene) {
     s.run("tick");
     s.run("tick");
     assert_eq!(s.status("x"), "park");
-    s.run("rm x");
+    s.run("rm x --keep");
     s.git("clone -q . ../other");
     let old = s.worktree("x");
     s.git(&format!("worktree remove '{}'", old.display()));
@@ -643,7 +767,7 @@ fn no_second_agent_starts_after_a_reset_while_the_old_worker_lives() {
     });
 }
 
-/// `rm` keeps the worktree, so a goal that gets the same ID in the same repository would share it with the old agent. Rex
+/// `rm --keep` keeps the worktree, so a goal that gets the same ID in the same repository would share it with the old agent. Rex
 /// and tmux find a worker only by its place, and the new goal has none.
 #[test]
 fn no_second_agent_starts_in_the_worktree_of_a_removed_goal() {
@@ -658,7 +782,7 @@ fn no_second_agent_starts_in_the_worktree_of_a_removed_goal() {
             s.run("tick");
             s.run("tick");
             assert_eq!(s.status("x"), "park");
-            s.run("rm x");
+            s.run("rm x --keep");
 
             s.run("add x 'The second'");
             s.behave("x", "working");
@@ -704,7 +828,7 @@ fn no_worker_for_an_errand_starts_beside_the_agent_of_a_removed_goal() {
             s.behave("a", "human");
             s.run("tick");
             s.run("tick");
-            s.run("rm a");
+            s.run("rm a --keep");
             s.run("add a A --steps-file steps.json");
             s.edit("a", "step", json!(1));
             s.edit("a", "status", json!("gate"));
@@ -729,7 +853,7 @@ fn an_agent_with_the_same_id_elsewhere_keeps_no_goal_from_starting() {
             s.behave("x", "human");
             s.run("tick");
             s.run("tick");
-            s.run("rm x");
+            s.run("rm x --keep");
             s.git("clone -q . ../other");
             s.run("add x 'The second' --cwd ../other --base origin/main");
             s.behave("x", "working");
@@ -822,5 +946,483 @@ fn a_nudge_does_not_go_to_the_agent_of_another_queue() {
             reason.contains("the agent pf-a in the pane w9:p1"),
             "{reason}"
         );
+    });
+}
+
+/// The goal x goes on with work that somebody has begun, at its last gate. Gives back when `adopt` was called, as
+/// pefleet shows it.
+fn take_over(s: &mut Scene, more: &str) -> String {
+    s.repository();
+    s.steps(&json!([
+        {"name": "impl", "prompt": "I"},
+        {"name": "final", "type": "gate"},
+    ]));
+    let place = s.existing_work("old");
+    s.agent_of_a_person("searcher", "w90:p1", &place);
+    s.run(&format!(
+        "adopt x X --steps-file steps.json --branch old --worktree {place} --at final{more}"
+    ));
+    local_time(s.goal("x")["adopted"]["at"].as_i64().unwrap())
+}
+
+#[test]
+fn whoever_took_an_agent_over_hears_when_and_how_to_end_it() {
+    play_only_on("herdr", |s| {
+        let at = take_over(s, " --agent searcher");
+        s.run("approve x");
+        let how = format!("taken over (adopt at {at}, with the agent searcher)");
+        for command in ["list", "tidy"] {
+            let said = s.run(command);
+            for part in [
+                how.as_str(),
+                "pefleet clean x (if the agent pf-x still runs, this does not end it, but says how to)",
+            ] {
+                assert!(said.contains(part), "no {part:?} in: {said}");
+            }
+        }
+
+        let said = s.run("clean x");
+        for part in [
+            format!("The agent pf-x was {how}, so it keeps running\n"),
+            "  To end it if nobody needs it: herdr pane close w90:p1\n".into(),
+            "  To give it its old name back: herdr agent rename pf-x searcher\n".into(),
+        ] {
+            assert!(said.contains(&part), "no {part:?} in: {said}");
+        }
+        assert_eq!(s.asked_to_close(), 0);
+    });
+}
+
+/// A person may have moved it. But it can also be the agent of another queue, and that one must not be closed.
+#[test]
+fn nobody_is_told_to_close_a_pane_that_was_not_taken_over() {
+    play_only_on("herdr", |s| {
+        take_over(s, " --agent searcher");
+        s.run("approve x");
+        s.agent_is_now("x", "pf-x", "w7:p1");
+        let said = s.run("clean x");
+        assert!(
+            said.contains("An agent called pf-x is in the pane w7:p1 now"),
+            "{said}"
+        );
+        for part in ["keeps running", "pane close", "agent rename"] {
+            assert!(!said.contains(part), "{part:?} in: {said}");
+        }
+
+        s.terminal_answers(false);
+        let said = s.run("rm x");
+        assert!(
+            said.contains("does not say whether it still runs"),
+            "{said}"
+        );
+        assert!(!said.contains("keeps running"), "{said}");
+    });
+}
+
+#[test]
+fn a_worker_that_replaced_an_agent_does_not_count_as_taken_over() {
+    play_only_on("herdr", |s| {
+        let at = take_over(s, " --agent searcher");
+        s.worker_exits("x");
+        s.run("reject x 'Again' --to impl");
+        s.run("tick");
+        assert_eq!(s.opened(), 1);
+        assert!(s.goal("x")["adopted"]["agent"].is_null());
+        s.run("done x");
+        s.run("tick");
+        let listed = s.run("list");
+        let how = format!("taken over (adopt at {at}): clean it yourself: ");
+        assert!(listed.contains(&how), "{listed}");
+        assert!(listed.contains("this also closes its worker"), "{listed}");
+        let said = s.run("clean x");
+        assert!(!said.contains("taken over"), "{said}");
+        assert_eq!(s.closed(), 1);
+    });
+}
+
+#[test]
+fn cleaning_up_leaves_work_that_was_taken_over_to_a_person() {
+    play_on_one_terminal(|s| {
+        let at = take_over(s, "");
+        s.run("approve x");
+        s.git("merge -q --no-edit old");
+        s.run("tick");
+        let said = s.run("tidy");
+        let line = format!("x: taken over (adopt at {at}): clean it yourself: ");
+        assert!(said.contains(&line), "{said}");
+        assert!(said.ends_with(" pefleet clean x\n"), "{said}");
+        assert_eq!(s.status("x"), "done");
+        assert!(s.dir().join("../old").exists());
+
+        s.run("clean x");
+        s.run("tick");
+        assert!(s.has_left("x") && s.has_branch("old"));
+        let kept = "the branch old is kept: pefleet did not create it";
+        assert!(s.log().contains(kept), "{}", s.log());
+    });
+}
+
+/// Nobody has worked for this goal. Herdr finds an agent by its name, and this one works for another queue.
+#[test]
+fn an_agent_elsewhere_does_not_keep_a_worktree_that_was_taken_over() {
+    play_only_on("herdr", |s| {
+        take_over(s, "");
+        s.run("approve x");
+        s.agent_of_a_person("pf-x", "w50:p1", "..");
+        s.run("clean x");
+        assert!(!s.dir().join("../old").exists());
+        assert_eq!(s.asked_to_close(), 0);
+    });
+}
+
+/// A goal at the gate after its work was split, whose worker is gone and has left the worktree on the branch `on`
+fn split_and_left_on(s: &mut Scene, on: &str) {
+    s.repository();
+    s.steps(&json!([
+        {"name": "impl", "prompt_file": "impl.md"},
+        {"name": "split", "prompt": "S", "any_branch": true},
+        {"name": "look", "type": "gate"},
+    ]));
+    s.run("add a A --steps-file steps.json");
+    s.behave("a", "commit:one.txt");
+    s.run("tick");
+    s.behave("a", "branch:pefleet/a-1");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate", "{}", s.log());
+    let segments = json!({"segments": [{"branch": "pefleet/a-1"}, {"branch": "pefleet/a-2"}]});
+    fs::create_dir_all(s.goal_dir("a")).unwrap();
+    fs::write(s.goal_dir("a").join("segments.json"), segments.to_string()).unwrap();
+    s.git("branch pefleet/a-2 pefleet/a-1");
+    s.git("branch mine pefleet/a-1");
+    s.git(&format!("-C {} switch -q {on}", s.worktree("a").display()));
+    s.worker_exits("a");
+}
+
+fn branch_of(s: &Scene) -> String {
+    let place = s.worktree("a");
+    let said = s.git(&format!("-C {} branch --show-current", place.display()));
+    said.trim().into()
+}
+
+#[test]
+fn a_split_goal_that_is_sent_back_goes_on_on_its_own_branch() {
+    play_on_one_terminal(|s| {
+        // The queue knows the first one, because the step has ended there. The other one is only in segments.json.
+        split_and_left_on(s, "pefleet/a-1");
+        assert_eq!(s.goal("a")["other_branches"], json!(["pefleet/a-1"]));
+        s.git(&format!(
+            "-C {} switch -q pefleet/a-2",
+            s.worktree("a").display()
+        ));
+        let segment = s.tip("pefleet/a-2");
+        s.behave("a", "working");
+        s.run("reject a 'Not yet' --to impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.goal("a")["park_reason"]);
+        assert_eq!(branch_of(s), "pefleet/a");
+        assert_eq!(s.tip("pefleet/a-2"), segment);
+        assert!(s.log().contains("switched back from pefleet/a-2"));
+        let request = s.last_request("a");
+        assert!(
+            request.contains("other branches: pefleet/a-1, pefleet/a-2. The worktree is back"),
+            "{request}"
+        );
+        assert!(!request.contains("switch back to"), "{request}");
+    });
+}
+
+#[test]
+fn a_split_goal_is_not_switched_back_if_somebody_could_lose_something() {
+    play_on_one_terminal(|s| {
+        split_and_left_on(s, "pefleet/a-1");
+        let draft = s.worktree("a").join("draft");
+        fs::write(&draft, "").unwrap();
+        s.run("reject a 'Not yet' --to impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        for part in ["uncommitted changes: 1", "commit them there", "continue"] {
+            assert!(reason.contains(part), "no {part:?} in: {reason}");
+        }
+        assert_eq!(branch_of(s), "pefleet/a-1");
+
+        // What the reason says is enough.
+        fs::remove_file(&draft).unwrap();
+        s.behave("a", "working");
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.goal("a")["park_reason"]);
+        assert_eq!(branch_of(s), "pefleet/a");
+    });
+    play_on_one_terminal(|s| {
+        split_and_left_on(s, "mine");
+        s.run("reject a 'Not yet' --to impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        assert!(reason.contains("switch it to pefleet/a"), "{reason}");
+        assert_eq!(branch_of(s), "mine");
+    });
+}
+
+/// A goal whose worker has committed something and then asked for a person. It is parked, and nothing is merged.
+fn parked(s: &mut Scene) {
+    s.repository();
+    s.run("add a A");
+    s.behave("a", "human");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "park");
+    let place = s.worktree("a");
+    write(&place.join("work.txt"), "work\n");
+    s.git(&format!("-C '{}' add work.txt", place.display()));
+    s.git(&format!("-C '{}' commit -q -m work", place.display()));
+}
+
+#[track_caller]
+fn is_not_in_the_queue(s: &Scene, id: &str) {
+    let queue = fs::read_to_string(s.home().join("queue.json")).unwrap();
+    assert!(!queue.contains(&format!("\"id\": \"{id}\"")), "{queue}");
+}
+
+#[test]
+fn rm_closes_the_worker_and_removes_the_worktree_but_not_the_branch() {
+    play(|s| {
+        parked(s);
+        let work = s.tip("pefleet/a");
+        // The stand-in for Herdr leaves the agent there without its place.
+        s.on_close("rm -f \"$STUB/agents/pf-a\"");
+        let said = s.run("rm a");
+        is_not_in_the_queue(s, "a");
+        assert_eq!(s.closed(), 1);
+        assert!(!s.worktree("a").exists());
+        assert_eq!(s.tip("pefleet/a"), work);
+        for part in [
+            "Removed a\n",
+            "Closed the place of its worker: ",
+            "Removed the worktree ",
+            "The branch pefleet/a stays",
+        ] {
+            assert!(said.contains(part), "no {part:?} in: {said}");
+        }
+
+        // Nothing of the old one is in the way of a new goal.
+        s.run("add a Again --branch another");
+        s.behave("a", "working");
+        s.run("tick");
+        assert_eq!((s.status("a").as_str(), s.opened()), ("running", 2));
+    });
+}
+
+/// Without worktrees, only the place is for pefleet to end.
+#[test]
+fn rm_closes_the_worker_of_a_goal_without_a_worktree() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        let said = s.run("rm a");
+        assert_eq!(s.closed(), 1);
+        assert!(!said.contains("worktree"), "{said}");
+    });
+}
+
+#[test]
+fn rm_closes_the_worker_but_keeps_a_worktree_with_something_that_is_nowhere_else() {
+    play_on_one_terminal(|s| {
+        for (id, change, why) in [
+            ("a", "", "uncommitted or untracked files in "),
+            ("b", "checkout -q --detach", "its HEAD is detached at "),
+        ] {
+            if id == "a" {
+                s.repository();
+            }
+            s.run(&format!("add {id} 'Do it'"));
+            s.behave(id, "human");
+            s.run("tick");
+            s.run("tick");
+            let place = s.worktree(id);
+            write(&place.join("new.txt"), "new\n");
+            if !change.is_empty() {
+                let git = |line: &str| s.git(&format!("-C '{}' {line}", place.display()));
+                git(change);
+                git("add new.txt");
+                git("commit -q -m new");
+            }
+            let closed = s.closed();
+            let said = s.run(&format!("rm {id}"));
+            is_not_in_the_queue(s, id);
+            assert_eq!(s.closed(), closed + 1);
+            assert!(place.join("new.txt").exists());
+            assert!(s.has_branch(&format!("pefleet/{id}")));
+            for part in ["are kept: ", why, " worktree remove "] {
+                assert!(said.contains(part), "no {part:?} in: {said}");
+            }
+        }
+    });
+}
+
+#[test]
+fn rm_with_keep_leaves_the_worker_and_the_worktree() {
+    play(|s| {
+        parked(s);
+        let said = s.run("rm --keep a");
+        is_not_in_the_queue(s, "a");
+        assert_eq!(s.asked_to_close(), 0);
+        assert!(s.worktree("a").join("work.txt").exists());
+        for part in ["stays open", "The worktree and its branch are kept: "] {
+            assert!(said.contains(part), "no {part:?} in: {said}");
+        }
+    });
+}
+
+#[test]
+fn rm_leaves_work_that_was_taken_over_and_says_how_to_end_it() {
+    play_only_on("herdr", |s| {
+        take_over(s, " --agent searcher");
+        let place = s.dir().join("../old");
+        let said = s.run("rm x");
+        is_not_in_the_queue(s, "x");
+        assert_eq!(s.asked_to_close(), 0);
+        assert!(place.join("old.txt").exists());
+        for part in [
+            "are kept: ",
+            "  Why: it was taken over (adopt at ",
+            "  To end it if nobody needs it: herdr pane close w90:p1\n",
+        ] {
+            assert!(said.contains(part), "no {part:?} in: {said}");
+        }
+    });
+}
+
+/// pefleet has started this worker, but not made the worktree.
+#[test]
+fn rm_closes_the_worker_that_replaced_an_agent_and_keeps_the_worktree_that_was_there_before() {
+    play_only_on("herdr", |s| {
+        take_over(s, " --agent searcher");
+        s.worker_exits("x");
+        s.run("reject x 'Again' --to impl");
+        s.run("tick");
+        s.run("done x");
+        let said = s.run("rm x");
+        assert_eq!(s.closed(), 1);
+        assert!(s.dir().join("../old/old.txt").exists());
+        assert!(said.contains("  Why: it was taken over "), "{said}");
+    });
+}
+
+/// `rm` is also the way out if a terminal never comes back.
+#[test]
+fn rm_takes_a_goal_out_whose_terminal_does_not_answer_and_says_what_stays() {
+    play(|s| {
+        parked(s);
+        s.terminal_answers(false);
+        let said = s.run("rm a");
+        is_not_in_the_queue(s, "a");
+        assert_eq!(s.closed(), 0);
+        assert!(s.worktree("a").join("work.txt").exists());
+        for part in [
+            "was not closed: ",
+            "Close it yourself",
+            "  Why: its worker may still be at work there\n",
+        ] {
+            assert!(said.contains(part), "no {part:?} in: {said}");
+        }
+    });
+}
+
+#[test]
+fn rm_does_not_close_a_place_with_another_agent() {
+    play_only_on("herdr", |s| {
+        parked(s);
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        s.agent_comes("mine", &pane.replace(":p1", ":p2"));
+        let said = s.run("rm a");
+        assert_eq!(s.asked_to_close(), 0);
+        assert!(s.worktree("a").exists());
+        assert!(said.contains("another agent is in its place"), "{said}");
+    });
+}
+
+/// While the place is being closed, somebody adds a goal with the same ID. It will go on in this worktree.
+#[test]
+fn rm_keeps_the_worktree_for_a_goal_that_was_added_meanwhile() {
+    play(|s| {
+        parked(s);
+        s.on_close(
+            "\"$PEFLEET\" add a Again >/dev/null 2>&1
+            mkdir -p \"$PEFLEET_HOME/goals/a\" \"$PEFLEET_HOME/workers/a/new\"
+            echo new > \"$PEFLEET_HOME/goals/a/design.md\"",
+        );
+        let said = s.run("rm a");
+        assert!(s.goal_dir("a").join("design.md").exists());
+        assert!(s.home().join("workers/a/new").exists());
+        assert!(!said.contains("worktree remove"), "{said}");
+        assert_eq!(s.status("a"), "pending");
+        assert!(s.worktree("a").join("work.txt").exists());
+        assert!(said.contains("  Why: the goal a uses it\n"), "{said}");
+    });
+}
+
+#[test]
+fn rm_keeps_a_worktree_in_which_another_goal_works() {
+    play_on_one_terminal(|s| {
+        parked(s);
+        s.run("add b B");
+        s.edit("b", "cwd", json!(s.worktree("a")));
+        let said = s.run("rm a");
+        assert!(s.worktree("a").exists());
+        assert!(said.contains("  Why: the goal b uses it\n"), "{said}");
+    });
+}
+
+/// Each of the two would leave the rest to the other one.
+#[test]
+fn rm_does_nothing_while_another_pefleet_cleans_up() {
+    play_on_one_terminal(|s| {
+        parked(s);
+        s.run("done a");
+        s.on_close("\"$PEFLEET\" rm a > \"$STUB/said\" 2>&1; echo $? >> \"$STUB/said\"");
+        s.run("clean a");
+        let said = fs::read_to_string(s.stage.stub.join("said")).unwrap();
+        assert!(
+            said.contains("another pefleet is cleaning up after a"),
+            "{said}"
+        );
+        assert!(said.ends_with("\n1\n"), "{said}");
+        assert_eq!(s.status("a"), "done");
+        assert!(!s.worktree("a").exists());
+    });
+}
+
+/// Somebody kills `rm` while the terminal closes the place.
+#[test]
+fn rm_that_is_cut_off_has_said_what_it_was_about_to_end() {
+    play_on_one_terminal(|s| {
+        parked(s);
+        let place = s.goal("a")["workspace"].as_str().unwrap().to_string();
+        s.on_close("cp \"$PEFLEET_HOME/pefleet.log\" \"$STUB/log-then\"");
+        s.run("rm a");
+        let log = fs::read_to_string(s.stage.stub.join("log-then")).unwrap();
+        let line = format!("RM a: ending its place {place} and its worktree ");
+        assert!(log.contains(&line), "{log}");
+    });
+}
+
+/// The terminal has opened a place and given no answer, and there is no worktree by which to know the agent.
+#[test]
+fn rm_names_an_agent_whose_place_is_unknown() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        s.edit("a", "workspace", json!(null));
+        s.edit("a", "pane", json!(null));
+        let said = s.run("rm a");
+        assert!(said.contains("the agent pf-a in the pane "), "{said}");
+        assert_eq!(s.asked_to_close(), 0);
     });
 }

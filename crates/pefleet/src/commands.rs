@@ -3,22 +3,24 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::card_times::Record;
 use pefleet_kernel::compare::compare;
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
 use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Effect, Event, Goal, Origin, Queue, Status};
+use pefleet_kernel::{Event, Goal, Origin, Queue, Status};
 use serde_json::{Value, json};
 
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
+use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
@@ -26,13 +28,13 @@ use crate::options::{
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
-use crate::place::quoted;
+use crate::screen;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, author, card, cards, change, conf, daemon, doctor, facts, files, history, inbox,
-    insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds, state,
-    stop, tidy, times, tokens, top, wait,
+    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, history,
+    inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds,
+    state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -50,12 +52,16 @@ const INSIGHTS_USAGE: &str = "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
-const WAIT_USAGE: &str = "usage: wait [--json] [--timeout-min N]";
+const WAIT_USAGE: &str =
+    "usage: wait [--json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
 
 /// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
 const ALONE: &[&str] = &[
     "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
 ];
+
+/// The commands after which something is going to happen that somebody has to hear of
+const MOVES_GOALS: &[&str] = &["add", "approve", "reject", "continue", "accept"];
 
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
 /// is about all of them.
@@ -109,6 +115,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "tidy",
         "issues",
         "inbox",
+        "rm",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
@@ -134,10 +141,23 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     let done = run_command(&mut engine, command, rest);
     // Whatever came of it ends for this reason, and the person has to hear it.
-    match engine.settings.refusal.get() {
-        Some(why) => told(why),
+    let done = match engine.settings.refusal.get() {
+        Some(why) => return told(why),
         None => done,
+    };
+    // Without a text, the failure came after the decision, such as a request that did not arrive. A signal is another matter.
+    let has_moved = match &done {
+        Ok(()) => true,
+        Err(Failure::Exit(_)) => !engine.settings.stopped(),
+        Err(_) => false,
+    };
+    if has_moved
+        && MOVES_GOALS.contains(command)
+        && let Some(hint) = wait::hint(&engine)
+    {
+        complain(&hint);
     }
+    done
 }
 
 fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
@@ -162,7 +182,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Finish { goal }
         }),
         "reset" => mark(engine, command, rest, "usage: reset <id>", |goal| {
-            Event::Reset { goal }
+            let commit = tip_if_known(engine, &goal);
+            Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
         "change" => change::run(engine, rest),
@@ -190,7 +211,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]";
+    const USAGE: &str =
+        "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
     let mut wishes = top::Wishes::default();
@@ -198,6 +220,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         match option {
             "--still" => wishes.still = true,
             "--ascii" => wishes.ascii = true,
+            "--terminal-colors" => wishes.scheme = true,
             "--all" => all = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
@@ -252,13 +275,17 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     let mut eyes = Vec::new();
     let is_own = own.is_some();
     for (settings, n) in own.into_iter().chain(others).zip(0..) {
-        let (name, home) = (
-            settings.project_name().into(),
-            settings.home.to_string_lossy().into(),
-        );
+        let name = settings.project_name().into();
+        // As `inbox` has it, because the path tells queues of the same name apart
+        let home = queues::home_of(&settings).unwrap_or_else(|_| settings.home.clone());
+        let home = home.to_string_lossy().into_owned();
         let mut watcher = state::Watcher::new(settings, texts);
+        let resolved = home.clone();
         let look = move |span| match watcher.look(span) {
-            found if is_own && n == 0 || state::is_alive(&found) => found,
+            mut found if is_own && n == 0 || state::is_alive(&found) => {
+                found["queue"]["home"] = resolved.as_str().into();
+                found
+            }
             _ => Value::Null,
         };
         eyes.push(top::Eye {
@@ -278,6 +305,8 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
 /// Everything that needs the person, from all queues. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     need_nothing("inbox", rest.len())?;
+    // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
+    let is_of_agent = engine.is_of_agent();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
     let git = engine.settings.git();
@@ -285,7 +314,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     // All that can ask or say something happens before there is a view.
     let others = other_queues(&engine);
     let own = need_queue(&engine).is_ok().then_some(engine.settings);
-    let (mut eyes, mut homes) = (Vec::new(), Vec::new());
+    let (mut eyes, mut queues_here) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
         // So that a signal also ends what is asked about another queue
         settings.stop = Some(stop::listen());
@@ -299,7 +328,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 continue;
             }
         };
-        homes.push(home.clone());
+        let settings = Arc::new(settings);
+        queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
         let mut watcher = inbox::Watcher::new(settings, home.clone(), cards()?);
         eyes.push(top::Eye {
@@ -309,13 +339,42 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         });
     }
     let all = cards()?;
+    let homes: Vec<String> = queues_here.iter().map(|(home, _)| home.clone()).collect();
     eyes.push(top::Eye {
         name: String::new(),
         home: String::new(),
         look: Box::new(move |_| inbox::others(&all, &homes)),
     });
     if top::has_terminal() {
-        return ended(top::inbox::run(eyes, local_time, &show_diff));
+        let places = answer::Places {
+            cards: cards()?,
+            queues: queues_here,
+        };
+        let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
+        let via = format!("inbox {terminal} (pid {})", std::process::id());
+        let give = |entry: &Value, say: top::inbox::Say| {
+            use top::inbox::Say;
+            let say = match say {
+                Say::Yes => answer::Say::Yes,
+                Say::No => answer::Say::No,
+                Say::Reject(text) => answer::Say::Reject(text),
+                Say::Option(number) => answer::Say::Option(number),
+                Say::Text(text) => answer::Say::Text(text),
+                Say::Back => answer::Say::Back,
+            };
+            answer::give(&places, entry, say, &via)
+        };
+        let edit = |entry: &Value, text: &str| {
+            let set = |name| std::env::var(name).ok().filter(|editor| !editor.is_empty());
+            let editor = set("VISUAL").or_else(|| set("EDITOR"));
+            answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
+        };
+        let answering = (!is_of_agent).then_some(top::inbox::Answering {
+            give: &give,
+            edit: &edit,
+        });
+        let _open = answering.and_then(|_| places.cards.hold_open());
+        return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
     }
     say(top::inbox::text(eyes)?.trim_end());
     Ok(())
@@ -357,7 +416,7 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
         instead += &format!(". To approve, and tell the worker this for its next step: {right}");
     }
     let only = match command {
-        "approve" => "nothing else but its options",
+        "approve" | "rm" => "nothing else but its options",
         _ => "nothing else",
     };
     told(format!(
@@ -609,7 +668,10 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
-    // Programs read the table, so this does not go with it either.
+    // Programs read the table, so none of this goes with it.
+    if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
+        complain(&quick);
+    }
     if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
         complain(&sums);
     }
@@ -683,6 +745,7 @@ fn gates(engine: &Engine) -> Done {
                 None => or_null(of_step("note")),
             },
             "hold": *of_step("hold") == true,
+            "quick_decision": goal.needs_quick_decision(),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
@@ -897,7 +960,11 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     };
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0)?;
-    let look = |period| find(&past, &queue, &settings.kernel, period, now);
+    // After the queue too, for the same reason
+    let cards = card_record(engine, now);
+    let cards = cards.inspect_err(|why| complain(&format!("pefleet: {why}")));
+    let cards = cards.ok();
+    let look = |period| find(&past, &queue, cards.as_ref(), &settings.kernel, period, now);
     let path = history::path(&settings.home);
     let text = match earlier {
         Some(earlier) => {
@@ -917,6 +984,14 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     };
     say(text.trim_end_matches('\n'));
     Ok(())
+}
+
+/// The cards about this queue, for looking back
+fn card_record(engine: &Engine, now: pefleet_kernel::Time) -> Result<Record, String> {
+    let settings = &engine.settings;
+    let home = queues::home_of(settings);
+    let home = home.map_err(|error| format!("cannot find {}: {error}", settings.home.display()))?;
+    cards::Cards::of(settings.given.as_ref())?.record(&home, now)
 }
 
 /// The period to compare `later` with. The two may touch, but not overlap, or the same time would be on both sides.
@@ -941,12 +1016,12 @@ fn earlier_period(
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
-    need_queue(engine)?;
-    let (mut json, mut limit) = (false, None);
+    let (mut json, mut limit, mut cards) = (false, None, Vec::new());
     let mut words = Options::of(words, WAIT_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = true,
+            "--card" => cards.push(words.value_of(word)?),
             "--timeout-min" => {
                 let Ok(minutes) = words.value_of(word)?.parse::<u32>() else {
                     return told("--timeout-min has to be a whole number of minutes");
@@ -956,6 +1031,13 @@ fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
             _ => return told(WAIT_USAGE),
         }
     }
+    if !cards.is_empty() {
+        return match json {
+            true => told(WAIT_USAGE),
+            false => wait::wait_for_cards(engine, limit, &cards),
+        };
+    }
+    need_queue(engine)?;
     wait::wait(engine, limit, json)
 }
 
@@ -1074,9 +1156,18 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
             to: to.filter(|to| !to.is_empty()).map(String::from),
             by: by_cli(),
             stop: None,
-            commit: String::new(),
+            commit: tip_if_known(engine, id),
         },
     )
+}
+
+/// Where the branch of a goal is, or nothing. These commands also have to work if git or the goal is broken.
+fn tip_if_known(engine: &Engine, id: &str) -> String {
+    let queue = engine.store.read().ok();
+    let goal = queue.as_ref().and_then(|queue| queue.goal(id));
+    goal.map_or(String::new(), |goal| {
+        facts::branch_tip(&engine.settings, goal)
+    })
 }
 
 fn mark(
@@ -1196,12 +1287,13 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
 /// Delete the files of a goal that is not in the queue any more. False if there is nothing to delete.
 fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     // Nobody can add a goal with this ID meanwhile.
-    let lock = engine.store.lock()?;
+    let lock = engine.lock()?;
     let gone = lock.read()?.goal(id).is_none();
     if !gone || files::left_behind(&engine.settings, id).is_none() {
         return Ok(false);
     }
     files::remove_goal_state(&engine.settings, id);
+    files::remove_reports(&engine.settings, id);
     drop(lock);
     if let Some(notes) = files::left_behind(&engine.settings, id) {
         return told(format!("cannot delete {}", notes.display()));
@@ -1212,9 +1304,16 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     Ok(true)
 }
 
+const KEEP: &str = "--keep";
+const RM_USAGE: &str = "usage: rm <id> [--keep]";
+
+/// Take a goal out of the queue, and end what pefleet has begun for it. The queue comes first: from then on, no round
+/// and no other command does anything with the goal, so its worker cannot get another request while its place goes away.
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = only_id(engine, "rm", words, "usage: rm <id>")?;
+    let keep = words.contains(&KEEP);
+    let words: Vec<&str> = words.iter().copied().filter(|word| *word != KEEP).collect();
+    let id = only_id(engine, "rm", &words, RM_USAGE)?;
     if remove_left_behind(engine, &id)? {
         return Ok(());
     }
@@ -1222,13 +1321,58 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let goal = queue.goal(&id);
     let note = goal.and_then(|goal| adopted_note(&engine.settings, goal));
+    // From before the queue changes: whoever cleans up at this moment would leave everything as soon as the goal is gone.
+    let held = match goal.filter(|goal| !keep && tidy::leaves_something(goal)) {
+        Some(_) => match engine.hold_removal(&id) {
+            Ok(None) => {
+                let keep = engine.settings.command(&format!("rm {id} {KEEP}"));
+                return told(format!(
+                    "another pefleet is cleaning up after {id} at this moment, so nothing was done. Try again when it has ended. To take the goal out of the queue without waiting, and leave the rest as it is: {keep}"
+                ));
+            }
+            held => held,
+        },
+        None => Ok(None),
+    };
     let event = Event::Remove {
         seen: goal.map(Goal::stamp),
-        goal: id,
+        goal: id.clone(),
     };
-    let mut settled = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
-    settled.effects.extend(note.map(Effect::Reply));
-    finish(engine, engine.follow(settled)).map(drop)
+    let stopped = || engine.settings.stopped();
+    let interrupted = || Failure::Exit(stop::exit_code());
+    // The lock can take a while. Whoever has interrupted this meanwhile wants that nothing changes.
+    let settled = engine.settle(&event, &mut |_| match stopped() {
+        true => Err(interrupted()),
+        false => Ok(()),
+    });
+    let settled = match settled {
+        Err(_) if stopped() => return Err(interrupted()),
+        settled => settled.map_err(failure)?,
+    };
+    // If two goals had this ID, both are gone.
+    let mut gone = settled.before.goals().to_vec();
+    gone.retain(|goal| goal.id() == id);
+    // This comes first. What follows can take long, and by then the directory can be that of a new goal.
+    finish(engine, engine.follow(settled))?;
+    for goal in &gone {
+        match keep {
+            true => tidy::left_alone(goal).iter().for_each(|line| say(line)),
+            false => engine.leave(goal, &held),
+        }
+    }
+    if let Some(note) = note {
+        say(&note);
+    }
+    // The worker of a new goal with this ID reports there too. If nobody can tell, they stay, which does no harm.
+    if let Ok(lock) = engine.lock()
+        && lock.read().is_ok_and(|queue| queue.goal(&id).is_none())
+    {
+        files::remove_reports(&engine.settings, &id);
+    }
+    match stopped() {
+        true => Err(interrupted()),
+        false => Ok(()),
+    }
 }
 
 /// The text for a goal that is resumed, or an empty one
@@ -1443,21 +1587,39 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     if agent.is_null() || !goal.get("workspace").is_null() {
         return None;
     }
-    // Without an answer it may be there, and then the person has to know this.
-    if facts::presence(settings, goal) == Presence::Gone {
+    let presence = facts::presence(settings, goal);
+    if presence == Presence::Gone {
         return None;
     }
     let name = agent_name(goal.id());
-    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let undo = terminal.handover()?.undo(&name, old.as_deref());
+    let handover = terminal.handover()?;
+    let how = tidy::taken_over(goal);
+    let found = match presence {
+        Presence::Alive { .. } => handover.find(&name).ok().and_then(|agent| agent.pane),
+        _ => None,
+    };
+    let Some(pane) = found else {
+        // It may be there, and then the person has to know this.
+        return Some(format!(
+            "The agent {name} was {how}, so pefleet does not end it. {} does not say whether it still runs. If it does and nobody needs it, close its pane",
+            handover.title()
+        ));
+    };
+    // A person can have moved it. But the agent of another queue can have this name by now, and nobody must end that one.
+    if get(agent, "pane") != pane.as_str() {
+        return Some(format!(
+            "This goal was {how}. An agent called {name} is in the pane {pane} now, where it was not then. It can be the same one or that of another queue, so look at it before you close its pane or rename it"
+        ));
+    }
+    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
     let what = match old {
         Some(_) => "To give it its old name back",
         None => "To take its name away",
     };
-    let how = format!("{what}: {undo}");
+    let (end, undo) = (handover.end(&pane), handover.undo(&name, old.as_deref()));
     Some(format!(
-        "The agent {name} was taken over, so it keeps running. {how}"
+        "The agent {name} was {how}, so it keeps running\n  To end it if nobody needs it: {end}\n  {what}: {undo}"
     ))
 }
 

@@ -263,6 +263,9 @@ pub struct Move {
     pub index: usize,
     pub of: usize,
     pub gate: bool,
+    /// Does the goal wait there for a quick decision? An older pefleet did not say so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick_decision: bool,
     /// What the goal needs for this step or for its errand, or keeps at a gate with `hold`. Whether a goal that is
     /// parked or waits has it is not said here.
     pub resources: Vec<String>,
@@ -298,6 +301,8 @@ impl Move {
             index,
             of: goal.step_count(),
             gate: goal.step(index).is_some_and(|step| step.is_gate()),
+            quick_decision: to.as_ref().is_some_and(|to| to.state == State::Gate)
+                && goal.needs_quick_decision(),
             resources: match on_errand || goal.keeps_at_gate() {
                 true => goal.needs_after_work(),
                 false => goal.needs(),

@@ -177,7 +177,11 @@ impl Work<'_> {
             )));
         }
 
-        let place = format!("{} ({})", goal.step_label(), goal.status_text());
+        let quick = match goal.needs_quick_decision() {
+            true => ", quick decision",
+            false => "",
+        };
+        let place = format!("{} ({}{quick})", goal.step_label(), goal.status_text());
         let agent = new.agent.map_or(String::new(), |a| {
             format!(
                 ", agent {} is now {name}",
@@ -213,15 +217,11 @@ impl Work<'_> {
         if can_change && !named_by.is_empty() {
             return Err(Refusal::no(how_to_forget(id, &named_by, "first")));
         }
-        let worktree = goal.text("worktree").map(str::to_string);
         self.take_out(id);
         self.effects.push(Effect::RemoveState { goal: id.into() });
         self.reply(format!("Removed {id}"));
         if !named_by.is_empty() {
             self.reply(how_to_forget(id, &named_by, "next"));
-        }
-        if let Some(worktree) = worktree {
-            self.reply(format!("The worktree and its branch are kept: {worktree}"));
         }
         Ok(())
     }

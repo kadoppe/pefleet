@@ -35,7 +35,7 @@ Every file except `states.json`, `views.json`, `problems.json`, `insights.json`,
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
-| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
+| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions and followers there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
 | `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
@@ -78,7 +78,7 @@ and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
 
-`follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
+`follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. With `follow_approves` of `config`, an entry with `over` opens the gate if its `commit` is the one that `tips` has for the goal, where its branch is now. `name` is the follower, for the record. If something speaks against it, `next_move` has the reason in `held`, and an entry without its goal in `tips` is skipped. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
 
 A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
 if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
@@ -155,6 +155,7 @@ and at least one of these:
 | `tidy_next` | For each goal named: what cleaning up has to do next. `worktree` and `entry` are what may go, `nothing` is for goals that it leaves alone, `adopted` for work that was taken over. An object says why not now: `later` with the reason, or `needed` with the goals that name this one in `after` |
 | `branch_use` | For each goal named: which other goal uses its branch, `unfinished` or `done` |
 | `approved_at_the_end` | For each goal named: was the approval of a person its end, with nothing after it? |
+| `merged_commit` | For each goal named: the commit that a follower has found to be merged, if that has opened a gate since the last `reset`, or `null` |
 | `may_have_pushed` | For each goal named: was a step that it got to allowed to push? |
 | `kept_for_now` | For each goal named: was cleaning up tried too short a time ago to try it again? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
@@ -162,6 +163,8 @@ and at least one of these:
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
 | `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
+| `turn` | For each goal named that is at a gate: who has the next move, if `follows` of `config` is set: `person`, `merge`, `others`, `worker`, or `unknown` before the first answer of the follower. Otherwise `null` |
+| `waits_elsewhere` | For each goal named: `others` or `worker` if `turn` says so and nothing else needs a person, such as the note of a watcher. `worker` also needs an errand, or a chance of one: not more than three times `watch_secs` have passed since the move, the last errand, or the last look at an errand that waits. Otherwise `null` |
 | `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step with its placeholders replaced |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
@@ -189,6 +192,8 @@ This file is about what follows from `history.jsonl`. Each case has a `name`, th
 
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
 `index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.
+
+A case can have `cards`, those of the queue as they are at the end, and `cards_since`, if cards that were closed before that time may be missing. A card has a `name`, which is also its goal unless `question` is `true`, and the times `asked` and `closed`. `gate` is the step at which its goal was, and without it the goal was parked. `since` is when it came there. A card from the step before the gate has `after` instead, which is when that step began. `with` is the goal with which a question ends. `answers` has `[at, taken_at]` for each answer.
 
 | Key of a look | Meaning |
 |---|---|
@@ -227,8 +232,9 @@ This file is about the cards that say what a person has to decide. `text` is wha
 
 | List | Its cases |
 |---|---|
-| `texts` | Whether a text is taken. `refuse` is how each line of the refusal begins, and is empty if there is none. With `goal`, the card is about a goal |
-| `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over` |
+| `texts` | Whether a text is taken. `refuse` is how each line of the refusal begins, and is empty if there is none. With `goal`, the card is about a goal, which has stopped at `stop` |
+| `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over`. A stop with `after` is one that the goal had not reached when its worker wrote the card: `after` is the `step_started_at` of the step before the gate. If the card is a question `with` a goal, `goal` is that one, and only says whether the question is over |
+| `answers` | Whether a person can give this `answer` to a `card`. `refuse` is how the refusal begins, and is missing if there is none |
 | `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
 
 ## Do the cases notice a broken rule?

@@ -76,6 +76,12 @@ PERSON  1h18m at gates, 49m09s parked. Goals under way waited 26s for what parke
         48m19s  search parked at impl
         18m58s  tags at the gate await-review, still there
         17m15s  export at the gate await-review
+CARDS   6 written, 5 answered after 9m10s (median), 17m15s at most
+        4 of these answers: a decision about the goal, such as an approval
+        1 had no answer at the end: tags, for 16m20s
+        1 answer read by an agent after 40s
+        2 gates waited 21m05s without a card, 12m40s at most
+        Gates with a card waited 8m30s until it was written
 
 TRY
 - Drop the step suite. land has all of its resources and checks, and suite has changed no commit in 10 of 10 runs.
@@ -94,8 +100,10 @@ NOT NOW
 - **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. A goal at a gate with `hold` counts as having no resources, so what waits for it is in `other` too. `--json` has all of them.
 - **SLOTS** says what the workers were used for, and not what others waited for. The step with the most work is often not the one that holds things up.
 - **READY** is about goals that had not started although those that they come `after` were done. Their waiting counts while all slots were taken, added up over the goals, also if a resource was missing as well. The history does not know their names, and if you add a goal or change its `after`, that counts only from the next move of any goal on. So the time is not exact. The line is missing if no such goal waited while all slots were taken, and none was left at the end.
-- **PERSON** names the three places where a goal waited for a person longest, below the sums. Only the time in the period counts, and if the goal came to the same gate again, that is added. `still there` means that it waits there now, whenever the period ended. A goal on an errand does not wait for a person in that time.
+- **PERSON** names the three places where a goal waited for a person longest, below the sums. Only the time in the period counts, and if the goal came to the same gate again, that is added. Only a quick decision and a later look at the same gate are two entries. `still there` means that it waits there now, whenever the period ended. A goal on an errand does not wait for a person in that time.
 - **PERSON** also says for how long nobody worked while goals were at gates or parked, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
+- **PERSON** has one more line if goals waited for [quick decisions](PIPELINES.md#quick-decisions). That time is a part of the time at gates. If an older pefleet has recorded the arrival, the time counts as that at other gates once the goal has left the gate.
+- **CARDS** says how long decisions waited, from the [cards](OPERATING.md#writing-a-card) of this queue. See [below](#how-long-decisions-wait).
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
 
 **These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and the first two go away once no goal needs them any more:
@@ -110,6 +118,18 @@ NOT NOW
 If the limit was `0` for a while, there is no suggestion about slots. If it cannot tell what to change, it says why: too few goals moved, or lines are missing for too much of the time, for example because an older pefleet ran. It still shows what it measured, and with too few goals also causes that are too small for a line otherwise. Only if nothing is recorded for that time, there is nothing to show. After a change, [compare](#comparing-two-periods) the time before it with the time after it. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
 
 **`insights` or `BOTTLENECK` in `top`?** `top`, and `bottleneck` in [`state`](#the-whole-queue-for-other-programs), answer "What holds up most of the goals in line at this moment?" There, goals that have not started count too, and pefleet goes on from holder to holder up to the last one. `insights` answers "What did goals under way wait for in this period?", with the goal that had it at that moment. It names no single bottleneck, because there can be several in a day.
+
+### How long decisions wait
+
+With several agents, the bottleneck is often the person. These lines of `insights` are about the [cards](OPERATING.md#writing-a-card) of the queue, also those about no goal. Lines about nothing are left out.
+
+- **A card is answered by your first answer in [`inbox`](OPERATING.md#answering), or by a decision about its goal,** whichever comes first. A yes or no at a gate never is in the card, so there it is the moment when the goal was approved, rejected, continued, accepted, reset or set to `done`. The history does not say who did that, so a [verdict from outside](GATES.md#gate-verdicts-from-other-tools), a condition or a [follower](OPERATING.md#who-has-the-next-move) that opens the gate counts too. Only the first answer counts: if an agent has read it and nothing happens, the card is not waiting here, although `inbox` asks you again after a day.
+- **If the worker wrote the card before its goal was at the gate,** it waits from the moment when the goal got there. Such a gate was never without a card.
+- **An answer in the chat to a question about no goal is not recorded.** The agent only closes the card then. It counts as ended without a recorded answer, like one whose goal was removed, or that was closed before the goal was approved. If lines are missing in the history and nobody knows when the goal left, the end of its card counts nowhere.
+- **Each thing counts in the period in which it happened,** with its whole time. A card from yesterday that you answer today is an answer of today, after a day. With a better text, a card keeps the time of the first one.
+- **The time until an agent has read an answer** is there only for answers in a card. If another session has read it again with `--take --again`, only that time is known.
+- **A gate waited without a card** if none was written until the goal left or the period ended. Each arrival counts, but a goal that comes back from an errand has not arrived again. Gates that open by themselves with `approve_if` are in it. The other gates have the time until their card was written.
+- **Cards that are over are deleted after 30 days.** If the period begins earlier than that, pefleet says that it does not know, and not that there were none.
 
 ### Comparing two periods
 
@@ -162,10 +182,13 @@ parked, per goal done                   2m13s        9s           -2m04s
 held up by parked goals, per goal done  5s           9s           +4s
 nobody worked while goals were there    11%          19%          +8 points
 
+CARDS                                   BEFORE       AFTER        DIFFERENCE
+gates without a card, per goal done     9m24s (52)   18m10s (78)  +8m46s
+
 AGAIN, PER 100 VISITS TO THE STEP       BEFORE       AFTER        DIFFERENCE
 sent back from await-review             2 (51)       8 (77)       +6
 
-(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.
+(N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
 ```
 
 Here, the line has moved from the step `suite` to the step `land`, and a goal waits as long as before.
@@ -173,6 +196,7 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
 - **Waiting, and the time for a person, are divided by the goals that got done,** because the periods can differ in length and in how many goals there were. A cause that has a line in one of the periods has its number in both.
 - **Work, fixes and goals sent back are divided by the visits to the step that ended in the period,** because not every goal has every step. A visit ends when the goal goes on, is sent back or leaves the queue. One that comes to a step again after a rejection makes another visit, so more rejections also mean more and shorter visits.
 - **Slots, and the time in which nobody worked, are parts of the period.** Numbers of goals are as they are.
+- **Cards and answers** are as they are, and so are the median and the longest time. Time at gates without a card is divided by the goals that got done. The block is missing if neither period had a card or a goal at a gate.
 - Everything is rounded, so the lines can miss the total by a few seconds.
 - What was 0 in both periods has no line. Suggestions and single goals are only in the answer about one period.
 - **It says so if it cannot tell whether anything is different:** fewer than 10 goals got done in a period, or it is unknown for more than a tenth of the time where goals were. The numbers are there all the same. If nothing is recorded for a period, there is nothing to compare.
@@ -194,7 +218,9 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
  "limits":[{"at":1797161280,"limit":4}],"done":[{"goal":"search","at":1797161913,"last_step":"land"}],
  "waiting":[{"before":"land","kind":"resource","name":"suite","used_by":"suite","holder":"working","slots_full":true,"secs":1797,"goals":["tags"]}],
  "in_line":{"start":1,"end":3},"slots":{"full_secs":5259,"ready_secs":3120},"not_started":{"waited_secs":4860,"end":2},
- "person":{"gate_secs":4736,"parked_secs":2949,"alone_secs":0,"waits":[{"goal":"search","step":"impl","state":"parked","secs":2899,"still":false}]},
+ "person":{"gate_secs":4736,"quick_secs":0,"quick_goals":0,"parked_secs":2949,"alone_secs":0,"waits":[{"goal":"search","step":"impl","state":"parked","quick_decision":false,"secs":2899,"still":false}]},
+ "cards":{"written":6,"answered":5,"decided":4,"to_answer":{"median_secs":550,"longest_secs":1035},"unanswered":0,"waiting":[{"name":"tags","goal":"tags","secs":980}],
+  "without_card":{"gates":2,"secs":1265,"longest_secs":760,"before_card_secs":510},"taken":1,"to_take":{"median_secs":40,"longest_secs":40},"not_taken":0},
  "steps":[{"step":"suite","ended":10,"working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
  "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
 ```
@@ -214,7 +240,8 @@ All times are in seconds since 1970, and durations in seconds. Those of several 
 | `in_line` | How many goals under way waited at the `start` and at the `end`. Those that had not started are in `not_started` |
 | `slots` | `full_secs` is how long all slots were taken, and `ready_secs` the part of it in which other goals had not started although those that they come `after` were done. Their resources may have been taken. `null` if that is not known for all of it. A goal that you add counts only from the next move of any goal on |
 | `not_started` | The goals that `ready_secs` is about. `waited_secs` is how long they waited while all slots were taken. Here, the time of several goals is added up, and in `ready_secs` it is not. `null` if `ready_secs` is. `end` is how many there were at the end of the period, also with free slots, or `null` if that is not known |
-| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts. `waits` says where goals waited for a person, the longest first: `goal`, `step`, `state` (`gate` or `parked`), `secs` in the period, with all visits together, and whether it waits there now (`still`), whenever the period ended. It adds up to the first two |
+| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `quick_secs` is the part of `gate_secs` for [quick decisions](PIPELINES.md#quick-decisions), and `quick_goals` the number of these goals. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts. `waits` says where goals waited for a person, the longest first: `goal`, `step`, `state` (`gate` or `parked`), `secs` in the period, with all visits together, whether that was for a quick decision (`quick_decision`), and whether it waits there now (`still`), whenever the period ended. It adds up to the first two |
+| `cards` | [How long decisions waited](#how-long-decisions-wait), see below. `null` if cards from this period may have been deleted, if the cards cannot be read, or if nothing is recorded |
 | `steps` | The steps at which goals were, see below |
 | `suggestions` | `kind` is `drop_step` (`step`, and `repeated_by` is the later one), `past_limit` (`step`), `raise_limit` (`limit` is the one at the end of the period) or `keep_limit` (the same). The last one says what not to do |
 
@@ -227,6 +254,19 @@ In `waiting`:
 | `used_by`, `holder` | The step of the goal that had the resource, and whether that was `working`, on an `errand` or `parked`. If several had it, the one that had been there longest. Otherwise `null` |
 | `slots_full` | Whether all slots were taken as well |
 | `secs`, `goals` | How long, and which goals |
+
+In `cards`:
+
+| Key | Meaning |
+|---|---|
+| `written`, `answered` | How many cards were written, and how many got their first answer. These need not be the same cards |
+| `decided` | The part of `answered` that was a decision about the goal, and no answer in the card |
+| `to_answer` | `median_secs` and `longest_secs` from a card to its first answer. `null` without an answer |
+| `unanswered` | How many cards ended in the period without a recorded answer |
+| `waiting` | The cards without an answer at the end of the period, the oldest first: `name`, `goal` (`null` for a question about none) and `secs` since it was written |
+| `without_card` | `gates` is how often a goal was at a gate without any card, `secs` how long in the period, and `longest_secs` the longest of them. `before_card_secs` is how long the others waited until their card was written |
+| `taken`, `to_take` | How many answers an agent has read, and `median_secs` and `longest_secs` from the answer to that. `null` if there were none |
+| `not_taken` | How many answers no agent had read at the end of the period |
 
 In `steps`:
 
@@ -258,11 +298,11 @@ In `numbers`:
 
 | Key | Meaning |
 |---|---|
-| `what` | `done`, `done_rate`, `done_after` (with `step`), `waited` (with `kind`, `name`, `used_by` and `holder` as in `waiting`), `waited_other`, `waited_total`, `in_line_start`, `in_line_end`, `worked` (with `step`), `slots_full`, `ready_end`, `waited_to_start`, `at_gates`, `parked`, `held_by_parked`, `alone`, `fixes` (with `step` and `check`) or `sent_back` (with `step`) |
-| `unit` | `goals`, `goals_per_day`, `percent_of_done`, `secs_per_done`, `secs_per_visit`, `percent_of_time` or `per_100_visits`. The visits are those to the step that ended in the period |
+| `what` | `done`, `done_rate`, `done_after` (with `step`), `waited` (with `kind`, `name`, `used_by` and `holder` as in `waiting`), `waited_other`, `waited_total`, `in_line_start`, `in_line_end`, `worked` (with `step`), `slots_full`, `ready_end`, `waited_to_start`, `at_gates`, `at_quick_gates` (only if one of the periods has such time), `parked`, `held_by_parked`, `alone`, `cards_written`, `cards_answered`, `answer_median`, `answer_longest`, `cards_waiting`, `cards_waiting_longest`, `take_median`, `take_longest`, `without_card`, `before_card` (those from `cards_written` on only if one of the periods had a card or a goal at a gate, or if its cards are not known), `fixes` (with `step` and `check`) or `sent_back` (with `step`) |
+| `unit` | `goals`, `cards`, `secs` (divided by nothing), `goals_per_day`, `percent_of_done`, `secs_per_done`, `secs_per_visit`, `percent_of_time` or `per_100_visits`. The visits are those to the step that ended in the period |
 | `before`, `after` | The values, rounded to whole numbers. `null` if a value is not known, or if there was nothing to divide by |
 | `difference` | `after` minus `before`, or `null` if one of them is |
-| `counts` | How many goals waited, or how many visits to the step ended, `before` and `after`. Each is `null` if nothing is recorded for that period. `null` as a whole for numbers about neither |
+| `counts` | How many goals waited, or how many visits to the step ended, `before` and `after`. For `answer_median` and `take_median` it is the number of answers, and for `without_card` that of the gates. Each is `null` if nothing is recorded for that period, or if its cards are not known. `null` as a whole for numbers about neither |
 
 All of these keys are always there. They can still change, because they are [not promised yet](STABILITY.md#not-yet). What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
 
@@ -274,7 +314,7 @@ All of these keys are always there. They can still change, because they are [not
 
 - **The graph at the top** shows how many records the workers wrote, with the newest on the right. The height of a column is their number in the minute before it, and the number at the top left is the end of the scale. An orange `▴` below it is a goal that got done at that time.
 - **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
-- **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal.
+- **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal. [Quick decisions](PIPELINES.md#quick-decisions) come first.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
 On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
@@ -299,6 +339,8 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 **Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
 
+With `--terminal-colors`, `top` takes the background, the text and the palette that you have chosen for your terminal, as [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) always does. A color means the same as before. But a palette has no shades, so what is old or over is only faint, what is new is not brighter, and panels have no tint.
+
 **Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. In names and texts, only these same characters are replaced.
 
 ### The diff of a goal
@@ -318,6 +360,7 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 - **pefleet knows a queue from the first start of its daemon.** The daemon leaves a note about where its queue is in `~/.local/state/pefleet/queues`, or below `XDG_STATE_HOME` if you have set that. If it cannot write the note, the log says so, and the daemon goes on. You can delete a note at any time, and the next start of the daemon writes it again.
 - Shown are the queue of the directory you are in, and those with a daemon or an open goal. If two projects have the same name, the directories above them come before it.
+- **The name of a queue** is that of its repository. With `PEFLEET_HOME` or outside of a repository, it is the directory above a home such as `.pefleet`, `.local/pefleet` or `.state`, and any other home has its own name. Of two queues in one project, the one that is not in `.pefleet` has its place behind the name, as in `web/.local`. [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) uses the same names and does not cut them.
 - **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. You are told why when `top` starts, and see it again when you quit.
 - `PEFLEET_*` variables in your environment do not count for the other queues. What you have set only in the environment of their daemon is not known, except for `PEFLEET_HOME`.
 - `top` looks for queues when it starts. Start it again to see one that is new.
@@ -372,7 +415,7 @@ A goal has these keys:
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
 | `done_at` | When it got done |
-| `needs_person` | What only a person can do, or `null`, as while the [conditions](GATES.md#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal), `dialog` (the worker is [at a dialog](OPERATING.md#a-worker-at-a-dialog) and has to be answered in its terminal, also during an errand) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
+| `needs_person` | What only a person can do, or `null`, as while the [conditions](GATES.md#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal), `dialog` (the worker is [at a dialog](OPERATING.md#a-worker-at-a-dialog) and has to be answered in its terminal, also during an errand) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, `commit` the one that the goal had when it got there, and `quick_decision` whether the gate needs only a [quick decision](PIPELINES.md#quick-decisions) |
 | `next_move` | Who has the next move at the gate, if a [follower](OPERATING.md#who-has-the-next-move) has said it, as in [`gates`](GATES.md#the-keys-of-gates). During an errand, it is what the follower said last, and `busy_with` says the rest. `needs_person` stays as it is |
 | `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot`, `check` (a check of the goal itself has to end) or `disk` (little disk space is left). Empty if the next round starts the goal |
 | `passed` | How often you have [put another goal ahead of it](OPERATING.md#changing-a-goal-in-the-queue), or `0`. It ends when the goal starts. Being passed because of [who goes first](CONCEPTS.md#who-goes-first) does not count |

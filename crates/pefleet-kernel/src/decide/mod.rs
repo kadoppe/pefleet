@@ -47,10 +47,19 @@ pub fn decide(
         Event::Follow {} => work.follow(),
         Event::Followed {
             asked,
+            name,
             goals,
             gone,
+            tips,
             broken,
-        } => work.followed(asked, goals, gone, broken.as_deref()),
+        } => work.followed(&follow::Followed {
+            asked,
+            name,
+            goals,
+            gone,
+            tips,
+            broken: broken.as_deref(),
+        }),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed {
@@ -203,7 +212,7 @@ pub fn decide(
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
-        Event::Reset { goal } => work.reset(goal)?,
+        Event::Reset { goal, commit } => work.reset(goal, commit)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
         Event::Add { goal, place, again } => work.add(goal, place.as_ref(), *again)?,
         Event::Change {
@@ -526,12 +535,17 @@ impl Work<'_> {
     /// Tell a person that a goal waits for them.
     fn announce_gate(&mut self, id: &str) {
         let (place, body) = self.gate_in_words(id);
-        self.log(format!("GATE {id}: waiting for a person at {place}"));
+        let what = self.goal(id).gate_waits_for();
+        self.log(format!("GATE {id}: waiting for {what} at {place}"));
         self.notify_gate(id, body);
     }
 
     fn notify_gate(&mut self, id: &str, body: String) {
-        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+        let title = match self.goal(id).needs_quick_decision() {
+            true => format!("pefleet: {id} needs a quick decision"),
+            false => format!("pefleet: {id} is waiting at a gate"),
+        };
+        self.notify(title, body);
     }
 
     /// The gate of a goal for the log, and for a notification

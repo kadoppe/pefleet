@@ -26,7 +26,7 @@ pub fn bars(values: &[usize]) -> String {
 }
 
 /// A curve of dots that stands on the last line, two values for each cell. `values` are between 0 and 1.
-fn curve(grid: &mut Grid, area: Area, values: &[f64], color: Color) {
+fn curve(grid: &mut Grid, look: &Look, area: Area, values: &[f64], color: Color) {
     const DOTS: [[u32; 4]; 2] = [[1, 2, 4, 64], [8, 16, 32, 128]];
     let used = &values[values.len().saturating_sub(2 * area.width)..];
     let rows = area.height * 4;
@@ -43,7 +43,7 @@ fn curve(grid: &mut Grid, area: Area, values: &[f64], color: Color) {
         if let Some(dots) = char::from_u32(0x2800 + bits).filter(|_| bits > 0) {
             let new = x as f64 / area.width as f64;
             let high = 1.0 - y as f64 / area.height as f64;
-            let color = mix(mix(color, BG, 0.55 - 0.5 * new), INK, 0.35 * high * new);
+            let color = look.brighter(mix(color, BG, 0.55 - 0.5 * new), 0.35 * high * new);
             grid.set(area.x + x, area.y + y, dots, color, None, false);
         }
     }
@@ -173,7 +173,7 @@ pub fn line(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: A
             let (mark, mut color) = mark(goal, column.color);
             let fresh = number(goal, "record_at").is_some_and(|at| look.now - at < 60);
             if mark == '●' && fresh {
-                color = mix(color, INK, 0.55);
+                color = look.brighter(color, 0.55);
             } else if mark == '●' {
                 color = mix(color, BG, 0.15);
             }
@@ -186,7 +186,7 @@ pub fn line(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: A
         for j in 0..wide - 2 {
             let moves = !look.still && !goals.is_empty();
             let (ch, color) = match moves && j % 7 == step {
-                true => ('▸', mix(column.color, INK, 0.4)),
+                true => ('▸', look.brighter(column.color, 0.4)),
                 false => ('╌', mix(column.color, BG, 0.68)),
             };
             grid.set(x + j, arrows, ch, color, None, false);
@@ -259,7 +259,7 @@ pub fn workers(
             &cut(name, 16 + more),
             look.of_goal(name, Style::bold(INK)),
         );
-        let x = way(grid, steps, goal, (area.x + 21 + more, y));
+        let x = way(grid, look, steps, goal, (area.x + 21 + more, y));
         let since = number(goal, "since").map_or(String::new(), |since| ago(look.now - since));
         let end = curve_x - 2;
         let mut left = end - columns(&since);
@@ -296,7 +296,7 @@ pub fn workers(
             width: curve_width,
             height: lines.min(2),
         };
-        curve(grid, curve_area, &values, here);
+        curve(grid, look, curve_area, &values, here);
     }
     let mut choices: Vec<Choice> = at_work[..shown].iter().map(|goal| of_goal(goal)).collect();
     if shown < at_work.len() {
@@ -313,7 +313,7 @@ fn of_goal(goal: &Value) -> Choice {
 }
 
 /// How far a goal is: a block for each step. Returns the column after it.
-fn way(grid: &mut Grid, steps: &Steps, goal: &Value, (x, y): (usize, usize)) -> usize {
+fn way(grid: &mut Grid, look: &Look, steps: &Steps, goal: &Value, (x, y): (usize, usize)) -> usize {
     let all = list(goal, "steps");
     let current = all.iter().position(|step| step["name"] == goal["step"]);
     let current = current.unwrap_or(0);
@@ -327,7 +327,7 @@ fn way(grid: &mut Grid, steps: &Steps, goal: &Value, (x, y): (usize, usize)) -> 
         let color = color(steps.kind(text(step, "name")));
         let (mark, color) = match n {
             _ if n < current => ("■", mix(color, BG, 0.25)),
-            _ if n == current => ("■", mix(color, INK, 0.55)),
+            _ if n == current => ("■", look.brighter(color, 0.55)),
             _ => ("·", DIM),
         };
         x = grid.put(x, y, &mark.repeat(wide), color);
@@ -359,6 +359,8 @@ pub struct Need<'a> {
     title: String,
     pub since: Option<i64>,
     pub holds_up: usize,
+    /// It waits at a gate for a quick decision.
+    pub quick: bool,
     pub why: String,
     /// Between these two where they are one sentence
     between: &'static str,
@@ -377,7 +379,7 @@ impl Need<'_> {
     }
 }
 
-/// What holds up most comes first, and then what has waited longest.
+/// Quick decisions come first, then what holds up most, and then what has waited longest.
 pub fn needs(object: &Value) -> Vec<Need<'_>> {
     let mut needs = Vec::new();
     for goal in list(object, "goals") {
@@ -407,10 +409,11 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
             title: text(goal, "goal").into(),
             since: number(need, "since"),
             holds_up: holds_up(goal),
+            quick: need["quick_decision"] == true,
             why: why.unwrap_or(default).into(),
         });
     }
-    needs.sort_by_key(|need| (std::cmp::Reverse(need.holds_up), need.since));
+    needs.sort_by_key(|need| (!need.quick, std::cmp::Reverse(need.holds_up), need.since));
     let is_one = object["queues"].is_null();
     let missing = |title: &str, between, why: String| Need {
         goal: None,
@@ -421,6 +424,7 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
         title: title.into(),
         since: None,
         holds_up: 0,
+        quick: false,
         why,
     };
     let mut first = Vec::new();
@@ -538,8 +542,13 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Ve
         } else {
             grid.put(x + 1, y, &since, MID) + 1
         };
-        if need.holds_up > 0 {
-            x = grid.put(x, y, &format!(" holds up {} ", need.holds_up), block(AMBER)) + 1;
+        if need.quick {
+            x = grid.put(x, y, " quick ", block(GREEN)) + 1;
+        }
+        let holds_up = format!(" holds up {} ", need.holds_up);
+        // Beside a long name, there is not always room for both blocks. This one is also in the view of the goal.
+        if need.holds_up > 0 && x + columns(&holds_up) <= end {
+            x = grid.put(x, y, &holds_up, block(AMBER)) + 1;
         }
         let (x, y) = if lines == 1 {
             (x, y)

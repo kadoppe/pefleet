@@ -277,3 +277,12 @@ fn shipped_files_are_found_from_the_executable() {
     assert_eq!(files::shipped(&build), dir.join("repository"));
     assert_eq!(files::shipped(Path::new("/no/such/file")), Path::new("/"));
 }
+
+#[test]
+fn a_relative_directory_for_verdicts_is_that_of_the_queue_wherever_it_is_used() {
+    let start = Start::new(&[]);
+    let set = [("PEFLEET_VERDICT_DIR".into(), "answers".into())];
+    let mut settings = Settings::from_values("/some/queue".into(), set.into()).unwrap();
+    settings.look_from(&start.given);
+    assert_eq!(settings.verdicts, Path::new("/some/queue/answers"));
+}

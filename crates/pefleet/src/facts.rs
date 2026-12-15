@@ -227,6 +227,14 @@ pub fn supply(
             let unmet = unmet(settings, goal)?;
             facts.git_silent |= unmet.is_none();
             facts.unmet = Some(unmet.unwrap_or_default());
+            let worktree = goal.text("worktree").filter(|_| goal.duty().any_branch);
+            facts.branch = worktree.and_then(|worktree| {
+                let repo = Repo {
+                    git: &settings.git_for_questions(),
+                    dir: Path::new(worktree),
+                };
+                repo.current_branch()
+            });
         }
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
         Need::Commit => {

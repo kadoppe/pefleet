@@ -23,12 +23,12 @@ use crate::drivers::disk::FileSystems;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
-use crate::drivers::program::{Program, before_fork};
+use crate::drivers::program::{Program, before_fork, quoted};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
 use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
-use crate::place::{self, Place, is_same, logical, quoted};
+use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::values::Values;
 
@@ -41,6 +41,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
+    ("PEFLEET_CARD_LANGUAGE", ""),
+    ("PEFLEET_CARD_CHECK", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_MIN_FREE_GB", "5"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -76,6 +78,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_TRACKER", ""),
     ("PEFLEET_TRACKER_PEOPLE", ""),
     ("PEFLEET_FOLLOW", ""),
+    ("PEFLEET_FOLLOW_APPROVES", "0"),
     (PROJECT, "1"),
 ];
 
@@ -253,6 +256,7 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
     settings.project_name = place.project();
+    settings.session = place.session();
     settings.here.clone_from(&place.here);
     settings.linked.clone_from(&place.linked);
     settings.given_home.clone_from(&place.given);
@@ -478,6 +482,8 @@ pub struct Settings {
     pub refusal: OnceLock<String>,
     /// What a person calls the project of this queue
     project_name: String,
+    /// What comes after `pefleet: ` in the name of the session about this queue
+    session: String,
     /// What it brings for everybody who works on it
     pub project: InUse,
     /// The settings that the person has given, also with an empty value
@@ -589,6 +595,7 @@ impl Settings {
             place: None,
             refusal: OnceLock::new(),
             project_name: place::project_in(&cwd),
+            session: place::project_in(&cwd),
             project,
             own,
             names_of_checks,
@@ -615,6 +622,7 @@ impl Settings {
                 min_free: read.count::<u64>("PEFLEET_MIN_FREE_GB")?.saturating_mul(GB),
                 goal_state: files::goal_state_pattern(&home),
                 follows: !read.text("PEFLEET_FOLLOW").is_empty(),
+                follow_approves: read.on("PEFLEET_FOLLOW_APPROVES"),
             },
             base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
@@ -685,6 +693,7 @@ impl Settings {
         });
         // `pefleet.conf` may have set relative ones.
         self.home = self.cwd.join(&self.home);
+        self.verdicts = self.cwd.join(&self.verdicts);
         self.kernel.goal_state = files::goal_state_pattern(&self.home);
         self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));
     }
@@ -698,9 +707,19 @@ impl Settings {
     pub fn session_name(&self) -> String {
         let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");
         if name.is_empty() {
-            return format!("pefleet: {}", self.project_name);
+            return format!("pefleet: {}", self.session);
         }
         name
+    }
+
+    /// The language in which the person wants to read cards, in their own words. Empty if they have not said it
+    pub fn card_language(&self) -> String {
+        Values(&self.values).text("PEFLEET_CARD_LANGUAGE")
+    }
+
+    /// The extension that looks at the text of a card before it is stored. Empty if there is none
+    pub fn card_check(&self) -> String {
+        Values(&self.values).text("PEFLEET_CARD_CHECK")
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a

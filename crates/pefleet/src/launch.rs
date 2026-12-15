@@ -1,6 +1,7 @@
 //! Creating the worker of a goal if there is none, and giving it the current step.
 
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::time::Duration;
 
 use pefleet_kernel::json::{get, items, text};
@@ -15,6 +16,8 @@ use crate::drivers::{
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
+use crate::files;
+use crate::request::Requests;
 use crate::settings::Settings;
 
 impl Engine {
@@ -177,16 +180,31 @@ impl Engine {
 
         // The setup can take long, and the arguments of the agent are in the queue.
         self.need_own_home_to_launch(id)?;
-        let harness = settings.harness();
-        let build = harness.build();
+        let build = settings.harness().build();
         let label = format!("pefleet:{id}");
-        let launch = harness.launch(goal_in(&queue, id)?.text("agent_args"));
-        let old = Handle::of(goal_in(&queue, id)?);
+        let goal = goal_in(&queue, id)?;
+        let old = Handle::of(goal);
+        // At the gate, a person would have to allow this first, and the goal would stop before it gets there.
+        let git = settings.git_for_questions();
+        let requests = Requests {
+            settings,
+            git: &git,
+        };
+        let launch = |allowed: &[String]| {
+            let own_args = goal.text("agent_args");
+            settings.harness().launch(own_args, allowed)
+        };
+        // Without a permission, a goal may stop before its gate. With one that the terminal cannot pass on, it would not start.
+        let mut allowed = requests.card_commands().to_vec();
+        allowed.retain(|command| {
+            let refused = terminal.refuses(&launch(slice::from_ref(command)));
+            refused.is_none()
+        });
         let opening = Opening {
             label: &label,
             dir: &prepared.dir,
             old: old.worker(),
-            launch: &launch,
+            launch: &launch(&allowed),
         };
         let checkout = prepared.worktree.as_ref().map(|made| Checkout {
             repo: &made.repo,
@@ -300,7 +318,7 @@ impl Failed {
 /// Why the agent of a goal cannot run in its terminal, if that is known before the launch
 pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let launch = settings.harness().launch(goal.text("agent_args"));
+    let launch = settings.harness().launch(goal.text("agent_args"), &[]);
     let why = terminal.refuses(&launch)?;
     Some(format!("{}: {why}", goal.id()))
 }
@@ -352,6 +370,7 @@ pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf
         branch: branch_of(settings, Some(goal), goal.id()),
         recorded: goal.text("worktree").map(PathBuf::from),
         may_stray: goal.may_stray(),
+        other_branches: files::other_branches(settings, goal),
         adopted: !goal.get("adopted").is_null(),
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),

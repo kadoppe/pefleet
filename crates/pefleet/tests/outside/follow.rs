@@ -7,11 +7,11 @@ use crate::common::{read, root, write};
 use crate::scene::{Scene, play_on_one_terminal};
 
 /// A goal at a gate, whose pull requests go into `develop` of `origin`
-fn at_gate(s: &mut Scene) {
+pub fn at_gate(s: &mut Scene) {
     at_gate_watched_by(s, &[]);
 }
 
-fn at_gate_watched_by(s: &mut Scene, watchers: &[&str]) {
+pub fn at_gate_watched_by(s: &mut Scene, watchers: &[&str]) {
     s.repository();
     s.git("remote add origin ../none");
     s.git("update-ref refs/remotes/origin/develop HEAD");
@@ -35,7 +35,7 @@ cat "$PEFLEET_HOME/says" 2>/dev/null || exit 30
 }
 
 /// What the follower says about the goal a
-fn says(s: &Scene, next: &str, text: &str, news: &[&str]) {
+pub fn says(s: &Scene, next: &str, text: &str, news: &[&str]) {
     let answer = json!({"goals": [{"goal": "a", "next": next, "text": text,
         "url": "https://h.invalid/o/r/pull/12", "news": news, "commit": null}]});
     write(&s.home().join("says"), &answer.to_string());
@@ -220,4 +220,146 @@ fn what_the_worker_could_repair_is_the_move_of_the_person_once_the_worker_is_gon
         let text = "#12 conflicts with its base, and there is no worker to repair it";
         assert_eq!(next["text"], text);
     });
+}
+
+/// A goal at a gate whose only pull request was merged on GitHub, as the shipped follower sees it
+fn merged_on_github(s: &mut Scene) {
+    at_gate(s);
+    s.set("PEFLEET_FOLLOW", "follow/github");
+    s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
+    s.git("remote set-url origin https://github.invalid/o/r.git");
+    let url = "https://github.invalid/o/r/pull/12";
+    write(
+        &s.goal_dir("a").join("prs.json"),
+        &json!([{"url": url}]).to_string(),
+    );
+    let pull = json!([{"url": url, "branch": "pefleet/a", "headRefOid": s.tip("pefleet/a").trim(),
+        "baseRefName": "develop", "state": "MERGED", "mergedAt": "2026-12-15T09:00:00Z"}]);
+    write(&s.stage.stub.join("gh.json"), &pull.to_string());
+}
+
+#[test]
+fn a_gate_opens_by_itself_once_everything_is_merged() {
+    play_on_one_terminal(|s| {
+        merged_on_github(s);
+        s.set("PEFLEET_TIDY", "0");
+        let commit = s.tip("pefleet/a").trim().to_string();
+        // Without the setting, the person is asked to approve it.
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        let list = s.run("list");
+        assert!(list.contains("#12 is merged, for "), "{list}");
+        assert!(list.contains("; approve it: "), "{list}");
+        assert!(!list.contains("does not open by itself"), "{list}");
+
+        s.run("wait --json");
+        s.set("PEFLEET_FOLLOW_APPROVES", "1");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        let opened: Value = serde_json::from_str(&s.run("opened --json")).unwrap();
+        assert_eq!(opened["source"], "follow/github", "{opened}");
+        assert_eq!(opened["commit"], commit);
+        assert_eq!(opened["said"], "follow/github: #12 is merged");
+        assert_eq!(s.notices(), 1, "only the gate");
+        let told = s.run("wait --json");
+        assert!(told.contains("\"opened\""), "{told}");
+        let list = s.run("list");
+        let note = "review opened without a person (follow/github)";
+        assert!(list.contains(note), "{list}");
+    });
+}
+
+#[test]
+fn a_gate_does_not_open_by_itself_for_a_person_who_wants_to_decide_or_for_a_new_commit() {
+    play_on_one_terminal(|s| {
+        merged_on_github(s);
+        s.set("PEFLEET_FOLLOW_APPROVES", "1");
+        s.run("ask-person a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        let list = s.run("list");
+        let why = "(does not open by itself: a person wants to decide)";
+        assert!(list.contains(why), "{list}");
+
+        // A follower that was asked before somebody has committed
+        s.edit("a", "ask_person", Value::Null);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        let answer = json!({"goals": [{"goal": "a", "next": "over", "text": "#12 is merged", "url": null,
+            "news": ["over:12"], "commit": s.tip("pefleet/a").trim()}]});
+        write(&s.home().join("says"), &answer.to_string());
+        let worktree = s.worktree("a");
+        s.git(&format!(
+            "-C {} commit -q --allow-empty -m more",
+            worktree.display()
+        ));
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        let list = s.run("list");
+        let why = "its branch is not at the commit that was merged";
+        assert!(list.contains(why), "{list}");
+    });
+}
+
+#[test]
+fn after_a_squash_the_worktree_and_the_place_go_and_the_branch_stays() {
+    play_on_one_terminal(|s| {
+        merged_on_github(s);
+        s.set("PEFLEET_FOLLOW_APPROVES", "1");
+        s.set("PEFLEET_TIDY", "0");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        // Its tokens are counted in the next round.
+        s.run("tick");
+        s.set("PEFLEET_TIDY", "1");
+        let list = s.run("list");
+        let note = "merged into develop, cleaned up in the next round";
+        assert!(list.contains(note), "{list}");
+
+        let worktree = s.worktree("a");
+        write(&worktree.join("mine.txt"), "not committed");
+        s.run("tick");
+        assert!(worktree.exists(), "it has a file that nobody has committed");
+        assert_eq!(s.closed(), 0);
+
+        std::fs::remove_file(worktree.join("mine.txt")).unwrap();
+        s.run("tidy");
+        assert!(s.has_left("a"), "{}", s.log());
+        assert!(!worktree.exists());
+        assert_eq!(s.closed(), 1);
+        assert!(s.has_branch("pefleet/a"));
+        let why = "it was merged into develop, but git cannot prove that. To delete it: git branch -D pefleet/a";
+        assert!(s.log().contains(why), "{}", s.log());
+    });
+}
+
+#[test]
+fn a_rejection_after_the_merge_is_not_overruled_by_it() {
+    for (back, text) in [("reject", " why"), ("reset", "")] {
+        play_on_one_terminal(|s| {
+            merged_on_github(s);
+            s.set("PEFLEET_FOLLOW_APPROVES", "1");
+            // The worker was asked for another commit at the gate, so the goal has not arrived with the one that was merged.
+            let worktree = s.worktree("a");
+            s.git(&format!(
+                "-C {} commit -q --allow-empty -m more",
+                worktree.display()
+            ));
+            let pulls = s.stage.stub.join("gh.json");
+            let mut pull: Value =
+                serde_json::from_str(&std::fs::read_to_string(&pulls).unwrap()).unwrap();
+            pull[0]["headRefOid"] = s.tip("pefleet/a").trim().into();
+            write(&pulls, &pull.to_string());
+            // A question, which needs no commit. The answer is only on the screen.
+            s.run(&format!("{back} a{text}"));
+            s.run("tick");
+            s.finish("a");
+            s.run("tick");
+            s.run("tick");
+            assert_eq!(s.status("a"), "gate", "{}", s.log());
+            let list = s.run("list");
+            let why = "the work has not changed since it was rejected or reset";
+            assert!(list.contains(why), "{list}");
+            assert!(worktree.exists());
+        });
+    }
 }

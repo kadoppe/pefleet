@@ -37,6 +37,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
+| `quick_decision` | For a gate: `true` says that the person needs only a minute there. See [Quick decisions](#quick-decisions) |
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
@@ -45,6 +46,20 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
 The paths in `done_when.artifacts` can contain `{{state}}` and `{{id}}`. In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
+
+### Quick decisions
+
+Some gates need a long review, and others only a short look, such as at the result of a trial. If they look the same, the short ones wait as long as the reviews. Mark them:
+
+```json
+{ "name": "decide", "type": "gate", "quick_decision": true, "note": "keep the result of the trial? {{state}}/result.md" }
+```
+
+- **What it does:** such goals come first in [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) and in NEEDS YOU of `top`, and `list` names them below its table. `inbox` and `list` leave them out while a [follower](OPERATING.md#who-has-the-next-move) says that the next move is not yours. The notification and `wait` say that it is a quick decision, and [`insights`](REPORTS.md#finding-the-bottleneck) has their time apart. It opens no gate, and changes nothing about slots, resources and the order in which goals run.
+- **When to use it:** if a minute is enough. If every gate has the mark, it says nothing. No shipped pipeline has it, because their gates are for reviews.
+- **If the gate is the last step,** `approve` ends the goal, whether you want to keep the result or not. `reject` sends the worker back to work, so it does not mean "drop it". What becomes of the branch is up to you.
+- If the goal comes [back to the gate](#back-to-the-gate) because somebody has to look again, it counts as a review.
+- **Goals in the queue keep their steps.** [`change --pipeline`](OPERATING.md#other-steps) brings the mark to a goal that has not reached the gate yet.
 
 ### Prompt files and rules
 
@@ -61,6 +76,10 @@ A prompt file is read when the step starts, so an edit of your own files applies
 The same placeholders count in the `note` of a gate, so it can say where a file of the goal is. They are replaced when pefleet shows the note, also in notifications and for other programs, and `queue.json` keeps the note as you wrote it. A request with a placeholder that has no value is not sent, but a note shows such a placeholder as it is. It also shows `{{target}}` as it is if the goal has no worktree. The notes of the shipped pipelines use this: those of `full-pr` and `full-trunk` name the file with the design, and those of `full-trunk` and `quick-trunk` the branch that the work goes to.
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
+
+### A card for the gate
+
+If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the ground rules, which stand at the end of every request, also of your own. So your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
 
 ### Shipped pipelines and checks
 
@@ -113,6 +132,16 @@ After a split, a fix may go only into the segment that it belongs to and the one
 If it fails although the last segment is complete, merge that one into the branch of the goal, and remove there too what was taken out on purpose. The check passes as soon as both have the same files. This happens if a review asks you to drop a whole file, or if the goal gets new work while only the segments have a fix.
 
 **What it cannot notice.** A later commit on a segment counts as a fix, also if it drops or spoils a part of a file. So does a merge that resolves a conflict wrongly, for example by taking the version of the trunk for a file that the goal has changed too. A lost file can pass for a renamed one if a similar file is new. And the check does not know about fixes: it wants the commits of one segment in the next, but not that a merge has kept what they changed.
+
+### A split goal that goes back
+
+If you reject a goal of `full-pr` to `impl` or an earlier step after its work was split, its segments and their pull requests stay as they are. They are now the state before your rejection:
+
+1. The worker goes on [on the branch of the goal](WORKTREES.md#a-goal-that-goes-back), and not on a segment. The branch of the goal can lack fixes that only the segments got, for example after a review. So the request for `impl` tells the worker to compare it with the last segment first, and to merge that one if it has such fixes.
+2. Until the goal has been through the step `pr` again, the pull requests do not show the new work, because only that step pushes it. Do not merge them in the meantime if your rejection is about what is in them.
+3. In `split`, the worker adds the new commits to the segments that they belong to, and merges each one into the next. So the step `pr` can update the same pull requests. If the work has to be divided differently, the worker uses new names. `split/check` then compares the last segment with the branch of the goal as before.
+
+This is what the shipped requests ask for. If you have your own `impl.md`, take the point about `segments.json` from the shipped one. A fix for a single segment needs no way back to `impl`: without `--to`, `reject` at `await-review` goes back to `verify`, which may work on the segments.
 
 ### Landing on the trunk
 

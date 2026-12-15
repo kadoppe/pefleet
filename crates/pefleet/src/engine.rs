@@ -51,12 +51,42 @@ impl From<String> for Failure {
     }
 }
 
+/// What keeps the queue from being used
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The queue can be read, but not locked or written.
+    Write,
+    Read,
+    /// It cannot be read, because a newer pefleet has written it.
+    Newer,
+    /// The file can be read, but the rules cannot work with what is in there.
+    Damaged,
+}
+
+/// The queue could not be used. This says what was found then, since another look can find something else.
+#[derive(Clone, Debug)]
+pub struct Fault {
+    pub trouble: Trouble,
+    pub why: String,
+}
+
+impl Fault {
+    pub fn new(trouble: Trouble, why: String) -> Self {
+        Fault { trouble, why }
+    }
+
+    /// For what goes wrong with the lock or with a write
+    pub fn write(why: String) -> Self {
+        Fault::new(Trouble::Write, why)
+    }
+}
+
 #[derive(Debug)]
 pub enum Refused {
     /// Nothing was decided.
     Kernel(Refusal),
     /// The queue could not be locked, read or replaced, so it is as it was.
-    NoQueue(String),
+    NoQueue(Fault),
     /// It could not be read under the lock, and nobody has looked a second time yet.
     Unreadable(String),
     Failure(Failure),
@@ -64,10 +94,13 @@ pub enum Refused {
 
 impl Refused {
     /// What is wrong with the queue, if that is the reason. Then the same can work later.
-    pub fn outage(&self) -> Option<&str> {
+    pub fn outage(&self) -> Option<Fault> {
         match self {
-            Refused::NoQueue(why) | Refused::Unreadable(why) => Some(why),
-            Refused::Kernel(refusal) if refusal.kind == Kind::Damaged => Some(&refusal.text),
+            Refused::NoQueue(fault) => Some(fault.clone()),
+            Refused::Unreadable(why) => Some(Fault::new(Trouble::Read, why.clone())),
+            Refused::Kernel(refusal) if refusal.kind == Kind::Damaged => {
+                Some(Fault::new(Trouble::Damaged, refusal.text.clone()))
+            }
             Refused::Kernel(_) | Refused::Failure(_) => None,
         }
     }
@@ -113,17 +146,6 @@ pub struct Engine {
     sleeper: Option<Sleeper>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Trouble {
-    /// The queue can be read, but not locked or written.
-    Write,
-    Read,
-    /// It cannot be read, because a newer pefleet has written it.
-    Newer,
-    /// The file can be read, but the rules cannot work with what is in there.
-    Damaged,
-}
-
 /// The queue cannot be used, and the log says so.
 struct Outage {
     since: Time,
@@ -162,7 +184,7 @@ impl Engine {
     pub fn write_sleep(&self) {
         let news = self.sleeper.as_ref().and_then(Sleeper::news);
         if news.is_some()
-            && let Ok(lock) = self.store.lock()
+            && let Ok(lock) = self.lock()
         {
             let _ = self.write_sleep_in(&lock);
         }
@@ -181,7 +203,8 @@ impl Engine {
         let Ok(decision) = decide(&queue, &event, &self.settings.kernel, now()) else {
             return Ok(());
         };
-        lock.replace(&decision.queue).map_err(Refused::NoQueue)?;
+        lock.replace(&decision.queue)
+            .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
         sleeper.is_written(&news);
         for effect in decision.effects {
             if let Effect::Log(text) = effect {
@@ -191,9 +214,10 @@ impl Engine {
         Ok(())
     }
 
-    /// For the daemon: it has lost its home also if only the content is gone.
-    pub fn hold_on_to(&mut self, file: PathBuf) {
-        self.anchor = (file.clone(), number_of(&file).ok());
+    /// For the daemon: it has lost its home also if only the content is gone. `number` is that of the file which it has
+    /// open. By now, another one can be at the path.
+    pub fn hold_on_to(&mut self, file: PathBuf, number: Option<(u64, u64)>) {
+        self.anchor = (file, number);
     }
 
     /// Has the home been removed, moved or replaced since this process began? Then nothing more is to be done in it.
@@ -205,9 +229,31 @@ impl Engine {
         }
     }
 
+    /// Was there a home when this process began, and is it lost?
+    fn has_lost_its_home(&self) -> bool {
+        self.anchor.1.is_some() && self.is_lost()
+    }
+
     /// Should a round begin nothing more? Either this process has to end, or its home is another one.
     pub fn is_over(&self) -> bool {
-        self.settings.stopped() || (self.anchor.1.is_some() && self.is_lost())
+        self.settings.stopped() || self.has_lost_its_home()
+    }
+
+    /// The lock of the queue, but only if that is still the queue of our home. Whatever changes the queue gets the lock
+    /// here and not from the [`Store`].
+    ///
+    /// It asks once it has the lock, because an answer from before would say nothing about the home that the lock is in.
+    /// If somebody replaces the home afterwards, the lock goes with the old one, and [`Locked::replace`] refuses, also if
+    /// the new one is a copy with a lock in it.
+    pub fn lock(&self) -> Result<Locked<'_>, String> {
+        let lock = self.store.lock()?;
+        if self.has_lost_its_home() {
+            let home = self.settings.home.display();
+            return Err(format!(
+                "{home} has been removed, moved or replaced meanwhile, so nothing is written there"
+            ));
+        }
+        Ok(lock)
     }
 
     /// The queue, for whatever a round does. Nobody hears of one that can be read again a moment later. In an outage,
@@ -225,17 +271,18 @@ impl Engine {
         if self.outage().as_ref().is_some_and(was_unusable) && found.as_ref().is_ok_and(is_usable) {
             self.end_outage();
         }
-        found.map_err(Refused::NoQueue)
+        found.map_err(|why| Refused::NoQueue(Fault::new(Trouble::Read, why)))
     }
 
     /// What is wrong with the queue now, whether or not it can be written
-    fn unusable(&self) -> Option<(Trouble, String)> {
+    fn unusable(&self) -> Option<Fault> {
         let why = match self.store.read() {
-            Ok(queue) => return Some((Trouble::Damaged, queue.check_usable().err()?)),
+            Ok(queue) => return Some(Fault::new(Trouble::Damaged, queue.check_usable().err()?)),
             Err(why) => why,
         };
         let newer = self.store.json().is_ok_and(|queue| is_of_newer(&queue));
-        Some((if newer { Trouble::Newer } else { Trouble::Read }, why))
+        let trouble = if newer { Trouble::Newer } else { Trouble::Read };
+        Some(Fault::new(trouble, why))
     }
 
     /// Decide on the queue as it is under the lock, and write the result. `before_write` gets the new queue
@@ -247,7 +294,8 @@ impl Engine {
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
         let settled = loop {
-            let lock = self.store.lock().map_err(Refused::NoQueue)?;
+            let refused = |why| Refused::NoQueue(Fault::write(why));
+            let lock = self.lock().map_err(refused)?;
             let settled = self.settle_in(&lock, event, before_write);
             drop(lock);
             match settled {
@@ -264,7 +312,7 @@ impl Engine {
         settled
     }
 
-    /// The same for a caller that has the lock and keeps it.
+    /// The same for a caller that has the lock from [`Engine::lock`] and keeps it.
     pub fn settle_in(
         &self,
         lock: &Locked,
@@ -282,7 +330,8 @@ impl Engine {
         } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;
         if queue != before {
-            lock.replace(&queue).map_err(Refused::NoQueue)?;
+            lock.replace(&queue)
+                .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
             // Under the same lock, so that the lines are in the order of the decisions
             let moves = moves(&before, &queue, event, now);
             let lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
@@ -298,30 +347,44 @@ impl Engine {
 
     /// Tell the person that the queue cannot be used, once until it can be again. False if the home has been
     /// removed, moved or replaced: then the round ends, and so does the daemon.
-    pub fn tell_outage(&self, why: &str) -> bool {
+    ///
+    /// `fault` is what the caller has come across. It can be gone by now, and then nobody hears of it. But nobody can see
+    /// by looking at the queue whether it can be written, so for that, the word of the caller counts.
+    pub fn tell_outage(&self, fault: &Fault) -> bool {
         if self.is_lost() {
             return false;
         }
         let about = |outage: &Outage| (outage.trouble, outage.why.clone());
         let known = self.outage().as_ref().map(about);
-        let mut now = self.unusable();
-        // As for a file that cannot be read, nobody hears of a damage that is gone a moment later.
-        if known.is_none() && matches!(now, Some((Trouble::Damaged, _))) {
-            now = self.pause(SECOND_LOOK).then(|| self.unusable()).flatten();
-            if now.is_none() {
-                return true;
-            }
+        // If nothing is wrong with the queue to look at, a write that has failed still counts.
+        let is_write = fault.trouble == Trouble::Write;
+        let look = || self.unusable().or_else(|| is_write.then(|| fault.clone()));
+        let mut now = look();
+        let is_unreadable = |found: &Fault| matches!(found.trouble, Trouble::Read | Trouble::Newer);
+        // Nobody hears of what is gone a moment later. [`Engine::read`] has waited for that moment already, and for a
+        // write that fails, there is nothing to look at.
+        let needs_second_look = |now: &Fault| match now.trouble {
+            Trouble::Write => false,
+            Trouble::Damaged => true,
+            Trouble::Read | Trouble::Newer => !is_unreadable(fault),
+        };
+        if known.is_none() && now.as_ref().is_some_and(needs_second_look) {
+            now = self.pause(SECOND_LOOK).then(look).flatten();
         }
         // One outage can turn into another, such as when a person edits the queue while the disk is full, or repairs one
         // of two damaged goals.
-        let is_other = |now: &Option<(Trouble, String)>| match (&known, now) {
-            (Some((Trouble::Damaged, then)), Some((Trouble::Damaged, why))) => then != why,
-            (Some((then, _)), Some((trouble, _))) => then != trouble,
-            _ => false,
+        let is_other = |now: &Fault| match &known {
+            Some((Trouble::Damaged, then)) if now.trouble == Trouble::Damaged => *then != now.why,
+            Some((then, _)) => *then != now.trouble,
+            None => false,
         };
-        if is_other(&now) && self.pause(SECOND_LOOK) {
-            now = self.unusable();
+        if now.as_ref().is_some_and(is_other) && self.pause(SECOND_LOOK) {
+            now = look();
         }
+        // It has been repaired since the caller looked. If there was an outage, the next look ends it.
+        let Some(now) = now else {
+            return true;
+        };
         let is_new = known.is_none() || is_other(&now);
         let (is_due, text) = {
             let mut outage = self.outage();
@@ -329,7 +392,7 @@ impl Engine {
                 let since = outage
                     .as_ref()
                     .map_or_else(crate::engine::now, |old| old.since);
-                let (trouble, why) = now.unwrap_or((Trouble::Write, why.into()));
+                let Fault { trouble, why } = now;
                 *outage = Some(Outage {
                     since,
                     why,
@@ -373,20 +436,20 @@ impl Engine {
 
     /// The same for an answer, and give it some time before another try: nobody would come back with the answer. False
     /// if this process should not wait any longer. What was found out before may be wrong by then.
-    pub fn outlast(&self, why: &str) -> bool {
+    pub fn outlast(&self, fault: &Fault) -> bool {
         const AT_LEAST: Duration = Duration::from_millis(100);
         !self.settings.stopped()
-            && self.tell_outage(why)
+            && self.tell_outage(fault)
             && self.pause(self.settings.tick.max(AT_LEAST))
             // Somebody may have put another home there meanwhile.
-            && self.tell_outage(why)
+            && self.tell_outage(fault)
     }
 
     /// The queue for an answer, which waits until it can be read.
     pub fn read_at_last(&self) -> Result<Queue, Refused> {
         loop {
             match self.read() {
-                Err(Refused::NoQueue(why)) if self.outlast(&why) => {}
+                Err(Refused::NoQueue(fault)) if self.outlast(&fault) => {}
                 found => return found,
             }
         }
@@ -397,10 +460,12 @@ impl Engine {
     pub fn read_goal_at_last(&self, id: &str) -> Result<Queue, Refused> {
         loop {
             let queue = self.read_at_last()?;
-            match queue.check_goal(id) {
-                Err(why) if !self.outlast(&why) => return Err(Refused::NoQueue(why)),
-                Err(_) => {}
-                Ok(()) => return Ok(queue),
+            let Err(why) = queue.check_goal(id) else {
+                return Ok(queue);
+            };
+            let fault = Fault::new(Trouble::Damaged, why);
+            if !self.outlast(&fault) {
+                return Err(Refused::NoQueue(fault));
             }
         }
     }
@@ -417,17 +482,18 @@ impl Engine {
             return;
         }
         let works = || {
-            let lock = self.store.lock()?;
-            let queue = lock.read()?;
+            let lock = self.lock().map_err(Fault::write)?;
+            let found = |trouble| move |why| Fault::new(trouble, why);
+            let queue = lock.read().map_err(found(Trouble::Read))?;
             // Nothing is written to a damaged one either.
-            queue.check_usable()?;
-            lock.replace(&queue)
+            queue.check_usable().map_err(found(Trouble::Damaged))?;
+            lock.replace(&queue).map_err(Fault::write)
         };
         match works() {
             Ok(()) => self.end_outage(),
             // A person may not have heard of it yet.
-            Err(why) => {
-                self.tell_outage(&why);
+            Err(fault) => {
+                self.tell_outage(&fault);
             }
         }
     }
@@ -495,6 +561,16 @@ impl Engine {
         if std::io::stderr().is_terminal() {
             return None;
         }
+        self.session_around()
+    }
+
+    /// Does the environment say that an agent has opened this? Also if a person sits there by now, because nobody can tell
+    /// the two apart then.
+    pub fn is_of_agent(&self) -> bool {
+        self.session_around().is_some()
+    }
+
+    fn session_around(&self) -> Option<String> {
         let given = &self.settings.given.as_ref()?.environment;
         let variable = |name: &str| given.get(OsStr::new(name))?.to_str().map(String::from);
         self.settings.harness().asker(&variable)

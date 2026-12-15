@@ -14,7 +14,7 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
 use crate::drivers::Presence;
-use crate::engine::{Engine, Failure, Refused, now, write_entry};
+use crate::engine::{Engine, Failure, Fault, Refused, Trouble, now, write_entry};
 use crate::project::{self, Standing};
 use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
@@ -99,13 +99,14 @@ impl Engine {
     /// the round tries again.
     pub(crate) fn look(&self) -> Option<Queue> {
         let found = self.read().and_then(|queue| {
-            queue.check_usable().map_err(Refused::NoQueue)?;
+            let damaged = |why| Refused::NoQueue(Fault::new(Trouble::Damaged, why));
+            queue.check_usable().map_err(damaged)?;
             Ok(queue)
         });
-        if let Some(why) = found.as_ref().err().and_then(Refused::outage)
+        if let Some(fault) = found.as_ref().err().and_then(Refused::outage)
             && !self.settings.stopped()
         {
-            self.tell_outage(why);
+            self.tell_outage(&fault);
         }
         found.ok()
     }
@@ -326,7 +327,7 @@ impl Engine {
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
         self.notice_sleep();
-        self.hold_on_to(files::lock_file(&self.settings.home));
+        self.hold_on_to(files::lock_file(&self.settings.home), post.number());
         let pid = process::id();
         let config = &self.settings.kernel;
         let (limit, places) = (config.max_parallel, &config.places);
@@ -456,7 +457,7 @@ impl Engine {
                             self.log(&format!(
                                 "RUN waiting: cannot be cleaned up yet: {}. To take a goal out of the queue as it is: {}",
                                 with_reasons(&staying),
-                                self.settings.command("rm ID")
+                                self.settings.command("rm ID --keep")
                             ));
                         }
                         named = staying.unmerged;

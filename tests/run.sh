@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=241-1290030853
+GENERAL_TESTS=239-123831561
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -1069,15 +1069,6 @@ terminal_test_clean_finishes_a_removal_that_was_cut_off() {
   ok quiet git rev-parse --verify refs/heads/pefleet/a
 }
 
-test_rm_keeps_worktree_and_branch() {
-  setup_repo
-  quiet p add a "A"
-  behave a commit:from-a.txt
-  quiet p tick; quiet p tick
-  has "$(p rm a)" "are kept"
-  ok test -d "$WT/a"
-}
-
 # --- Steps --------------------------------------------------------------------
 terminal_test_steps_run_in_order() {
   quiet p add a "build the search feature" --steps-file "$(steps_file '[
@@ -1756,7 +1747,7 @@ test_wait_tells_what_happened_between_two_calls() {
   before=$(cat "$PEFLEET_HOME/queue.json" "$log")
   has "$(p wait --json --timeout-min 0 | tee "$T/news")" '"goal":"a"'
   eq "gate a,park b" "$(jq -r '"\(.event) \(.goal)"' "$T/news" | sort | paste -sd, -)"
-  ok jq -es --argjson start "$start" 'all(keys == ["at", "event", "goal", "text"] and .at >= $start and .at <= now and .text != "")' "$T/news"
+  ok jq -es --argjson start "$start" 'all(keys == ["at", "event", "goal", "quick_decision", "text"] and .at >= $start and .at <= now and .text != "")' "$T/news"
   eq "timeout -" "$(news)" "nothing is told twice"
   eq "$before" "$(cat "$PEFLEET_HOME/queue.json" "$log")" "waiting changes neither the queue nor the log"
   has "$(p wait --timeout-min 0)" "a (gate for "; has "$(p wait --timeout-min 0)" "no daemon is running"
@@ -3522,13 +3513,6 @@ test_tidy_waits_for_an_errand() {
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "final", "type": "gate", "watch": ["ci"]}]')"
   behave a commit:a.txt; quiet p tick; quiet p tick; eq gate "$(status a)"; note a
   quiet p approve a; eq "done" "$(status a)"; broken_build; behave a working; quiet p tick; ok has_field a .errand; merged a; echo "idle 50" > "$STUB/agents/pf-a"; quiet p tidy; whole a "its worker is on an errand"
-}
-
-test_tidy_keeps_work_that_was_taken_over() {
-  existing_work; quiet adopt final --worktree "$OLD"; quiet p approve x; git merge -q feature/x
-  quiet p tick; eq "x: taken over: clean it yourself" "$(p tidy 2>/dev/null)"; ok test -d "$OLD"; eq "done" "$(status x)"
-  ok quiet p clean x; quiet p tick; eq "" "$(status x)"; ok has_branch feature/x
-  has "$(log)" "the branch feature/x is kept: pefleet did not create it"
 }
 
 test_tidy_keeps_branches_that_others_use() {

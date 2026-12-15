@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::common::{root, script, write};
-use crate::scene::play_only_on;
+use crate::scene::{Scene, play_only_on};
 use crate::worktrees::{has_gone, is_whole, merged};
 
 /// The agents go on without Orca, so nothing may happen to their goals until it is back.
@@ -92,17 +92,22 @@ fn a_worker_without_a_terminal_keeps_only_its_own_worktree() {
     });
 }
 
+/// Orca starts the agents, and its answers about that are lost.
+fn lose_the_place_of_workers(s: &mut Scene) {
+    let fake = root().join("tests/fake-orca");
+    let lossy = s.stage.stub.join("orca-lossy");
+    let text = "#!/bin/bash\n[ \"$1 $2\" != 'terminal create' ] || { 'FAKE' \"$@\" >/dev/null; exit 1; }\nexec 'FAKE' \"$@\"\n";
+    script(&lossy, &text.replace("FAKE", fake.to_str().unwrap()));
+    s.set("PEFLEET_ORCA", lossy.to_str().unwrap());
+}
+
 /// Orca has started the agent, and its answer was lost. So the queue names no place, and the agent is in the worktree.
 #[test]
 fn a_worktree_stays_while_an_agent_without_a_known_place_runs() {
     play_only_on("orca", |s| {
         s.repository();
         s.set("PEFLEET_WATCH_SECS", "0");
-        let fake = root().join("tests/fake-orca");
-        let lossy = s.stage.stub.join("orca-lossy");
-        let text = "#!/bin/bash\n[ \"$1 $2\" != 'terminal create' ] || { 'FAKE' \"$@\" >/dev/null; exit 1; }\nexec 'FAKE' \"$@\"\n";
-        script(&lossy, &text.replace("FAKE", fake.to_str().unwrap()));
-        s.set("PEFLEET_ORCA", lossy.to_str().unwrap());
+        lose_the_place_of_workers(s);
         s.run("add a 'Do it'");
         s.run("tick");
         assert_eq!(s.status("a"), "park");
@@ -121,6 +126,30 @@ fn a_worktree_stays_while_an_agent_without_a_known_place_runs() {
         s.run("tick");
         s.run("tick");
         has_gone(s, "a");
+    });
+}
+
+/// Only an agent that was taken over too goes on without its worktree. This worker is one that pefleet has started.
+#[test]
+fn the_worktree_of_work_that_was_taken_over_stays_while_a_worker_runs_in_it() {
+    play_only_on("orca", |s| {
+        s.repository();
+        s.steps(&json!([{"name": "impl", "prompt": "I"}]));
+        let place = s.existing_work("old");
+        lose_the_place_of_workers(s);
+        s.run(&format!(
+            "adopt a A --steps-file steps.json --branch old --worktree {place} --at impl"
+        ));
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert!(s.goal("a")["workspace"].is_null());
+        s.run("done a");
+        let said = s.refused("clean a");
+        assert!(said.contains("its worker still runs"), "{said}");
+        assert!(s.dir().join(&place).exists());
+        s.worker_exits("a");
+        s.run("clean a");
+        assert!(!s.dir().join(&place).exists());
     });
 }
 
@@ -154,7 +183,7 @@ fn pefleet_ends_while_orca_looks_for_a_worktree() {
     });
 }
 
-/// `rm` forgets the worker and its reports, and the agent goes on.
+/// `rm --keep` forgets the worker and its reports, and the agent goes on.
 #[test]
 fn removed_and_added_again_a_goal_gets_no_second_agent() {
     play_only_on("orca", |s| {
@@ -163,7 +192,7 @@ fn removed_and_added_again_a_goal_gets_no_second_agent() {
         s.behave("a", "working");
         s.run("tick");
         s.edit("a", "status", json!("park"));
-        s.run("rm a");
+        s.run("rm a --keep");
         s.run("add a 'Do it again'");
         s.run("tick");
         assert_eq!(s.status("a"), "park");
@@ -193,5 +222,21 @@ fn doctor_says_what_orca_lacks() {
         s.terminal_answers(false);
         let said = s.refused("doctor");
         assert!(said.contains("- Orca is not running\n"), "{said}");
+    });
+}
+
+/// The permission for `pefleet card` has the path in it, and no goal needs that permission to start.
+#[test]
+fn a_home_that_orca_cannot_pass_on_stops_no_goal() {
+    play_only_on("orca", |s| {
+        s.repository();
+        let home = s.stage.dir.join("my$queue");
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        s.run("init");
+        s.run("add a 'Do it'");
+        s.behave("a", "working");
+        s.run("tick");
+        let list = s.run("list");
+        assert!(list.contains("running"), "{list}");
     });
 }

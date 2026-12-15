@@ -365,12 +365,35 @@ impl Repo<'_> {
         }
     }
 
+    /// Do two commits have the same files? `None` if git does not say.
+    pub fn same_files(&self, one: &str, other: &str) -> Option<bool> {
+        match self
+            .git
+            .code(&self.args(&["diff-tree", "--quiet", one, other]))
+        {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
     /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
     pub fn is_on_a_ref(&self, commit: &str) -> bool {
         let refs = ["refs/heads", "refs/remotes", "refs/tags"];
         let mut args = vec!["for-each-ref", "--count=1", "--contains", commit];
         args.extend(refs);
         self.ask(&args).is_some()
+    }
+
+    /// How many commits this one has in its history that no branch, remote-tracking branch or tag contains, apart from
+    /// this branch. `None` if git does not answer.
+    pub fn commits_only_on(&self, commit: &str, branch: Option<&str>) -> Option<usize> {
+        let but = branch.map(|branch| format!("--exclude={branch}"));
+        let mut args = vec!["rev-list", "--count", commit, "--not"];
+        // It counts for the next option only.
+        args.extend(but.as_deref());
+        args.extend(["--branches", "--remotes", "--tags"]);
+        self.ask(&args)?.parse().ok()
     }
 
     /// False at the top of a bare repository.

@@ -205,7 +205,14 @@ impl Scene {
         Daemon(start(command, &said))
     }
 
-    /// The same for a test that sends it signals, see [`spawn_with_usual_signals`]
+    /// Start `wait`. It ends with the test at the latest.
+    #[track_caller]
+    pub fn wait_in_background(&self) -> Daemon {
+        let said = File::create(self.stage.stub.join("wait.said")).unwrap();
+        Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
     #[track_caller]
     pub fn daemon_with_usual_signals(&self) -> Daemon {
         let (mut command, said) = self.run_in_background();
@@ -671,6 +678,17 @@ exec git \"$@\"",
         write(&stub.join("agents").join(&name), "idle 1");
     }
 
+    /// In Herdr, an agent that a person has started in this directory. It is idle.
+    #[track_caller]
+    pub fn agent_of_a_person(&self, name: &str, pane: &str, dir: &str) {
+        self.agent_comes(name, pane);
+        self.stage.agent(name, "idle 1");
+        let dir = self.dir().join(dir).canonicalize().unwrap();
+        let stub = &self.stage.stub;
+        write(&stub.join("cwd").join(name), dir.to_str().unwrap());
+        write(&stub.join("out").join(name), "");
+    }
+
     /// What the stand-in for Herdr was asked so far
     pub fn terminal_calls(&self) -> Vec<String> {
         self.stage.calls("calls.log")
@@ -880,7 +898,7 @@ impl Drop for Daemon {
 }
 
 /// The executable that cargo has built for these tests, or the one that a person names, as for `tests/run.sh`
-fn under_test() -> PathBuf {
+pub fn under_test() -> PathBuf {
     named("PEFLEET_UNDER_TEST").unwrap_or_else(executable)
 }
 

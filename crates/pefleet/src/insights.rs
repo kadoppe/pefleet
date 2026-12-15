@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use pefleet_kernel::Time;
+use pefleet_kernel::card_times::Spread;
 use pefleet_kernel::compare::{Comparison, DONE_MIN, Number, Side, Unit, What, Why};
 use pefleet_kernel::insights::{
     AGAIN, CAUSE_SECS, GOALS_MIN, Holder, Insights, Kind, Period, Suggestion, WhyNot,
@@ -10,6 +11,7 @@ use pefleet_kernel::insights::{
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::times::State;
 
+use crate::cards::KEPT;
 use crate::engine::{local_time, seconds};
 use crate::list::{align, escape};
 use crate::state::span;
@@ -73,7 +75,9 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     lines.push(slots(found));
     lines.extend(not_started(found));
     lines.push(person(found));
+    lines.extend(quick(found));
     lines.extend(longest(found));
+    lines.extend(cards(found));
     lines.extend(again(found));
     let (not_now, to_try): (Vec<&Suggestion>, Vec<&Suggestion>) = found
         .suggestions
@@ -259,6 +263,18 @@ fn person(found: &Insights) -> String {
     line
 }
 
+/// The part of the time at gates that a person could have ended in a minute
+fn quick(found: &Insights) -> Option<String> {
+    let person = &found.person;
+    (person.quick_secs > 0).then(|| {
+        format!(
+            "        {} of the time at gates was for quick decisions ({})",
+            fmt_secs(person.quick_secs),
+            plural(person.quick_goals, "goal")
+        )
+    })
+}
+
 /// Where a person was waited for longest
 fn longest(found: &Insights) -> Vec<String> {
     let waits = found.person.waits.iter().take(LONGEST);
@@ -269,7 +285,11 @@ fn longest(found: &Insights) -> Vec<String> {
                 _ => "at the gate",
             };
             let still = if wait.still { ", still there" } else { "" };
-            let place = format!("{} {place} {}{still}", wait.goal, wait.step);
+            let quick = match wait.quick_decision {
+                true => ", a quick decision",
+                false => "",
+            };
+            let place = format!("{} {place} {}{quick}{still}", wait.goal, wait.step);
             vec![fmt_secs(wait.secs), place]
         })
         .collect();
@@ -278,6 +298,89 @@ fn longest(found: &Insights) -> Vec<String> {
         .lines()
         .map(|line| format!("        {line}"))
         .collect()
+}
+
+/// How long decisions waited, as far as the cards say. Nothing if there was nothing to write a card about
+fn cards(found: &Insights) -> Vec<String> {
+    let Some(cards) = &found.cards else {
+        return vec![format!("CARDS   {}", unknown_cards("this time"))];
+    };
+    let after = |count: usize, spread: Option<Spread>| {
+        let spread = spread.map(|spread| {
+            let median = fmt_secs(spread.median_secs);
+            match count {
+                1 => format!(" after {median}"),
+                _ => format!(
+                    " after {median} (median), {} at most",
+                    fmt_secs(spread.longest_secs)
+                ),
+            }
+        });
+        spread.unwrap_or_default()
+    };
+    let without = &cards.without_card;
+    let mut lines = Vec::new();
+    if cards.written + cards.answered > 0 {
+        let (written, answered) = (cards.written, cards.answered);
+        let after = after(answered, cards.to_answer);
+        lines.push(format!("{written} written, {answered} answered{after}"));
+    }
+    if cards.decided > 0 {
+        lines.push(format!(
+            "{} of these answers: a decision about the goal, such as an approval",
+            cards.decided
+        ));
+    }
+    if cards.unanswered > 0 {
+        lines.push(format!(
+            "{} ended without a recorded answer, perhaps after one in the chat",
+            cards.unanswered
+        ));
+    }
+    if let Some(oldest) = cards.waiting.first() {
+        let count = cards.waiting.len();
+        let secs = fmt_secs(oldest.secs);
+        let name = &oldest.name;
+        lines.push(match count {
+            1 => format!("1 had no answer at the end: {name}, for {secs}"),
+            _ => format!("{count} had no answer at the end, the oldest for {secs}: {name}"),
+        });
+    }
+    if cards.taken > 0 {
+        let answers = plural(cards.taken, "answer");
+        let after = after(cards.taken, cards.to_take);
+        lines.push(format!("{answers} read by an agent{after}"));
+    }
+    if cards.not_taken > 0 {
+        let answers = plural(cards.not_taken, "answer");
+        lines.push(format!("{answers} not read by an agent at the end"));
+    }
+    if without.gates > 0 {
+        let gates = plural(without.gates, "gate");
+        let (secs, longest) = (fmt_secs(without.secs), fmt_secs(without.longest_secs));
+        lines.push(match without.gates {
+            1 => format!("1 gate waited {secs} without a card"),
+            _ => format!("{gates} waited {secs} without a card, {longest} at most"),
+        });
+    }
+    if without.before_card_secs > 0 {
+        lines.push(format!(
+            "Gates with a card waited {} until it was written",
+            fmt_secs(without.before_card_secs)
+        ));
+    }
+    let heads = ["CARDS"].into_iter().chain(std::iter::repeat(""));
+    let lines = heads.zip(lines);
+    lines
+        .map(|(head, line)| format!("{head:<8}{line}"))
+        .collect()
+}
+
+fn unknown_cards(time: &str) -> String {
+    format!(
+        "not known for {time}: some cannot be read, or were deleted {} days after they were closed",
+        KEPT / 86400
+    )
 }
 
 /// What was done more than once
@@ -350,13 +453,17 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
 // --- Two periods ------------------------------------------------------------------
 
 /// The blocks of the table, in the order in which the kernel has the numbers
-const BLOCKS: [&str; 5] = [
+const BLOCKS: [&str; 6] = [
     "GOALS",
     "WAITED, PER GOAL DONE",
     "WORKED, PER VISIT TO THE STEP",
     "SLOTS, READY AND PERSON",
+    "CARDS",
     "AGAIN, PER 100 VISITS TO THE STEP",
 ];
+
+/// The position of that about cards
+const CARDS: usize = 4;
 
 /// The numbers of two periods side by side. `asked` has them as they were typed.
 pub fn compared_in_words(found: &Comparison, asked: [Period; 2], history: &Path) -> String {
@@ -424,6 +531,12 @@ pub fn compared_in_words(found: &Comparison, asked: [Period; 2], history: &Path)
             lines.push(format!("Incomplete: {}", gap(name, found)));
         }
     }
+    for (_, name, found, _) in sides {
+        if found.cards.is_none() {
+            let time = format!("the time {name}");
+            lines.push(format!("Cards: {}", unknown_cards(&time)));
+        }
+    }
     let mut rows: Vec<Vec<String>> = Vec::new();
     for (block, head) in BLOCKS.iter().enumerate() {
         let numbers = found.numbers.iter();
@@ -442,14 +555,23 @@ pub fn compared_in_words(found: &Comparison, asked: [Period; 2], history: &Path)
     let table = align(&rows);
     lines.extend(table.lines().map(String::from));
     lines.push(String::new());
-    lines.push("(N) is the number of goals that waited, or of visits that ended. - is not known, or there is nothing to divide by.".into());
+    lines.push("(N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.".into());
     let lines = lines.iter().map(|line| escape(line) + "\n");
     lines.collect()
 }
 
 /// Something that happened in neither period needs no row.
 fn is_shown(number: &Number) -> bool {
-    let nothing = (number.before, number.after) == (Some(0), Some(0));
+    let nothing = match label(&number.what).0 {
+        // No answer, so there is no time until it either
+        CARDS => {
+            let counts = number.counts.map(|counts| [counts.before, counts.after]);
+            let mut counts = counts.into_iter().flatten().flatten();
+            let values = [number.before, number.after];
+            values.into_iter().flatten().all(|value| value == 0) && counts.all(|count| count == 0)
+        }
+        _ => (number.before, number.after) == (Some(0), Some(0)),
+    };
     !nothing || matches!(number.what, What::Done | What::WaitedTotal)
 }
 
@@ -474,11 +596,22 @@ fn label(number: &What) -> (usize, String) {
         What::ReadyEnd => (3, "ready to start at the end"),
         What::WaitedToStart => (3, "waited to start, per goal done"),
         What::AtGates => (3, "at gates, per goal done"),
+        What::AtQuickGates => (3, "for quick decisions, per goal done"),
         What::Parked => (3, "parked, per goal done"),
         What::HeldByParked => (3, "held up by parked goals, per goal done"),
         What::Alone => (3, "nobody worked while goals were there"),
-        What::Fixes { step, check } => return (4, format!("{check} asked for a fix in {step}")),
-        What::SentBack { step } => return (4, format!("sent back from {step}")),
+        What::CardsWritten => (CARDS, "written"),
+        What::CardsAnswered => (CARDS, "answered"),
+        What::AnswerMedian => (CARDS, "from card to answer, median"),
+        What::AnswerLongest => (CARDS, "from card to answer, longest"),
+        What::CardsWaiting => (CARDS, "without an answer at the end"),
+        What::CardsWaitingLongest => (CARDS, "the oldest of these"),
+        What::TakeMedian => (CARDS, "from answer to agent, median"),
+        What::TakeLongest => (CARDS, "from answer to agent, longest"),
+        What::WithoutCard => (CARDS, "gates without a card, per goal done"),
+        What::BeforeCard => (CARDS, "gates until their card, per goal done"),
+        What::Fixes { step, check } => return (5, format!("{check} asked for a fix in {step}")),
+        What::SentBack { step } => return (5, format!("sent back from {step}")),
     };
     (block, text.into())
 }
@@ -511,8 +644,8 @@ fn row(number: &Number) -> Vec<String> {
 /// A value with its unit. `percent` is what stands behind a percentage.
 fn amount(unit: Unit, value: i64, percent: &str) -> String {
     match unit {
-        Unit::Goals | Unit::GoalsPerDay | Unit::Per100Visits => value.to_string(),
-        Unit::SecsPerDone | Unit::SecsPerVisit => fmt_secs(value),
+        Unit::Goals | Unit::Cards | Unit::GoalsPerDay | Unit::Per100Visits => value.to_string(),
+        Unit::Secs | Unit::SecsPerDone | Unit::SecsPerVisit => fmt_secs(value),
         Unit::PercentOfDone | Unit::PercentOfTime => format!("{value}{percent}"),
     }
 }

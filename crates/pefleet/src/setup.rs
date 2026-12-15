@@ -11,10 +11,11 @@ use serde_json::json;
 
 use crate::chain::{Chain, Halt, goal_in};
 use crate::drivers::git::Repo;
-use crate::drivers::program::{End, Program, Run};
+use crate::drivers::leftovers::{self, Marks};
+use crate::drivers::program::{End, Program, Run, quoted};
 use crate::engine::{Engine, now};
-use crate::place::quoted;
 use crate::settings::Setup;
+use crate::tidy;
 
 impl Engine {
     /// Run the setup, if there is one and it has not succeeded in this worktree yet. Never in one that was
@@ -43,7 +44,8 @@ impl Engine {
         let adopted = get(goal.get("adopted"), "worktree");
         if !adopted.is_null() && adopted == goal.get("worktree") {
             self.log(&format!(
-                "INFO {id}: this worktree was taken over, so setup does not run"
+                "INFO {id}: this worktree was {}, so setup does not run",
+                tidy::taken_over(goal)
             ));
             return Ok((queue, None));
         }
@@ -63,11 +65,12 @@ impl Engine {
         emptied.map_err(|error| format!("cannot write {}: {error}", log.display()))?;
         let shown: String = one_line(&command).chars().take(200).collect();
         let git = settings.git_for_questions();
-        let status = || {
-            let dir = worktree;
-            Repo { git: &git, dir }.hear_status()
+        let repo = Repo {
+            git: &git,
+            dir: worktree,
         };
-        let before = status();
+        let before = repo.hear_status();
+        let there = leftovers::before(&repo, &left_behind(goal));
         self.log(&format!("SETUP {id}: started (from the {from}): {shown}"));
         let start = now();
         let end = Run {
@@ -94,7 +97,7 @@ impl Engine {
 
         // Files made by the setup that git does not ignore end up in the worker's commits or block completion
         // (no uncommitted changes). This does not stop the goal, but it leaves a trace.
-        let after = status();
+        let after = repo.hear_status();
         let mut dirty = Vec::new();
         if code == 0
             && let (Ok(before), Ok(after)) = (before, after)
@@ -107,6 +110,14 @@ impl Engine {
                 dirty.join(", ")
             ));
         }
+        // Also after a failure: the next run finds these files, and would take them for the work of somebody.
+        let left = there.and_then(|there| leftovers::after(&repo, &there));
+        let left = left.unwrap_or_else(|why| {
+            self.log(&format!(
+                "WARN {id}: cannot remember which files the setup has left, so they can keep the worktree: {why}"
+            ));
+            Marks::new()
+        });
         let mut record = Map::new();
         for (key, value) in [
             ("command", json!(command)),
@@ -123,6 +134,9 @@ impl Engine {
         if !dirty.is_empty() {
             record.insert("dirty".into(), json!(dirty));
         }
+        if !left.is_empty() {
+            record.insert("left".into(), json!(left));
+        }
         let queue = self.learn(id, seen, Fact::Setup(record))?;
         if code == 0 {
             self.log(&format!("SETUP {id}: succeeded ({secs}s)"));
@@ -138,6 +152,12 @@ impl Engine {
         let why = format!("{what}: {shown}. End of the output: {last}. Full output: {log}");
         Ok((queue, Some(why)))
     }
+}
+
+/// The files that the setup has left in the worktree of a goal although git does not ignore them, as they were then
+pub fn left_behind(goal: &Goal) -> Marks {
+    let left = get(goal.get("setup_run"), "left");
+    serde_json::from_value(left.clone()).unwrap_or_default()
 }
 
 fn program(home: &Path, goal: &Goal, worktree: &Path, workdir: &Path) -> Program {

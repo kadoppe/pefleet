@@ -5,6 +5,7 @@
 //!
 //! `spec/` at the top of the repository describes the rules as data, and `tests/spec.rs` runs that.
 
+pub mod card_times;
 pub mod cards;
 pub mod compare;
 pub mod config;

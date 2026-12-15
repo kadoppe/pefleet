@@ -7,6 +7,7 @@ use crate::common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -142,6 +143,11 @@ fn followed() -> Value {
     let mut fixing = said(json!("worker"), "checks fail on #19", url(19), 600, 60);
     fixing["errand"] = errand;
     fixing["token"] = json!("0a1b");
+    let mut merged = said(json!("over"), "#21 is merged", url(21), 7_230, 60);
+    merged["errand"] = fixing["errand"].clone();
+    merged["token"] = json!("0a1c");
+    let mut held = said(json!("over"), "#22 is merged", url(22), 7_230, 60);
+    held["next_move"]["held"] = json!("a person wants to decide");
     let pushes = json!({"steps": [{"name": "work", "prompt": "x"}, {"name": "review", "type": "gate"},
         {"name": "land", "prompt": "x", "push": true}]});
     json!([
@@ -177,7 +183,9 @@ fn followed() -> Value {
             json!({}),
             said(json!("over"), "all 3 are merged", Value::Null, 7_230, 60)
         ),
+        gate("held", note.clone(), held),
         gate("fixing", json!({"watch": ["github/ci"]}), fixing),
+        gate("merged", json!({"watch": ["github/ci"]}), merged),
         gate("asked", note.clone(), json!({})),
         gate(
             "nothing",
@@ -196,7 +204,29 @@ fn followed() -> Value {
             )
         ),
         gate("pushes", json!({}), pushes),
+        gate("quick", json!({"quick_decision": true}), json!({})),
+        gate(
+            "not-now",
+            json!({"quick_decision": true}),
+            said(json!("others"), "#23 waits for bob", Value::Null, 7_530, 60)
+        ),
     ])
+}
+
+/// More goals that need only a quick decision than the line about them names, behind a review
+fn quick() -> Value {
+    let since = |n: i64| json!({"gate_since": now() - 11_550 - 60 * n});
+    let mark = json!({"quick_decision": true, "note": "keep it?"});
+    let mut goals = vec![gate("review", json!({}), json!({}))];
+    goals.extend((1..=6).map(|n| gate(&format!("trial-{n}"), mark.clone(), since(n))));
+    goals.push(gate(
+        "again",
+        mark.clone(),
+        json!({"look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}}),
+    ));
+    let errand = json!({"key": "k", "watcher": "ci", "text": "fix", "at": 5, "sent_at": 6});
+    goals.push(gate("errand", mark, json!({"errand": errand})));
+    json!(goals)
 }
 
 /// What becomes of a goal without its worker, if errands may start a new one
@@ -249,6 +279,7 @@ fn what_people_see_of_a_queue() {
         ("gates", gates()),
         ("goals without their workers", lost()),
         ("gates with a follower", followed()),
+        ("quick decisions", quick()),
         ("running goals", running()),
     ] {
         let stage = Stage::new();
@@ -263,7 +294,7 @@ fn what_people_see_of_a_queue() {
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         let new = match title {
             "goals without their workers" => "PEFLEET_ERRAND_NEW_WORKER=1\n",
-            "gates with a follower" => "PEFLEET_FOLLOW=follow/x\n",
+            "gates with a follower" => "PEFLEET_FOLLOW=follow/x\nPEFLEET_FOLLOW_APPROVES=1\n",
             _ => "",
         };
         write(
@@ -624,6 +655,35 @@ fn what_insights_says() {
     history::append(&stage.home(), &parked).unwrap();
     text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
 
+    // Among the gates is one that its pipeline calls a quick decision. No such goal is done in the earlier period.
+    let end = at("2026-12-12 20:40:00");
+    let gates = [("r1", false), ("r2", false), ("trial", true)];
+    let gates: Vec<Value> = gates
+        .iter()
+        .flat_map(|(goal, quick)| {
+            let at_gate = json!({"at": begin, "event": "arrive", "goal": goal, "was": null, "since": null, "step": "look",
+                "index": 1, "of": 2, "gate": true, "quick_decision": quick, "resources": [], "state": "gate",
+                "commit": null, "ready": 0});
+            let done = json!({"at": end, "event": "done", "goal": goal, "was": "look/gate", "since": begin, "step": "look",
+                "index": 1, "of": 2, "gate": true, "resources": [], "state": null, "commit": null, "ready": 0});
+            [at_gate, done]
+        })
+        .collect();
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &gates).unwrap();
+    let both = [
+        "insights",
+        "--compare-since",
+        "2026-12-12 20:10",
+        "--compare-until",
+        "2026-12-12 20:30",
+        "--since",
+        "2026-12-12 20:30",
+        "--until",
+        "2026-12-12 20:50",
+    ];
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:50"), &both]);
+
     // A line is missing for most of the time.
     let mut lines = busy_hours(at("2026-12-12 20:10:00"));
     lines.retain(|line| line["at"].as_i64().unwrap() < at("2026-12-12 20:40:00"));
@@ -660,6 +720,7 @@ fn what_insights_says() {
         "slots",
         "not_started",
         "person",
+        "cards",
         "steps",
         "suggestions",
     ];
@@ -864,6 +925,104 @@ fn what_insights_says_about_few_goals() {
     minute[4] = "2026-12-12 20:01";
     let text = session(&stage, "herdr", &[&period, &minute]);
     expect("insights-few.txt", &text);
+}
+
+/// How long decisions waited: goals at gates with and without a card, and questions. The times are near the present,
+/// because pefleet does not know all cards that are older than a month.
+#[test]
+fn what_insights_says_about_cards() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let begin = now() - 7200;
+    let home = stage.home().canonicalize().unwrap();
+    let line = |at: i64, event: &str, goal: &str, came: Option<i64>| {
+        json!({"at": begin + at, "event": event, "goal": goal, "was": came.map(|_| "look/gate"),
+            "since": came.map(|at| begin + at), "step": "look", "index": 1, "of": 2, "gate": true, "resources": [],
+            "state": if came.is_some() { Value::Null } else { json!("gate") }, "commit": null, "ready": 0})
+    };
+    let lines = [
+        line(0, "arrive", "search", None),
+        line(0, "arrive", "tags", None),
+        line(60, "arrive", "export", None),
+        line(1500, "done", "tags", Some(0)),
+        line(1920, "done", "search", Some(0)),
+        line(3660, "done", "export", Some(60)),
+    ];
+    history::append(&stage.home(), &lines).unwrap();
+    let cards = stage.dir.join("state-home/pefleet/cards");
+    let file = |name: &str,
+                home: &str,
+                gate: Option<i64>,
+                asked: i64,
+                answers: &[[i64; 2]],
+                closed: Option<i64>| {
+        let answers: Vec<Value> = answers
+            .iter()
+            .map(|[at, taken]| json!({"answer": "text", "text": "Secret", "at": begin + at, "via": "", "taken_at": begin + taken}))
+            .collect();
+        let stop = gate.map(|since| json!({"why": "gate", "gate": "look", "since": begin + since}));
+        let card = json!({"name": name, "title": "Secret", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+            "goal": gate.map(|_| name), "stop": stop, "home": home, "from": "", "asked_at": begin + asked, "answers": answers});
+        let key = pefleet::cards::key(&serde_json::from_value(card.clone()).unwrap());
+        let path = match closed {
+            Some(at) => cards.join(format!("closed/{key}.{}.json", begin + at)),
+            None => cards.join(format!("{key}.json")),
+        };
+        write(&path, &card.to_string());
+    };
+    let here = home.to_str().unwrap();
+    // This one was only closed when somebody wrote the next.
+    file("search", here, Some(0), 120, &[], Some(3000));
+    file("release", here, None, 600, &[[1200, 1260]], Some(1300));
+    file("chat", here, None, 600, &[], Some(900));
+    file("colors", here, None, 3000, &[], None);
+    file("push", here, None, 3900, &[[4200, 9000]], None);
+    file("other", "/another/queue", None, 600, &[], None);
+
+    let time = |at: i64| pefleet::engine::local_time(begin + at);
+    let (start, middle, end) = (time(0), time(3600), time(5400));
+    let later = ["insights", "--since", &middle, "--until", &end];
+    let both = [&later[..], &["--compare-since", &start]].concat();
+    let commands: [&[&str]; 3] = [
+        &["insights", "--since", &start, "--until", &middle],
+        &later,
+        &both,
+    ];
+    let mut text = session(&stage, "herdr", &commands);
+    let found = run(&stage, "herdr", &[&both[..], &["--json"]].concat(), "").out;
+    let found: Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(
+        found["before"]["cards"]["to_answer"],
+        json!({"median_secs": 1200, "longest_secs": 1800})
+    );
+    assert_eq!(
+        found["after"]["cards"]["waiting"],
+        json!([{"name": "colors", "goal": null, "secs": 2400}])
+    );
+
+    // Cards of that time may have been deleted.
+    let old = json!({"at": begin - 40 * 86400, "event": "run", "pid": 1, "version": "0.12.0", "limit": 2});
+    history::append(&stage.home(), &[old]).unwrap();
+    let long = [&later[..], &["--compare-since", "35d"]].concat();
+    for words in [&["insights", "--since", "35d"], &long[..]] {
+        let said = run(&stage, "herdr", words, "").out;
+        let said: Vec<&str> = said
+            .lines()
+            .filter(|line| line.contains("not known for"))
+            .collect();
+        text += &format!("{}\n", said.join("\n"));
+    }
+    // Nobody knows anything about cards that cannot be read.
+    fs::remove_dir_all(&cards).unwrap();
+    write(&cards, "");
+    let said = run(&stage, "herdr", &later, "");
+    assert_eq!(said.code, Some(0));
+    assert!(said.err.contains("cannot read"), "{}", said.err);
+    assert!(said.out.contains("CARDS   not known"), "{}", said.out);
+    for (time, name) in [(start, "START"), (middle, "MIDDLE"), (end, "END")] {
+        text = text.replace(&time, name);
+    }
+    expect("insights-cards.txt", &text);
 }
 
 /// The same with tokens: stored, read from a session, and unknown
@@ -1417,8 +1576,8 @@ fn how_an_agent_gets_its_old_name_back() {
     let mut moved = goal("moved", json!({"name": "old"}));
     moved["workspace"] = "w1".into();
     let goals = json!([
-        goal("named", json!({"name": "old"})),
-        goal("unnamed", json!({"name": null})),
+        goal("named", json!({"name": "old", "pane": "block:named"})),
+        goal("unnamed", json!({"name": null, "pane": "block:unnamed"})),
         goal("gone", json!({"name": "old"})),
         moved
     ]);
@@ -1593,6 +1752,8 @@ fn what_a_worker_is_sent() {
     let new = json!({"step": 3, "status": "gate", "errand": errand, "attempts": {"impl": 1}, "new_worker": true});
     let nowhere = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "status": "gate", "errand": errand,
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
+    let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
+        {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1606,6 +1767,12 @@ fn what_a_worker_is_sent() {
             "And then\nthis\n",
         ),
         ("any branch", scene.goal(json!({"step": 2})), What::Step, ""),
+        (
+            "a gate with a note comes next, and nothing after it",
+            before_gate,
+            What::Step,
+            "",
+        ),
         ("an errand", scene.goal(at_gate), What::Errand, found),
         (
             "an errand for an agent that was taken over",
@@ -1646,6 +1813,27 @@ fn what_a_worker_is_sent() {
         scene.request(&scene.goal(json!({})), What::Nudge, "Hello"),
         Ok("Hello".into())
     );
+}
+
+/// From its own worktree, a worker finds the queue of that repository, but not that of another one.
+#[test]
+fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
+    let mut scene = Scene::new();
+    let goal = scene.goal(json!({"step": 2}));
+    let named = format!(
+        "\nPEFLEET_HOME={} pefleet card --goal a ",
+        scene.stage.home().display()
+    );
+    for (queue_of, finds) in [("repo", true), ("other", false)] {
+        let dir = scene.stage.dir.join(queue_of);
+        if !finds {
+            repository(&dir);
+        }
+        scene.settings.cwd = dir;
+        let request = scene.request(&goal, What::Step, "").unwrap();
+        assert_eq!(request.contains("\npefleet card --goal a "), finds);
+        assert_eq!(request.contains(&named), !finds, "{request}");
+    }
 }
 
 /// Claude Code 2.1.346 ran a request that began with `!` in a shell, with all its rules.
@@ -1711,6 +1899,41 @@ fn a_worker_learns_where_its_worktree_is() {
         request.contains(&format!("The worktree is on a detached HEAD {back}")),
         "{request}"
     );
+}
+
+#[test]
+fn a_worker_learns_where_else_its_goal_has_worked() {
+    let scene = Scene::new();
+    let file = scene.stage.home().join("goals/a/segments.json");
+    let told = |goal: &Value| {
+        let request = scene.request(goal, What::Step, "").unwrap();
+        let (_, rest) = request.split_once("other branches: ")?;
+        Some(rest.split_once(". ").unwrap().0.to_string())
+    };
+    let goal = scene.goal(json!({"other_branches": ["one", "gone"]}));
+    for name in ["one", "two"] {
+        run_git(&scene.stage.dir.join("repo"), &["branch", name]);
+    }
+    assert_eq!(told(&goal).as_deref(), Some("one"));
+    // A worker writes this file, so anything can be in it.
+    let segments = json!({"segments": [{"branch": "pefleet/a"}, {"branch": "two"}, {"branch": "one"}, {"branch": 1}, 2, {"branch": "x\ny"}]});
+    write(&file, &segments.to_string());
+    assert_eq!(told(&goal).as_deref(), Some("one, two"));
+    assert_eq!(told(&scene.goal(json!({"step": 2}))), None);
+    for broken in ["", "no json", "[]", r#"{"segments": 1}"#] {
+        write(&file, broken);
+        assert_eq!(told(&scene.goal(json!({}))), None);
+    }
+    // Nobody writes into it, so reading it would take for ever.
+    fs::remove_file(&file).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(told(&goal).as_deref(), Some("one"));
 }
 
 #[test]
@@ -1977,4 +2200,15 @@ fn what_an_extension_learns_about_its_goal() {
     }
     let text = text.replace(&*root().to_string_lossy(), "ROOT");
     expect("environment.txt", &plain(&stage, &text));
+}
+
+/// A tracker and a follower can call pefleet too, and nothing that was set stands in for the real one.
+#[test]
+fn an_extension_without_a_goal_learns_which_pefleet_runs_it() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[("PEFLEET_PROGRAM", "/another/one")]);
+    let all = extension::environment_without_goal(&settings);
+    let last = all.iter().rfind(|(name, _)| name == "PEFLEET_PROGRAM");
+    let value = last.and_then(|(_, value)| value.as_ref());
+    assert_eq!(value.unwrap(), &*settings.executable);
 }

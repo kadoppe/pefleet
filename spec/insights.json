@@ -1688,6 +1688,48 @@
     ]
   },
   {
+    "name": "the time at gates for quick decisions is a part of that at gates. A line of an older pefleet does not say it, and an errand does not count. Of a goal that the history does not know, the queue says it",
+    "steps": [
+      {"name": "work"},
+      {"name": "decide", "type": "gate", "quick_decision": true}
+    ],
+    "lines": [
+      [0, "a", "arrive", "decide", "gate", {"quick_decision": true}],
+      [0, "b", "arrive", "decide", "gate"],
+      [100, "a", "errand", "decide", "errand"],
+      [150, "a", "return", "decide", "gate", {"quick_decision": true}],
+      [400, "b", "done", "decide", null],
+      [500, "a", "done", "decide", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "as_of": 1000,
+        "goals": [{"id": "c", "prompt": "x", "status": "gate", "step": 1, "gate_since": 900}],
+        "expect": {
+          "person": {
+            "gate_secs": 950,
+            "quick_secs": 550,
+            "quick_goals": 2,
+            "waits": [
+              {"goal": "a", "secs": 450, "quick_decision": true, "still": false},
+              {"goal": "b", "secs": 400, "quick_decision": false, "still": false},
+              {"goal": "c", "secs": 100, "quick_decision": true, "still": true}
+            ]
+          }
+        }
+      }
+    ],
+    "compares": [
+      {
+        "before": [0, 450],
+        "after": [450, 600],
+        "has": [{"what": "at_quick_gates", "unit": "secs_per_done", "before": 400, "after": 50}]
+      }
+    ]
+  },
+  {
     "name": "where a person was waited for, the longest first: all visits of a goal to a gate count together, without its errands. Whether it is still there is about now, also if it came back after the period",
     "steps": [
       {"name": "work"},
@@ -2286,6 +2328,195 @@
           {"what": "held_by_parked", "unit": "secs_per_done", "before": 0, "after": null, "difference": null, "counts": null}
         ],
         "lacks": [{"what": "worked", "step": "look"}]
+      }
+    ]
+  },
+  {
+    "name": "cards: a question is answered in its card, and a gate or a park also by what is done to the goal. A goal has a card from the moment when it was written until the goal leaves, also after an errand, but not when it comes back later",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}, {"name": "land"}],
+    "lines": [
+      [900, "decided", "arrive", "look", "gate"],
+      [1000, "errand", "arrive", "look", "gate"],
+      [1000, "gone", "park", "work", "parked"],
+      [1000, "text", "arrive", "look", "gate"],
+      [1000, "none", "arrive", "look", "gate"],
+      [1100, "decided", "approve", "land", "working"],
+      [1100, "errand", "errand", "look", "errand"],
+      [1200, "errand", "return", "look", "gate"],
+      [1300, "none", "approve", "land", "working"],
+      [1300, "gone", "remove", "work", null],
+      [1400, "errand", "reject", "work", "working"],
+      [1500, "errand", "arrive", "look", "gate"]
+    ],
+    "cards": [
+      {"name": "decided", "gate": "look", "since": 900, "asked": 910, "closed": 1800},
+      {"name": "errand", "gate": "look", "since": 1000, "asked": 1250, "closed": 1800},
+      {"name": "gone", "since": 1000, "asked": 1100, "closed": 1800},
+      {"name": "text", "gate": "look", "since": 1000, "asked": 1000, "answers": [[1060, 1080]], "closed": 1100},
+      {"name": "text", "gate": "look", "since": 1000, "asked": 1100},
+      {"name": "old", "question": true, "asked": 500, "answers": [[1500, null]]},
+      {"name": "chat", "question": true, "asked": 1200, "closed": 1400},
+      {"name": "open", "question": true, "asked": 1600},
+      {"name": "later", "question": true, "asked": 1900, "answers": [[2100, 2110]]},
+      {"name": "new", "question": true, "asked": 2200}
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2000,
+        "expect": {"cards": {
+          "written": 7, "answered": 4, "decided": 2, "to_answer": {"median_secs": 170, "longest_secs": 1000}, "unanswered": 2,
+          "waiting": [{"name": "text", "goal": "text", "secs": 900}, {"name": "open", "goal": null, "secs": 400}, {"name": "later", "goal": null, "secs": 100}],
+          "without_card": {"gates": 2, "secs": 800, "longest_secs": 500, "before_card_secs": 150},
+          "taken": 1, "to_take": {"median_secs": 20, "longest_secs": 20}, "not_taken": 1
+        }}
+      },
+      {
+        "from": 2000,
+        "to": 2300,
+        "expect": {"cards": {
+          "written": 1, "answered": 1, "decided": 0, "to_answer": {"median_secs": 200, "longest_secs": 200}, "unanswered": 0,
+          "waiting": [{"name": "text", "goal": "text", "secs": 1200}, {"name": "open", "goal": null, "secs": 700}, {"name": "new", "goal": null, "secs": 100}],
+          "without_card": {"gates": 1, "secs": 300, "longest_secs": 300, "before_card_secs": 0},
+          "taken": 1, "to_take": {"median_secs": 10, "longest_secs": 10}, "not_taken": 1
+        }}
+      }
+    ],
+    "compares": [
+      {
+        "before": [1000, 2000],
+        "after": [2000, 2300],
+        "has": [
+          {"what": "cards_written", "unit": "cards", "before": 7, "after": 1, "difference": -6},
+          {"what": "cards_answered", "unit": "cards", "before": 4, "after": 1},
+          {"what": "answer_median", "unit": "secs", "before": 170, "after": 200, "difference": 30, "counts": {"before": 4, "after": 1}},
+          {"what": "answer_longest", "unit": "secs", "before": 1000, "after": 200},
+          {"what": "cards_waiting", "unit": "cards", "before": 3, "after": 3},
+          {"what": "cards_waiting_longest", "unit": "secs", "before": 900, "after": 1200},
+          {"what": "take_median", "unit": "secs", "before": 20, "after": 10, "counts": {"before": 1, "after": 1}},
+          {"what": "take_longest", "unit": "secs", "before": 20, "after": 10},
+          {"what": "without_card", "unit": "secs_per_done", "before": null, "after": null, "counts": {"before": 2, "after": 1}},
+          {"what": "before_card", "unit": "secs_per_done", "before": null, "after": null}
+        ]
+      }
+    ]
+  },
+  {
+    "name": "cards: every way to decide about a goal is an answer, also if the line only says what came next. Removing it or parking it at its gate is none, and an answer on the border is in the later period",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}, {"name": "land"}],
+    "lines": [
+      [1000, "continue", "park", "work", "parked"],
+      [1000, "accept", "park", "work", "parked"],
+      [1000, "reset", "park", "work", "parked"],
+      [1000, "by-itself", "park", "work", "parked"],
+      [1000, "followed", "arrive", "look", "gate"],
+      [1000, "parked", "arrive", "look", "gate"],
+      [1000, "late", "arrive", "look", "gate"],
+      [1000, "both", "park", "look", "parked"],
+      [1000, "border", "arrive", "look", "gate"],
+      [1100, "continue", "continue", "work", "working"],
+      [1100, "accept", "accept", "look", "gate"],
+      [1100, "reset", "reset", "work", null],
+      [1100, "by-itself", "start", "work", "working"],
+      [1100, "followed", "wait", "land", "waiting"],
+      [1100, "parked", "park", "look", "parked"],
+      [1100, "late", "approve", "land", "working"],
+      [2000, "border", "approve", "land", "working"]
+    ],
+    "cards": [
+      {"name": "continue", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "accept", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "reset", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "by-itself", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "followed", "gate": "look", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "parked", "gate": "look", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "late", "gate": "look", "since": 1000, "asked": 1000, "answers": [[1200, null]], "closed": 1800},
+      {"name": "both", "gate": "look", "since": 1000, "asked": 1000, "closed": 1800},
+      {"name": "border", "gate": "look", "since": 1000, "asked": 1000}
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2000,
+        "expect": {"cards": {
+          "written": 9, "answered": 5, "decided": 5, "to_answer": {"median_secs": 100, "longest_secs": 100}, "unanswered": 2,
+          "waiting": [{"name": "border", "goal": "border", "secs": 1000}],
+          "without_card": {"gates": 1, "secs": 900, "longest_secs": 900, "before_card_secs": 0}
+        }}
+      },
+      {
+        "from": 2000,
+        "to": 3000,
+        "expect": {"cards": {"answered": 1, "decided": 1, "to_answer": {"median_secs": 1000, "longest_secs": 1000}, "unanswered": 0, "waiting": []}}
+      }
+    ]
+  },
+  {
+    "name": "cards from the worker of the step before: they wait from when the goal is at the gate. If the step began anew in between, the card is not about that gate, and before the goal is there, nobody can answer",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}, {"name": "land"}],
+    "lines": [
+      [900, "ready", "start", "work", "working"],
+      [900, "better", "start", "work", "working"],
+      [900, "open", "start", "work", "working"],
+      [900, "anew", "start", "work", "working"],
+      [1000, "ready", "fix", "work", "working", {"check": "c"}],
+      [1000, "anew", "launch", "work", "starting"],
+      [1010, "anew", "start", "work", "working"],
+      [1100, "ready", "arrive", "look", "gate"],
+      [1100, "better", "arrive", "look", "gate"],
+      [1100, "anew", "arrive", "look", "gate"],
+      [1300, "ready", "approve", "land", "working"],
+      [1300, "better", "approve", "land", "working"],
+      [1500, "open", "arrive", "look", "gate"]
+    ],
+    "cards": [
+      {"name": "ready", "gate": "look", "after": 900, "asked": 950, "closed": 1800},
+      {"name": "better", "gate": "look", "since": 1100, "asked": 950, "closed": 1800},
+      {"name": "open", "gate": "look", "after": 900, "asked": 950},
+      {"name": "anew", "gate": "look", "after": 900, "asked": 950, "closed": 1010},
+      {"name": "ends-with", "question": true, "with": "gone", "asked": 950}
+    ],
+    "looks": [
+      {
+        "from": 900,
+        "to": 1400,
+        "expect": {"cards": {
+          "written": 5, "answered": 2, "decided": 2, "to_answer": {"median_secs": 200, "longest_secs": 200}, "unanswered": 0, "waiting": [],
+          "without_card": {"gates": 1, "secs": 300, "longest_secs": 300, "before_card_secs": 0}
+        }}
+      },
+      {
+        "from": 1400,
+        "to": 2000,
+        "expect": {"cards": {"answered": 0, "unanswered": 0, "waiting": [{"name": "open", "goal": "open", "secs": 500}], "without_card": {"gates": 1, "secs": 600}}}
+      }
+    ]
+  },
+  {
+    "name": "cards from a period may have been deleted: their numbers are not known there, and the others are. A goal whose card is open does not wait if the queue says that it has moved on",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}],
+    "lines": [
+      [1000, "a", "arrive", "look", "gate"],
+      [1000, "b", "arrive", "look", "gate"],
+      [2200, "b", "done", "look", null]
+    ],
+    "cards": [
+      {"name": "a", "gate": "look", "since": 1000, "asked": 2050},
+      {"name": "b", "gate": "look", "since": 1000, "asked": 2100}
+    ],
+    "cards_since": 1500,
+    "compares": [
+      {
+        "before": [1000, 2000],
+        "after": [2000, 3000],
+        "goals": [{"id": "a", "prompt": "x", "status": "running", "step": 0, "step_started_at": 2500, "started_at": 2500}],
+        "as_of": 3000,
+        "has": [
+          {"what": "cards_written", "before": null, "after": 2, "difference": null},
+          {"what": "answer_median", "before": null, "after": 100, "counts": {"before": null, "after": 1}},
+          {"what": "cards_waiting", "before": null, "after": 0},
+          {"what": "before_card", "before": null, "after": 100}
+        ]
       }
     ]
   }

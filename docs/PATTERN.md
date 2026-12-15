@@ -485,8 +485,15 @@ else. If the next step does not have the permission, its request says to switch 
 The location of the worktree and the name of the branch follow from the goal ID. If the worktree
 already exists at launch, it is used as it is. If only the branch is left, a worktree is created
 that continues from it. Unfinished work therefore survives when a parked goal is reset to pending
-and started again. If something other than a worktree is in that place, or the worktree is on
-another branch, the goal is parked and nothing is touched.
+and started again. If something other than a worktree is in that place, the goal is parked and nothing
+is touched.
+
+The same goes for a worktree on another branch, with one exception. A step that may end on another
+branch can leave the worktree there, and then a person sends the goal back to a step that may not.
+That is no accident, and nobody has to look at it. So the queue records on which branches the goal
+has ended a step, and the worker of a split names its branches in `segments.json`. From one of
+these, pefleet switches back by itself if everything is committed, because then nothing can get lost.
+Any other branch may belong to a person who works there, so the goal is parked.
 
 Once there is a record of the worktree, the record counts and not the location that follows from the
 ID. The setting for the location may have changed, or the worktree may have existed before the goal.
@@ -617,6 +624,14 @@ changes". The minimal implementation records it when a setup leaves new changes 
 ignore. It does not stop the goal, because some of these changes, such as an updated lock file, may
 well belong in a commit.
 
+Nobody would miss the new files among them, so those do not keep the worktree when the goal is over. But only the setup
+knows which ones they are, and the worker can change them. So right after the setup, the goal remembers
+each of them with a mark of its content, kind and permission. The list is a part of the record of the setup, and goes with
+it when the worktree is made anew. Whatever was there before the setup is somebody's work, also if the setup
+has changed it. That would include the files of a first run that failed, so they are remembered after a failure too, and
+the next run takes over those that are still the same. Without a list, because the setup was cut off or has left
+too many files, everything counts as work, and the worktree stays.
+
 The setup runs with the permissions of the orchestrator. The permission settings of the agent do not
 apply. Only someone who can write the settings or the queue can specify it. It cannot be set through
 the directory that receives verdicts from outside.
@@ -632,8 +647,11 @@ place to look. For a parked goal, the working tree itself is what there is to ex
 
 A merge shows that somebody has looked, or has left the decision to a pipeline that lands the work. So
 a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
-only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
-enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
+only proof that git can give. A squash or a rebase makes other commits, and that their patch looks the same is not
+enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. Or a follower
+has found exactly that commit to be merged, and its gate has opened for this reason. The service that merged it
+knows, so nothing is left to look at in the worktree. The branch stays then, because it may be the only place with
+these commits, and a wrong answer must not cost any work. An
 empty branch is in every target, and so is one that has only caught up with it. Its result may be only on
 the screen, so it counts only if the approval of a person was the end of the goal. Conditions do not see a screen. Whatever cannot be proved stays, and `list` says why.
 
@@ -656,7 +674,14 @@ If a worktree cannot be removed, a person hears of it once, and not in every rou
 remembers the reason in `kept`.
 
 The removal of the worktree is left to git and never forced, for `clean` as well. If there are
-uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
+uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. What the
+[setup has left](#preparation-is-left-to-a-command) would stop git too. If there is nothing else, and all of it is
+unchanged, pefleet puts these files aside right before, into a directory of the worktree, and looks at them once
+more there. Only then does git ignore that directory, so that a pefleet that is killed before leaves nothing behind that git would
+delete without a word. So git still has the last word about what somebody writes at that
+moment, and if it refuses, the files go back. A changed file that git tracks is not put aside, because it may belong in a
+commit, and nobody could take it back without replacing something. Nor is a `.gitignore`, because git would then show what it
+hides, and refuse when the place of the worker is closed already. The same goes for `.gitattributes`. Some
 things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
 told not to show. All this is asked before anything is changed, because the worker's place in the terminal
@@ -1468,8 +1493,8 @@ an instruction to agents. The two conditions that come with pefleet go no furthe
 have passed" and "users have to do nothing" are not among them, because both are the word of the worker.
 
 - **Only the gate switches it on.** The person who adds the goal and the settings can only switch it off. Whoever reads
-  the pipeline sees which gates can open, and no setting can open a gate whose author wanted a person there. The most
-  careful one wins.
+  the pipeline sees which gates have conditions, and no setting can add one to a gate whose author wanted a person there.
+  The most careful one wins. [After a merge](#who-has-the-next-move), it is different: then somebody has decided already.
 - **One commit is approved.** The conditions are asked about the commit of the arrival. If the branch, the
   worktree or the list of conditions is another one after that, a person decides.
 - **They are asked once.** After a no, the person has been told and may be reading. A gate that then opened under
@@ -1587,9 +1612,87 @@ only say where the branch was when the card was written, and not that somebody h
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
 
+The worker of the step before a gate writes the first card, because it knows the work best, and often nobody else is
+there to write one. It does so before it declares completion. Until then the goal is not at the gate, so nobody sees the gate
+first and its card later, and pefleet never has to wait for a card, which could hide a goal. Nobody knows the time of arrival
+yet, so such a card names the time at which the step before the gate began. A rejection begins the step anew, and the old card is over.
+The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
+recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
+
+pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
+It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
+The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
+would need another permission. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
+if it is allowed. Both were tried with Claude Code 2.1.347.
+
+The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
+checks whether it has followed: a card in another language still says more than none.
+
+How a card is written decides how fast it can be read, and what is good style differs between languages and people.
+So a program of the person can look at the text before the card is stored, and the agent has to change what it finds.
+That program does not rewrite anything: a yes covers exactly what the card says, so the words have to be those of
+the agent that acts on them. And if the program fails, the card is stored all the same. A question that is badly
+written is better than one that never arrives.
+
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
 hides what is over, and the next command for that queue tidies it away.
+
+The person can answer where they read the card. The answer goes into the card, and an agent reads it there. pefleet
+does not carry it out: a question can be about anything, and only the one who has asked knows what follows from a
+yes. Nothing is typed into the chat of the agent either, because pefleet cannot see whether something else has the
+keys there.
+
+A yes or no at a gate is the exception. What follows from it is known, so it goes to pefleet, as a verdict like one
+from outside, and no agent decides in between. It works when no session runs, such as in the night. The view does not
+change the queue itself, because it is open for days and can be older than the pefleet that writes the queue by now.
+The form of a verdict is promised.
+
+Such a yes lands work, and a key is quicker than a thought. So the view remembers what it has shown: the stop, the
+card, the commit, and the files that the last step had to write. All of that is looked up again when the person
+confirms, and any difference is a refusal with its reason. The commit and a fingerprint of the files go into the
+verdict, so the round compares them once more. That matters because a watcher can send the worker on an errand after
+the yes, which waits until the errand has ended. Without a daemon nobody can answer, because the file would lie there
+until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
+compares only the stop, since more work does not make it wrong.
+
+An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
+then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
+the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the
+answer, so nobody acts on that line.
+
+A program can ask too, such as a watcher that has found a comment on a pull request. Its card says who reads the
+answer, and then no agent does: the one that looks first would use the answer up, and the program would wait for ever.
+So an answer can start something without an agent that judges it before. For pefleet nothing is different. The kernel
+says what fits a card and whether it is over, and no decision about a goal looks at one. But the text has to be more exact: a
+person who says yes to a program gets what the program does, and not what they meant. The name of the program is there
+against accidents. It is no lock, for the same reason as above.
+
+A program can read its answer again, and for an agent that would be a mistake. An agent that comes second does not know
+what the first one did. A watcher comes again as a matter of course, because its worker was busy or the network was
+down, and it is built to go on where it has stopped. It also has no session by which one could know it. Such a card can
+end with a goal, because nobody is there who would close it when the goal is done.
+
+An answer proves little about who gave it. Workers run as the same user, so whatever the view can write, they can
+write too. A password or a signature in between would be in their reach as well. So no command gives an answer, the
+view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
+protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
+where the worker has no login.
+
+### Gates that take a minute
+
+A person who is asked for twenty things begins with the one that is first, and the short ones among them wait as long
+as the reviews. So what takes a minute comes before everything else, also before what holds up other goals: whatever
+is behind it loses little.
+
+The pipeline says which gates these are. pefleet cannot find out: the last gate of a pipeline can be a look at a
+trial or the review of a pull request, and a small change is not always a small decision. A wrong guess would put
+reviews first, and nobody could correct it. Whoever wrote the gate knows what it asks for. An agent could say it in
+a card, but the notification comes before any card, and goals without a card are the ones that get forgotten.
+
+The mark only changes what people see. No rule about the queue reads it, so a wrong one costs attention and nothing
+else. If a check sends a goal back to its gate for another look, the mark does not count, because
+somebody has to find out what has changed.
 
 ### The daemon while goals wait for a person
 
@@ -1723,8 +1826,19 @@ one service, reports facts in five words, and judges nothing about pefleet. The 
 answer at a stop is silent, because the gate itself was just announced, and so that switching this on for thirty goals
 sends nothing. After that, each piece of news is told once, and only if the move is that of the person. A conflict is
 the move of the worker, unless no watcher would send it there or the worker is gone, because otherwise it would stay
-for days without a word in just the goals that this is for. `needs_person` of `state` does not change: only a person
-can open the gate in any case.
+for days without a word in just the goals that this is for. `needs_person` of `state` does not change: the
+person can open the gate in any case.
+
+Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
+whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,
+unlike conditions, because goals keep the steps that they came with, and those that wait now are the ones that it is
+for. It is off at first, because the goal goes on without anybody here having said so. The merge speaks for one
+commit, and for one gate: a second gate after it is about something else, such as what came of the merge. And it does
+not speak for a step that may push, so the follower is never asked before such a step. A warning from
+before does not count, unlike for conditions, and neither does a rejection that has led to another commit: rejecting is
+how a person answers a review, and the merge came after it. If the commit is still the same, the person may have asked
+something after the merge, and the answer is only on the screen. So the goal remembers with which commit it went back.
+It approves the gate and does not end the goal, because somebody who puts steps after a gate wants them to run.
 
 ### Who merges
 

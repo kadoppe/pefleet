@@ -2,9 +2,11 @@
 
 mod adopt;
 mod allow;
+mod answer;
 mod asleep;
 mod author;
 mod card;
+mod card_check;
 pub mod cards;
 pub mod chain;
 mod change;

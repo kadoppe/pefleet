@@ -30,12 +30,13 @@ pefleet reject search - < review.txt
 - The text is kept until a worker has it, and not for one that takes over from that worker later. It is like [that of `continue`](TROUBLESHOOTING.md#dealing-with-a-parked-goal) in this. If you reject the goal before that, it stays for its step, and the next approval says so.
 - The feedback is saved in the queue and goes into the next request to the worker.
 - A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
+- If the work was [split into several branches](PIPELINES.md#a-split-goal-that-goes-back), it goes on on the branch of the goal, and the others stay.
 - The goal goes through all steps after that point again, including the gates.
 - `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
 
 ## Gates that open by themselves
 
-A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this.
+A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this. There is a second way, which needs nothing in the gate: one that opens [after the merge](OPERATING.md#gates-that-open-after-the-merge) of the pull requests. Switching off and looking back, as described below, is the same for both.
 
 **First, what can go wrong.** Nobody reads what passes such a gate, and with `trunk/land` after it, the work is on your branch when you wake up.
 
@@ -141,13 +142,13 @@ $ pefleet opened --since 12h
 
 It also has goals that you have removed or reset since. Without `--since`, it shows all, and `--since` also takes `2d` or a local time such as `"2026-12-13 22:00"`. The command in the last line shows the work of the goal, and also what came in if the worker merged the trunk before the gate.
 
-`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions), `said`, `commit`, `base` and `repo`. The last four can be `null`.
+`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions, or that of the follower), `said`, `commit`, `base` and `repo`. The last four can be `null`.
 
 If conditions did not agree, the notification, the log and `list` say why.
 
 ## Gate verdicts from other tools
 
-A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool.
+A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool. Your own `y` and `n` in [`pefleet inbox`](OPERATING.md#yes-and-no-at-a-gate) are such files too, with the source `inbox`.
 
 1. Read which gates are waiting. `gates` prints one JSON object per line:
 
@@ -156,7 +157,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```
 
    ```json
-   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
+   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
    [What these keys mean](#the-keys-of-gates) is below.
@@ -233,6 +234,7 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `since` | When the goal came to this gate, in seconds since 1970 |
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
+| `quick_decision` | `true` if the gate needs only a [quick decision](PIPELINES.md#quick-decisions). As with any gate, `errand`, `conditions` and `next_move` say whether it is up to you at the moment |
 | `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
 | `branch`, `worktree` | Where the work is. `worktree` is `null` if the goal has none, and `branch` if none is known |
 | `commit` | Where the goal arrived, or where an errand that succeeded has left it. `null` if that is not known |
@@ -240,6 +242,6 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `conditions`, `ask_person`, `look` | See below |
 | `next_move` | Who has the next move, if a [follower](OPERATING.md#who-has-the-next-move) has said it: `next`, `text`, `url`, `since` and `at`. `null` without one, before its first answer, and if there is nothing to follow |
 
-All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from`, `conditions`, `ask_person`, `look` and `next_move`, which can still change.
+All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from`, `conditions`, `ask_person`, `look`, `next_move` and `quick_decision`, which can still change.
 
 `conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.

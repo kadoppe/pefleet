@@ -2063,5 +2063,1990 @@
         "log": "DONE a"
       }
     ]
+  },
+  {
+    "name": "everything is merged: the gate opens, the goal is done, and nobody is notified",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "base_commit": "000",
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follow/x: #12 is merged"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since",
+          "next_move"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 2/2 review without a person at abcdef1 (follow/x: #12 is merged)"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
+    "name": "a gate before the push and a rejection of other work do not count",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 3,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "design",
+              "prompt": "do it"
+            },
+            {
+              "name": "plan",
+              "type": "gate"
+            },
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "base_commit": "000",
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "approvals": [
+            {
+              "gate": "plan",
+              "at": 50,
+              "source": "human",
+              "via": "cli"
+            }
+          ],
+          "turned_down": "0123456789"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "plan",
+              "at": 50,
+              "source": "human",
+              "via": "cli"
+            },
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follow/x: #12 is merged"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since",
+          "next_move"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 4/4 review without a person at abcdef1 (follow/x: #12 is merged)"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
+    "name": "the first answer at a stop opens it too",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "base_commit": "000"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follow/x: #12 is merged"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 2/2 review without a person at abcdef1 (follow/x: #12 is merged)"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
+    "name": "a rejection, a warning and conditions that left it to a person keep no gate closed once everything is merged",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "base_commit": "000",
+          "feedback": [
+            {
+              "step": "impl",
+              "from": "review",
+              "text": "again",
+              "at": 10,
+              "source": "human",
+              "via": "cli"
+            }
+          ],
+          "warnings": [
+            {
+              "step": "impl",
+              "check": "c",
+              "text": "hm",
+              "at": 10
+            }
+          ],
+          "conditions": {
+            "gate": "review",
+            "since": 9000,
+            "state": "person",
+            "why": "too big"
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follow/x: #12 is merged"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since",
+          "conditions"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 2/2 review without a person at abcdef1 (follow/x: #12 is merged)"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
+    "name": "a step after the gate runs, as after approve",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            },
+            {
+              "name": "more",
+              "prompt": "more"
+            }
+          ],
+          "base_commit": "000"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 2,
+          "reserved": false,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follow/x: #12 is merged"
+            }
+          ],
+          "reached": {
+            "more": {
+              "at": 10000,
+              "commit": "abcdef1234"
+            }
+          }
+        },
+        "unset": [
+          "gate_since"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 2/3 review without a person at abcdef1 (follow/x: #12 is merged)"
+      }
+    ]
+  },
+  {
+    "name": "a follower without a name is on record as a follower",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "base_commit": "000"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follower",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follower: #12 is merged"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 2/2 review without a person at abcdef1 (follower: #12 is merged)"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
+    "name": "an errand can still change the result, so nothing opens during it",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate",
+              "watch": [
+                "github/ci"
+              ]
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "errand": {
+            "key": "k",
+            "watcher": "github/ci",
+            "text": "fix",
+            "at": 9800,
+            "sent_at": 9801
+          },
+          "token": "t2"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: next move: over: #12 is merged https://h/o/r/pull/12"
+      }
+    ]
+  },
+  {
+    "name": "ask-person wins over the follower",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "ask_person": true
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "a person wants to decide"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "approve_if wins over follow_approves",
+    "config": {
+      "follows": true,
+      "follow_approves": true,
+      "approve_if": false
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "the settings leave every gate to a person"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a goal that came back because a later step failed stays",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            },
+            {
+              "name": "more",
+              "prompt": "more"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "look": {
+            "step": "more",
+            "why": "broken",
+            "at": 8000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "it has come back to this gate"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "without a commit nobody knows what was merged",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": null
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "the follower does not name the commit that was merged"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a commit on top was not merged",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "fff"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "its branch is not at the commit that was merged"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "without a branch nothing shows that it was this work",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": ""
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "its branch is not at the commit that was merged"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "one merge opens one gate, also if a person has opened that",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            },
+            {
+              "name": "deployed",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 50,
+              "source": "human",
+              "via": "cli"
+            }
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "a merge opens only one gate, and the goal has passed review since its last step that may push"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "one merge opens one gate, also after a step that may not push",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 3,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            },
+            {
+              "name": "deploy",
+              "prompt": "do it"
+            },
+            {
+              "name": "deployed",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 50,
+              "source": "human",
+              "via": "cli"
+            }
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "a merge opens only one gate, and the goal has passed review since its last step that may push"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "rejected or reset after the merge, and no commit since: the answer may be only on the screen",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          },
+          "turned_down": "abcdef1234"
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000,
+            "held": "the work has not changed since it was rejected or reset"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "git does not say where the branch is: everything stays as it was",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {}
+    },
+    "do": []
+  },
+  {
+    "name": "without follow_approves, only the person hears of it",
+    "config": {
+      "follows": true,
+      "follow_approves": false
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "over",
+            "text": "#12 is merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": "abcdef1234",
+            "since": 10000,
+            "at": 10000,
+            "told": [
+              "merge:12",
+              "over:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "NEXT a: over: #12 is merged https://h/o/r/pull/12"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a: your move",
+          "body": "#12 is merged\nhttps://h/o/r/pull/12"
+        }
+      }
+    ]
+  },
+  {
+    "name": "an answer about a gate before a step that may push opens nothing",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            },
+            {
+              "name": "land",
+              "prompt": "p",
+              "push": true
+            }
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "an answer about an earlier stop opens nothing",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9500,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "an answer other than over opens nothing",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "merge",
+          "text": "#12 can be merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [],
+          "commit": null
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 10000,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      }
+    },
+    "do": []
   }
 ]

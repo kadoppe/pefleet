@@ -7,6 +7,9 @@ pub const CARRY_ON: &str = "Carry on from where you stopped.";
 /// Why a worker cannot go on that sits at a dialog
 pub const AT_DIALOG: &str = "the agent is waiting for an approval or an answer";
 
+/// What a goal waits for at a gate that its pipeline calls one
+pub const QUICK_DECISION: &str = "a quick decision";
+
 /// What `command_wait` says if the worker waits for its model. No tool has a name with a blank.
 pub const MODEL: &str = "the model";
 

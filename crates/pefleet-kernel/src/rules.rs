@@ -250,14 +250,42 @@ impl Goal {
         get(arrival, "commit").as_str().unwrap_or_default()
     }
 
+    /// The goal goes back, so the work at this commit was not good enough. If nobody knows where the branch is, that of
+    /// the last arrival at any step counts.
+    pub(crate) fn turn_down(&mut self, commit: &str) {
+        if !commit.is_empty() {
+            return self.set("turned_down", commit);
+        }
+        let arrivals = self.get("reached").as_object();
+        let last = arrivals.and_then(|all| all.values().max_by_key(|it| int(get(it, "at"))));
+        let commit = last.map_or(Value::Null, |it| get(it, "commit").clone());
+        match commit.is_string() {
+            true => self.set("turned_down", commit),
+            false => self.del(&["turned_down"]),
+        }
+    }
+
+    /// The commit at which the goal was rejected or reset the last time
+    pub(crate) fn turned_down(&self) -> Option<&str> {
+        self.get("turned_down").as_str()
+    }
+
+    /// The last gate that the goal has passed after its last step that may push. What it has pushed was the question
+    /// there.
+    pub(crate) fn gate_since_push(&self) -> Option<String> {
+        let before = (0..self.step_idx()).rev().filter_map(|i| self.step(i));
+        let mut since = before.take_while(|step| !step.flag("push"));
+        since.find(Step::is_gate).map(|gate| gate.name())
+    }
+
     /// Who approved the last gate. `None` before the first approval
     pub fn approved_by(&self) -> Option<By<'_>> {
         let last = items(self.get("approvals")).last()?;
         Some(By::of(get(last, "via").as_str().unwrap_or_default()))
     }
 
-    /// The gates behind the goal that opened without a person, each with the names of its conditions. A gate that
-    /// was passed again after a rejection counts as it was passed last.
+    /// The gates behind the goal that opened without a person, each with the names of its conditions or that of the
+    /// follower. A gate that was passed again after a rejection counts as it was passed last.
     pub fn opened(&self) -> Vec<(String, String)> {
         // `done` at a gate does not approve it, and leaves the time of the stop.
         let passed_last =
@@ -269,16 +297,17 @@ impl Goal {
                 let mut approvals = items(self.get("approvals")).iter().rev();
                 let last = approvals.find(|a| same(get(a, "gate"), gate.get("name")))?;
                 let by = By::of(get(last, "via").as_str()?);
-                (by == By::Conditions).then(|| (gate.name(), text(get(last, "source"))))
+                by.is_nobody()
+                    .then(|| (gate.name(), text(get(last, "source"))))
             })
             .collect()
     }
 
-    /// Every approval that conditions have given, the oldest first. Unlike [`Goal::opened`], this is a history: it
-    /// also has those of gates that the goal has to pass again.
+    /// Every approval that no person and no verdict has given, the oldest first. Unlike [`Goal::opened`], this is a
+    /// history: it also has those of gates that the goal has to pass again.
     pub(crate) fn openings(&self) -> impl Iterator<Item = &Value> {
         let approvals = items(self.get("approvals")).iter();
-        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()) == By::Conditions)
+        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()).is_nobody())
     }
 
     /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
@@ -319,6 +348,20 @@ impl Goal {
     /// May the worktree be on a branch other than that of the goal by now?
     pub fn may_stray(&self) -> bool {
         self.steps_so_far().any(|s| s.flag("any_branch"))
+    }
+
+    /// The branches beside its own on which the worker has ended a request that allowed it. They outlast a rejection and
+    /// `reset`, as the branches do.
+    pub fn other_branches(&self) -> impl Iterator<Item = String> {
+        strings(self.get("other_branches"))
+    }
+
+    /// The worker has met what its request demands, with the worktree on this branch.
+    pub(crate) fn ended_on(&mut self, branch: &str) {
+        let is_new = self.other_branches().all(|known| known != branch);
+        if self.duty().any_branch && self.text("branch") != Some(branch) && is_new {
+            self.push("other_branches", branch.into());
+        }
     }
 
     pub fn step_pos(&self, name: &str) -> Option<usize> {

@@ -535,6 +535,7 @@
       "a": {
         "set": {
           "status": "waiting",
+          "turned_down": "abc",
           "reserved": false,
           "step": 0,
           "nudges": 0,

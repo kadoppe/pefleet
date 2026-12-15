@@ -67,25 +67,40 @@ Usage: pefleet <command> [arguments]
                            change. Without --since, it is about the last 24 hours. --compare-since shows its
                            numbers beside those of an earlier period, which ends at --compare-until, or else where
                            the later one begins
-  top [--all | --from FILE] [--no-text] [--still] [--ascii]
+  top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]
                            show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
                            leaves out what the workers use their tools for, which can contain secrets. --still
                            leaves out what moves only for decoration. --ascii uses only characters that every
                            terminal has. --from shows what `state` has written to FILE.
-                           --all shows all queues as `state --all` does, and tab chooses one
+                           --all shows all queues as `state --all` does, and tab chooses one.
+                           --terminal-colors uses the colors that you have chosen for your terminal, as `inbox` does
   inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
-                           card. Changes nothing. Without a terminal, it is printed once
-  card --goal ID [--commit SHA] [--from TEXT] FILE
+                           card, and answer there. A yes or no at a gate goes to pefleet, and the rest to the agent.
+                           Gates at which a follower says that somebody else has the next move are only counted, and
+                           h shows them. Without a terminal, it is printed once
+  card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
-                           `inbox`. FILE is JSON, or - for the standard input. --commit is the one that you have
-                           read, and is required if the goal has a branch. --from says where to answer
-  card <name> [--from TEXT] FILE
-                           the same for a question of your own
-  card --close <name> | --close --goal ID
-                           take a card away. One about a goal goes by itself when the goal moves on
+                           `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
+                           "title: ...", or is - for the standard input. --commit is the one that you have read, and
+                           is required if the goal has a branch. --from says where to answer
+  card <name> [--from TEXT] [--as-is] FILE
+                           the same for a question of your own. --as-is stores a card without asking the program in
+                           PEFLEET_CARD_CHECK about its text
+  card <name> --to PROGRAM [--with ID] [--from TEXT] FILE | --take <name> --to PROGRAM | --state <name>
+                           for an extension that asks and reads the answer itself, so that no agent does. --with ends
+                           the question with that goal. --state prints whether there is an answer, and uses nothing up
+  card --take <name> [--again] | --take --goal ID [--again]
+                           for the agent: print what the person has answered in `inbox`, as JSON. Once, or with --again
+                           also if another session has had it
+  card --close <name> [--say TEXT] | --close --goal ID [--say TEXT]
+                           take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
+                           shows the person for a day what came of their answer
+  card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news
+  wait --card NAME [--card NAME]... [--timeout-min N]
+                           end as soon as the person has answered one of these cards. Needs no queue
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
@@ -99,7 +114,9 @@ Usage: pefleet <command> [arguments]
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
-  rm <id>                  remove a goal (its worktree and branch are kept), or the notes of one that has left the queue
+  rm <id> [--keep]         remove a goal, or the notes of one that has left the queue. This closes the place of its
+                           worker, and removes its worktree if nothing is only there. The branch is kept. --keep
+                           leaves the worker and the worktree as they are
   clean [id...]            remove the worktrees of finished goals. Ends those that pefleet does not see as merged
   tidy                     clean up after all goals that are merged or cleaned, as each round does, and say
                            why the others stay

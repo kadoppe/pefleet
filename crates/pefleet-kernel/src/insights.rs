@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::card_times::{self, CardInsights, Halt, Record};
 use crate::config::Config;
 use crate::json::{get, items, text};
 use crate::past::{Hole, Past, Run, Stay};
@@ -67,6 +68,8 @@ pub struct Insights {
     pub slots: Slots,
     pub not_started: NotStarted,
     pub person: Person,
+    /// How long decisions waited, as far as the cards say. None if nobody knows that for all of the period
+    pub cards: Option<CardInsights>,
     pub steps: Vec<StepInsights>,
     pub suggestions: Vec<Suggestion>,
 }
@@ -158,6 +161,9 @@ pub struct NotStarted {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Person {
     pub gate_secs: i64,
+    /// The part of that for quick decisions, and how many goals it was
+    pub quick_secs: i64,
+    pub quick_goals: usize,
     pub parked_secs: i64,
     /// How long nobody worked although a daemon ran, and a goal was at a gate or parked
     pub alone_secs: i64,
@@ -172,6 +178,7 @@ pub struct PersonWait {
     pub step: String,
     /// `gate` or `parked`
     pub state: State,
+    pub quick_decision: bool,
     pub secs: i64,
     /// Is it there now, whenever the period ended?
     pub still: bool,
@@ -315,8 +322,15 @@ fn counts<T>(secs: i64, goals: &BTreeSet<T>) -> bool {
 
 /// Look at a period. `queue` is how things are now, and was read at the time `as_of`. `past` has to be all of the
 /// history, because a goal can have waited since before the period. If it has lines from after `as_of`, these are right
-/// and not the queue.
-pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: Time) -> Insights {
+/// and not the queue. `cards` is None if they could not be read.
+pub fn find(
+    past: &Past,
+    queue: &Queue,
+    cards: Option<&Record>,
+    config: &Config,
+    asked: Period,
+    as_of: Time,
+) -> Insights {
     let begin = past.since.map_or(asked.from, |since| since.max(asked.from));
     let known = past.since.is_some() && begin < asked.to;
     let period = match known {
@@ -326,7 +340,14 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
         },
         false => asked,
     };
-    let Places { stays, holes, now } = places(past, queue, period, as_of);
+    let Places {
+        stays,
+        halts,
+        holes,
+        now,
+    } = places(past, queue, period, as_of);
+    // Without a history, nobody knows which cards were answered with a decision.
+    let cards = cards.filter(|_| known);
     let runs = limits(past, config, period);
     let mut found = Insights {
         from: period.from,
@@ -343,6 +364,7 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
         slots: Slots::default(),
         not_started: NotStarted::default(),
         person: Person::default(),
+        cards: cards.and_then(|cards| card_times::find(cards, &halts, past, queue, period)),
         steps: Vec::new(),
         suggestions: Vec::new(),
     };
@@ -350,7 +372,8 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
     walk(past, &stays, config, period, &mut found, &mut steps);
     for wait in &mut found.person.waits {
         let same = |stay: &Stay| {
-            (&stay.goal, &stay.step, stay.state) == (&wait.goal, &wait.step, wait.state)
+            (&stay.goal, &stay.step, stay.state, stay.quick_decision)
+                == (&wait.goal, &wait.step, wait.state, wait.quick_decision)
         };
         wait.still = now.iter().any(same);
     }
@@ -404,6 +427,8 @@ impl Stay {
 struct Places {
     /// Where goals were in the period, in the order in which they came there
     stays: Vec<Stay>,
+    /// When goals were at gates or parked, at any time
+    halts: Vec<Halt>,
     /// When nobody knows it
     holes: Vec<Hole>,
     /// Where they are now, also if they came there after the period
@@ -472,14 +497,20 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
 
     let now = stays.iter().filter(|stay| stay.to.is_none());
     let now = now.cloned().collect();
-    stays.retain(|stay| stay.within(period) > 0);
     stays.sort_by(|a, b| (a.from, &a.goal).cmp(&(b.from, &b.goal)));
+    let halts = card_times::halts(&stays);
+    stays.retain(|stay| stay.within(period) > 0);
     for hole in &mut holes {
         hole.from = hole.from.max(period.from);
         hole.to = hole.to.min(period.to);
     }
     holes.retain(|hole| hole.from < hole.to);
-    Places { stays, holes, now }
+    Places {
+        stays,
+        halts,
+        holes,
+        now,
+    }
 }
 
 /// The daemon whose settings counted at a time: the one that runs, or the last one
@@ -582,7 +613,8 @@ fn walk(
     let mut ready = None;
     let mut ready_secs = Some(0);
     let mut not_started_secs = Some(0_i64);
-    let mut for_person: BTreeMap<(&str, &str, State), (i64, Time)> = BTreeMap::new();
+    let mut for_person: BTreeMap<(&str, &str, State, bool), (i64, Time)> = BTreeMap::new();
+    let mut quick_goals: BTreeSet<&str> = BTreeSet::new();
     let mut waiting: BTreeMap<Why, (i64, BTreeSet<String>)> = BTreeMap::new();
     for stretch in cuts.windows(2) {
         let (from, secs) = (stretch[0], stretch[1] - stretch[0]);
@@ -624,12 +656,19 @@ fn walk(
                 }
             }
             if matches!(stay.state, State::Gate | State::Parked) {
-                let place = (stay.goal.as_str(), stay.step.as_str(), stay.state);
+                let quick = stay.quick_decision;
+                let place = (stay.goal.as_str(), stay.step.as_str(), stay.state, quick);
                 let (sum, _) = for_person.entry(place).or_insert((0, stay.from));
                 *sum += secs;
             }
             match stay.state {
-                State::Gate => found.person.gate_secs += secs,
+                State::Gate => {
+                    found.person.gate_secs += secs;
+                    if stay.quick_decision {
+                        found.person.quick_secs += secs;
+                        quick_goals.insert(&stay.goal);
+                    }
+                }
                 State::Parked => found.person.parked_secs += secs,
                 State::Waiting => {
                     let why = cause(stay, &here, places, full, config);
@@ -656,16 +695,19 @@ fn walk(
     let mut waits: Vec<_> = for_person.into_iter().collect();
     // Of those that were there for the whole period, the one that came first has waited longest.
     waits.sort_by_key(|(_, (secs, since))| (Reverse(*secs), *since));
-    let waits = waits
-        .into_iter()
-        .map(|((goal, step, state), (secs, _))| PersonWait {
-            goal: goal.into(),
-            step: step.into(),
-            state,
-            secs,
-            still: false,
-        });
+    let waits =
+        waits.into_iter().map(
+            |((goal, step, state, quick_decision), (secs, _))| PersonWait {
+                goal: goal.into(),
+                step: step.into(),
+                state,
+                quick_decision,
+                secs,
+                still: false,
+            },
+        );
     found.person.waits = waits.collect();
+    found.person.quick_goals = quick_goals.len();
     let waiting = waiting.into_iter().map(|(why, (secs, goals))| {
         let (before, kind, name, used_by, holder, slots_full) = why;
         Waiting {

@@ -2,6 +2,7 @@
 
 use crate::common;
 
+use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use pefleet::drivers::{
     Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
     StartError, Status, Terminal, Worker,
 };
-use pefleet::engine::{Engine, Failure};
+use pefleet::engine::{Engine, Failure, Fault};
 use pefleet::settings::Settings;
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
@@ -535,8 +536,7 @@ const AFTER_SEND: Terminals = |settings, backend| full_after(settings, backend, 
 fn tick_in_outage(stage: &Stage, engine: &Arc<Engine>, then: impl FnOnce()) {
     let round = begin_round(engine);
     wait_until_told(stage, &round);
-    // It tries again every 100 ms. This ends between two tries, because pefleet does not notice a home that is replaced
-    // in the middle of one.
+    // It tries again every 100 ms.
     sleep(Duration::from_millis(450));
     let waits = !round.is_finished();
     assert!(waits, "the round did not wait\n{}", log(stage));
@@ -906,20 +906,125 @@ fn a_launch_that_crashes_is_parked_when_its_damaged_goal_is_repaired() {
     }
 }
 
+/// Whoever reads the queue next finds the first of these texts, the next read finds the second one, and so on. `then`
+/// happens while the last text is being read, so it comes after that look and before anything that follows from it. It
+/// needs no clock: each text is in a pipe, and a reader waits there until the writer has put the next one in place.
+fn next_looks_find(home: &Path, texts: Vec<String>, then: impl FnOnce() + Send + 'static) {
+    let file = home.join("queue.json");
+    let pipes: Vec<PathBuf> = (0..texts.len())
+        .map(|n| home.with_file_name(format!("look-{n}")))
+        .collect();
+    let made = process::Command::new("mkfifo").args(&pipes).status();
+    assert!(made.unwrap().success());
+    let mut pipes = pipes.into_iter();
+    std::fs::rename(pipes.next().unwrap(), &file).unwrap();
+    std::thread::spawn(move || {
+        let mut then = Some(then);
+        for text in texts {
+            // This returns when somebody has opened it to read.
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            match pipes.next() {
+                Some(next) => std::fs::rename(next, &file).unwrap(),
+                None => then.take().unwrap()(),
+            }
+            pipe.write_all(text.as_bytes()).unwrap();
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Flaw {
+    /// The rules cannot work with it.
+    Twin,
+    /// Only a part of the file is there, as while an editor saves it.
+    Half,
+}
+
+/// Let the next looks at the queue find these flaws. After that, it is as it was.
+fn repaired_after(home: &Path, flaws: &[Flaw]) {
+    let file = home.join("queue.json");
+    let sound = read(&file);
+    edit_queue(home, add_a_twin);
+    let twin = read(&file);
+    let half = sound[..sound.len() / 2].to_string();
+    let texts = flaws.iter().map(|flaw| match flaw {
+        Flaw::Twin => twin.clone(),
+        Flaw::Half => half.clone(),
+    });
+    let repaired = home.with_file_name("repaired");
+    write(&repaired, &sound);
+    next_looks_find(home, texts.collect(), move || {
+        std::fs::rename(repaired, file).unwrap();
+    });
+}
+
+/// Wherever the repair comes between two looks
 #[test]
 fn nobody_hears_of_a_damage_that_is_gone_a_moment_later() {
-    unless_late(|stage| {
-        add(stage, "a", &two_steps());
-        let (engine, _) = impatient(stage, plain);
-        break_for_a_moment(&stage.home(), |home| edit_queue(home, add_a_twin));
-        tick(stage, &engine);
-        repaired_in_time(stage)?;
-        tick(stage, &engine);
-        assert_eq!(goal(stage, "a")["status"], "running", "{}", log(stage));
-        assert!(!log(stage).contains("ERROR"), "{}", log(stage));
-        assert_eq!(notices(stage), 0);
-        Ok(())
+    use Flaw::{Half, Twin};
+    let cases: [&[Flaw]; 4] = [&[Twin], &[Twin, Twin], &[Twin, Half], &[Half, Half]];
+    for (n, flaws) in cases.into_iter().enumerate() {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let (engine, _) = impatient(&stage, plain);
+        repaired_after(&stage.home(), flaws);
+        tick(&stage, &engine);
+        tick(&stage, &engine);
+        assert_eq!(goal(&stage, "a")["status"], "running", "case {n}");
+        assert!(!log(&stage).contains("ERROR"), "case {n}: {}", log(&stage));
+        assert_eq!(notices(&stage), 0, "case {n}");
+    }
+}
+
+/// The same when an answer comes across the damage
+#[test]
+fn an_answer_tells_nobody_of_a_damage_that_is_gone_a_moment_later() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let (engine, _) = impatient(&stage, |settings, backend| {
+        happens_after(settings, backend, "send", |home| {
+            repaired_after(home, &[Flaw::Twin]);
+        })
     });
+    tick(&stage, &engine);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
+    assert_eq!(notices(&stage), 0);
+}
+
+/// Whether the queue can be written is not seen by looking at it, so the end of the damage says nothing about that.
+#[test]
+fn a_failed_write_is_told_also_if_a_damage_goes_meanwhile() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    repaired_after(&stage.home(), &[Flaw::Twin]);
+    assert!(engine.tell_outage(&Fault::write("cannot write the queue: full".into())));
+    assert!(log(&stage).contains("ERROR the queue cannot be used: cannot write the queue: full"));
+    assert_eq!(notices(&stage), 1);
+}
+
+/// The disk is full by the time of the repair. What waits to be written then waits for something else.
+#[test]
+fn a_damage_that_turns_into_a_failing_write_is_in_the_log() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let (engine, _) = impatient(&stage, |settings, backend| {
+        happens_after(settings, backend, "open", |home| {
+            let sound = read(&home.join("queue.json"));
+            write(&home.with_file_name("sound.json"), &sound);
+            edit_queue(home, add_a_twin);
+        })
+    });
+    let round = begin_round(&engine);
+    wait_until_told(&stage, &round);
+    begin_outage(&stage.home());
+    std::fs::rename(stage.dir.join("sound.json"), stage.queue()).unwrap();
+    let is_said = within(PATIENCE, || log(&stage).contains("cannot write the queue"));
+    assert!(is_said, "{}", log(&stage));
+    end_outage(&stage.home());
+    wait_for_end(&stage, round, "the round that waited for the queue");
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
 }
 
 /// What a launch has made gets into the queue next to a damaged goal. That does not mean that all is well again.
@@ -944,87 +1049,37 @@ fn a_launch_ends_next_to_a_damaged_goal() {
     assert!(!log.contains("can be used again"), "{log}");
 }
 
-/// pefleet looks a second time after a second, `SECOND_LOOK` in `engine.rs`. If the repair took longer, what it does says
-/// nothing about that.
-struct Late;
-
-/// Break the queue, and repair it a moment later. [`repaired_in_time`] says how that went.
-fn break_for_a_moment(home: &Path, damage: fn(&Path)) {
-    let (home, file) = (home.to_path_buf(), home.join("queue.json"));
-    let whole = read(&file);
-    let start = Instant::now();
-    damage(&home);
-    thread::spawn(move || {
-        sleep(Duration::from_millis(200));
-        // In one go, so that nobody finds a part of it. If the test has failed, the home is gone, and stays so.
-        let new = home.join("whole");
-        std::fs::write(&new, &whole)?;
-        std::fs::rename(&new, &file)?;
-        if start.elapsed() >= Duration::from_secs(1) {
-            std::fs::write(home.join("late"), "")?;
-        }
-        std::fs::write(home.join("repaired"), "")
-    });
-}
-
-/// As while an editor saves the queue
-fn save_slowly(home: &Path) {
-    break_for_a_moment(home, |home| {
-        let file = home.join("queue.json");
-        let whole = read(&file);
-        write(&file, &whole[..whole.len() / 2]);
-    });
-}
-
-#[track_caller]
-fn repaired_in_time(stage: &Stage) -> Result<(), Late> {
-    let repaired = stage.home().join("repaired");
-    let is_there = within(PATIENCE, || repaired.exists());
-    assert!(is_there, "the test did not repair the queue");
-    std::fs::remove_file(repaired).unwrap();
-    match stage.home().join("late").exists() {
-        true => Err(Late),
-        false => Ok(()),
-    }
-}
-
-/// On a busy machine, the repair can come too late. Then try again with another queue.
-#[track_caller]
-fn unless_late(attempt: impl Fn(&Stage) -> Result<(), Late>) {
-    let in_time = (0..5).any(|_| attempt(&Stage::new()).is_ok());
-    assert!(
-        in_time,
-        "the machine is too busy: in 5 attempts, the test never repaired the queue within a second"
-    );
-}
-
 #[test]
 fn nobody_hears_of_a_queue_that_is_being_saved() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
     let terminals: Terminals = |settings, backend| {
         trap(settings, backend, |home| {
             // Only once: by the next call, the launch has been written.
             if !home.join("saved").exists() {
                 write(&home.join("saved"), "");
-                save_slowly(home);
+                repaired_after(home, &[Flaw::Half]);
             }
         })
     };
-    unless_late(|stage| {
-        add(stage, "a", &two_steps());
-        // First an answer comes at that moment, and then a round begins.
-        let (engine, _) = impatient(stage, terminals);
-        tick(stage, &engine);
-        assert!(stage.home().join("saved").exists(), "{}", log(stage));
-        repaired_in_time(stage)?;
-        assert_eq!(goal(stage, "a")["status"], "running", "{}", log(stage));
-        save_slowly(&stage.home());
-        tick(stage, &engine);
-        repaired_in_time(stage)?;
-        assert_eq!(goal(stage, "a")["step"], 1, "{}", log(stage));
-        assert!(!log(stage).contains("ERROR"), "{}", log(stage));
-        assert_eq!(notices(stage), 0);
-        Ok(())
-    });
+    // First an answer comes at that moment, and then a round begins.
+    let (engine, _) = impatient(&stage, terminals);
+    tick(&stage, &engine);
+    assert!(stage.home().join("saved").exists());
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    repaired_after(&stage.home(), &[Flaw::Half]);
+    tick(&stage, &engine);
+    assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
+    assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
+    assert_eq!(notices(&stage), 0);
+}
+
+/// Put another home with the same queue in place of this one.
+fn replace_home(home: &Path, queue: &str) {
+    let (new, moved) = (home.with_file_name("new"), home.with_file_name("moved"));
+    write(&new.join("queue.json"), queue);
+    std::fs::rename(home, moved).unwrap();
+    std::fs::rename(new, home).unwrap();
 }
 
 #[test]
@@ -1034,15 +1089,77 @@ fn nothing_gets_into_another_home() {
         add(&stage, id, &two_steps());
     }
     let (engine, _) = impatient(&stage, AFTER_SEND);
-    let (home, moved) = (stage.home(), stage.dir.join("moved"));
     tick_in_outage(&stage, &engine, || {
-        std::fs::create_dir(stage.dir.join("new")).unwrap();
-        std::fs::copy(stage.queue(), stage.dir.join("new/queue.json")).unwrap();
-        std::fs::rename(&home, &moved).unwrap();
-        std::fs::rename(stage.dir.join("new"), &home).unwrap();
+        replace_home(&stage.home(), &read(&stage.queue()));
     });
     assert_eq!(goal(&stage, "a")["status"], "launching");
     assert_eq!(goal(&stage, "b")["status"], "pending", "the round is over");
+}
+
+/// The round has read the queue and not locked it yet. No look at the home from before can help here.
+#[test]
+fn nothing_gets_into_a_home_that_comes_before_the_lock() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+    }
+    let (engine, _) = impatient(&stage, |settings, backend| {
+        happens_after(settings, backend, "send", |home| {
+            let queue = read(&home.join("queue.json"));
+            write(&home.with_file_name("then.json"), &queue);
+            let (text, home_then) = (queue.clone(), home.to_path_buf());
+            next_looks_find(home, vec![text], move || replace_home(&home_then, &queue));
+        })
+    });
+    tick(&stage, &engine);
+    assert!(stage.dir.join("moved").exists());
+    assert_eq!(read(&stage.queue()), read(&stage.dir.join("then.json")));
+    assert!(!stage.home().join("queue.json.lock").exists());
+    assert_eq!(notices(&stage), 0);
+}
+
+/// The home is still the same when the lock is there. The new one can be a copy, with the lock in it.
+#[test]
+fn nothing_gets_into_a_home_that_comes_after_the_lock() {
+    for with_lock in [false, true] {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let engine = engine(&stage);
+        let queue = read(&stage.queue());
+        let settled = engine.settle(&Event::Start {}, &mut |_| {
+            let owner = read(&stage.home().join("queue.json.lock/pid"));
+            replace_home(&stage.home(), &queue);
+            if with_lock {
+                write(&stage.home().join("queue.json.lock/pid"), &owner);
+            }
+            Ok(())
+        });
+        assert!(settled.is_err());
+        assert_eq!(read(&stage.queue()), queue);
+    }
+}
+
+#[test]
+fn another_home_gets_no_lock() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    replace_home(&stage.home(), &read(&stage.queue()));
+    let why = engine.lock().err().unwrap();
+    assert!(why.contains("moved or replaced meanwhile"), "{why}");
+    assert!(!stage.home().join("queue.json.lock").exists());
+}
+
+/// The home is replaced after the daemon has taken its place, and before its first round.
+#[test]
+fn a_daemon_holds_on_to_the_home_that_it_has_taken() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let mut engine = engine(&stage);
+    let post = pefleet::daemon::take(&stage.home()).unwrap();
+    replace_home(&stage.home(), &read(&stage.queue()));
+    engine.hold_on_to(stage.home().join("daemon.lock"), post.number());
+    assert!(engine.lock().is_err());
 }
 
 #[test]
@@ -1336,6 +1453,40 @@ fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good(
     engine.settings.git_limit = Duration::from_secs(60);
     engine.tick();
     assert_eq!(goal(&stage, "a")["step"], 2);
+}
+
+#[test]
+fn a_merge_opens_no_gate_while_git_does_not_say_where_the_branch_is() {
+    let stage = Stage::new();
+    at_a_gate(&stage);
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    edit(&stage, "a", json!({"repo": repo, "branch": "main"}));
+    let tip = run_git(&repo, &["rev-parse", "main"]);
+    let says = json!({"goals": [{"goal": "a", "next": "over", "text": "#12 is merged", "url": null,
+        "news": ["over:12"], "commit": tip.trim()}]});
+    let follower = stage.home().join("extensions/follow/x");
+    std::fs::create_dir_all(follower.parent().unwrap()).unwrap();
+    script(
+        &follower,
+        &format!("#!/bin/bash\ncat > /dev/null\necho '{says}'"),
+    );
+    let settings = [
+        ("PEFLEET_FOLLOW", "follow/x"),
+        ("PEFLEET_FOLLOW_APPROVES", "1"),
+        ("PEFLEET_WATCH_SECS", "0"),
+    ];
+    let mut engine = Engine::new(stage.settings_for_rounds(&settings));
+    engine.settings.git_limit = Duration::from_millis(300);
+    let silence = Silence::new(&repo);
+    engine.follow_gates();
+    let waits = goal(&stage, "a");
+    assert_eq!(waits["status"], "gate");
+    assert!(waits["next_move"].is_null(), "{waits}");
+    silence.end();
+    engine.settings.git_limit = Duration::from_secs(60);
+    engine.follow_gates();
+    assert!(log(&stage).contains("OPEN a: "), "{}", log(&stage));
 }
 
 #[test]

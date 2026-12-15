@@ -186,6 +186,45 @@
     "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature"}]
   },
   {
+    "name": "work is taken over at a gate that its pipeline calls a quick decision",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "trial",
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "decide", "type": "gate", "quick_decision": true}]
+      },
+      "at": 1,
+      "commit": "abc",
+      "note": "keep it?"
+    },
+    "own": true,
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "trial",
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "decide", "type": "gate", "quick_decision": true}],
+        "step": 1,
+        "adopted": {"at": 10000, "note": {"gate": "decide", "text": "keep it?"}},
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"decide": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [
+      {"log": "ADOPT n: at 2/2 decide (gate, quick decision), branch trial"},
+      {"notify": {"title": "pefleet: n needs a quick decision", "body": "2/2 decide  keep it?"}}
+    ]
+  },
+  {
     "name": "work is taken over at a later step",
     "now": 10000,
     "queue": {"goals": []},
@@ -699,12 +738,12 @@
     ]
   },
   {
-    "name": "its worktree is kept",
+    "name": "what becomes of its worktree is not for the rules to say",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w"}]},
     "event": {"type": "remove", "goal": "a"},
     "removed": ["a"],
-    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}, {"reply": "The worktree and its branch are kept: /w"}]
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
   },
   {
     "name": "what has opened without a person stays on record when its goal is removed, and nothing else does",
@@ -720,7 +759,8 @@
             {"gate": "one", "at": 10, "source": "gate/x", "via": "conditions", "commit": "abc", "base": "000", "said": "gate/x: small"},
             {"gate": "two", "at": 20, "source": "conditions", "via": "cli"},
             {"gate": "two", "at": 30, "source": "conditions", "via": "verdict:conditions"},
-            {"gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1]}
+            {"gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1]},
+            {"gate": "two", "at": 50, "source": "follow/x", "via": "follower", "commit": "def"}
           ]
         },
         {"id": "b", "prompt": "do b", "status": "done", "approvals": [{"gate": "one", "at": 5, "source": "gate/x", "via": "conditions"}]}
@@ -733,7 +773,8 @@
       "opened": [
         {"goal": "a", "gate": "one", "at": 1, "source": "gate/x", "via": "conditions"},
         {"goal": "a", "gate": "one", "at": 10, "source": "gate/x", "via": "conditions", "commit": "abc", "base": "000", "said": "gate/x: small", "repo": "/r"},
-        {"goal": "a", "gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1], "repo": "/r"}
+        {"goal": "a", "gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1], "repo": "/r"},
+        {"goal": "a", "gate": "two", "at": 50, "source": "follow/x", "via": "follower", "commit": "def", "repo": "/r"}
       ]
     },
     "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]

@@ -324,6 +324,43 @@
     ]
   },
   {
+    "name": "the next step is a gate that its pipeline calls a quick decision",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "decide", "type": "gate", "quick_decision": true, "note": "keep it?"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"decide": {"at": 10000, "commit": "abc"}}
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a quick decision at 3/3 decide"},
+      {"notify": {"title": "pefleet: a needs a quick decision", "body": "3/3 decide  keep it?"}}
+    ]
+  },
+  {
     "name": "the next step is a gate with hold, and the resources are free: the goal has them again",
     "now": 10000,
     "queue": {
@@ -544,6 +581,7 @@
       "a": {
         "set": {
           "status": "waiting",
+          "turned_down": "c3",
           "reserved": false,
           "step": 1,
           "nudges": 0,
@@ -1185,6 +1223,7 @@
       "a": {
         "set": {
           "status": "waiting",
+          "turned_down": "new",
           "reserved": false,
           "step": 0,
           "nudges": 0,

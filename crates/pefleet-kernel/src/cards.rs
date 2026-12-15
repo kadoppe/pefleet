@@ -14,6 +14,13 @@ use serde_json::Value;
 /// The most characters of a title, and of all texts of a card together
 const TITLE: usize = 100;
 const ALL: usize = 4000;
+/// The most characters of a text that a person writes as their answer
+pub const ANSWER: usize = 4000;
+/// How many options a card can have, and the most characters of one
+const OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
+const OPTION: usize = 100;
+/// The most characters of the name of a program that reads an answer
+const PROGRAM: usize = 60;
 
 /// What has to be in a card, and what it says
 const REQUIRED: [(&str, &str); 5] = [
@@ -53,6 +60,55 @@ pub struct Text {
     /// Links and files
     #[serde(default)]
     pub more: Vec<String>,
+    /// The ways to choose from, if the answer is not yes or no
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// The number of the option that a yes stands for, from 1 on. The answer that is kept is that option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<usize>,
+}
+
+/// The other form of what an author writes: each text begins on a line of its own with its key and a colon, and goes on
+/// until the next key. Claude Code refuses to run a command with JSON in it, whatever it has been allowed, and this has no
+/// braces and needs no escapes. `None` if it does not begin with a key. The second line of a key says that it was there before.
+pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
+    let keys = REQUIRED.map(|(key, _)| key);
+    let key_of = |line: &str| {
+        let (key, rest) = line.split_once(':')?;
+        let mut known = keys.into_iter().chain(["blocks", "more", "options", "yes"]);
+        Some((known.find(|known| *known == key)?, rest.trim().to_string()))
+    };
+    let mut texts: Vec<(&str, String)> = Vec::new();
+    for line in written.trim().lines() {
+        match key_of(line) {
+            Some((key, _)) if texts.iter().any(|(other, _)| *other == key) => {
+                return Some(Err(format!("{key} is there twice")));
+            }
+            Some(text) => texts.push(text),
+            None => {
+                let (_, text) = texts.last_mut()?;
+                text.push('\n');
+                text.push_str(line);
+            }
+        }
+    }
+    let values = texts.into_iter().map(|(key, text)| {
+        let value = match key {
+            "more" | "options" => {
+                let lines = text.lines().map(str::trim);
+                let lines = lines.map(|line| line.strip_prefix("- ").unwrap_or(line));
+                lines.filter(|line| !line.is_empty()).collect()
+            }
+            // A number. What is none is refused where the keys are checked.
+            "yes" => text
+                .trim()
+                .parse()
+                .map_or_else(|_| text.trim().into(), |yes: u64| yes.into()),
+            _ => Value::from(text.trim()),
+        };
+        (key.to_string(), value)
+    });
+    Some(Ok(Value::Object(values.collect())))
 }
 
 impl Text {
@@ -77,7 +133,8 @@ impl Text {
         wrong.extend(optional(written, about_goal));
         let known = |key: &&String| {
             let mut required = REQUIRED.iter();
-            required.any(|(name, _)| name == key) || ["blocks", "more"].contains(&key.as_str())
+            required.any(|(name, _)| name == key)
+                || ["blocks", "more", "options", "yes"].contains(&key.as_str())
         };
         let unknown = written.keys().filter(|key| !known(key));
         wrong.extend(unknown.map(|key| format!("a card has no key {}", visible(key))));
@@ -99,13 +156,24 @@ impl Text {
             ));
         }
         let texts = [&self.about, &self.decide, &self.recommend, &self.unsure];
-        let more = self.blocks.iter().chain(&self.more);
+        let more = self.blocks.iter().chain(&self.more).chain(&self.options);
         let all: usize = texts.into_iter().chain(more).map(|text| length(text)).sum();
         if title + all > ALL {
             return Err(format!(
                 "all texts together have {} characters, at most {ALL}. What needs more is a document: name it in more",
                 title + all
             ));
+        }
+        Ok(())
+    }
+
+    /// May a card with this text be about a goal at this stop? At a gate, the answer is yes or no.
+    pub fn may_stand_at(&self, stop: &Stop) -> Result<(), String> {
+        if stop.is_gate() && !self.options.is_empty() {
+            return Err(
+                "leave out options: at a gate, the answer is yes or no. For another question, write a card of its own"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -128,6 +196,30 @@ fn optional(written: &Map, about_goal: bool) -> Vec<String> {
             wrong.push("more has to be a list of texts, such as links and files".into());
         }
     }
+    if let Some(options) = written.get("options") {
+        let fine = |option: &Value| {
+            option.as_str().is_some_and(|option| {
+                !option.trim().is_empty()
+                    && option.chars().count() <= OPTION
+                    && !option.contains(char::is_control)
+            })
+        };
+        let options = options.as_array();
+        if !options.is_some_and(|all| OPTIONS.contains(&all.len()) && all.iter().all(fine)) {
+            wrong.push(format!(
+                "options has to be a list of {} to {} texts, each on one line of at most {OPTION} characters. Without options, the answer is yes or no",
+                OPTIONS.start(),
+                OPTIONS.end()
+            ));
+        }
+    }
+    if let Some(yes) = written.get("yes").filter(|yes| !yes.is_null()) {
+        let options = written.get("options").and_then(Value::as_array);
+        let count = options.map_or(0, Vec::len) as u64;
+        if !yes.as_u64().is_some_and(|yes| (1..=count).contains(&yes)) {
+            wrong.push("yes has to be the number of one of the options, from 1 on".into());
+        }
+    }
     wrong
 }
 
@@ -136,16 +228,34 @@ pub fn is_name(name: &str) -> bool {
     is_id(name, 29) && !name.contains('\n')
 }
 
-/// Where a goal has stopped for a person
+/// May a program that reads an answer itself have this name? Such as that of an extension. It can be shown, and put into a
+/// command, as it is.
+pub fn is_program(name: &str) -> bool {
+    name.len() <= PROGRAM
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+}
+
+/// Where a goal has stopped for a person, or will stop next
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Stop {
     /// `gate` or `park`
     pub why: String,
     pub gate: Option<String>,
     pub since: Option<Time>,
+    /// Only if the card was written before the goal got to the gate: when the step before it began. Nobody knew `since`
+    /// then. Each time the goal comes to a gate, it has another one, and a fix for a check does not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Time>,
 }
 
 impl Stop {
+    fn is_gate(&self) -> bool {
+        self.why == "gate"
+    }
+
     /// By its status alone. While its conditions are asked or its worker is on an errand, a goal is at its gate too,
     /// although nobody has to do anything for that moment.
     pub fn of(goal: &Goal) -> Option<Stop> {
@@ -154,18 +264,80 @@ impl Stop {
                 why: "gate".into(),
                 gate: goal.cur_step().map(|gate| gate.name()),
                 since,
+                after: None,
             }),
             Status::Park { .. } => Some(Stop {
                 why: "park".into(),
                 gate: None,
                 since: goal.time("parked_at"),
+                after: None,
             }),
             _ => None,
         }
     }
+
+    /// The gate after the step that the worker is at. It can write the card for that one before it declares completion, so
+    /// that the card is there when the goal arrives.
+    pub fn ahead(goal: &Goal) -> Option<Stop> {
+        if !matches!(goal.status(), Status::Running { .. }) {
+            return None;
+        }
+        Some(Stop {
+            why: "gate".into(),
+            gate: Some(goal.next_gate()?.name()),
+            since: None,
+            after: Some(goal.time("step_started_at")?),
+        })
+    }
+
+    /// Is the goal at this stop, or still on its way to it?
+    fn holds_for(&self, goal: &Goal) -> bool {
+        let Some(after) = self.after else {
+            return Stop::of(goal).as_ref() == Some(self);
+        };
+        match goal.status() {
+            Status::Gate { .. } => {
+                goal.time("step_started_at") == Some(after)
+                    && goal.cur_step().map(|gate| gate.name()) == self.gate
+            }
+            _ => Stop::ahead(goal).as_ref() == Some(self),
+        }
+    }
 }
 
-/// A card as it is kept. Keys that are not named here are ignored, because a later version can have more.
+/// What kind of answer a person has given
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Yes,
+    No,
+    Option,
+    Text,
+    /// From a later version. Without this, nobody could read the card any more, and a new one would replace it.
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// What the person has answered to a card
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Answer {
+    pub answer: Kind,
+    /// The number of the option, from 1 on
+    pub option: Option<usize>,
+    /// What the person has written, or the text of the option
+    pub text: String,
+    pub at: Time,
+    /// Where the person has answered
+    pub via: String,
+    /// When an agent has read it, and which session that was, if that is known. From then on, it is used.
+    pub taken_at: Option<Time>,
+    pub taken_by: Option<String>,
+    /// What a later version has written
+    #[serde(flatten)]
+    pub rest: Map,
+}
+
+/// A card as it is kept
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Card {
     /// The goal, or the name of a question that is about none
@@ -186,6 +358,25 @@ pub struct Card {
     /// The session of the agent that has written it
     pub by: Option<String>,
     pub asked_at: Time,
+    /// The goal whose worker has written it. Usually, that is whoever looks after the queue, and there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The program that reads the answer itself. Then it is for no agent. This avoids accidents, and protects from nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The goal that a question belongs to. It is no card about that goal, but ends with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
+    /// The oldest first. Only the last one can still wait for somebody to take it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Answer>,
+    /// What an agent has done about it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+    /// What a later version has written. A view that is open for days writes answers into cards, and must not lose this.
+    /// It has to stay the last one, because it gets what the others have left.
+    #[serde(flatten)]
+    pub rest: Map,
 }
 
 /// Is a card still about what it says?
@@ -199,13 +390,23 @@ pub enum Fit {
 }
 
 impl Card {
-    /// `goal` is the one of that name in its queue now. `tip` is the commit of its branch and `files` the fingerprint,
+    /// The goal that decides whether this card is over, if there is one
+    pub fn about(&self) -> Option<&str> {
+        self.goal.as_deref().or(self.with.as_deref())
+    }
+
+    /// `goal` is the one of [`Card::about`] in its queue now. `tip` is the commit of its branch and `files` the fingerprint,
     /// both empty if there is none. What nobody knows at the moment is `None`, and says nothing against the card.
     pub fn fit(&self, goal: Option<&Goal>, tip: Option<&str>, files: Option<&str>) -> Fit {
         if self.goal.is_none() {
-            return Fit::Now;
+            let is_done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
+            return match self.with.is_some() && goal.is_none_or(is_done) {
+                true => Fit::Over,
+                false => Fit::Now,
+            };
         }
-        if self.stop.is_none() || goal.and_then(Stop::of) != self.stop {
+        let stop = self.stop.as_ref();
+        if !stop.is_some_and(|stop| goal.is_some_and(|goal| stop.holds_for(goal))) {
             return Fit::Over;
         }
         let differs = |then: &Option<String>, now: Option<&str>| {
@@ -217,6 +418,37 @@ impl Card {
         Fit::Now
     }
 
+    /// The answer that nobody has taken yet
+    pub fn waiting_answer(&self) -> Option<&Answer> {
+        self.answers.last().filter(|last| last.taken_at.is_none())
+    }
+
+    /// Can a person answer this card like that? A yes or no at a gate is a verdict, which is not for the agent.
+    pub fn may_answer(&self, answer: &Answer) -> Result<(), String> {
+        if self.waiting_answer().is_some() {
+            return Err("It has an answer already.".into());
+        }
+        let options = &self.text.options;
+        match answer.answer {
+            Kind::Yes | Kind::No if self.stop.as_ref().is_some_and(Stop::is_gate) => {
+                Err("A yes or no at a gate is not for the agent.".into())
+            }
+            Kind::Yes | Kind::No if !options.is_empty() => Err("Choose one of the options.".into()),
+            Kind::Option => {
+                let number = answer.option.and_then(|number| number.checked_sub(1));
+                match number.and_then(|at| options.get(at)) {
+                    Some(_) => Ok(()),
+                    None => Err("There is no such option.".into()),
+                }
+            }
+            Kind::Text if answer.text.trim().is_empty() => Err("Nothing is written yet.".into()),
+            Kind::Text if answer.text.chars().count() > ANSWER => {
+                Err(format!("The text has more than {ANSWER} characters."))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Does anything wait for the answer, as far as the author says?
     pub fn blocks(&self) -> bool {
         let blocks = self.text.blocks.as_deref().unwrap_or_default();
@@ -224,12 +456,16 @@ impl Card {
     }
 }
 
-/// Where a goal that needs a person comes: 1 before 2, and within both the oldest first. The number of those that wait does
+/// Where a goal that needs a person comes: 0, 1 and then 2, and within each the oldest first. A quick decision is 0,
+/// because it takes a minute, and whatever comes after it loses no more than that. Of the others, the number of those that wait does
 /// not count, because it changes all the time, and the list would move while somebody reads it. A worker at a dialog keeps
 /// its slot, and is parked soon.
 pub fn rank(goal: &Goal, holds_up: bool) -> u8 {
-    let is_first = holds_up || goal.is_urgent() || goal.at_dialog().is_some();
-    rank_if(is_first)
+    let at_dialog = goal.at_dialog().is_some();
+    if goal.needs_quick_decision() && !at_dialog {
+        return 0;
+    }
+    rank_if(holds_up || goal.is_urgent() || at_dialog)
 }
 
 /// The same for a question that is about no goal
