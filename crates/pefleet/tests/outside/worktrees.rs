@@ -4,8 +4,10 @@ use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
+use pefleet::engine::local_time;
 use serde_json::json;
 
+use crate::common::write;
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
@@ -537,6 +539,54 @@ fn a_worktree_that_is_not_whole_is_not_taken_over() {
 }
 
 #[test]
+fn whoever_has_the_branch_in_another_worktree_hears_what_is_there_and_what_to_do() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        // As Claude Code does for a subagent
+        s.git("worktree add -q -b pefleet/a .claude/worktrees/agent-1");
+        let held = s.dir().join(".claude/worktrees/agent-1");
+        let held = held.canonicalize().unwrap();
+        let path = held.to_str().unwrap();
+        let reason = || s.goal("a")["park_reason"].as_str().unwrap().to_string();
+
+        s.run("add a A");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let said = reason();
+        for part in [
+            format!("'{path}'. That worktree has no uncommitted changes"),
+            "no commits that are nowhere else".into(),
+            format!("If nobody works there, use `git worktree remove {path}`"),
+        ] {
+            assert!(said.contains(&part), "{part}: {said}");
+        }
+
+        write(&held.join("old.txt"), "old\n");
+        s.git("-C .claude/worktrees/agent-1 add old.txt");
+        s.git("-C .claude/worktrees/agent-1 commit -q -m old");
+        write(&held.join("new.txt"), "new\n");
+        s.run("continue a");
+        s.run("tick");
+        let said = reason();
+        for part in [
+            "has 1 uncommitted or untracked file. It has 1 commit that is nowhere else",
+            "commit or delete these files",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(held.join("new.txt").exists());
+
+        // The other way out
+        s.edit("a", "branch", "other".into());
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert!(s.has_branch("other"));
+        assert!(held.join("new.txt").exists(), "pefleet leaves it alone");
+    });
+}
+
+#[test]
 fn nothing_can_wait_for_a_goal_that_has_left() {
     play_on_one_terminal(|s| {
         merged(s, &["a", "b"]);
@@ -822,5 +872,222 @@ fn a_nudge_does_not_go_to_the_agent_of_another_queue() {
             reason.contains("the agent pf-a in the pane w9:p1"),
             "{reason}"
         );
+    });
+}
+
+/// The goal x goes on with work that somebody has begun, at its last gate. Gives back when `adopt` was called, as
+/// pefleet shows it.
+fn take_over(s: &mut Scene, more: &str) -> String {
+    s.repository();
+    s.steps(&json!([
+        {"name": "impl", "prompt": "I"},
+        {"name": "final", "type": "gate"},
+    ]));
+    let place = s.existing_work("old");
+    s.agent_of_a_person("searcher", "w90:p1", &place);
+    s.run(&format!(
+        "adopt x X --steps-file steps.json --branch old --worktree {place} --at final{more}"
+    ));
+    local_time(s.goal("x")["adopted"]["at"].as_i64().unwrap())
+}
+
+#[test]
+fn whoever_took_an_agent_over_hears_when_and_how_to_end_it() {
+    play_only_on("herdr", |s| {
+        let at = take_over(s, " --agent searcher");
+        s.run("approve x");
+        let how = format!("taken over (adopt at {at}, with the agent searcher)");
+        for command in ["list", "tidy"] {
+            let said = s.run(command);
+            for part in [
+                how.as_str(),
+                "pefleet clean x (if the agent pf-x still runs, this does not end it, but says how to)",
+            ] {
+                assert!(said.contains(part), "no {part:?} in: {said}");
+            }
+        }
+
+        let said = s.run("clean x");
+        for part in [
+            format!("The agent pf-x was {how}, so it keeps running\n"),
+            "  To end it if nobody needs it: herdr pane close w90:p1\n".into(),
+            "  To give it its old name back: herdr agent rename pf-x searcher\n".into(),
+        ] {
+            assert!(said.contains(&part), "no {part:?} in: {said}");
+        }
+        assert_eq!(s.asked_to_close(), 0);
+    });
+}
+
+/// A person may have moved it. But it can also be the agent of another queue, and that one must not be closed.
+#[test]
+fn nobody_is_told_to_close_a_pane_that_was_not_taken_over() {
+    play_only_on("herdr", |s| {
+        take_over(s, " --agent searcher");
+        s.run("approve x");
+        s.agent_is_now("x", "pf-x", "w7:p1");
+        let said = s.run("clean x");
+        assert!(
+            said.contains("An agent called pf-x is in the pane w7:p1 now"),
+            "{said}"
+        );
+        for part in ["keeps running", "pane close", "agent rename"] {
+            assert!(!said.contains(part), "{part:?} in: {said}");
+        }
+
+        s.terminal_answers(false);
+        let said = s.run("rm x");
+        assert!(
+            said.contains("does not say whether it still runs"),
+            "{said}"
+        );
+        assert!(!said.contains("keeps running"), "{said}");
+    });
+}
+
+#[test]
+fn a_worker_that_replaced_an_agent_does_not_count_as_taken_over() {
+    play_only_on("herdr", |s| {
+        let at = take_over(s, " --agent searcher");
+        s.worker_exits("x");
+        s.run("reject x 'Again' --to impl");
+        s.run("tick");
+        assert_eq!(s.opened(), 1);
+        assert!(s.goal("x")["adopted"]["agent"].is_null());
+        s.run("done x");
+        s.run("tick");
+        let listed = s.run("list");
+        let how = format!("taken over (adopt at {at}): clean it yourself: ");
+        assert!(listed.contains(&how), "{listed}");
+        assert!(listed.contains("this also closes its worker"), "{listed}");
+        let said = s.run("clean x");
+        assert!(!said.contains("taken over"), "{said}");
+        assert_eq!(s.closed(), 1);
+    });
+}
+
+#[test]
+fn cleaning_up_leaves_work_that_was_taken_over_to_a_person() {
+    play_on_one_terminal(|s| {
+        let at = take_over(s, "");
+        s.run("approve x");
+        s.git("merge -q --no-edit old");
+        s.run("tick");
+        let said = s.run("tidy");
+        let line = format!("x: taken over (adopt at {at}): clean it yourself: ");
+        assert!(said.contains(&line), "{said}");
+        assert!(said.ends_with(" pefleet clean x\n"), "{said}");
+        assert_eq!(s.status("x"), "done");
+        assert!(s.dir().join("../old").exists());
+
+        s.run("clean x");
+        s.run("tick");
+        assert!(s.has_left("x") && s.has_branch("old"));
+        let kept = "the branch old is kept: pefleet did not create it";
+        assert!(s.log().contains(kept), "{}", s.log());
+    });
+}
+
+/// Nobody has worked for this goal. Herdr finds an agent by its name, and this one works for another queue.
+#[test]
+fn an_agent_elsewhere_does_not_keep_a_worktree_that_was_taken_over() {
+    play_only_on("herdr", |s| {
+        take_over(s, "");
+        s.run("approve x");
+        s.agent_of_a_person("pf-x", "w50:p1", "..");
+        s.run("clean x");
+        assert!(!s.dir().join("../old").exists());
+        assert_eq!(s.asked_to_close(), 0);
+    });
+}
+
+/// A goal at the gate after its work was split, whose worker is gone and has left the worktree on the branch `on`
+fn split_and_left_on(s: &mut Scene, on: &str) {
+    s.repository();
+    s.steps(&json!([
+        {"name": "impl", "prompt_file": "impl.md"},
+        {"name": "split", "prompt": "S", "any_branch": true},
+        {"name": "look", "type": "gate"},
+    ]));
+    s.run("add a A --steps-file steps.json");
+    s.behave("a", "commit:one.txt");
+    s.run("tick");
+    s.behave("a", "branch:pefleet/a-1");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate", "{}", s.log());
+    let segments = json!({"segments": [{"branch": "pefleet/a-1"}, {"branch": "pefleet/a-2"}]});
+    fs::create_dir_all(s.goal_dir("a")).unwrap();
+    fs::write(s.goal_dir("a").join("segments.json"), segments.to_string()).unwrap();
+    s.git("branch pefleet/a-2 pefleet/a-1");
+    s.git("branch mine pefleet/a-1");
+    s.git(&format!("-C {} switch -q {on}", s.worktree("a").display()));
+    s.worker_exits("a");
+}
+
+fn branch_of(s: &Scene) -> String {
+    let place = s.worktree("a");
+    let said = s.git(&format!("-C {} branch --show-current", place.display()));
+    said.trim().into()
+}
+
+#[test]
+fn a_split_goal_that_is_sent_back_goes_on_on_its_own_branch() {
+    play_on_one_terminal(|s| {
+        // The queue knows the first one, because the step has ended there. The other one is only in segments.json.
+        split_and_left_on(s, "pefleet/a-1");
+        assert_eq!(s.goal("a")["other_branches"], json!(["pefleet/a-1"]));
+        s.git(&format!(
+            "-C {} switch -q pefleet/a-2",
+            s.worktree("a").display()
+        ));
+        let segment = s.tip("pefleet/a-2");
+        s.behave("a", "working");
+        s.run("reject a 'Not yet' --to impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.goal("a")["park_reason"]);
+        assert_eq!(branch_of(s), "pefleet/a");
+        assert_eq!(s.tip("pefleet/a-2"), segment);
+        assert!(s.log().contains("switched back from pefleet/a-2"));
+        let request = s.last_request("a");
+        assert!(
+            request.contains("other branches: pefleet/a-1, pefleet/a-2. The worktree is back"),
+            "{request}"
+        );
+        assert!(!request.contains("switch back to"), "{request}");
+    });
+}
+
+#[test]
+fn a_split_goal_is_not_switched_back_if_somebody_could_lose_something() {
+    play_on_one_terminal(|s| {
+        split_and_left_on(s, "pefleet/a-1");
+        let draft = s.worktree("a").join("draft");
+        fs::write(&draft, "").unwrap();
+        s.run("reject a 'Not yet' --to impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        for part in ["uncommitted changes: 1", "commit them there", "continue"] {
+            assert!(reason.contains(part), "no {part:?} in: {reason}");
+        }
+        assert_eq!(branch_of(s), "pefleet/a-1");
+
+        // What the reason says is enough.
+        fs::remove_file(&draft).unwrap();
+        s.behave("a", "working");
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.goal("a")["park_reason"]);
+        assert_eq!(branch_of(s), "pefleet/a");
+    });
+    play_on_one_terminal(|s| {
+        split_and_left_on(s, "mine");
+        s.run("reject a 'Not yet' --to impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        assert!(reason.contains("switch it to pefleet/a"), "{reason}");
+        assert_eq!(branch_of(s), "mine");
     });
 }

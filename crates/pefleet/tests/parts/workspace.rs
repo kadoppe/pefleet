@@ -176,11 +176,80 @@ fn worktree_on_another_branch() {
         "the existing worktree is on another branch: {}",
         wt.display()
     );
-    assert_eq!(f.prepare(&spec).0, Err(format!("{text} (elsewhere)")));
+    let refused = |spec: &WorkspaceSpec, why: &str| {
+        let error = f.prepare(spec).0.unwrap_err();
+        assert!(error.starts_with(&format!("{text} {why}")), "{error}");
+        assert!(error.ends_with(", then use continue"), "{error}");
+        assert!(matches!(f.foresee(spec).start, Look::Obstacle(_)));
+    };
+    refused(&spec, "(elsewhere). No step of the goal");
     spec.may_stray = true;
     assert!(f.prepare(&spec).0.is_ok());
     run_git(&wt, &["switch", "-q", "--detach"]);
-    assert_eq!(f.prepare(&spec).0, Err(format!("{text} (detached)")));
+    spec.other_branches = vec!["elsewhere".into()];
+    refused(&spec, "(detached). To go on, see whether");
+}
+
+#[test]
+fn worktree_on_another_branch_of_the_goal() {
+    let f = fixture();
+    let mut spec = f.spec("a");
+    f.prepare(&spec).0.unwrap();
+    let wt = f.root.join("a");
+    let on = || run_git(&wt, &["branch", "--show-current"]);
+    spec.other_branches = vec!["part".into()];
+    run_git(&wt, &["switch", "-q", "-c", "part"]);
+
+    // Where it may be, it stays, and looking changes nothing.
+    spec.may_stray = true;
+    f.prepare(&spec).0.unwrap();
+    spec.may_stray = false;
+    assert!(matches!(f.foresee(&spec).start, Look::Fine(_)));
+    assert_eq!(on(), "part");
+
+    // Settings do not hide what is not committed.
+    run_git(&wt, &["config", "status.showUntrackedFiles", "no"]);
+    write(&wt.join("draft"), "");
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("with uncommitted changes: 1"), "{error}");
+    fs::remove_file(wt.join("draft")).unwrap();
+
+    // An ignored file that the branch of the goal has too. git would overwrite it without a word.
+    run_git(&wt, &["switch", "-q", "pefleet/a"]);
+    commit_text(&wt, "notes", "committed");
+    run_git(&wt, &["switch", "-q", "part"]);
+    commit_text(&wt, ".gitignore", "notes\n");
+    write(&wt.join("notes"), "mine");
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.starts_with("cannot switch the worktree"), "{error}");
+    assert!(error.contains("overwritten by checkout: notes "), "{error}");
+    assert!(error.ends_with("then use continue"), "{error}");
+    assert_eq!(
+        (on().as_str(), read(&wt.join("notes")).as_str()),
+        ("part", "mine")
+    );
+    fs::remove_file(wt.join("notes")).unwrap();
+
+    // Somebody looks at the branch of the goal in the meantime.
+    run_git(&f.repo, &["switch", "-q", "pefleet/a"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains("pefleet/a is in use in"), "{error}");
+    assert!(matches!(f.foresee(&spec).start, Look::Obstacle(_)));
+    run_git(&f.repo, &["switch", "-q", "main"]);
+
+    // A hook that fails after the switch does not undo it.
+    script(
+        &f.repo.join(".git/hooks/post-checkout"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    let (prepared, facts) = f.prepare(&spec);
+    assert!(!prepared.unwrap().worktree.unwrap().fresh);
+    assert_eq!(on(), "pefleet/a");
+    let text = format!(
+        "reusing the existing worktree {}, switched back from part to pefleet/a",
+        wt.display()
+    );
+    assert_eq!(facts[0], info(&text));
 }
 
 #[test]
@@ -225,6 +294,165 @@ fn branch_without_its_worktree_goes_on() {
     f.worktrees.remove(&f.repo, &wt).unwrap();
     spec.base_known = true;
     assert_eq!(f.prepare(&spec).1, [info(&text), target("main")]);
+}
+
+#[test]
+fn another_worktree_with_the_branch_is_described() {
+    let f = fixture();
+    // A name that the shell would take apart
+    let other = f.t.join("of another tool");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "mine", path]);
+    let mut spec = f.spec("a");
+    spec.branch = "mine".into();
+    #[track_caller]
+    fn says(f: &Fixture, spec: &WorkspaceSpec, parts: &[&str]) {
+        let error = f.prepare(spec).0.unwrap_err();
+        assert!(error.starts_with("cannot create the worktree: "), "{error}");
+        for part in parts {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+    }
+    let remove = format!("`git worktree remove '{path}'`");
+    let unlock = format!("`git worktree unlock '{path}'` and {remove}");
+    let free = format!("`git -C '{path}' switch --detach`");
+    let nothing = "no uncommitted changes. It has no commits that are nowhere else";
+    says(
+        &f,
+        &spec,
+        &[path, nothing, "If nobody works there", &remove],
+    );
+
+    run_git(&f.repo, &["worktree", "lock", path]);
+    says(&f, &spec, &[nothing, "It is locked", &unlock]);
+    run_git(&f.repo, &["worktree", "unlock", path]);
+
+    // What git was told not to show is found too.
+    let name = run_git(&other, &["ls-files"]);
+    let name = name.lines().next().unwrap();
+    run_git(&other, &["update-index", "--assume-unchanged", name]);
+    says(
+        &f,
+        &spec,
+        &["Do not just remove it: git was told not to", &free],
+    );
+    run_git(&other, &["update-index", "--no-assume-unchanged", name]);
+
+    let first = commit(&other, "one.txt");
+    commit(&other, "two.txt");
+    says(
+        &f,
+        &spec,
+        &["2 commits that are nowhere else, which stay on this branch"],
+    );
+    run_git(&f.repo, &["tag", "kept", &first]);
+    says(&f, &spec, &["1 commit that is nowhere else, which stays"]);
+    write(&other.join("draft"), "");
+    says(
+        &f,
+        &spec,
+        &["has 1 uncommitted", "commit or delete these files"],
+    );
+    fs::remove_file(other.join("draft")).unwrap();
+
+    // git does not list the branch in the middle of a rebase.
+    let stop = [
+        "-c",
+        "sequence.editor=true",
+        "rebase",
+        "-q",
+        "--exec",
+        "false",
+        "HEAD~1",
+    ];
+    let mut rebase = std::process::Command::new("git");
+    rebase.arg("-C").arg(&other).args(stop);
+    assert!(!rebase.output().unwrap().status.success());
+    says(&f, &spec, &[nothing, "in the middle of something", &remove]);
+    run_git(&other, &["rebase", "--abort"]);
+
+    fs::remove_dir_all(&other).unwrap();
+    says(
+        &f,
+        &spec,
+        &["is gone. It has 1 commit", &format!("use {remove}")],
+    );
+    run_git(&f.repo, &["worktree", "remove", path]);
+    f.prepare(&spec).0.unwrap();
+
+    // Nobody can remove the main checkout.
+    spec = f.spec("b");
+    spec.branch = "main".into();
+    says(&f, &spec, &["This checkout has to stay, so switch"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(!error.contains("worktree remove"), "{error}");
+}
+
+/// What a lock or a rebase must not hide, and advice that git would refuse
+#[test]
+fn nobody_is_told_to_remove_a_worktree_that_holds_more() {
+    let f = fixture();
+    let other = f.t.join("other");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "mine", path]);
+    let mut spec = f.spec("a");
+    spec.branch = "mine".into();
+    let said = |spec: &WorkspaceSpec| f.prepare(spec).0.unwrap_err();
+
+    write(&f.repo.join(".git/info/exclude"), "inner\n");
+    let inner = other.join("inner");
+    let inner = inner.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "inner", inner]);
+    run_git(&f.repo, &["worktree", "lock", path]);
+    let error = said(&spec);
+    for part in [
+        "It is locked",
+        "there is another worktree inside",
+        "Or set another `branch`",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+    assert!(!error.contains("worktree remove"), "{error}");
+
+    // A new branch would not do for work that was taken over.
+    spec.adopted = true;
+    assert!(!said(&spec).contains("another `branch`"));
+    spec.adopted = false;
+
+    // The advice works.
+    run_git(&other, &["switch", "-q", "--detach"]);
+    f.prepare(&spec).0.unwrap();
+
+    for name in ["one.txt", "two.txt", "three.txt"] {
+        commit(&f.repo, name);
+    }
+    run_git(&f.repo, &["bisect", "start", "HEAD", "HEAD~3"]);
+    spec = f.spec("b");
+    spec.branch = "main".into();
+    let error = said(&spec);
+    assert!(error.contains("end the rebase or bisect there"), "{error}");
+}
+
+/// The holder can be on a disk that hangs. That is no reason to say less about the goal.
+#[test]
+fn another_worktree_that_does_not_answer_is_still_named() {
+    let mut f = fixture();
+    let other = f.t.join("other");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "pefleet/a", path]);
+    let slow = f.t.join("slow-git");
+    let text = format!("#!/bin/sh\n[ \"$2\" = '{path}' ] && exec sleep 30\nexec git \"$@\"");
+    script(&slow, &text);
+    f.worktrees.git.path = slow.into();
+    f.worktrees.limit = Duration::from_secs(2);
+    let error = f.prepare(&f.spec("a")).0.unwrap_err();
+    for part in [
+        path,
+        "git does not say whether that worktree",
+        "Look at what is there",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
 }
 
 #[test]

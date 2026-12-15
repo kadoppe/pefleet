@@ -531,6 +531,9 @@ pub trait Handover {
 
     /// The command with which a person does the same as `rename`, to undo what pefleet has done.
     fn undo(&self, target: &str, name: Option<&str>) -> String;
+
+    /// The command with which a person ends the agent in this pane. pefleet never does that itself.
+    fn end(&self, pane: &str) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -671,6 +674,11 @@ pub trait Harness: Send + Sync {
     /// The session that has run a command with these variables, if an agent of this kind says so. It goes into the log,
     /// so it is on one line and without blanks.
     fn asker(&self, _variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        None
+    }
+
+    /// The same for the session with this record
+    fn asker_of(&self, _session: &Path) -> Option<String> {
         None
     }
 
@@ -923,6 +931,8 @@ pub struct WorkspaceSpec {
     pub recorded: Option<PathBuf>,
     /// The worktree may be on another branch by now.
     pub may_stray: bool,
+    /// Where else the goal has worked. If the worktree is still on one of these and must not be, it is switched back.
+    pub other_branches: Vec<String>,
     /// The branch was there before the goal, so it is never created.
     pub adopted: bool,
     pub base: Option<String>,

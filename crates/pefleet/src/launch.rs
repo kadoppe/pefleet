@@ -13,6 +13,7 @@ use crate::drivers::{
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
+use crate::files;
 use crate::settings::Settings;
 
 impl Engine {
@@ -273,6 +274,7 @@ pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf
         branch: branch_of(settings, Some(goal), goal.id()),
         recorded: goal.text("worktree").map(PathBuf::from),
         may_stray: goal.may_stray(),
+        other_branches: files::other_branches(settings, goal),
         adopted: !goal.get("adopted").is_null(),
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),

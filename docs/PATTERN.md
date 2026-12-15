@@ -484,8 +484,15 @@ else. If the next step does not have the permission, its request says to switch 
 The location of the worktree and the name of the branch follow from the goal ID. If the worktree
 already exists at launch, it is used as it is. If only the branch is left, a worktree is created
 that continues from it. Unfinished work therefore survives when a parked goal is reset to pending
-and started again. If something other than a worktree is in that place, or the worktree is on
-another branch, the goal is parked and nothing is touched.
+and started again. If something other than a worktree is in that place, the goal is parked and nothing
+is touched.
+
+The same goes for a worktree on another branch, with one exception. A step that may end on another
+branch can leave the worktree there, and then a person sends the goal back to a step that may not.
+That is no accident, and nobody has to look at it. So the queue records on which branches the goal
+has ended a step, and the worker of a split names its branches in `segments.json`. From one of
+these, pefleet switches back by itself if everything is committed, because then nothing can get lost.
+Any other branch may belong to a person who works there, so the goal is parked.
 
 Once there is a record of the worktree, the record counts and not the location that follows from the
 ID. The setting for the location may have changed, or the worktree may have existed before the goal.
@@ -1581,6 +1588,22 @@ checks whether it has followed: a card in another language still says more than 
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it
 hides what is over, and the next command for that queue tidies it away.
+
+The person can answer where they read the card. The answer goes into the card, and an agent reads it there. pefleet
+does not carry it out: a question can be about anything, and only the one who has asked knows what follows from a
+yes. Nothing is typed into the chat of the agent either, because pefleet cannot see whether something else has the
+keys there.
+
+An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
+then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
+the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the
+answer, so nobody acts on that line.
+
+An answer proves little about who gave it. Workers run as the same user, so whatever the view can write, they can
+write too. A password or a signature in between would be in their reach as well. So no command gives an answer, the
+view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
+protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
+where the worker has no login.
 
 ### Gates that take a minute
 

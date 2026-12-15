@@ -96,7 +96,10 @@ impl Work<'_> {
         let commit = look.commit()?;
         let duty = look.goal.duty();
         // It had nothing to do with the work, which is finished.
-        self.update(id, |g| g.del(&["dialog_since"]));
+        self.update(id, |g| {
+            g.del(&["dialog_since"]);
+            look.facts.branch.iter().for_each(|on| g.ended_on(on));
+        });
         let Some(first) = duty.check(0) else {
             self.complete(id, commit);
             return Ok(());

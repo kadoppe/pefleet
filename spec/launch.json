@@ -99,6 +99,23 @@
     "do": []
   },
   {
+    "name": "a worker starts in the place of an agent that was taken over, so nothing of that one is left",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "adopted": {"at": 1, "worktree": "/w", "agent": {"name": "helper", "pane": "p1"}}
+        }
+      ]
+    },
+    "event": {"type": "learned", "goal": "a", "fact": {"place": {"workdir": "/w", "backend": "herdr"}}},
+    "change": {"a": {"set": {"workdir": "/w", "backend": "herdr", "adopted": {"at": 1, "worktree": "/w"}}}},
+    "do": []
+  },
+  {
     "name": "the handles of the worker, even if a person has finished the goal meanwhile",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},

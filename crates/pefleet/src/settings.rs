@@ -23,12 +23,12 @@ use crate::drivers::disk::FileSystems;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
-use crate::drivers::program::{Program, before_fork};
+use crate::drivers::program::{Program, before_fork, quoted};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
 use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
-use crate::place::{self, Place, is_same, logical, quoted};
+use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::values::Values;
 

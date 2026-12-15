@@ -7,6 +7,7 @@ use crate::common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -1476,8 +1477,8 @@ fn how_an_agent_gets_its_old_name_back() {
     let mut moved = goal("moved", json!({"name": "old"}));
     moved["workspace"] = "w1".into();
     let goals = json!([
-        goal("named", json!({"name": "old"})),
-        goal("unnamed", json!({"name": null})),
+        goal("named", json!({"name": "old", "pane": "block:named"})),
+        goal("unnamed", json!({"name": null, "pane": "block:unnamed"})),
         goal("gone", json!({"name": "old"})),
         moved
     ]);
@@ -1770,6 +1771,41 @@ fn a_worker_learns_where_its_worktree_is() {
         request.contains(&format!("The worktree is on a detached HEAD {back}")),
         "{request}"
     );
+}
+
+#[test]
+fn a_worker_learns_where_else_its_goal_has_worked() {
+    let scene = Scene::new();
+    let file = scene.stage.home().join("goals/a/segments.json");
+    let told = |goal: &Value| {
+        let request = scene.request(goal, What::Step, "").unwrap();
+        let (_, rest) = request.split_once("other branches: ")?;
+        Some(rest.split_once(". ").unwrap().0.to_string())
+    };
+    let goal = scene.goal(json!({"other_branches": ["one", "gone"]}));
+    for name in ["one", "two"] {
+        run_git(&scene.stage.dir.join("repo"), &["branch", name]);
+    }
+    assert_eq!(told(&goal).as_deref(), Some("one"));
+    // A worker writes this file, so anything can be in it.
+    let segments = json!({"segments": [{"branch": "pefleet/a"}, {"branch": "two"}, {"branch": "one"}, {"branch": 1}, 2, {"branch": "x\ny"}]});
+    write(&file, &segments.to_string());
+    assert_eq!(told(&goal).as_deref(), Some("one, two"));
+    assert_eq!(told(&scene.goal(json!({"step": 2}))), None);
+    for broken in ["", "no json", "[]", r#"{"segments": 1}"#] {
+        write(&file, broken);
+        assert_eq!(told(&scene.goal(json!({}))), None);
+    }
+    // Nobody writes into it, so reading it would take for ever.
+    fs::remove_file(&file).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(told(&goal).as_deref(), Some("one"));
 }
 
 #[test]

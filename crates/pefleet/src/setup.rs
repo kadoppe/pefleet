@@ -11,10 +11,10 @@ use serde_json::json;
 
 use crate::chain::{Chain, Halt, goal_in};
 use crate::drivers::git::Repo;
-use crate::drivers::program::{End, Program, Run};
+use crate::drivers::program::{End, Program, Run, quoted};
 use crate::engine::{Engine, now};
-use crate::place::quoted;
 use crate::settings::Setup;
+use crate::tidy;
 
 impl Engine {
     /// Run the setup, if there is one and it has not succeeded in this worktree yet. Never in one that was
@@ -43,7 +43,8 @@ impl Engine {
         let adopted = get(goal.get("adopted"), "worktree");
         if !adopted.is_null() && adopted == goal.get("worktree") {
             self.log(&format!(
-                "INFO {id}: this worktree was taken over, so setup does not run"
+                "INFO {id}: this worktree was {}, so setup does not run",
+                tidy::taken_over(goal)
             ));
             return Ok((queue, None));
         }

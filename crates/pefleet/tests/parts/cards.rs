@@ -85,6 +85,29 @@ impl Scene {
         json_files(&self.cards().join("closed"))
     }
 
+    /// The only open card
+    #[track_caller]
+    fn the_card(&self) -> Value {
+        let open = self.open();
+        assert_eq!(open.len(), 1, "{open:?}");
+        serde_json::from_str(&read(&open[0])).unwrap()
+    }
+
+    /// The person answers the only open card, as `inbox` writes it.
+    fn answer(&self, answer: &str, text: &str, at: i64) {
+        let card = self.the_card();
+        let mut answers = card["answers"].as_array().cloned().unwrap_or_default();
+        answers.push(json!({"answer": answer, "text": text, "at": at, "via": "inbox t (pid 1)"}));
+        self.edit("answers", json!(answers));
+    }
+
+    /// The same as `run`, by this session of an agent
+    fn run_as(&self, session: &str, place: &str, words: &[&str]) -> Outcome {
+        let mut command = self.command(place, words);
+        command.env("CLAUDE_CODE_SESSION_ID", session);
+        outcome(&self.0, command, "")
+    }
+
     /// Change something in the only open card.
     fn edit(&self, key: &str, value: Value) {
         let open = self.open();
@@ -110,7 +133,7 @@ fn two_projects_can_have_the_same_names() {
     let scene = Scene::new();
     assert_eq!(
         scene.says("web", &ABOUT_GOAL),
-        "card \"Old or new?\" (1 card is open in this queue)\n"
+        "card \"Old or new?\" (1 card is open in this queue). No inbox is open, so say it in the chat as well.\n"
     );
     scene.says("infra", &ABOUT_GOAL);
     // Neither is a question with the name of a goal the same as that goal.
@@ -353,4 +376,285 @@ fn a_card_that_waits_for_another_command_ends_when_it_is_told_to() {
         .is_some()));
     assert_eq!(card.wait().unwrap().code(), Some(143));
     assert_eq!(scene.open().len(), 1);
+}
+
+const ASK: [&str; 3] = ["card", "ask", "../card.json"];
+const TAKE: [&str; 3] = ["card", "--take", "ask"];
+
+fn json_of(said: &Outcome) -> Value {
+    assert_eq!(said.code, Some(0), "{}", said.err);
+    // Times of the last minutes are only a word there.
+    serde_json::from_str(&said.out.replace("NOW", "1")).unwrap()
+}
+
+#[test]
+fn an_answer_is_used_once_and_the_same_session_can_read_it_again() {
+    let scene = Scene::new();
+    assert_eq!(scene.run_as("me", "web", &ASK).code, Some(0));
+    let none = scene.run_as("me", "web", &TAKE);
+    assert_eq!(none.code, Some(1));
+    assert!(none.err.contains("nobody has answered ask"), "{}", none.err);
+
+    scene.answer("text", "\u{65e5}\u{672c}\n2", 1_700_000_000);
+    // Nobody loses it by accident.
+    for words in [&ASK[..], &["card", "--close", "ask"]] {
+        let refused = scene.run_as("me", "web", words);
+        assert_eq!(refused.code, Some(1));
+        assert!(
+            refused.err.contains("pefleet card --take ask"),
+            "{}",
+            refused.err
+        );
+    }
+    let first = json_of(&scene.run_as("me", "web", &TAKE));
+    assert_eq!(first["text"], "\u{65e5}\u{672c}\n2");
+    assert_eq!(first["card"]["title"], "Old or new?");
+    let key = |answer: &Value, key: &str| answer[key].clone();
+    assert_eq!(
+        (key(&first, "own"), key(&first, "fit")),
+        (json!(true), json!("now"))
+    );
+    assert!(first["taken_at"].is_null() && first["worker"].is_null());
+
+    let again = json_of(&scene.run_as("me", "web", &TAKE));
+    assert!(again["taken_at"].is_i64(), "{again}");
+    let refused = scene.run_as("other", "web", &TAKE);
+    assert_eq!(refused.code, Some(1));
+    assert!(
+        refused.err.contains("ago by another session"),
+        "{}",
+        refused.err
+    );
+    let taken_over = json_of(&scene.run_as("other", "web", &["card", "--take", "ask", "--again"]));
+    assert_eq!(taken_over["own"], false);
+    // Now it is theirs.
+    json_of(&scene.run_as("other", "web", &TAKE));
+
+    // The same name with the same words is another question now.
+    scene.says("web", &ASK);
+    assert!(scene.the_card()["answers"].is_null());
+    assert_eq!(scene.closed().len(), 1);
+}
+
+#[test]
+fn an_answer_about_a_goal_says_whether_that_is_still_as_it_was() {
+    let scene = Scene::new();
+    write(&scene.dir("web/plan.md"), "one\n");
+    scene.says("web", &ABOUT_GOAL);
+    let take = ["card", "--take", "--goal", "a"];
+    scene.answer("text", "Why?", common::now());
+    write(&scene.dir("web/plan.md"), "two\n");
+    let said = scene.run_as("me", "web", &take);
+    assert_eq!(json_of(&said)["fit"], "changed");
+    assert!(
+        said.err.contains("Ask again before you act"),
+        "{}",
+        said.err
+    );
+
+    // The goal goes on, and another card tidies up. The agent can still say what it has done.
+    scene.gate_since("web", 1000);
+    scene.says("web", &["card", "other", "../card.json"]);
+    assert_eq!(scene.open().len(), 2);
+    assert_eq!(json_of(&scene.run_as("me", "web", &take))["fit"], "over");
+    let close = ["card", "--close", "--goal", "a", "--say", "Continued it."];
+    scene.says("web", &close);
+    let closed = scene.closed();
+    assert!(read(&closed[0]).contains("Continued it."));
+
+    // Nobody has read this one, so it stays too, but not forever.
+    scene.says("web", &["card", "--close", "other"]);
+    scene.says("web", &ABOUT_GOAL);
+    scene.answer("text", "And this?", common::now());
+    scene.gate_since("web", 1100);
+    scene.says("infra", &ABOUT_GOAL);
+    scene.says("infra", &["card", "--close", "--goal", "a"]);
+    scene.says("web", &["card", "other", "../card.json"]);
+    scene.says("web", &["card", "--close", "other"]);
+    let mut card = scene.the_card();
+    card["answers"][0]["at"] = json!(common::now() - MONTH);
+    scene.edit("answers", card["answers"].clone());
+    scene.says("web", &["card", "other", "../card.json"]);
+    assert_eq!(scene.the_card()["name"], "other");
+}
+
+#[test]
+fn a_report_needs_a_closed_card_and_is_short() {
+    let scene = Scene::new();
+    scene.says("web", &ASK);
+    let long = "x".repeat(501);
+    for say in [&*long, " "] {
+        let refused = scene.run("web", &["card", "--close", "ask", "--say", say]);
+        assert!(refused.err.contains("at most 500"), "{}", refused.err);
+    }
+    for words in [
+        &["card", "ask", "../card.json", "--say", "x"][..],
+        &["card", "--take", "ask", "--close"],
+        &["card", "--close", "ask", "--again"],
+    ] {
+        let refused = scene.run("web", words);
+        assert!(refused.err.contains("usage: card"), "{}", refused.err);
+    }
+    assert_eq!(scene.open().len(), 1);
+}
+
+/// A worker runs as the same user, so it can write cards too.
+#[test]
+fn a_card_says_if_a_worker_has_written_it() {
+    let scene = Scene::new();
+    let web = scene.dir("web");
+    let queue = web.join(".pefleet/queue.json");
+    let mut goals: Value = serde_json::from_str(&read(&queue)).unwrap();
+    goals["goals"][0]["token"] = json!("abcd1234");
+    goals["goals"][0]["transcript_token"] = json!("abcd1234");
+    let record = scene.dir("claude/projects/web/worker-1.jsonl");
+    write(&record, "`abcd1234`\n");
+    goals["goals"][0]["transcript"] = json!(record);
+    write(&queue, &goals.to_string());
+    scene.run_as("me", "web", &ASK);
+    assert!(scene.the_card()["worker"].is_null());
+    scene.run_as("worker-1", "web", &ASK);
+    assert_eq!(scene.the_card()["worker"], "a");
+    scene.answer("yes", "", 5);
+    let taken = json_of(&scene.run_as("me", "web", &TAKE));
+    assert_eq!(
+        (&taken["worker"], &taken["own"]),
+        (&json!("a"), &json!(false))
+    );
+}
+
+#[test]
+fn options_are_not_for_a_gate() {
+    let scene = Scene::new();
+    let card = json!({"title": "T", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+        "options": ["Old", "New"]});
+    write(&scene.dir("card.json"), &card.to_string());
+    let refused = scene.run("web", &ABOUT_GOAL);
+    assert!(refused.err.contains("leave out options"), "{}", refused.err);
+    scene.says("web", &ASK);
+    assert_eq!(scene.the_card()["options"], json!(["Old", "New"]));
+}
+
+#[test]
+fn wait_tells_the_author_of_an_answer_at_once_and_others_later() {
+    let scene = Scene::new();
+    scene.run_as("me", "web", &ASK);
+    let wait = |session: &str, words: &[&str]| {
+        let mut all = vec!["wait", "--timeout-min", "0"];
+        all.extend(words);
+        let said = scene.run_as(session, "web", &all);
+        assert_eq!(said.code, Some(0), "{}", said.err);
+        said.out
+    };
+    // What waits already
+    wait("me", &[]);
+    const ANSWER: &str = "answer: ask has an answer. Read it with: ";
+    let now = common::now();
+    scene.answer("text", "secret", now);
+    assert!(!wait("other", &[]).contains(ANSWER));
+    assert!(!wait("me", &["--json"]).contains("has an answer"));
+    let told = wait("me", &[]);
+    assert!(
+        told.contains(ANSWER) && told.contains("pefleet card --take ask"),
+        "{told}"
+    );
+    assert!(!told.contains("secret"), "{told}");
+    // Not in a loop
+    assert!(!wait("me", &[]).contains(ANSWER));
+    let memory = scene.dir("web/.pefleet/wait.json");
+    let mut known: Value = serde_json::from_str(&read(&memory)).unwrap();
+    let key = known["answers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    known["answers"] = json!({key.clone(): now - 601, format!("{key} author"): now - 601});
+    write(&memory, &known.to_string());
+    assert!(wait("me", &[]).contains(ANSWER));
+
+    // The author hears of it at once, also if somebody else knows it already.
+    let others = json!({key.clone(): common::now()});
+    known["answers"] = others;
+    write(&memory, &known.to_string());
+    assert!(wait("me", &[]).contains(ANSWER));
+    assert!(!wait("me", &[]).contains(ANSWER));
+    assert!(!wait("other", &[]).contains(ANSWER));
+
+    // Somebody else hears of it when the author has not come.
+    let mut answers = scene.the_card()["answers"].clone();
+    answers[0]["at"] = json!(now - 121);
+    scene.edit("answers", answers);
+    let told = wait("other", &["--json"]);
+    assert!(
+        told.contains("\"event\":\"answer\",\"goal\":null"),
+        "{told}"
+    );
+    scene.run_as("me", "web", &TAKE);
+    wait("me", &[]);
+    assert!(read(&memory).contains("\"answers\":{}"));
+    // Another queue has its own.
+    scene.run_as("me", "web", &ASK);
+    scene.answer("text", "secret", now - 121);
+    wait("me", &[]);
+    let other = scene.run_as("me", "infra", &["wait", "--timeout-min", "0"]);
+    assert!(!other.out.contains(ANSWER), "{}", other.out);
+}
+
+#[test]
+fn a_session_without_a_queue_can_wait_for_its_own_card() {
+    let scene = Scene::new();
+    let wait = ["wait", "--card", "ask", "--timeout-min", "0"];
+    let none = scene.run("elsewhere", &wait);
+    assert!(
+        none.err.contains("there is no open card ask"),
+        "{}",
+        none.err
+    );
+    scene.says("elsewhere", &ASK);
+    let said = scene.says("elsewhere", &wait);
+    assert!(
+        said.contains("timeout: nobody has answered ask yet"),
+        "{said}"
+    );
+
+    let mut command = scene.command("elsewhere", &wait[..3]);
+    let waiting = command.stdout(std::process::Stdio::piped()).spawn();
+    std::thread::sleep(Duration::from_millis(300));
+    scene.says("elsewhere", &["card", "--close", "ask"]);
+    let said = waiting.unwrap().wait_with_output().unwrap().stdout;
+    let said = String::from_utf8(said).unwrap();
+    assert!(
+        said.contains(" closed: the card ask is not open any more"),
+        "{said}"
+    );
+
+    scene.says("web", &ASK);
+    scene.answer("yes", "", 5);
+    // It takes nothing away from whoever looks after the queue.
+    let said = scene.says("web", &wait);
+    assert!(said.contains("answer: ask has an answer"), "{said}");
+    assert!(!scene.dir("web/.pefleet/wait.json").exists());
+}
+
+#[test]
+fn an_answer_of_a_later_version_is_not_lost() {
+    let scene = Scene::new();
+    scene.says("web", &ASK);
+    scene.answer("later", "x", common::now());
+    let mut answers = scene.the_card()["answers"].clone();
+    answers[0]["more"] = json!(3);
+    scene.edit("answers", answers.clone());
+    for words in [&TAKE[..], &ASK] {
+        let refused = scene.run("web", words);
+        assert_eq!(refused.code, Some(1), "{}", refused.out);
+        assert!(!refused.err.contains("no open card"), "{}", refused.err);
+    }
+    assert_eq!(scene.the_card()["answers"][0]["more"], 3);
+    // What it knows, it uses, and it keeps the rest.
+    answers[0]["answer"] = json!("yes");
+    scene.edit("answers", answers);
+    scene.says("web", &TAKE);
+    assert_eq!(scene.the_card()["answers"][0]["more"], 3);
 }

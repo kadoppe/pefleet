@@ -18,12 +18,14 @@
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, `--ascii` uses only characters that every terminal has, and `--terminal-colors` the [colors of your terminal](REPORTS.md#the-queue-on-the-whole-screen). See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
-| `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card |
-| `card --goal ID [--commit SHA] [--from TEXT] FILE`, `card NAME [--from TEXT] FILE`, `card --close NAME`, `card --close --goal ID`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, take it away, or say in which language it should be |
+| `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there |
+| `card --goal ID [--commit SHA] [--from TEXT] FILE`, `card NAME [--from TEXT] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, take it away, or say in which language it should be. `--say` tells the person what came of their answer |
+| `card --take NAME [--again]`, `card --take --goal ID [--again]` | Print [the answer of the person](OPERATING.md#reading-an-answer) as JSON, once |
 | `state [--span 3h] [--work] [--all]` | Print everything about the queue as one JSON object, or with `--all` one for each of [your queues](REPORTS.md#several-queues). See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
 | `insights [--since TIME] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck). With `--compare-since`, show its numbers beside those of an earlier period. See [Comparing two periods](REPORTS.md#comparing-two-periods) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
+| `wait --card NAME [--card NAME]... [--timeout-min N]` | End as soon as the person [has answered](OPERATING.md#reading-an-answer) one of these cards. Needs no queue |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
 | `approve <id> [--tell TEXT]` | Approve a gate. Refused during an errand. The worker gets the text [with its next step](GATES.md#approving-and-rejecting). It can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
@@ -149,8 +151,9 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `worktree`, `repo`, `workdir` | The worktree, the main checkout, and the directory the worker started in |
 | `base_commit`, `base_ref` | The starting point and where it came from |
 | `rejected_bases` | The goals that were [rejected after this one had started from their work](CONCEPTS.md#when-the-other-goal-is-rejected), with the commit of that work, and when |
+| `other_branches` | The branches beside its own on which a step or an errand with `any_branch` has ended. If the worktree is on one of them when the goal goes back to a step before that, it is [switched back](WORKTREES.md#a-goal-that-goes-back) |
 | `target` | The branch the work is meant for, settled when the worktree is created. Empty if there is none |
-| `adopted` | When the goal was taken over, the worktree and the agent that came with it, and the `--note` for the person at its gate |
+| `adopted` | When the goal was taken over, the worktree and the agent that came with it, until pefleet makes a new worktree or starts a new worker, and the `--note` for the person at its gate |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason. Each has at most 100 paths that a pattern has named |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |

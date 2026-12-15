@@ -439,6 +439,7 @@ struct CardData {
     added: Map<String, Value>,
     texts: Vec<CardText>,
     fits: Vec<CardFit>,
+    answers: Vec<CardAnswer>,
     ranks: Vec<CardRank>,
 }
 
@@ -448,6 +449,8 @@ struct CardText {
     name: String,
     #[serde(default)]
     goal: bool,
+    /// Where the goal has stopped, if that matters
+    stop: Option<cards::Stop>,
     /// What differs from the text at the top. `null` takes a key away.
     text: Map<String, Value>,
     /// How each line of the refusal begins. Without one, the text is taken.
@@ -464,6 +467,19 @@ struct CardFit {
     tip: Option<String>,
     files: Option<String>,
     fit: cards::Fit,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardAnswer {
+    name: String,
+    #[serde(default)]
+    card: Map<String, Value>,
+    /// Without what does not matter for it
+    answer: Map<String, Value>,
+    /// How the refusal begins. Without one, the card can be answered like that.
+    #[serde(default)]
+    refuse: String,
 }
 
 #[derive(Deserialize)]
@@ -496,7 +512,12 @@ fn card_data() {
     let mut wrong = Vec::new();
     for case in &file.texts {
         let written = with(&file.text, &case.text).into();
-        let refused = cards::Text::read(&written, case.goal).err();
+        let read = cards::Text::read(&written, case.goal);
+        let read = read.and_then(|text| match &case.stop {
+            Some(stop) => text.may_stand_at(stop),
+            None => Ok(()),
+        });
+        let refused = read.err();
         let refused = refused.unwrap_or_default();
         let lines: Vec<&str> = refused.lines().collect();
         let same = lines.len() == case.refuse.len()
@@ -516,6 +537,20 @@ fn card_data() {
             wrong.push(format!("{}: {fit:?}", case.name));
         }
     }
+    for case in &file.answers {
+        let mut all = Map::from_iter([
+            ("text".into(), "".into()),
+            ("at".into(), 980.into()),
+            ("via".into(), "inbox".into()),
+        ]);
+        all.extend(case.answer.clone());
+        let answer = serde_json::from_value(all.into()).expect("an answer");
+        let refused = card(&case.card).may_answer(&answer).err();
+        let refused = refused.unwrap_or_default();
+        if refused.is_empty() != case.refuse.is_empty() || !refused.starts_with(&case.refuse) {
+            wrong.push(format!("{}: {refused:?}", case.name));
+        }
+    }
     for case in &file.ranks {
         let rank = match &case.goal {
             Some(goal) => cards::rank(&queue(goal).goals()[0], case.holds_up),
@@ -526,6 +561,22 @@ fn card_data() {
         }
     }
     assert!(wrong.is_empty(), "cards.json:\n{}", wrong.join("\n\n"));
+}
+
+/// A view that was started before an update writes cards too.
+#[test]
+fn a_card_keeps_what_it_does_not_know() {
+    let card = json!({"name": "a", "title": "T", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+        "from": "web", "asked_at": 1, "later": {"b": [1, 2.5]}});
+    let read: cards::Card = serde_json::from_value(card).expect("a card");
+    let names: Vec<&String> = read.rest.keys().collect();
+    assert_eq!(names, ["later"]);
+    let written = serde_json::to_value(&read).unwrap();
+    assert_eq!(written["later"], json!({"b": [1, 2.5]}));
+    assert_eq!(
+        serde_json::from_value::<cards::Card>(written).unwrap(),
+        read
+    );
 }
 
 /// Characters are counted and not bytes: a wide one has three.

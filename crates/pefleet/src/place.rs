@@ -5,7 +5,7 @@
 //! `PEFLEET_HOME` switches this off, and outside of a repository there is nothing to find. Then everything starts
 //! at the current directory.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use crate::drivers::Obstacle;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
-use crate::drivers::program::Program;
+use crate::drivers::program::{Program, quoted};
 use crate::project;
 use crate::settings::{Given, Settings};
 
@@ -652,14 +652,4 @@ pub fn logical(path: &Path) -> PathBuf {
         }
     }
     logical
-}
-
-/// A path as a word for the shell
-pub fn quoted(path: &Path) -> String {
-    let text = AsRef::<OsStr>::as_ref(path).to_string_lossy();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
-    if !text.is_empty() && text.chars().all(plain) {
-        return text.into_owned();
-    }
-    format!("'{}'", text.replace('\'', r"'\''"))
 }

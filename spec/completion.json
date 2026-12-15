@@ -89,6 +89,138 @@
     "do": [{"log": "DONE a"}]
   },
   {
+    "name": "a step that may end on another branch: the goal remembers which one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "branch": "own",
+          "steps": [{"name": "split", "prompt": "x", "any_branch": true}, {"name": "look", "type": "gate"}], "other_branches": ["b"]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "branch": "c"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"other_branches": ["b", "c"], "status": "gate", "gate_since": 10000, "step": 1, "reached": {"look": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/2 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/2 look"}}
+    ]
+  },
+  {
+    "name": "a step that may end on another branch: one that is known is not added again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "branch": "own",
+          "steps": [{"name": "split", "prompt": "x", "any_branch": true}, {"name": "look", "type": "gate"}], "other_branches": ["b", "c"]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "branch": "b"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"look": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/2 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/2 look"}}
+    ]
+  },
+  {
+    "name": "a step that may end on another branch, and ends on that of the goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "branch": "own",
+          "steps": [{"name": "split", "prompt": "x", "any_branch": true}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "branch": "own"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"look": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/2 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/2 look"}}
+    ]
+  },
+  {
+    "name": "a step that may not end on another branch: nothing is remembered",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "branch": "own",
+          "steps": [{"name": "split", "prompt": "x"}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "branch": "c"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"look": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/2 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/2 look"}}
+    ]
+  },
+  {
     "name": "the next step starts at once",
     "now": 10000,
     "queue": {

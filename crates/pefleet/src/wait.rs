@@ -7,18 +7,24 @@
 //! What a command of the caller has decided is left out, because the caller has read it already. The log says whose
 //! command it was, if that is known.
 //!
+//! Answers of the person to cards are not in the log. They are looked up in the cards themselves, where each one knows
+//! whether an agent has taken it. This never prints what an answer says: only `card --take` does, and uses it up.
+//!
 //! It changes neither the queue nor the log, and takes no lock. Its own file says how far it has read.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use pefleet_kernel::cards::Card;
 use pefleet_kernel::text::{AT_DIALOG, QUICK_DECISION, fmt_secs, one_line};
 use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
+use crate::cards::{self, Cards, Place};
 use crate::daemon;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
 
@@ -31,6 +37,11 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// So many rounds without a daemon are more than a restart, but at most this long
 const ROUNDS_GONE: u32 = 3;
 const GONE_AT_MOST: Duration = Duration::from_secs(60);
+/// How long an answer is left to the session that has asked, in seconds. If that one is gone, somebody else has to hear of
+/// it.
+const FOR_AUTHOR: Time = 120;
+/// After how many seconds an answer is told again that nobody has taken. Without a pause, each call would end at once.
+const TELL_AGAIN: Time = 600;
 
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
 pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
@@ -46,9 +57,19 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         None => Position::at_the_end(log)?,
     };
     let queue = engine.store.read()?;
+    // A program can have inherited the session of an agent and tell somebody else, so it gets everything.
+    let me = if json { None } else { engine.asker() };
+    // Without a directory for cards, there are none.
+    let cards = Cards::of(engine.settings.given.as_ref()).ok();
+    let place = Place::of(&engine.settings).ok();
+    let answers = |position: &mut Position| match (&cards, &place) {
+        (Some(cards), Some(place)) => position.answers(engine, cards, place, me.as_deref()),
+        _ => Vec::new(),
+    };
     if is_first {
         let mut events = waiting(&queue, now());
         events.extend(shortage(&queue));
+        events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
             position.save(&file)?;
@@ -59,12 +80,11 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
     }
-    // A program can have inherited the session of an agent and tell somebody else, so it gets everything.
-    let me = if json { None } else { engine.asker() };
     let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events = position.news(log, me.as_deref())?;
+        events.extend(answers(&mut position));
         let daemon = daemon::running(home).is_some();
         if daemon {
             position.gone_since = None;
@@ -93,6 +113,63 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     }
 }
 
+/// Wait until the person has answered one of these cards, or until one of them is closed. This needs no queue, and takes no
+/// news away from whoever looks after one.
+pub fn wait_for_cards(
+    engine: &Engine,
+    limit: Option<Duration>,
+    names: &[&str],
+) -> Result<(), Failure> {
+    let start = Instant::now();
+    let cards = Cards::of(engine.settings.given.as_ref())?;
+    let place = Place::of(&engine.settings)?;
+    let mut open = Vec::new();
+    for name in names {
+        // A question can have the name of a goal.
+        let question = place.find(&cards, name, false);
+        match (question, place.find(&cards, name, true)) {
+            (Err(why), Err(_)) => return Err(Failure::Told(why)),
+            (question, goal) => open.extend(question.into_iter().chain(goal)),
+        }
+    }
+    loop {
+        let mut events = Vec::new();
+        for card in &open {
+            match cards.same(card) {
+                Some(card) if card.waiting_answer().is_some() => {
+                    events.extend(answered(engine, &card));
+                }
+                Some(_) => {}
+                None => {
+                    let text = format!("the card {} is not open any more", card.name);
+                    events.push(Event::new("closed", card.goal.as_deref(), now(), text));
+                }
+            }
+        }
+        if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
+            let text = format!("nobody has answered {} yet", names.join(", "));
+            events.push(Event::new("timeout", None, now(), text));
+        }
+        if !events.is_empty() {
+            return Ok(print(&events, false)?);
+        }
+        sleep(PAUSE);
+    }
+}
+
+/// That there is an answer, and how to read it. What it says is not here, so that nobody acts on this line.
+fn answered(engine: &Engine, card: &Card) -> Option<Event> {
+    let at = card.waiting_answer()?.at;
+    let goal = card.goal.as_deref();
+    let name = &card.name;
+    let about = if goal.is_some() { "--goal " } else { "" };
+    let take = engine
+        .settings
+        .command(&format!("card --take {about}{name}"));
+    let text = format!("{name} has an answer. Read it with: {take}");
+    Some(Event::new("answer", goal, at, text))
+}
+
 /// How far the log has been read, and what was said that is not in it
 #[derive(Default)]
 struct Position {
@@ -104,6 +181,8 @@ struct Position {
     gone_since: Option<Time>,
     /// The end of the daemon has been reported. This counts until the log has the start of another one.
     told_gone: bool,
+    /// Answers that wait, and when they were told last
+    answers: BTreeMap<String, Time>,
 }
 
 impl Position {
@@ -118,6 +197,8 @@ impl Position {
                     last: last.into(),
                     gone_since: found["gone_since"].as_i64(),
                     told_gone: found["told_gone"] == true,
+                    // An older pefleet leaves this out. Then an answer is told once more.
+                    answers: serde_json::from_value(found["answers"].clone()).unwrap_or_default(),
                 }))
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -135,7 +216,7 @@ impl Position {
     fn save(&self, file: &Path) -> Result<(), String> {
         let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
         let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
-            "told_gone": self.told_gone});
+            "told_gone": self.told_gone, "answers": self.answers});
         fs::write(&new, format!("{text}\n"))
             .and_then(|()| fs::rename(&new, file))
             .map_err(|error| {
@@ -153,7 +234,10 @@ impl Position {
             from = line_ends(&bytes).next().unwrap_or(0);
             if String::from_utf8_lossy(&bytes[..from]) != self.last {
                 // What is known about the daemon may be out of date too, because its start may be in the old log.
-                *self = Position::default();
+                *self = Position {
+                    answers: std::mem::take(&mut self.answers),
+                    ..Position::default()
+                };
                 bytes = bytes_from(log, 0)?;
                 from = 0;
             }
@@ -167,6 +251,48 @@ impl Position {
         self.before += start as u64;
         self.last = String::from_utf8_lossy(&bytes[start..end]).into_owned();
         Ok(String::from_utf8_lossy(&bytes[from..end]).into_owned())
+    }
+
+    /// The answers to the cards of this queue that are due. Whoever has written a card hears at once.
+    fn answers(
+        &mut self,
+        engine: &Engine,
+        cards: &Cards,
+        place: &Place,
+        me: Option<&str>,
+    ) -> Vec<Event> {
+        let now = now();
+        let mut open = cards.all();
+        open.retain(|card| place.has(card));
+        let mut told = BTreeMap::new();
+        let mut events = Vec::new();
+        for card in &open {
+            let Some(answer) = card.waiting_answer() else {
+                continue;
+            };
+            let key = format!("{} {}", cards::key(card), answer.at);
+            // If the clock was set back, nobody waits for it to catch up.
+            let passed = |since: Time, secs| !(since..since + secs).contains(&now);
+            // That others know it already tells the author nothing.
+            let own_key = format!("{key} author");
+            let is_mine = me.is_some() && card.by.as_deref() == me;
+            let before = |key: &String| self.answers.get(key).copied();
+            let is_due = match before(if is_mine { &own_key } else { &key }) {
+                Some(before) => passed(before, TELL_AGAIN),
+                None => is_mine || passed(answer.at, FOR_AUTHOR),
+            };
+            if is_due {
+                events.extend(answered(engine, card));
+            }
+            for (key, is_told) in [(key, is_due), (own_key, is_due && is_mine)] {
+                if let Some(at) = is_told.then_some(now).or(before(&key)) {
+                    told.insert(key, at);
+                }
+            }
+        }
+        // What is not waiting any more is forgotten.
+        self.answers = told;
+        events
     }
 
     /// What is new, without what the commands of `me` have decided
