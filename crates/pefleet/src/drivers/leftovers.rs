@@ -1,15 +1,15 @@
-//! The files that a setup has left in a worktree although git does not ignore them. Nobody would miss them, so they do
-//! not keep the worktree, but only as long as they are as the setup has left them.
+//! The new files that a setup has left in a worktree although git does not ignore them. Nobody would miss them, so they
+//! do not keep the worktree, but only as long as they are as the setup has left them.
 //!
 //! What cannot be recognized for certain is never taken for such a file: what is staged, another repository, or a name
-//! that is no text. Nor is a file with rules for git, because without it, git would see other files in another way.
+//! that is no text. Nor is a file with rules for git, because without it, git would see other files in another way. A
+//! change to a file that git tracks does not count either: it may well belong in a commit.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process;
+use std::path::{Path, PathBuf};
 
 use super::git::Repo;
 
@@ -20,9 +20,6 @@ pub type Marks = BTreeMap<String, String>;
 /// packages, belongs in a directory that git ignores.
 const MOST: usize = 500;
 
-/// The mark of a file that git tracks, and that is not there
-const GONE: &str = "gone";
-
 /// A line of `git status`
 struct Change {
     /// What git says about it: in the index, and in the worktree
@@ -31,12 +28,12 @@ struct Change {
 }
 
 impl Change {
-    /// The path, if the file in the worktree is all there is to it. What is staged can be something else.
+    /// The path, if this is a new file
     fn plain(&self) -> Option<&str> {
-        let is_plain = matches!(&self.code, b"??" | b" M" | b" D" | b" T");
+        let is_plain = self.code == *b"??";
         let path = str::from_utf8(&self.path).ok().filter(|_| is_plain)?;
         let name = path.rsplit('/').next();
-        (!matches!(name, Some(".gitignore" | ".gitattributes"))).then_some(path)
+        (!matches!(name, Some(RULES | ".gitattributes"))).then_some(path)
     }
 }
 
@@ -45,12 +42,6 @@ pub struct Before {
     paths: BTreeSet<Vec<u8>>,
     /// Those that an earlier run has left, and nobody has changed since
     known: Marks,
-}
-
-/// A file that the setup has left, and that is still the same
-pub struct Left {
-    pub path: String,
-    pub is_tracked: bool,
 }
 
 /// Look at a worktree before its setup runs. `earlier` is what the last run has left there. Fails if git does not answer,
@@ -85,7 +76,7 @@ pub fn after(repo: &Repo, before: &Before) -> Result<Marks, String> {
 }
 
 /// All that git shows, if nothing of it is anything else than what the setup has left
-pub fn only(repo: &Repo, left: &Marks) -> Result<Option<Vec<Left>>, String> {
+pub fn only(repo: &Repo, left: &Marks) -> Result<Option<Vec<String>>, String> {
     let changes = changes(repo)?;
     let names = changes.iter().map(Change::plain);
     let names = names.map(|name| name.filter(|name| left.contains_key(*name)));
@@ -94,85 +85,82 @@ pub fn only(repo: &Repo, left: &Marks) -> Result<Option<Vec<Left>>, String> {
     };
     let now = marks(repo, &names)?;
     let is_same = |name: &&str| now.contains_key(*name) && now.get(*name) == left.get(*name);
-    if !names.iter().all(is_same) {
-        return Ok(None);
-    }
-    let found = changes.iter().zip(names).map(|(change, name)| Left {
-        path: name.into(),
-        is_tracked: change.code != *b"??",
-    });
-    Ok(Some(found.collect()))
+    let is_all = names.iter().all(is_same);
+    Ok(is_all.then(|| names.into_iter().map(String::from).collect()))
 }
 
 /// Where the files are while git removes the worktree. Nothing is deleted before git has agreed, so they can come back.
-/// It is a directory in the worktree that git ignores, so it is on the same disk and goes with it.
+/// It is a directory in the worktree, so it is on the same disk and goes with it.
+#[derive(Default)]
 pub struct Aside {
-    dir: String,
-    moved: Vec<Left>,
-}
-
-impl Default for Aside {
-    fn default() -> Self {
-        Aside {
-            dir: format!(".pefleet-left-{}", process::id()),
-            moved: Vec::new(),
-        }
-    }
+    dir: PathBuf,
+    moved: Vec<String>,
 }
 
 impl Aside {
     /// Move these files there. Fails if one has changed since somebody looked. After a failure, [`Aside::put_back`] is
     /// for those that were moved.
-    pub fn take(&mut self, repo: &Repo, files: Vec<Left>, left: &Marks) -> Result<(), String> {
-        let files = files.into_iter();
-        let files = files.filter(|file| left.get(&file.path).is_some_and(|mark| mark != GONE));
-        let dir = repo.dir.join(&self.dir);
+    ///
+    /// git sees the directory until all of them have turned out to be the same. So if pefleet is killed before that, the
+    /// worktree stays.
+    pub fn take(&mut self, repo: &Repo, files: Vec<String>, left: &Marks) -> Result<(), String> {
         let failed = |error| format!("cannot move what the setup has left: {error}");
-        fs::create_dir(&dir).map_err(failed)?;
-        fs::write(dir.join(".gitignore"), "*\n").map_err(failed)?;
+        let name = new_dir(repo.dir).map_err(failed)?;
+        self.dir = repo.dir.join(&name);
         for file in files {
-            let to = dir.join(&file.path);
-            let parent = to.parent().unwrap_or(&dir);
+            let to = self.dir.join(&file);
+            let parent = to.parent().unwrap_or(&self.dir);
             fs::create_dir_all(parent).map_err(failed)?;
-            fs::rename(repo.dir.join(&file.path), &to).map_err(failed)?;
+            fs::rename(repo.dir.join(&file), &to).map_err(failed)?;
             self.moved.push(file);
         }
-        // Only here can nobody change one between the look and the removal who finds it by its name.
-        let names = self.moved.iter().map(|file| self.name_of(file));
+        let names = self.moved.iter().map(|file| format!("{name}/{file}"));
         let names: Vec<String> = names.collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let now = marks(repo, &names)?;
         let mut files = self.moved.iter().zip(&names);
-        match files.all(|(file, name)| now.get(*name) == left.get(&file.path)) {
-            true => Ok(()),
-            false => Err("a file that the setup has left is changing".into()),
+        if !files.all(|(file, name)| now.contains_key(*name) && now.get(*name) == left.get(file)) {
+            return Err("a file that the setup has left is changing".into());
         }
+        fs::write(self.dir.join(RULES), "*\n").map_err(failed)
     }
 
-    fn name_of(&self, file: &Left) -> String {
-        format!("{}/{}", self.dir, file.path)
-    }
-
-    /// Everything goes back to its place, except where somebody has written something meanwhile.
+    /// Everything goes back to its place. If somebody has written something there meanwhile, that stays, and git shows
+    /// the other file where it is now.
     pub fn put_back(&self, repo: &Repo) {
-        let changes = changes(repo);
-        let is_free = |file: &Left| {
-            let is_there = repo.dir.join(&file.path).symlink_metadata().is_ok();
-            // git may have restored one that it tracks.
-            let is_restored = || {
-                let same = |change: &Change| change.path == file.path.as_bytes();
-                let changes = changes.as_ref();
-                file.is_tracked && changes.is_ok_and(|all| !all.iter().any(same))
-            };
-            !is_there || is_restored()
-        };
+        if self.dir.as_os_str().is_empty() {
+            return;
+        }
+        let _ = fs::remove_file(self.dir.join(RULES));
         let mut is_empty = true;
         for file in &self.moved {
-            let (from, to) = (repo.dir.join(self.name_of(file)), repo.dir.join(&file.path));
-            is_empty &= is_free(file) && fs::rename(from, to).is_ok();
+            let (from, to) = (self.dir.join(file), repo.dir.join(file));
+            // Unlike a rename, this never replaces anything.
+            let is_back = match fs::hard_link(&from, &to) {
+                Ok(()) => fs::remove_file(&from).is_ok(),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => false,
+                // Not every disk has such links.
+                Err(_) => to.symlink_metadata().is_err() && fs::rename(&from, &to).is_ok(),
+            };
+            is_empty &= is_back;
         }
         if is_empty {
-            let _ = fs::remove_dir_all(repo.dir.join(&self.dir));
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+const RULES: &str = ".gitignore";
+
+/// Make a directory with a name that nothing has yet. One from before can be there, if pefleet was killed.
+fn new_dir(top: &Path) -> io::Result<String> {
+    let mut number = 1;
+    loop {
+        let name = format!(".pefleet-left-{number}");
+        match fs::create_dir(top.join(&name)) {
+            Ok(()) => return Ok(name),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
         }
     }
 }
@@ -210,7 +198,7 @@ fn marks(repo: &Repo, names: &[&str]) -> Result<Marks, String> {
     let mut marks = Marks::new();
     let mut files = Vec::new();
     for name in names {
-        match kind(repo.dir, name) {
+        match kind(&repo.dir.join(name)) {
             // git takes one name per line, without a carriage return at its end, and one that begins with a quotation
             // mark for a quoted one.
             Some(Kind::File(_)) if name.contains(['\n', '\r']) || name.starts_with('"') => {}
@@ -247,20 +235,8 @@ enum Kind {
     Other(String),
 }
 
-fn kind(top: &Path, name: &str) -> Option<Kind> {
-    // What is behind a link is not in the worktree, and git says the same.
-    let mut above = Path::new(name).ancestors().skip(1);
-    if above.any(|dir| top.join(dir).is_symlink() && dir != Path::new("")) {
-        return Some(Kind::Other(GONE.into()));
-    }
-    let path = &top.join(name);
-    let about = match path.symlink_metadata() {
-        Ok(about) => about,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Some(Kind::Other(GONE.into()));
-        }
-        Err(_) => return None,
-    };
+fn kind(path: &Path) -> Option<Kind> {
+    let about = path.symlink_metadata().ok()?;
     if about.is_symlink() {
         let target = fs::read_link(path).ok()?;
         return Some(Kind::Other(format!("link {}", target.to_str()?)));

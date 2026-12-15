@@ -289,19 +289,10 @@ impl Worktrees {
         }
         let repo = self.repo(place);
         let found = leftovers::only(&repo, left).map_err(Failed::Refused)?;
-        let found = found.unwrap_or_default();
-        if found.is_empty() {
-            return Ok(());
+        match found.filter(|found| !found.is_empty()) {
+            Some(found) => aside.take(&repo, found, left).map_err(Failed::Refused),
+            None => Ok(()),
         }
-        let tracked = found.iter().filter(|file| file.is_tracked);
-        let tracked: Vec<String> = tracked.map(|file| file.path.clone()).collect();
-        aside.take(&repo, found, left).map_err(Failed::Refused)?;
-        if tracked.is_empty() {
-            return Ok(());
-        }
-        let mut restore = vec!["checkout-index", "--"];
-        restore.extend(tracked.iter().map(String::as_str));
-        self.change(place, &restore, None)
     }
 
     /// Where new worktrees of a repository go.

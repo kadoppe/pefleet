@@ -1240,12 +1240,11 @@ fn left_by(f: &Fixture, wt: &Path, earlier: &Marks, setup: impl FnOnce()) -> Mar
 #[test]
 fn what_the_setup_has_left_does_not_keep_a_worktree_until_somebody_changes_it() {
     let f = fixture();
-    commit(&f.repo, "gone.txt");
     commit_text(&f.repo, ".gitattributes", "*.sh text\n");
     let wt = f.root.join("a");
     let skill = wt.join("skills/one/a \"b\" ü.md");
     type Change = fn(&Path);
-    let changes: [(&str, Change); 10] = [
+    let changes: [(&str, Change); 9] = [
         ("", |_| {}),
         ("another file", |wt| write(&wt.join("skills/one/mine"), "")),
         ("another text", |wt| write(&wt.join("run.sh"), "mine")),
@@ -1260,13 +1259,11 @@ fn what_the_setup_has_left_does_not_keep_a_worktree_until_somebody_changes_it() 
         ("another mode", |wt| {
             fs::set_permissions(wt.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
         }),
-        ("a file again", |wt| write(&wt.join("gone.txt"), "mine")),
         // Only the index still has that.
         ("something staged", |wt| {
-            let text = read(&wt.join("README.txt"));
-            write(&wt.join("README.txt"), "mine");
-            run_git(wt, &["add", "README.txt"]);
-            write(&wt.join("README.txt"), &text);
+            write(&wt.join("run.sh"), "mine");
+            run_git(wt, &["add", "run.sh"]);
+            write(&wt.join("run.sh"), "true\n");
         }),
         ("a repository", |wt| {
             run_git(wt, &["init", "-q", "inner"]);
@@ -1278,11 +1275,9 @@ fn what_the_setup_has_left_does_not_keep_a_worktree_until_somebody_changes_it() 
         let left = left_by(&f, &wt, &Marks::new(), || {
             write(&skill, "a skill");
             write(&wt.join("run.sh"), "true\n");
-            write(&wt.join("README.txt"), "from the setup");
-            fs::remove_file(wt.join("gone.txt")).unwrap();
             symlink("README.txt", wt.join("link")).unwrap();
         });
-        assert_eq!(left.len(), 5, "{left:?}");
+        assert_eq!(left.len(), 3, "{left:?}");
         let error = f.worktrees.removable(&f.repo, &wt, &Marks::new());
         assert!(error.is_err(), "nobody has said where they are from");
         change(&wt);
@@ -1335,29 +1330,43 @@ fn too_many_files_of_a_setup_are_not_remembered() {
 /// git has the last word, so what somebody writes at the last moment is not lost, and the rest is as it was.
 #[test]
 fn what_somebody_writes_while_a_worktree_goes_keeps_it() {
+    // git looks at the files for the question before, for the last one, and once they are aside.
+    let after_the_last_look = r#"hash-object"*) git "$@"; echo >> "$0.asked"
+        [ "$(wc -l < "$0.asked")" -ne 2 ] || WRITE
+        [ "$(wc -l < "$0.asked")" -ne 3 ] || git -C "$2" status --porcelain > "$0.shown"
+        exit ;; *"never"#;
     for (moment, file) in [
         ("worktree remove", "draft"),
         ("worktree remove", "skill"),
-        ("checkout-index", "skill"),
-        ("checkout-index", "README.txt"),
+        (after_the_last_look, "skill"),
     ] {
         let mut f = fixture();
         f.prepare(&f.spec("a")).0.unwrap();
         let wt = f.root.join("a");
         let left = left_by(&f, &wt, &Marks::new(), || {
-            for name in ["skill", "more/skill", "README.txt"] {
+            for name in ["skill", "more/skill"] {
                 write(&wt.join(name), "from the setup");
             }
+            symlink("skill", wt.join("link")).unwrap();
         });
         let write = format!("echo mine > '{}'", wt.join(file).display());
-        f.worktrees.git = busy_git(&f, moment, &write);
-        let what = format!("{file} during {moment}");
+        let words = moment.replace("WRITE", &write);
+        f.worktrees.git = busy_git(&f, &words, &write);
+        let what = format!("{file} during {words}");
         assert!(f.worktrees.remove(&f.repo, &wt, &left).is_err(), "{what}");
         assert_eq!(read(&wt.join(file)), "mine\n", "{what}");
-        for name in ["skill", "more/skill", "README.txt"] {
-            if name != file {
-                assert_eq!(read(&wt.join(name)), "from the setup", "{what}: {name}");
-            }
+        assert_eq!(read(&wt.join("more/skill")), "from the setup", "{what}");
+        assert!(wt.join("link").is_symlink(), "{what}");
+        // Nobody has deleted the other version, and git shows it.
+        let aside = wt.join(".pefleet-left-1");
+        let is_replaced = (moment, file) == ("worktree remove", "skill");
+        assert_eq!(aside.join("skill").exists(), is_replaced, "{what}");
+        assert_eq!(aside.exists(), is_replaced, "{what}");
+        assert!(!aside.join(".gitignore").exists(), "{what}");
+        if moment == after_the_last_look {
+            let shown = read(&f.t.join("busy-git.shown"));
+            let why = "if pefleet is killed here, the worktree stays";
+            assert!(shown.contains(".pefleet-left-1/"), "{why}: {shown}");
         }
     }
 }
@@ -1378,20 +1387,18 @@ fn rules_for_git_that_the_setup_has_left_keep_a_worktree() {
     assert!(wt.join("skill").exists());
 }
 
+/// It may well belong in a commit.
 #[test]
-fn a_directory_that_the_setup_has_made_a_link_does_not_keep_a_worktree() {
+fn what_the_setup_has_changed_in_a_tracked_file_keeps_a_worktree() {
     let f = fixture();
-    commit(&f.repo, "vendor/lib.txt");
     f.prepare(&f.spec("a")).0.unwrap();
-    let (wt, outside) = (f.root.join("a"), f.t.join("outside"));
-    write(&outside.join("lib.txt"), "theirs");
+    let wt = f.root.join("a");
     let left = left_by(&f, &wt, &Marks::new(), || {
-        fs::remove_dir_all(wt.join("vendor")).unwrap();
-        symlink(&outside, wt.join("vendor")).unwrap();
+        write(&wt.join("README.txt"), "from the setup");
+        write(&wt.join("skill"), "");
     });
-    f.worktrees.remove(&f.repo, &wt, &left).unwrap();
-    assert!(!wt.exists());
-    assert_eq!(read(&outside.join("lib.txt")), "theirs");
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["skill"]);
+    assert!(f.worktrees.removable(&f.repo, &wt, &left).is_err());
 }
 
 /// For git, a carriage return at the end of a line does not belong to the name.
