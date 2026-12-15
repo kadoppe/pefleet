@@ -119,8 +119,14 @@ impl Rex {
                 if creator.is_some_and(|creator| creator != "com.superlogical.terminal") {
                     continue;
                 }
+                let block = block["block_id"].as_str().ok_or(NoAnswer)?;
+                // What a person has opened beside the worker of this goal is no agent that nobody knows.
+                let old = opening.old.place;
+                if old.workspace() == Some(id) && old.pane() != Some(block) {
+                    continue;
+                }
                 let place = Place {
-                    pane: Some(block["block_id"].as_str().ok_or(NoAnswer)?.into()),
+                    pane: Some(block.into()),
                     workspace: None,
                 };
                 let worker = Worker {

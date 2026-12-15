@@ -1018,6 +1018,63 @@ fn rex_looks_for_another_agent_in_the_same_checkout() {
     }
 }
 
+/// A person has split the session of the worker, and the worker has ended.
+#[test]
+fn rex_takes_no_shell_beside_the_old_worker_for_an_agent() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    stage.end_agent(NAME);
+    let blocks = r#"{"blocks":[{"block_id":"block:1"},{"block_id":"block:9"}]}"#;
+    let shell = r#"{"child":{"pid":1},"last_exit":null}"#;
+    let both =
+        format!("echo '{blocks}'; exit 0 ;; 'block call -s block:9'*) echo '{shell}'; exit 0");
+    let t = troubled(Kind::Rex, &stage, "'block ls'*", &both);
+    let why = start(&*t, &stage, &NOWHERE).0.unwrap_err();
+    assert!(why.contains("session:1"), "another goal cannot tell: {why}");
+    start(&*t, &stage, &first).0.unwrap();
+    assert_eq!(stage.count("rex-calls.log", "kill session:1"), 1);
+}
+
+#[test]
+fn a_session_that_cannot_be_opened_says_why() {
+    for (kind, calls, expected) in [
+        (Kind::Rex, "'new '*", "cannot create a Rex session: no room"),
+        (
+            Kind::Tmux,
+            "*new-session*",
+            "cannot create a tmux session: no room",
+        ),
+    ] {
+        let stage = Stage::new();
+        let t = troubled(kind, &stage, calls, "echo 'no room' >&2; exit 1");
+        assert_eq!(start(&*t, &stage, &NOWHERE).0, Err(expected.into()));
+    }
+}
+
+/// The configuration file can let a server stay without any pane.
+#[test]
+fn tmux_starts_the_first_worker_on_an_empty_server() {
+    let stage = Stage::new();
+    let empty = "[ -e \"$STUB/n\" ] || { echo 'no current target' >&2; exit 1; }";
+    let t = troubled(Kind::Tmux, &stage, "list-panes*", empty);
+    start(&*t, &stage, &NOWHERE).0.unwrap();
+}
+
+/// The queue can be below a directory that looks like the one for the launches of another goal.
+#[test]
+fn tmux_reads_the_goal_of_a_pane_from_the_end_of_its_mark() {
+    for (mark, is_in_the_way) in [
+        ("/src/workers/a/home/workers/b/17-1", false),
+        ("/src/workers/a/home/workers/a/17-1", true),
+    ] {
+        let stage = Stage::new();
+        let pane = format!("echo '0|%7|{mark}|{}'; exit 0", stage.dir.display());
+        let t = troubled(Kind::Tmux, &stage, "list-panes*pane_start_path*", &pane);
+        let found = start(&*t, &stage, &NOWHERE).0;
+        assert_eq!(found.is_err(), is_in_the_way, "{mark}: {found:?}");
+    }
+}
+
 #[test]
 fn rex_shows_notifications_with_the_desktop() {
     let stage = Stage::new();

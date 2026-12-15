@@ -28,9 +28,14 @@ use super::{
 const OLDEST: [u32; 2] = [3, 2];
 
 const SILENT: &str = "tmux does not answer";
-/// What it says if there is no server: the first with a socket that an old server has left, the second without one.
+/// What it says if there is no pane at all: the first with a socket that an old server has left, the second without
+/// one, the third if the configuration file lets a server stay without any session (`exit-empty off`, tried with 3.8a).
 /// Every other error leaves open whether there is a worker.
-const NO_SERVER: [&str; 2] = ["no server running", "(No such file or directory)"];
+const NO_PANES: [&str; 3] = [
+    "no server running",
+    "(No such file or directory)",
+    "no current target",
+];
 
 pub const KIND: Kind = Kind {
     name: "tmux",
@@ -206,18 +211,18 @@ impl Tmux {
         self.program.finish(&args, &self.limits.question());
     }
 
-    /// What tmux says about each pane, one per line. `None` if there is no server.
+    /// What tmux says about each pane, one per line. `None` if there is none.
     fn panes(&self, server: &str, format: &str) -> Result<Option<String>, NoAnswer> {
         let args = self.args(server, &["list-panes", "-a", "-F", format]);
         let said = self.program.outputs(&args, &self.limits.question());
         if said.end != End::Exited(0) {
             let why = text(&said.err);
-            let none = NO_SERVER.iter().any(|known| why.contains(known));
+            let none = NO_PANES.iter().any(|known| why.contains(known));
             return if none { Ok(None) } else { Err(NoAnswer) };
         }
         let panes = text(&said.out);
         if panes.is_empty() {
-            // A server without any pane ends. So the answer has been lost, for example because the disk is full.
+            // Without any, tmux says so. So the answer has been lost, for example because the disk is full.
             return Err(NoAnswer);
         }
         Ok(Some(panes))
@@ -234,9 +239,13 @@ impl Tmux {
         let launches = format!("/workers/{}/", goal(&opening.old));
         Ok(panes.lines().find_map(|line| {
             let (pane, rest) = line.strip_prefix("0|")?.split_once('|')?;
-            // Both paths can have a `|`, but the name of a launch has none.
-            let (_, dir) = rest.split_once(&launches)?.1.split_once('|')?;
-            (top(Path::new(dir)) == ours).then(|| pane.into())
+            // Both paths can have a `|`, but the name of a launch has none. What has a `/` before that is no launch, but
+            // a directory above the queue that is called the same.
+            let mut found = rest.match_indices(&launches).filter_map(|(at, _)| {
+                let (launch, dir) = rest[at + launches.len()..].split_once('|')?;
+                (!launch.contains('/')).then_some(dir)
+            });
+            (top(Path::new(found.next()?)) == ours).then(|| pane.into())
         }))
     }
 

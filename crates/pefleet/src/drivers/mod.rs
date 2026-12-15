@@ -1011,7 +1011,7 @@ fn top(dir: &Path) -> PathBuf {
 /// goal with the same ID only when they are about to open another place.
 fn in_the_way(who: &str, dir: &Path) -> String {
     format!(
-        "{who} already works in {}, and pefleet does not know it as the worker of this goal. It may be from a removed goal with the same ID, or from another queue. If nobody needs it, close it before you use continue",
+        "{who} already works in {}, and pefleet does not know it as the worker of this goal. It may be from a removed goal with the same ID, from another queue, or from a start of this goal that got no answer. If nobody needs it, close it. A parked goal then needs continue",
         top(dir).display()
     )
 }

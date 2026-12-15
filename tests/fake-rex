@@ -14,7 +14,7 @@
 set -u
 STUB="${STUB:?STUB is not set}"
 HERDR="$(dirname "$0")/fake-herdr"
-mkdir -p "$STUB/blocks" "$STUB/typed" "$STUB/panes" "$STUB/agents"
+mkdir -p "$STUB/blocks" "$STUB/labels" "$STUB/typed" "$STUB/panes" "$STUB/agents"
 echo "$*" | head -1 >> "$STUB/rex-calls.log"
 fail() { echo "rex: $1" >&2; exit 1; }
 [ ! -f "$STUB/unreachable" ] || fail "the server does not answer"
@@ -43,12 +43,13 @@ case "${words[*]:0:1}" in
     [ ! -f "$STUB/down" ] || { echo "rex: no server is running" >&2; exit 4; }
     sessions=""
     for f in "$STUB"/blocks/*; do
-      [ ! -f "$f" ] || sessions="$sessions,{\"session_id\":\"session:${f##*:}\",\"label\":\"pefleet:$(sed 's/^pf-//' "$f")\"}"
+      [ ! -f "$f" ] || sessions="$sessions,{\"session_id\":\"session:${f##*:}\",\"label\":\"$(cat "$STUB/labels/${f##*/}")\"}"
     done
     echo "{\"sessions\":[${sessions#,}]}" ;;
   new)
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     name="pf-${words[1]#pefleet:}"
+    echo "${words[1]}" > "$STUB/labels/block:$n"
     echo "$name" > "$STUB/blocks/block:$n"; echo "$cwd" > "$STUB/panes/block:$n"
     rm -f "$STUB/agents/$name"
     "$HERDR" agent start "$name" --pane "block:$n" >/dev/null 2>&1
