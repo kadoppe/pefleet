@@ -2227,6 +2227,7 @@
       "a": {
         "set": {
           "status": "waiting",
+          "turned_down": "abcdef0123",
           "reserved": false,
           "step": 0,
           "nudges": 0,
@@ -2289,7 +2290,7 @@
       ]
     },
     "event": {"type": "reset", "goal": "a"},
-    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000, "reset_at": 10000}, "unset": ["step", "reached", "conditions"]}},
+    "change": {"a": {"set": {"status": "pending", "turned_down": "abcdef0123", "marked_by_human_at": 10000, "reset_at": 10000}, "unset": ["step", "reached", "conditions"]}},
     "do": [{"log": "MARK a: set to pending by a person"}]
   },
   {
@@ -2315,7 +2316,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "gate/a", "via": "conditions"}, "commit": "abcdef0123"},
-    "refuse": {"kind": "no", "text": "conditions cannot approve or reject like a person"}
+    "refuse": {"kind": "no", "text": "conditions and followers cannot approve or reject like a person"}
   },
   {
     "name": "nobody rejects in the name of conditions",
@@ -2340,7 +2341,7 @@
       ]
     },
     "event": {"type": "reject", "goal": "a", "text": "x", "by": {"source": "gate/a", "via": "conditions"}},
-    "refuse": {"kind": "no", "text": "conditions cannot approve or reject like a person"}
+    "refuse": {"kind": "no", "text": "conditions and followers cannot approve or reject like a person"}
   },
   {
     "name": "a watched gate: no watcher runs before the conditions have answered",

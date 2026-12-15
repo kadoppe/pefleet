@@ -2055,6 +2055,7 @@
           "status": "waiting",
           "step": 1,
           "feedback": [{"step": "two", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "turned_down": "def",
           "reserved": false,
           "nudges": 0,
           "times": {

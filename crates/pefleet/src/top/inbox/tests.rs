@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
-use super::{Look, Reader, draw, entries, in_words, queue_names};
+use super::{Act, Look, Mode, Reader, Say, draw, entries, in_words, queue_names};
 use crate::screen::{Grid, Key};
 
 /// Two queues and a question that belongs to none, all of them made up
@@ -26,7 +26,10 @@ impl View {
             objects: objects(),
             size,
             now: NOW,
-            reader: Reader::default(),
+            reader: Reader {
+                can_answer: true,
+                ..Reader::default()
+            },
         }
     }
 
@@ -46,10 +49,56 @@ impl View {
     }
 
     fn press(&mut self, key: Key) -> String {
+        self.act(key);
+        self.text()
+    }
+
+    /// Press a key, and return what has to be done outside of the view.
+    fn act(&mut self, key: Key) -> Act {
         let objects: Vec<&Value> = self.objects.iter().collect();
         let names = queue_names(&objects);
-        self.reader.press(key, &entries(&objects, &names));
-        self.text()
+        self.reader.press(key, &entries(&objects, &names), true)
+    }
+
+    /// Press these, look at the picture after each, and carry out what they lead to. Returns what was answered: the name
+    /// of the entry and the answer, or with `refusal` what the person was told.
+    fn say(&mut self, keys: &str, refusal: Option<&str>) -> Vec<(String, String)> {
+        let given = std::cell::RefCell::new(Vec::new());
+        let give = |entry: &Value, say: Say| {
+            let name = entry["name"].as_str().unwrap().to_string();
+            given.borrow_mut().push((name, format!("{say:?}")));
+            match refusal {
+                Some(why) => Err(why.to_string()),
+                None => Ok(json!({"answer": "yes", "at": 5, "via": "here"})),
+            }
+        };
+        for ch in keys.chars() {
+            let key = match ch {
+                '\r' => Key::Enter,
+                '\x1b' => Key::Escape,
+                ch => Key::Char(ch),
+            };
+            if let Act::Give(back) = self.act(key) {
+                let objects: Vec<&Value> = self.objects.iter().collect();
+                let names = queue_names(&objects);
+                self.reader.give(&entries(&objects, &names), back, &give);
+            }
+            self.draw();
+        }
+        given.into_inner()
+    }
+
+    /// Choose the question, which is the first one that can be answered with yes.
+    fn at_question(size: (usize, usize)) -> View {
+        let mut view = View::new(size);
+        view.draw();
+        view.say("jj", None);
+        assert_eq!(view.chosen(), "release-0-12");
+        view
+    }
+
+    fn question(&mut self) -> &mut Value {
+        &mut self.entries(2)[0]
     }
 
     fn entries(&mut self, queue: usize) -> &mut Vec<Value> {
@@ -98,6 +147,11 @@ fn it_fits_into_every_size() {
             view.draw();
             for key in [Key::Down, Key::Enter, Key::Char(' '), Key::Char('b')] {
                 view.press(key);
+            }
+            view.say("jyjaone\x15\u{65e5}\u{672c}\u{8a9e}", None);
+            view.press(Key::Pasted('\n'));
+            for _ in 0..9 {
+                view.press(Key::NewLine);
             }
         }
     }
@@ -162,13 +216,13 @@ fn a_text_without_enough_room_can_be_read_to_its_end() {
         text.contains("Let search include tags?") && text.contains("space more"),
         "{text}"
     );
-    assert!(!text.contains("Answer in the chat"), "{text}");
+    assert!(!text.contains("in the chat of"), "{text}");
     let mut text = String::new();
     for _ in 0..5 {
         text = view.press(Key::Char(' '));
     }
     assert!(
-        text.contains("Answer in the chat of \"web\": search"),
+        text.contains("Or say yes or no in the chat of \"web\": search"),
         "{text}"
     );
     assert!(!text.contains("Let search include tags?"), "{text}");
@@ -300,4 +354,290 @@ fn a_queue_that_cannot_be_read_comes_first_and_nobody_says_that_nothing_is_there
     assert!(text.contains("\n ! api: no answer yet"), "{text}");
     assert!(text.contains("not all is known"), "{text}");
     assert!(!text.to_lowercase().contains("nothing needs you"), "{text}");
+}
+
+fn own(name: &str, answer: &str) -> (String, String) {
+    (name.into(), answer.into())
+}
+
+#[test]
+fn the_keys_of_vim_move_and_those_that_answer_are_others() {
+    let mut view = View::new((140, 20));
+    view.draw();
+    for (keys, chosen) in [
+        ("j", "api/import"),
+        ("k", "web/search"),
+        ("G", "web/help-typo"),
+        ("j", "web/help-typo"),
+        ("gg", "web/search"),
+    ] {
+        assert_eq!(view.say(keys, None), []);
+        assert_eq!(view.chosen(), chosen, "after {keys}");
+    }
+    let top = view.text();
+    view.say("\x04", None);
+    assert_ne!(view.text(), top);
+    view.say("\x15", None);
+    assert_eq!(view.text(), top);
+    assert_eq!(view.act(Key::Char('d')), Act::Diff);
+    assert_eq!(view.act(Key::Char('q')), Act::Leave);
+    // At a gate, yes and no are not for the agent.
+    assert_eq!(view.say("y\rn\r1\ru", None), []);
+    let text = view.press(Key::Char('\u{ff4a}'));
+    assert!(text.contains("without an input method"), "{text}");
+}
+
+#[test]
+fn an_answer_is_asked_once_and_every_other_key_ends_that() {
+    let mut view = View::at_question((140, 40));
+    let text = view.press(Key::Char('y'));
+    assert!(
+        text.contains("Answer yes to \"Release 0.12 this week?\"?")
+            && text.contains("enter send   esc cancel"),
+        "{text}"
+    );
+    for key in ["y", "j", "q", "\x1b", "\x03"] {
+        assert_eq!(view.say(&format!("{key}\r"), None), [], "{key:?}");
+        assert_eq!(view.chosen(), "release-0-12");
+        view.say("y", None);
+    }
+    assert_eq!(view.say("\r", None), [own("release-0-12", "Yes")]);
+    assert!(view.text().contains("Sent. u takes it back"));
+    assert_eq!(view.say("n\r", None), [own("release-0-12", "No")]);
+    // A paste is no key.
+    for ch in "y\n".chars() {
+        assert_eq!(view.act(Key::Pasted(ch)), Act::Nothing);
+    }
+    assert!(matches!(view.reader.mode, Mode::Look));
+    // The question is about what was on the screen.
+    view.say("y", None);
+    view.question()["id"] = "3".into();
+    let text = view.text();
+    assert!(text.contains("The card has changed."), "{text}");
+    assert_eq!(view.say("\r", None), []);
+    view.say("y", None);
+    view.question()["name"] = "another".into();
+    assert!(view.text().contains("It is not open any more."));
+    assert_eq!(view.say("\r", None), []);
+    let refused = view.say("ggjjy\r", Some("Somebody was faster."));
+    assert_eq!(refused, [own("another", "Yes")]);
+    assert!(view.text().contains("Somebody was faster."));
+}
+
+#[test]
+fn with_options_a_number_answers() {
+    let mut view = View::at_question((140, 40));
+    view.question()["card"]["options"] = json!(["This week", "The next one"]);
+    view.question()["keys"] = json!({"yes": false, "no": false, "text": true, "back": false,
+        "options": ["This week", "The next one"]});
+    let text = view.text();
+    assert!(
+        text.contains("2  The next one") && text.contains("1-2 pick"),
+        "{text}"
+    );
+    // There are no counts as in vim.
+    assert_eq!(view.say("2j\ry\r3\r", None), []);
+    let text = view.press(Key::Char('2'));
+    assert!(text.contains("Answer 2, \"The next one\", to"), "{text}");
+    assert_eq!(view.say("\r", None), [own("release-0-12", "Option(2)")]);
+}
+
+#[test]
+fn a_text_is_written_in_place_and_stays_until_it_is_sent() {
+    let mut view = View::at_question((80, 40));
+    view.say("a", None);
+    assert_eq!(view.say("qy1 d\u{ff21}\u{ff22}", None), []);
+    view.press(Key::NewLine);
+    let text = view.press(Key::Char('\u{ff23}'));
+    let expected = include_str!("../../../tests/texts/inbox-write-80x40.txt");
+    assert_picture("inbox-write-80x40.txt", &text, expected);
+    assert_eq!(view.draw().cursor, Some((5, 38)));
+
+    // The list moves, and the person goes on writing about the same question.
+    let mut new = view.entries(0)[0].clone();
+    new["name"] = "older".into();
+    view.entries(0).push(new);
+    assert_eq!(view.chosen(), "release-0-12");
+    // Another entry has another text.
+    view.say("\x1bgaother\x1b", None);
+    view.say("jjj", None);
+    assert_eq!(view.chosen(), "release-0-12");
+    let sent = own("release-0-12", "Text(\"qy1 d\u{ff21}\u{ff22}\\n\u{ff23}\")");
+    let refused = view.say("a\r", Some("The card has changed."));
+    assert_eq!(refused, std::slice::from_ref(&sent));
+    assert!(view.text().contains("The card has changed."));
+    assert_eq!(view.say("\r", None), [sent]);
+    assert!(view.draw().cursor.is_none());
+    // It was sent, so the next one begins anew.
+    view.say("a", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text().is_empty()));
+}
+
+#[test]
+fn what_is_written_about_a_question_that_is_gone_goes_to_nobody_else() {
+    let mut view = View::at_question((140, 40));
+    view.say("atext", None);
+    view.entries(2).clear();
+    let text = view.text();
+    assert!(
+        text.contains("The last version is three weeks old.") && text.contains("text"),
+        "{text}"
+    );
+    assert_eq!(view.say("\r", None), []);
+    assert!(view.text().contains("so nothing was sent"));
+    view.say("\x1b", None);
+    assert_ne!(view.chosen(), "release-0-12");
+    view.say("a", None);
+    if let Mode::Write(_, field) = &view.reader.mode {
+        assert_eq!(field.text(), "");
+    }
+}
+
+#[test]
+fn the_editor_gets_the_text_and_gives_it_back_without_sending_it() {
+    let mut view = View::at_question((140, 40));
+    view.say("aone", None);
+    assert_eq!(view.act(Key::Char('\u{7}')), Act::Edit);
+    view.reader.take_text(Err("The editor has failed".into()));
+    assert!(view.text().contains("The editor has failed"));
+    view.reader.take_text(Ok("one\ntwo".into()));
+    let sent = own("release-0-12", "Text(\"one\\ntwo\")");
+    assert_eq!(view.say("\r", None), [sent]);
+}
+
+#[test]
+fn in_a_small_terminal_only_an_open_text_can_be_answered() {
+    let mut view = View::at_question((40, 14));
+    assert_eq!(view.say("y\x1ba\x1b", None), []);
+    assert!(matches!(view.reader.mode, Mode::Look));
+    let text = view.press(Key::Enter);
+    let keys = text.lines().last().unwrap();
+    assert_eq!(keys, " esc back  y yes  n no  a write  q quit");
+    assert_eq!(view.say("y\r", None), [own("release-0-12", "Yes")]);
+}
+
+#[test]
+fn an_answer_stays_in_the_list_until_it_is_over() {
+    let mut view = View::at_question((140, 40));
+    let given = json!({"answer": "yes", "option": null, "text": "", "at": NOW - 12, "via": "inbox t1 (pid 2)"});
+    let question = view.question();
+    question["rank"] = 3.into();
+    question["since"] = (NOW - 12).into();
+    question["keys"] =
+        json!({"yes": false, "no": false, "options": [], "text": false, "back": true});
+    question["answered"] = json!({"state": "waiting", "given": given, "taken_at": null});
+    let mut done = question.clone();
+    done["rank"] = 4.into();
+    done["closed_at"] = (NOW - 5).into();
+    done["keys"] = Value::Null;
+    done["answered"]["state"] = "closed".into();
+    done["answered"]["report"] = "Released it.".into();
+    view.entries(2).push(done);
+    let text = view.text();
+    for what in [
+        "3 need you, 2 first",
+        " ANSWERED ",
+        " DONE ",
+        "12s ago. Not read yet.",
+        "Answered in another inbox (inbox t1 (pid 2)). Not here.",
+        "u take back",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    view.reader.given.push(given);
+    assert!(!view.text().contains("Not here"));
+    assert_eq!(view.say("yna\ru", None), [own("release-0-12", "Back")]);
+    view.now += 300;
+    assert!(view.text().contains("Nobody has read this for 5m"));
+    view.say("G", None);
+    let text = view.text();
+    assert!(
+        text.contains("Released it.") && !text.contains("y yes"),
+        "{text}"
+    );
+}
+
+#[test]
+fn in_a_terminal_of_an_agent_nothing_can_be_answered() {
+    let mut view = View::at_question((140, 40));
+    view.reader.can_answer = false;
+    assert_eq!(view.say("y\ra\r", None), []);
+    let text = view.text();
+    assert!(text.contains("was opened by an agent"), "{text}");
+    assert!(
+        !text.contains("y yes") && !text.contains("a write"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_question_of_a_worker_says_so() {
+    let mut view = View::new((140, 40));
+    view.entries(0)[0]["card"]["worker"] = "filter".into();
+    assert!(
+        view.text()
+            .contains("Written by the worker of web/filter, not by")
+    );
+}
+
+#[test]
+fn a_question_ends_when_somebody_else_has_answered() {
+    let mut view = View::at_question((140, 40));
+    view.say("y", None);
+    view.question()["card"]["answers"] = json!([{"answer": "no", "at": NOW, "taken_at": NOW}]);
+    let text = view.text();
+    assert!(text.contains("There is an answer already."), "{text}");
+    assert_eq!(view.say("\r", None), []);
+}
+
+#[test]
+fn nothing_is_answered_while_the_terminal_shows_nothing() {
+    for begun in ["", "y", "atext"] {
+        let mut view = View::at_question((140, 40));
+        view.say(begun, None);
+        view.size = (30, 40);
+        view.draw();
+        assert_eq!(view.say("\r", None), [], "{begun:?}");
+        view.say("\x1b", None);
+        assert!(matches!(view.reader.mode, Mode::Look));
+        view.size = (140, 40);
+        view.draw();
+        view.say(begun, None);
+        // With room for one of the two, what is asked about is in view.
+        view.size = (50, 14);
+        let text = view.text();
+        if !begun.is_empty() {
+            assert!(text.contains("The last version is three"), "{text}");
+            assert_eq!(view.say("\r", None).len(), 1, "{begun:?}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_beside_its_own_goal_can_be_chosen() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    // The goal is on an errand, whose worker is at a dialog. So its card is not with it.
+    let mut left = view.entries(0)[0].clone();
+    left["moved_on"] = false.into();
+    left["rank"] = 3.into();
+    view.entries(0).push(left);
+    view.draw();
+    let mut places = Vec::new();
+    for _ in 0..4 {
+        view.say("j", None);
+        places.push(view.reader.at);
+    }
+    assert_eq!(places, [1, 2, 3, 4]);
+}
+
+#[test]
+fn a_text_that_was_taken_back_can_be_written_better() {
+    let mut view = View::at_question((140, 40));
+    view.question()["keys"]["back"] = true.into();
+    view.question()["answered"] =
+        json!({"state": "waiting", "given": {"answer": "text", "text": "long", "at": NOW}});
+    assert_eq!(view.say("u", None).len(), 1);
+    view.say("a", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "long"));
 }

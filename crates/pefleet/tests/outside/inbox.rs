@@ -1,11 +1,14 @@
 //! `pefleet card` and `pefleet inbox`, next to a queue that moves
 
 use std::io::Write;
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::common::pty::Pty;
 use crate::common::write;
-use crate::scene::{Scene, play_on_one_terminal};
+use crate::scene::{Daemon, Scene, play_on_one_terminal};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
@@ -58,7 +61,9 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         ));
         assert_eq!(
             said,
-            format!("card \"{TITLE}\" (1 card is open in this queue)\n")
+            format!(
+                "card \"{TITLE}\" (1 card is open in this queue). No inbox is open, so say it in the chat as well.\n"
+            )
         );
         let shown = s.run("inbox");
         assert!(
@@ -154,6 +159,271 @@ fn the_view_shows_a_question_once_it_is_there() {
         view.wait_until_it_shows("1 needs you");
         view.keys.write_all(b"q").unwrap();
         assert_eq!(inbox.ends(), Some(0));
+    });
+}
+
+/// A view with one question that is open, and can be answered
+fn view_with_question(s: &Scene) -> (Pty, Daemon) {
+    write_card(s, TITLE);
+    s.run("card release card.json --from notes");
+    let (mut view, inbox) = s.view("inbox");
+    view.wait_until_it_shows("y yes");
+    (view, inbox)
+}
+
+/// Send this in one piece.
+fn send(view: &mut Pty, keys: &str) {
+    view.keys.write_all(keys.as_bytes()).unwrap();
+}
+
+/// Send this once a person could have seen what the keys are for now.
+fn send_later(view: &mut Pty, keys: &str) {
+    thread::sleep(Duration::from_millis(500));
+    send(view, keys);
+}
+
+fn taken(s: &Scene) -> Value {
+    let said = s.run("card --take release");
+    serde_json::from_str(&said).unwrap_or_else(|error| panic!("{error} in {said}"))
+}
+
+#[test]
+fn a_text_typed_in_the_view_reaches_the_agent_and_its_report_comes_back() {
+    play_on_one_terminal(|s| {
+        let (mut view, _inbox) = view_with_question(s);
+        // While somebody can answer there, nothing has to be said in the chat.
+        let said = s.run("card release card.json --from notes");
+        assert!(!said.contains("No inbox is open"), "{said}");
+
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        let first = "\u{307e}\u{305a}CSV\u{3002}".as_bytes();
+        view.keys.write_all(&first[..4]).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        view.keys.write_all(&first[4..]).unwrap();
+        // Letters are letters here.
+        send_later(&mut view, "\nqyu \u{6b21}");
+        let screen = view.wait_until_it_shows("qyu \u{6b21}");
+        assert!(screen.contains("\u{307e}\u{305a}CSV\u{3002}"), "{screen}");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        // The person has thought again.
+        send(&mut view, "u");
+        view.wait_until_it_shows("Taken back.");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        view.wait_until_it_shows("y yes");
+
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        // What was sent is there again.
+        send_later(&mut view, "!");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        let answer = taken(s);
+        assert_eq!(answer["answer"], "text", "{answer}");
+        assert_eq!(
+            answer["text"], "\u{307e}\u{305a}CSV\u{3002}\nqyu \u{6b21}!",
+            "{answer}"
+        );
+        let screen = view.wait_until_it_shows(" ago. Read ");
+        assert!(!screen.contains("Not here"), "{screen}");
+        assert!(!screen.contains("u take back"), "{screen}");
+        // Another question with the same name is as new as with another one.
+        let before = s.notices();
+        s.run("card release card.json --from notes");
+        s.run("card release card.json --from notes");
+        assert_eq!(s.notices(), before + 1);
+        view.wait_until_it_shows("y yes");
+        send(&mut view, "y");
+        view.wait_until_it_shows("Answer yes to");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        assert_eq!(taken(s)["answer"], "yes");
+        s.run("card --close release --say 'CSV it is.'");
+        let screen = view.wait_until_it_shows("CSV it is.");
+        assert!(screen.contains(" DONE"), "{screen}");
+        assert!(screen.contains("nothing needs you"), "{screen}");
+    });
+}
+
+#[test]
+fn keys_that_come_in_one_piece_answer_nothing() {
+    play_on_one_terminal(|s| {
+        let (mut view, _inbox) = view_with_question(s);
+        for paste in ["y\r", "yes\r", "a\rall of this\r", "\x1b[200~y\r\x1b[201~"] {
+            send_later(&mut view, paste);
+            thread::sleep(Duration::from_millis(500));
+            send(&mut view, "\x1b");
+            view.wait_until_it_shows("y yes");
+            assert!(
+                s.refused("card --take release")
+                    .contains("nobody has answered"),
+                "{paste:?}"
+            );
+        }
+        // Also not in two pieces, if the second one comes before anybody could have read the question.
+        send(&mut view, "y");
+        view.wait_for_times("Answer yes to", 2);
+        send(&mut view, "\r");
+        thread::sleep(Duration::from_millis(500));
+        send(&mut view, "\x1b");
+        view.wait_until_it_shows("  y yes");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        // While somebody writes, only an enter that comes alone sends, and not right after the place has opened.
+        for parts in [&["one\rtwo\r"][..], &["\r\r"], &["one\r", "two\r"]] {
+            send(&mut view, "a");
+            view.wait_until_it_shows("To the agent, about");
+            thread::sleep(Duration::from_millis(500));
+            for part in parts {
+                send(&mut view, part);
+            }
+            thread::sleep(Duration::from_millis(500));
+            let refused = s.refused("card --take release");
+            assert!(refused.contains("nobody has answered"), "{parts:?}");
+            send(&mut view, "\x1b");
+            view.wait_until_it_shows("  y yes");
+        }
+        // A paste in pieces, of which one is only the end of a line
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "one");
+        send_later(&mut view, "\r");
+        thread::sleep(Duration::from_millis(5));
+        send(&mut view, "two");
+        view.wait_until_it_shows("two");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        send(&mut view, "\x1b");
+        view.wait_until_it_shows("  y yes");
+        // A long paste without marks. What is behind it presses no keys either.
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        thread::sleep(Duration::from_millis(500));
+        send(&mut view, &format!("{}n", "xxx\r".repeat(700)));
+        thread::sleep(Duration::from_millis(700));
+        let screen = view.wait_until_it_shows("To the agent, about");
+        assert!(!screen.contains("Answer no to"), "{screen}");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        send(&mut view, "\x1b");
+        view.wait_until_it_shows("  y yes");
+        // Something has written over the view. That says nothing about the answer.
+        send(&mut view, "y\x0c");
+        view.wait_until_it_shows("Answer yes to");
+        send_later(&mut view, "\r\x0c");
+        view.wait_until_it_shows("Not read yet.");
+        assert_eq!(taken(s)["answer"], "yes");
+    });
+}
+
+#[test]
+fn a_long_text_is_written_in_the_editor_and_sent_from_the_view() {
+    play_on_one_terminal(|s| {
+        let editor = s.dir().join("editor");
+        write(
+            &editor,
+            "#!/bin/sh\ncp \"$2\" seen\n{ echo \"from $1\"; cat seen; } > \"$2\"\nexit \"$(cat code)\"\n",
+        );
+        write(&s.dir().join("code"), "1");
+        s.set("VISUAL", &format!("sh '{}' editor", editor.display()));
+        let (mut view, _inbox) = view_with_question(s);
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "short");
+        view.wait_until_it_shows("short");
+        send(&mut view, "\x07");
+        let screen = view.wait_until_it_shows("has failed");
+        assert!(!screen.contains("from editor"), "{screen}");
+        write(&s.dir().join("code"), "0");
+        send(&mut view, "\x07");
+        view.wait_until_it_shows("from editor");
+        let seen = std::fs::read_to_string(s.dir().join("seen")).unwrap();
+        assert!(
+            seen.starts_with("short\n") && seen.contains(TITLE),
+            "{seen}"
+        );
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        assert_eq!(taken(s)["text"], "from editor\nshort");
+    });
+}
+
+#[test]
+fn a_terminal_that_an_agent_has_opened_takes_no_answers() {
+    play_on_one_terminal(|s| {
+        write_card(s, TITLE);
+        s.run("card release card.json --from notes");
+        s.set("CLAUDE_CODE_SESSION_ID", "me");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("was opened by an agent");
+        let said = s.run("card release card.json --from notes");
+        assert!(said.contains("No inbox is open"), "{said}");
+        send(&mut view, "y");
+        thread::sleep(Duration::from_millis(500));
+        send(&mut view, "\r");
+        view.wait_until_it_shows("was opened by an agent");
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+    });
+}
+
+#[test]
+fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        write_card(s, TITLE);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        s.run(&format!("card --goal search --commit {tip} card.json"));
+        // The view asks when it starts. Asking again only because of an answer would take too long.
+        s.before_git("pefleet/search", 2, "sleep 3");
+        let (mut view, _inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("a write");
+        assert!(!screen.contains("  y yes"), "{screen}");
+        assert!(
+            screen.contains("Or say yes or no in the chat of"),
+            "{screen}"
+        );
+        // Wait for what git says. An answer must not bring the doubt back, not even for one picture.
+        while view.screen().contains("git has not answered") {}
+        let before = view.text().len();
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Why so?");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        assert!(!view.text()[before..].contains("git has not answered"));
+
+        s.run("approve search");
+        assert_eq!(s.step("search"), "3/3 again");
+        // The next gate is in the place of this one, and the answer is an entry of its own.
+        view.wait_until_it_shows("search new");
+        send(&mut view, "G");
+        view.wait_until_it_shows("The goal has moved on.");
+        let said = s.run("card --take --goal search");
+        // Behind the answer, there is a warning.
+        let mut values = serde_json::Deserializer::from_str(&said).into_iter::<Value>();
+        let answer = values.next().unwrap().unwrap();
+        assert!(said.contains("Ask again before you act"), "{said}");
+        assert_eq!(answer["text"], "Why so?", "{answer}");
+        assert_eq!(answer["fit"], "over", "{answer}");
+        s.run("card --close --goal search --say 'It was only a question.'");
+        view.wait_until_it_shows(" DONE");
     });
 }
 

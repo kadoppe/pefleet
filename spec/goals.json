@@ -720,7 +720,8 @@
             {"gate": "one", "at": 10, "source": "gate/x", "via": "conditions", "commit": "abc", "base": "000", "said": "gate/x: small"},
             {"gate": "two", "at": 20, "source": "conditions", "via": "cli"},
             {"gate": "two", "at": 30, "source": "conditions", "via": "verdict:conditions"},
-            {"gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1]}
+            {"gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1]},
+            {"gate": "two", "at": 50, "source": "follow/x", "via": "follower", "commit": "def"}
           ]
         },
         {"id": "b", "prompt": "do b", "status": "done", "approvals": [{"gate": "one", "at": 5, "source": "gate/x", "via": "conditions"}]}
@@ -733,7 +734,8 @@
       "opened": [
         {"goal": "a", "gate": "one", "at": 1, "source": "gate/x", "via": "conditions"},
         {"goal": "a", "gate": "one", "at": 10, "source": "gate/x", "via": "conditions", "commit": "abc", "base": "000", "said": "gate/x: small", "repo": "/r"},
-        {"goal": "a", "gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1], "repo": "/r"}
+        {"goal": "a", "gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1], "repo": "/r"},
+        {"goal": "a", "gate": "two", "at": 50, "source": "follow/x", "via": "follower", "commit": "def", "repo": "/r"}
       ]
     },
     "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]

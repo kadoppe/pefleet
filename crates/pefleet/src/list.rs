@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pefleet_kernel::follow::Next;
+use pefleet_kernel::follow::{Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{fmt_secs, waiting_for};
 use pefleet_kernel::waits::in_words;
@@ -232,7 +232,15 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         })
     };
     if goal.has_errand() {
-        return simply("its worker");
+        // What was merged stays so. Any other move can be another one after the errand.
+        let known = goal.next_move(&settings.kernel);
+        let merged = known.filter(|known| known.next == Some(Next::Over));
+        return Some(Turn {
+            who: "its worker",
+            lead: merged.map(|known| lead(&known, now)),
+            gate_note: true,
+            old: None,
+        });
     }
     if !goal.is_followed() {
         return simply("you");
@@ -243,17 +251,13 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
     let Some(next) = known.next else {
         return simply("you");
     };
-    let mut lead = format!(
-        "{}, for {}",
-        known.text,
-        fmt_secs((now - known.since).max(0))
-    );
-    if let Some(url) = &known.url {
-        lead += &format!(": {url}");
-    }
+    let mut lead = lead(&known, now);
     if next == Next::Over {
         let approve = settings.command(&format!("approve {}", goal.id()));
         lead += &format!("; approve it: {approve}");
+        if let Some(why) = &known.held {
+            lead += &format!(" (does not open by itself: {why})");
+        }
     }
     let age = now - known.at;
     let old =
@@ -270,6 +274,13 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         gate_note,
         old,
     })
+}
+
+/// What the follower has said, since when, and where
+fn lead(known: &NextMove, now: Time) -> String {
+    let lasts = fmt_secs((now - known.since).max(0));
+    let url = known.url.as_ref().map(|url| format!(": {url}"));
+    format!("{}, for {lasts}{}", known.text, url.unwrap_or_default())
 }
 
 /// One line with the sums of WAITING-ON at the gates, and why the follower is broken. `None` without a follower.

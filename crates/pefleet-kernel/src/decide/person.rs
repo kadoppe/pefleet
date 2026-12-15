@@ -14,8 +14,8 @@ use serde_json::Value;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
 
-/// Conditions have an event of their own, which says for which commit they agree.
-const NOT_SO: &str = "conditions cannot approve or reject like a person";
+/// Conditions and the follower have events of their own, which say for which commit they agree.
+const NOT_SO: &str = "conditions and followers cannot approve or reject like a person";
 
 impl Work<'_> {
     /// Is the goal stopped where a verdict from outside says? Checked so that a verdict does not count for a
@@ -82,7 +82,7 @@ impl Work<'_> {
         match by.kind() {
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
-            By::Conditions => return Err(Refusal::no(NOT_SO)),
+            By::Conditions | By::Follower => return Err(Refusal::no(NOT_SO)),
         }
         let at_gate = |g: &&Goal| matches!(g.status(), Status::Gate { .. });
         let Some(goal) = self.queue.goal(id).filter(at_gate) else {
@@ -94,7 +94,7 @@ impl Work<'_> {
                 // A verdict from outside is kept until the errand has ended.
                 kind: match by.kind() {
                     By::Verdict(_) => Kind::Wait,
-                    By::Person | By::Conditions => Kind::No,
+                    By::Person | By::Conditions | By::Follower => Kind::No,
                 },
                 text: format!(
                     "the worker of {id} is on an errand from {watcher}, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
@@ -120,7 +120,7 @@ impl Work<'_> {
             }
         });
         self.log(match by.kind() {
-            By::Person | By::Conditions => format!("APPROVE {id}: approved {label}"),
+            By::Person | By::Conditions | By::Follower => format!("APPROVE {id}: approved {label}"),
             By::Verdict(file) => {
                 let source = &by.source;
                 format!("VERDICT {id}: approved gate {gate} (by {source}, {file})")
@@ -182,7 +182,7 @@ impl Work<'_> {
         match by.kind() {
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
-            By::Conditions => return Err(Refusal::no(NOT_SO)),
+            By::Conditions | By::Follower => return Err(Refusal::no(NOT_SO)),
         }
         Self::at_commit(id, stop, commit)?;
         let stopped = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
@@ -211,11 +211,12 @@ impl Work<'_> {
                 ),
             }));
         };
+        self.update(id, |g| g.turn_down(commit));
         self.queue
             .reject(id, position, feedback, self.config, self.now, by);
         let step = self.goal(id).step_label();
         match by.kind() {
-            By::Person | By::Conditions => {
+            By::Person | By::Conditions | By::Follower => {
                 self.log(format!("REJECT {id}: sent back to step {step}"));
                 self.reply(format!(
                     "{id}: the next round resumes it with your feedback (use run or tick if no daemon is running)"
@@ -532,7 +533,8 @@ impl Work<'_> {
     }
 
     /// Begin again. Unlike a goal whose worker is gone, this one owes nothing to what was done before.
-    pub fn reset(&mut self, id: &str) -> Done {
+    pub fn reset(&mut self, id: &str, commit: &str) -> Done {
+        self.update(id, |g| g.turn_down(commit));
         self.mark(id, "pending")?;
         self.update(id, |g| g.del(&["parked_at"]));
         Ok(())

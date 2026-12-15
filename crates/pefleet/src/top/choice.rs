@@ -62,7 +62,7 @@ impl Person {
         match key {
             Key::Up | Key::Down if !over_the_view => self.step(key == Key::Down, choices),
             // What has gone from the view is not marked there, so nobody means it.
-            Key::Enter if !over_the_view => {
+            Key::Enter | Key::NewLine if !over_the_view => {
                 match self.chosen.clone().filter(|c| choices.contains(c)) {
                     Some(Choice::Goal(goal)) => self.pages.push(Page::Goal(goal)),
                     Some(Choice::More(part)) => {

@@ -638,6 +638,17 @@ exec git \"$@\"",
         write(&stub.join("pane").join(name), pane);
     }
 
+    /// In Herdr, an agent that a person has started in this directory. It is idle.
+    #[track_caller]
+    pub fn agent_of_a_person(&self, name: &str, pane: &str, dir: &str) {
+        self.agent_comes(name, pane);
+        self.stage.agent(name, "idle 1");
+        let dir = self.dir().join(dir).canonicalize().unwrap();
+        let stub = &self.stage.stub;
+        write(&stub.join("cwd").join(name), dir.to_str().unwrap());
+        write(&stub.join("out").join(name), "");
+    }
+
     /// What the stand-in for Herdr was asked so far
     pub fn terminal_calls(&self) -> Vec<String> {
         self.stage.calls("calls.log")

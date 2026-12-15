@@ -372,6 +372,7 @@ fn environment(
         Some(By::Person) => "person",
         Some(By::Verdict(_)) => "verdict",
         Some(By::Conditions) => "conditions",
+        Some(By::Follower) => "follower",
         None => "",
     };
     let request = [

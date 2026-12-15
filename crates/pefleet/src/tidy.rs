@@ -2,7 +2,8 @@
 //! entry in the queue. Each pass looks at everything anew, so it also goes on with what another one has left half done.
 //!
 //! What cannot be proved to be merged stays. Without a person, a goal is over only if it is done and the workspace
-//! proves that its work has landed. `clean` is the word of a person, so after that the entry goes in any case, but the
+//! proves that its work has landed, or a follower has found its commit to be merged. The second is no proof for
+//! deleting the branch. `clean` is the word of a person, so after that the entry goes in any case, but the
 //! branch still needs the proof.
 
 use std::cell::RefCell;
@@ -10,12 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use pefleet_kernel::json::get;
+use pefleet_kernel::text::agent_name;
 use pefleet_kernel::tidying::{self, BranchUse, Next};
 use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
 use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
-use crate::engine::{Engine, Failure, Fault, Refused, now};
+use crate::engine::{Engine, Failure, Fault, Refused, local_time, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
@@ -23,8 +26,8 @@ use crate::store::Store;
 
 /// What cleaning up can do for a goal now
 pub enum Verdict {
-    /// Remove its worktree. The work is in the branch with this name.
-    Worktree { seen: Stamp, into: String },
+    /// Remove its worktree. `merged` says where the work is, as in `in main`.
+    Worktree { seen: Stamp, merged: String },
     /// Take it out of the queue.
     Entry { seen: Stamp, branch: Branch },
     /// It stays for now.
@@ -77,6 +80,44 @@ fn stays(why: impl Into<String>, wait: Wait) -> Verdict {
 
 fn by_hand(why: &str) -> Verdict {
     stays(format!("{why}: clean it yourself"), Wait::Person)
+}
+
+/// That the work of a goal was taken over, when, and with which agent. Only `adopt` does that, whoever calls it.
+pub fn taken_over(goal: &Goal) -> String {
+    let adopted = goal.get("adopted");
+    let mut how = String::from("adopt");
+    if let Some(at) = get(adopted, "at").as_i64() {
+        how += &format!(" at {}", local_time(at));
+    }
+    // With a workspace, pefleet has started another worker since. An older version has left the agent there all the same.
+    let agent = match goal.text("workspace") {
+        Some(_) => &serde_json::Value::Null,
+        None => get(adopted, "agent"),
+    };
+    let known = |key| get(agent, key).as_str().filter(|text| !text.is_empty());
+    match (known("name"), known("pane")) {
+        (Some(name), _) => how += &format!(", with the agent {name}"),
+        (None, Some(pane)) => how += &format!(", with the agent in the pane {pane}"),
+        (None, None) => {}
+    }
+    format!("taken over ({how})")
+}
+
+/// Why pefleet leaves such a goal alone, and what a person does once nobody needs it
+fn left_to_a_person(settings: &Settings, goal: &Goal) -> Verdict {
+    let clean = settings.command(&format!("clean {}", goal.id()));
+    let placed = goal.text("workspace").is_some();
+    let worker = match get(goal.get("adopted"), "agent").is_null() {
+        _ if placed => " (this also closes its worker)".into(),
+        true => String::new(),
+        false => {
+            let name = agent_name(goal.id());
+            format!(" (if the agent {name} still runs, this does not end it, but says how to)")
+        }
+    };
+    let how = taken_over(goal);
+    let why = format!("{how}: clean it yourself: {clean}{worker}");
+    stays(why, Wait::Person)
 }
 
 /// Asks about workers for one look at all goals.
@@ -169,6 +210,7 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
                 started: text(goal, "base_commit"),
                 since: goal.begun_at(),
                 worktree: goal.text("worktree").map(Into::into),
+                merged: goal.merged_commit().map(String::from),
             })
             .collect();
         match settings.worktrees().landed(Path::new(repo), &works) {
@@ -234,11 +276,12 @@ fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(S
         let verdict = match next {
             Next::Nothing => return None,
             Next::Later(why) => stays(why, Wait::Moment),
-            Next::Adopted => by_hand("taken over"),
+            Next::Adopted => left_to_a_person(settings, goal),
             Next::Needed(by) => {
                 let by = format!("needed by {}", by.join(", "));
                 let why = match found {
                     Ok(Landed::In(proof)) => format!("in {}, {by}", proof.into),
+                    Ok(Landed::Said { into }) => format!("merged into {into}, {by}"),
                     _ => by,
                 };
                 stays(why, Wait::Person)
@@ -289,8 +332,13 @@ fn with_worktree(
     landed: Result<Landed, String>,
     too_early: bool,
 ) -> Verdict {
-    let proof = match landed {
-        Ok(Landed::In(proof)) => proof,
+    let merged = match landed {
+        // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
+        Ok(Landed::In(proof)) if !proof.has_commits && !goal.approved_at_the_end() => {
+            return by_hand("it has no commits");
+        }
+        Ok(Landed::In(proof)) => format!("in {}", proof.into),
+        Ok(Landed::Said { into }) => format!("merged into {into}"),
         Ok(Landed::NotYet { into }) => {
             let pushed = goal.may_have_pushed();
             return stays(format!("not in {into} yet"), Wait::Merge { pushed });
@@ -299,21 +347,16 @@ fn with_worktree(
         Ok(Landed::Unknown(why)) => return by_hand(&why),
         Err(why) => return stays(why, Wait::NoAnswer),
     };
-    // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
-    if !proof.has_commits && !goal.approved_at_the_end() {
-        return by_hand("it has no commits");
-    }
     if let Some(why) = goal.kept().filter(|_| too_early) {
         return stays(format!("kept: {why}"), Wait::Kept);
     }
-    let into = proof.into;
     let inside = || needed_inside(asking, goal);
     let used = busy(asking, goal).or_else(|| used(asking, goal));
     match used.or_else(inside) {
-        Some((why, wait)) => stays(format!("in {into}, {why}"), wait),
+        Some((why, wait)) => stays(format!("{merged}, {why}"), wait),
         None => {
             let seen = goal.stamp();
-            Verdict::Worktree { seen, into }
+            Verdict::Worktree { seen, merged }
         }
     }
 }
@@ -337,7 +380,7 @@ fn without_worktree(
                 return stays(format!("not in {into} any more"), Wait::Merge { pushed });
             }
             Ok(Landed::Unknown(why)) => return by_hand(why),
-            Ok(Landed::In(_) | Landed::NoBranch) | Err(_) => {}
+            Ok(Landed::In(_) | Landed::Said { .. } | Landed::NoBranch) | Err(_) => {}
         }
     }
     let branch = match landed {
@@ -365,6 +408,12 @@ fn without_worktree(
             let branch = goal.text("branch").unwrap_or_default();
             Branch::Keep(format!(
                 "it is not in {into}. To delete it: git branch -D {branch}"
+            ))
+        }
+        Ok(Landed::Said { into }) => {
+            let branch = goal.text("branch").unwrap_or_default();
+            Branch::Keep(format!(
+                "it was merged into {into}, but git cannot prove that. To delete it: git branch -D {branch}"
             ))
         }
         Ok(Landed::Unknown(why)) => Branch::Keep(why),
@@ -405,7 +454,7 @@ pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, 
         let text = match (verdict, kept) {
             (Verdict::Stays { why, .. }, _) => why,
             (_, Some(why)) => format!("kept: {why}"),
-            (Verdict::Worktree { into, .. }, None) => format!("in {into}, {next}"),
+            (Verdict::Worktree { merged, .. }, None) => format!("{merged}, {next}"),
             (Verdict::Entry { .. }, None) => next.into(),
         };
         (id, text)

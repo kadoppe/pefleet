@@ -1386,6 +1386,54 @@ fn only_a_commit_in_the_target_is_merged() {
 }
 
 #[test]
+fn what_somebody_else_has_found_to_be_merged_counts_for_exactly_that_commit() {
+    let f = fixture();
+    let start = f.head();
+    let tip = f.branch("a", "a.txt", "a");
+    // The last one of several branches into which the work was divided: other commits, the same files
+    run_git(&f.repo, &["branch", "last", &start]);
+    run_git(&f.repo, &["switch", "-q", "last"]);
+    run_git(&f.repo, &["merge", "-q", "--squash", "a"]);
+    run_git(&f.repo, &["commit", "-q", "-m", "divided"]);
+    f.branch("other", "other.txt", "other");
+    f.on_main(&["merge", "-q", "--squash", "a"]);
+    f.on_main(&["commit", "-q", "-m", "squashed"]);
+    let dir = f.repo.with_file_name("place");
+    run_git(
+        &f.repo,
+        &["worktree", "add", "-q", dir.to_str().unwrap(), "a"],
+    );
+    let said = |commit: &str| Work {
+        merged: Some(commit.into()),
+        worktree: Some(dir.clone()),
+        ..work("a")
+    };
+    let merged = Landed::Said {
+        into: "main".into(),
+    };
+    assert_eq!(f.landed(&work("a")), not_yet());
+    assert_eq!(f.landed(&said(&start)), not_yet(), "an older commit");
+    assert_eq!(f.landed(&said(&tip)), merged);
+    run_git(&f.repo, &["branch", "first", &start]);
+    let places = [
+        ("last", merged.clone()),
+        ("first", merged),
+        ("other", not_yet()),
+    ];
+    for (branch, expected) in places {
+        run_git(&dir, &["switch", "-q", branch]);
+        assert_eq!(f.landed(&said(&tip)), expected, "{branch}");
+    }
+    run_git(&dir, &["switch", "-q", "a"]);
+    run_git(&dir, &["commit", "-q", "--allow-empty", "-m", "more"]);
+    assert_eq!(f.landed(&said(&tip)), not_yet(), "a commit on top");
+    // A proof of git is worth more, because the branch can go then.
+    run_git(&dir, &["reset", "-q", "--hard", &tip]);
+    f.on_main(&["merge", "-q", "--no-ff", "-m", "m", "a"]);
+    assert_eq!(f.proof(&said(&tip)).commit, tip);
+}
+
+#[test]
 fn a_merge_on_the_remote_counts_after_a_fetch() {
     let f = fixture();
     let tip = f.branch("a", "a.txt", "a");

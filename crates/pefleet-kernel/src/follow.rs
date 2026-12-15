@@ -100,6 +100,8 @@ pub struct NextMove {
     pub since: Time,
     /// When the follower last said it
     pub at: Time,
+    /// With `over`: why the gate has not opened by itself, if it could have
+    pub held: Option<String>,
 }
 
 impl Goal {
@@ -136,6 +138,7 @@ impl Goal {
             url: text("url"),
             since: int(get(record, "since")),
             at: int(get(record, "at")),
+            held: text("held").filter(|_| config.follow_approves),
         })
     }
 

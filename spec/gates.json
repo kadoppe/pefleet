@@ -544,6 +544,7 @@
       "a": {
         "set": {
           "status": "waiting",
+          "turned_down": "c3",
           "reserved": false,
           "step": 1,
           "nudges": 0,
@@ -1185,6 +1186,7 @@
       "a": {
         "set": {
           "status": "waiting",
+          "turned_down": "new",
           "reserved": false,
           "step": 0,
           "nudges": 0,

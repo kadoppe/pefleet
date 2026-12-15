@@ -15,7 +15,7 @@ use std::process;
 use std::sync::atomic::AtomicBool;
 
 use pefleet_kernel::event::CheckResult;
-use pefleet_kernel::json::text;
+use pefleet_kernel::json::{get, text};
 use pefleet_kernel::text::one_line;
 use pefleet_kernel::{
     Answer, Effect, Event, Facts, Goal, Kind, Need, Over, Queue, Refusal, Stamp, What, decide,
@@ -706,17 +706,25 @@ impl Engine {
     }
 
     /// Fails if a goal whose place nobody knows has a worker all the same: the terminal may have opened it without an
-    /// answer. The agent of a goal that was taken over goes on, as it did before. If the terminal does not answer, there
+    /// answer. An agent that was taken over goes on, as it did before. If the terminal does not answer, there
     /// is nothing that says that it has ever opened a place.
     fn need_no_worker(&self, goal: &Goal) -> Result<(), String> {
-        if !goal.get("adopted").is_null() || goal.text("workspace").is_some() {
+        // Work can be taken over without an agent. Then pefleet has started the worker.
+        let agent = get(goal.get("adopted"), "agent");
+        if !agent.is_null() || goal.text("workspace").is_some() {
             return Ok(());
         }
         match facts::presence(&self.settings, goal) {
-            Presence::Alive { .. } => Err(
+            Presence::Alive { .. } => {}
+            Presence::Gone | Presence::NoAnswer => return Ok(()),
+        }
+        match facts::intruder(&self.settings, goal) {
+            Ok(None) => Err(
                 "its worker still runs, and pefleet does not know its place. End it first".into(),
             ),
-            Presence::Gone | Presence::NoAnswer => Ok(()),
+            // It has the same name, but works elsewhere, for example for another queue.
+            Ok(Some(_)) => Ok(()),
+            Err(NoAnswer) => Err(facts::why_silent(&self.settings, goal)),
         }
     }
 

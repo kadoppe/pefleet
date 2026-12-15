@@ -849,6 +849,26 @@ fn tools_are_named_only_if_something_here_needs_them() {
     assert!(!says(&stage, 1, &gh).contains("executable"));
 }
 
+#[test]
+fn a_follower_that_may_open_gates_has_to_be_there() {
+    let stage = scene();
+    let follower = |name: &'static str, approves: &'static str| {
+        says(
+            &stage,
+            0,
+            &[
+                ("PEFLEET_FOLLOW", name),
+                ("PEFLEET_FOLLOW_APPROVES", approves),
+            ],
+        )
+    };
+    let text = follower("", "1");
+    let why = "PEFLEET_FOLLOW_APPROVES is on, but PEFLEET_FOLLOW is empty";
+    assert!(later(&text).contains(why), "{text}");
+    assert!(!follower("", "0").contains("FOLLOW"));
+    assert!(!follower("follow/github", "1").contains(why));
+}
+
 /// No goal that is here needs it, so it is only worth knowing.
 #[test]
 fn the_tracker_for_issues() {
