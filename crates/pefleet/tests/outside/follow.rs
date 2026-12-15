@@ -7,11 +7,11 @@ use crate::common::{read, root, write};
 use crate::scene::{Scene, play_on_one_terminal};
 
 /// A goal at a gate, whose pull requests go into `develop` of `origin`
-fn at_gate(s: &mut Scene) {
+pub fn at_gate(s: &mut Scene) {
     at_gate_watched_by(s, &[]);
 }
 
-fn at_gate_watched_by(s: &mut Scene, watchers: &[&str]) {
+pub fn at_gate_watched_by(s: &mut Scene, watchers: &[&str]) {
     s.repository();
     s.git("remote add origin ../none");
     s.git("update-ref refs/remotes/origin/develop HEAD");
@@ -35,7 +35,7 @@ cat "$PEFLEET_HOME/says" 2>/dev/null || exit 30
 }
 
 /// What the follower says about the goal a
-fn says(s: &Scene, next: &str, text: &str, news: &[&str]) {
+pub fn says(s: &Scene, next: &str, text: &str, news: &[&str]) {
     let answer = json!({"goals": [{"goal": "a", "next": next, "text": text,
         "url": "https://h.invalid/o/r/pull/12", "news": news, "commit": null}]});
     write(&s.home().join("says"), &answer.to_string());

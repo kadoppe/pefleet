@@ -18,9 +18,10 @@
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, `--ascii` uses only characters that every terminal has, and `--terminal-colors` the [colors of your terminal](REPORTS.md#the-queue-on-the-whole-screen). See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
-| `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there |
-| `card --goal ID [--commit SHA] [--from TEXT] FILE`, `card NAME [--from TEXT] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, take it away, or say in which language it should be. `--say` tells the person what came of their answer |
+| `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted |
+| `card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
 | `card --take NAME [--again]`, `card --take --goal ID [--again]` | Print [the answer of the person](OPERATING.md#reading-an-answer) as JSON, once |
+| `card NAME --to PROGRAM [--with ID] [--from TEXT] FILE`, `card --take NAME --to PROGRAM`, `card --state NAME` | For [a program that asks](EXTENSIONS.md#asking-a-person) and reads the answer itself: ask, read the answer as often as it wants, and print whether there is one, without using it up |
 | `state [--span 3h] [--work] [--all]` | Print everything about the queue as one JSON object, or with `--all` one for each of [your queues](REPORTS.md#several-queues). See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
 | `insights [--since TIME] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]` | Show what goals under way waited for in a period, who had it, how long decisions waited for you, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck). With `--compare-since`, show its numbers beside those of an earlier period. See [Comparing two periods](REPORTS.md#comparing-two-periods) |
@@ -241,7 +242,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TIDY` | `1` | [Clean up](WORKTREES.md#cleaning-up) after goals whose work is merged, as git or a [follower](OPERATING.md#gates-that-open-after-the-merge) says. This deletes worktrees with the files that git ignores, and merged branches |
 | `PEFLEET_PLACES` | empty | How many goals can hold a resource at the same time, as in `suite=2 build=3`. Those that are not named have one place. Not for things that exist once, such as a port or a database. See [Several places](CONCEPTS.md#several-places) |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
-| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher or condition in seconds. `0` means no limit |
+| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher, condition or [checker of cards](OPERATING.md#a-checker-for-the-text-of-cards) in seconds. `0` means no limit |
 | `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](GATES.md#gates-that-open-by-themselves). With `0`, every gate waits for a person, also with `PEFLEET_FOLLOW_APPROVES=1` |
 | `PEFLEET_TRACKER` | empty | The program that asks about [issues](ISSUES.md#switching-it-on), such as `tracker/github`. Empty means that there are none. The settings of that program are on the same page |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people [whose issues count](ISSUES.md#whose-text-counts), separated by blanks. Empty means nobody |
@@ -251,10 +252,11 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
-| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces |
+| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. pefleet adds one of its own for Claude Code, the [permission for `pefleet card`](OPERATING.md#writing-a-card) |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
+| `PEFLEET_CARD_CHECK` | empty | The extension that looks at [the text of a card](OPERATING.md#a-checker-for-the-text-of-cards) before it is stored, such as `card/english`. None comes with pefleet. Empty means that nobody looks. A project cannot set it |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
 | `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |

@@ -1752,6 +1752,8 @@ fn what_a_worker_is_sent() {
     let new = json!({"step": 3, "status": "gate", "errand": errand, "attempts": {"impl": 1}, "new_worker": true});
     let nowhere = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "status": "gate", "errand": errand,
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
+    let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
+        {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1765,6 +1767,12 @@ fn what_a_worker_is_sent() {
             "And then\nthis\n",
         ),
         ("any branch", scene.goal(json!({"step": 2})), What::Step, ""),
+        (
+            "a gate with a note comes next, and nothing after it",
+            before_gate,
+            What::Step,
+            "",
+        ),
         ("an errand", scene.goal(at_gate), What::Errand, found),
         (
             "an errand for an agent that was taken over",
@@ -1805,6 +1813,27 @@ fn what_a_worker_is_sent() {
         scene.request(&scene.goal(json!({})), What::Nudge, "Hello"),
         Ok("Hello".into())
     );
+}
+
+/// From its own worktree, a worker finds the queue of that repository, but not that of another one.
+#[test]
+fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
+    let mut scene = Scene::new();
+    let goal = scene.goal(json!({"step": 2}));
+    let named = format!(
+        "\nPEFLEET_HOME={} pefleet card --goal a ",
+        scene.stage.home().display()
+    );
+    for (queue_of, finds) in [("repo", true), ("other", false)] {
+        let dir = scene.stage.dir.join(queue_of);
+        if !finds {
+            repository(&dir);
+        }
+        scene.settings.cwd = dir;
+        let request = scene.request(&goal, What::Step, "").unwrap();
+        assert_eq!(request.contains("\npefleet card --goal a "), finds);
+        assert_eq!(request.contains(&named), !finds, "{request}");
+    }
 }
 
 /// Claude Code 2.1.346 ran a request that began with `!` in a shell, with all its rules.
@@ -2171,4 +2200,15 @@ fn what_an_extension_learns_about_its_goal() {
     }
     let text = text.replace(&*root().to_string_lossy(), "ROOT");
     expect("environment.txt", &plain(&stage, &text));
+}
+
+/// A tracker and a follower can call pefleet too, and nothing that was set stands in for the real one.
+#[test]
+fn an_extension_without_a_goal_learns_which_pefleet_runs_it() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[("PEFLEET_PROGRAM", "/another/one")]);
+    let all = extension::environment_without_goal(&settings);
+    let last = all.iter().rfind(|(name, _)| name == "PEFLEET_PROGRAM");
+    let value = last.and_then(|(_, value)| value.as_ref());
+    assert_eq!(value.unwrap(), &*settings.executable);
 }
