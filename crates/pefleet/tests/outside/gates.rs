@@ -700,6 +700,9 @@ fn a_gate_that_needs_only_a_quick_decision_is_not_hidden_behind_a_review() {
             "{list}"
         );
         let inbox = s.run("inbox");
-        assert!(inbox.find("trial") < inbox.find("long"), "{inbox}");
+        assert!(
+            inbox.find("trial").unwrap() < inbox.find("long").unwrap(),
+            "{inbox}"
+        );
     });
 }

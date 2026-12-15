@@ -212,7 +212,7 @@ fn followed() -> Value {
     ])
 }
 
-/// More goals that need only a quick decision than the line about them names, the newest first, behind a review
+/// More goals that need only a quick decision than the line about them names, behind a review
 fn quick() -> Value {
     let since = |n: i64| json!({"gate_since": now() - 11_550 - 60 * n});
     let mark = json!({"quick_decision": true, "note": "keep it?"});
