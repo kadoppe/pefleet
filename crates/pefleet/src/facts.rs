@@ -101,8 +101,16 @@ pub fn intruder(settings: &Settings, goal: &Goal) -> Result<Option<String>, NoAn
             Presence::Alive { status, .. } => format!(" ({status})"),
         },
     };
+    // `clean` leaves an agent that was taken over running, and forgets where it was.
+    let was_taken_over = !get(goal.get("adopted"), "agent").is_null();
+    let why = match was_taken_over && goal.text("worktree").is_none() {
+        true => "is still there, but its worktree was removed",
+        false => {
+            "does not belong to this goal. It may be from a removed goal with the same ID, or from another queue"
+        }
+    };
     Ok(Some(format!(
-        "the agent {name}{where_it_is} does not belong to this goal. It may be from a removed goal with the same ID, or from another queue. Close it or give it another name"
+        "the agent {name}{where_it_is} {why}. Close it or give it another name"
     )))
 }
 
