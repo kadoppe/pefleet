@@ -142,11 +142,11 @@ fn followed() -> Value {
     let mut fixing = said(json!("worker"), "checks fail on #19", url(19), 600, 60);
     fixing["errand"] = errand;
     fixing["token"] = json!("0a1b");
-    let mut merged = said(json!("over"), "#21 is merged", url(21), 600, 60);
+    let mut merged = said(json!("over"), "#21 is merged", url(21), 7_230, 60);
     merged["next_move"]["held"] = json!("its worker is on an errand");
     merged["errand"] = fixing["errand"].clone();
     merged["token"] = json!("0a1c");
-    let mut held = said(json!("over"), "#22 is merged", url(22), 600, 60);
+    let mut held = said(json!("over"), "#22 is merged", url(22), 7_230, 60);
     held["next_move"]["held"] = json!("a person wants to decide");
     let pushes = json!({"steps": [{"name": "work", "prompt": "x"}, {"name": "review", "type": "gate"},
         {"name": "land", "prompt": "x", "push": true}]});

@@ -81,9 +81,9 @@ yours    gate    2/2 review  -      you         alice wants changes on #12, for 
 theirs   gate    2/2 review  -      others      1 of 3 merged; #15 waits for a review by bob, for 72h00m
 merge    gate    2/2 review  -      the merge   #18 can be merged, for 1h00m: https://h.invalid/o/r/pull/18
 over     gate    2/2 review  -      you         all 3 are merged, for 2h00m; approve it: PEFLEET_HOME=DIR/home pefleet approve over
-held     gate    2/2 review  -      you         #22 is merged, for 10m00s: https://h.invalid/o/r/pull/22; approve it: PEFLEET_HOME=DIR/home pefleet approve held (does not open by itself: a person wants to decide); review the pull request
+held     gate    2/2 review  -      you         #22 is merged, for 2h00m: https://h.invalid/o/r/pull/22; approve it: PEFLEET_HOME=DIR/home pefleet approve held (does not open by itself: a person wants to decide); review the pull request
 fixing   gate    2/2 review  ?      its worker  waiting for review for 3h12m; working on an errand from github/ci: CI failed
-merged   gate    2/2 review  ?      its worker  #21 is merged, for 10m00s: https://h.invalid/o/r/pull/21; working on an errand from github/ci: CI failed
+merged   gate    2/2 review  ?      its worker  #21 is merged, for 2h00m: https://h.invalid/o/r/pull/21; working on an errand from github/ci: CI failed
 asked    gate    2/2 review  -      ?           waiting for review for 3h12m: review the pull request
 nothing  gate    2/2 review  -      you         waiting for review for 3h12m
 old      gate    2/2 review  -      others      checks run on #20, for 4h01m: https://h.invalid/o/r/pull/20 (as of 4h01m ago)
