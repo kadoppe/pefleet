@@ -534,3 +534,92 @@ fn options_are_not_for_a_gate() {
     scene.says("web", &ASK);
     assert_eq!(scene.the_card()["options"], json!(["Old", "New"]));
 }
+
+#[test]
+fn wait_tells_the_author_of_an_answer_at_once_and_others_later() {
+    let scene = Scene::new();
+    scene.run_as("me", "web", &ASK);
+    let wait = |session: &str, words: &[&str]| {
+        let mut all = vec!["wait", "--timeout-min", "0"];
+        all.extend(words);
+        let said = scene.run_as(session, "web", &all);
+        assert_eq!(said.code, Some(0), "{}", said.err);
+        said.out
+    };
+    // What waits already
+    wait("me", &[]);
+    const ANSWER: &str = "answer: ask has an answer. Read it with: ";
+    let now = common::now();
+    scene.answer("text", "secret", now);
+    assert!(!wait("other", &[]).contains(ANSWER));
+    assert!(!wait("me", &["--json"]).contains("has an answer"));
+    let told = wait("me", &[]);
+    assert!(
+        told.contains(ANSWER) && told.contains("pefleet card --take ask"),
+        "{told}"
+    );
+    assert!(!told.contains("secret"), "{told}");
+    // Not in a loop
+    assert!(!wait("me", &[]).contains(ANSWER));
+    let memory = scene.dir("web/.pefleet/wait.json");
+    let mut known: Value = serde_json::from_str(&read(&memory)).unwrap();
+    let key = known["answers"].as_object().unwrap().keys().next().unwrap();
+    known["answers"] = json!({key.clone(): now - 601});
+    write(&memory, &known.to_string());
+    assert!(wait("me", &[]).contains(ANSWER));
+
+    // Somebody else hears of it when the author has not come.
+    let mut answers = scene.the_card()["answers"].clone();
+    answers[0]["at"] = json!(now - 121);
+    scene.edit("answers", answers);
+    let told = wait("other", &["--json"]);
+    assert!(
+        told.contains("\"event\":\"answer\",\"goal\":null"),
+        "{told}"
+    );
+    scene.run_as("me", "web", &TAKE);
+    wait("me", &[]);
+    assert!(read(&memory).contains("\"answers\":{}"));
+    // Another queue has its own.
+    scene.run_as("me", "web", &ASK);
+    scene.answer("text", "secret", now - 121);
+    wait("me", &[]);
+    let other = scene.run_as("me", "infra", &["wait", "--timeout-min", "0"]);
+    assert!(!other.out.contains(ANSWER), "{}", other.out);
+}
+
+#[test]
+fn a_session_without_a_queue_can_wait_for_its_own_card() {
+    let scene = Scene::new();
+    let wait = ["wait", "--card", "ask", "--timeout-min", "0"];
+    let none = scene.run("elsewhere", &wait);
+    assert!(
+        none.err.contains("there is no open card ask"),
+        "{}",
+        none.err
+    );
+    scene.says("elsewhere", &ASK);
+    let said = scene.says("elsewhere", &wait);
+    assert!(
+        said.contains("timeout: nobody has answered ask yet"),
+        "{said}"
+    );
+
+    let mut command = scene.command("elsewhere", &wait[..3]);
+    let waiting = command.stdout(std::process::Stdio::piped()).spawn();
+    std::thread::sleep(Duration::from_millis(300));
+    scene.says("elsewhere", &["card", "--close", "ask"]);
+    let said = waiting.unwrap().wait_with_output().unwrap().stdout;
+    let said = String::from_utf8(said).unwrap();
+    assert!(
+        said.contains(" closed: the card ask is not open any more"),
+        "{said}"
+    );
+
+    scene.says("web", &ASK);
+    scene.answer("yes", "", 5);
+    // It takes nothing away from whoever looks after the queue.
+    let said = scene.says("web", &wait);
+    assert!(said.contains("answer: ask has an answer"), "{said}");
+    assert!(!scene.dir("web/.pefleet/wait.json").exists());
+}

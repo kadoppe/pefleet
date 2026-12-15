@@ -50,7 +50,8 @@ const INSIGHTS_USAGE: &str = "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
-const WAIT_USAGE: &str = "usage: wait [--json] [--timeout-min N]";
+const WAIT_USAGE: &str =
+    "usage: wait [--json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
 
 /// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
 const ALONE: &[&str] = &[
@@ -941,12 +942,12 @@ fn earlier_period(
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
-    need_queue(engine)?;
-    let (mut json, mut limit) = (false, None);
+    let (mut json, mut limit, mut cards) = (false, None, Vec::new());
     let mut words = Options::of(words, WAIT_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = true,
+            "--card" => cards.push(words.value_of(word)?),
             "--timeout-min" => {
                 let Ok(minutes) = words.value_of(word)?.parse::<u32>() else {
                     return told("--timeout-min has to be a whole number of minutes");
@@ -956,6 +957,13 @@ fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
             _ => return told(WAIT_USAGE),
         }
     }
+    if !cards.is_empty() {
+        return match json {
+            true => told(WAIT_USAGE),
+            false => wait::wait_for_cards(engine, limit, &cards),
+        };
+    }
+    need_queue(engine)?;
     wait::wait(engine, limit, json)
 }
 
