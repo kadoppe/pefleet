@@ -8,3 +8,5 @@ Run all tests on the finished work. No other goal does this at the same time.
 6. When everything has passed on the last commit, record that commit: `git rev-parse HEAD > "{{state}}/tested"`. Only do this after the run.
 
 If the goal changed nothing but documents, or the repository has no tests, run what does apply, say so in `{{state}}/suite.md`, and record the commit all the same.
+
+If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.

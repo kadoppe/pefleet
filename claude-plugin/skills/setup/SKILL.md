@@ -76,7 +76,7 @@ Say that the setup command and the list of files are untried until the first goa
 
 Look for `PEFLEET_AGENT_ARGS` and `PEFLEET_AGENT_KIND` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Name what is set, because the first can switch off what the text says about asking, and with the second a worker may be another agent. A daemon that runs already may have been started with other values. Say that you change no permission unless they ask for it.
 
-Name what the chosen pipeline needs beyond editing and committing, such as running the tests, merging, pushing, or writing to `STATE/goals`. Settings that are not committed may not reach a worker, and `doctor` says what to look at. Leave it at that. Only if the person asks for fewer questions, show the exact lines, the file and what each line allows, and write them after a yes. Never suggest switching the permission checks off.
+Name what the chosen pipeline needs beyond editing and committing, such as running the tests, merging, pushing, writing to `STATE/goals`, or `pefleet card` if the requests in its steps ask for a card. Settings that are not committed may not reach a worker, and `doctor` says what to look at. Leave it at that. Only if the person asks for fewer questions, show the exact lines, the file and what each line allows, and write them after a yes. Never suggest switching the permission checks off.
 
 ## 5. Write
 

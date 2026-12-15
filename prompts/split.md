@@ -19,3 +19,5 @@ Divide the finished work into branches that can be reviewed and released one aft
 - The last branch has to contain exactly the same files as `{{branch}}`. Check it with `git diff {{branch}} <last branch> --`.
 - Keep `{{branch}}` as it is. There is one exception: if branches from an earlier round have fixes that `{{branch}}` lacks, keep those fixes, and merge the last branch into `{{branch}}` once it has everything.
 - If you cannot say why a part is safe to release on its own, divide the work differently, or not at all.
+
+If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.

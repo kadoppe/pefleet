@@ -173,13 +173,17 @@ pub fn is_name(name: &str) -> bool {
     is_id(name, 29) && !name.contains('\n')
 }
 
-/// Where a goal has stopped for a person
+/// Where a goal has stopped for a person, or will stop next
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Stop {
     /// `gate` or `park`
     pub why: String,
     pub gate: Option<String>,
     pub since: Option<Time>,
+    /// Only if the card was written before the goal got to the gate: when the step before it began. Nobody knew `since`
+    /// then. Each time the goal comes to a gate, it has another one, and a fix for a check does not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Time>,
 }
 
 impl Stop {
@@ -195,13 +199,43 @@ impl Stop {
                 why: "gate".into(),
                 gate: goal.cur_step().map(|gate| gate.name()),
                 since,
+                after: None,
             }),
             Status::Park { .. } => Some(Stop {
                 why: "park".into(),
                 gate: None,
                 since: goal.time("parked_at"),
+                after: None,
             }),
             _ => None,
+        }
+    }
+
+    /// The gate after the step that the worker is at. It can write the card for that one before it declares completion, so
+    /// that the card is there when the goal arrives.
+    pub fn ahead(goal: &Goal) -> Option<Stop> {
+        if !matches!(goal.status(), Status::Running { .. }) {
+            return None;
+        }
+        Some(Stop {
+            why: "gate".into(),
+            gate: Some(goal.next_gate()?.name()),
+            since: None,
+            after: Some(goal.time("step_started_at")?),
+        })
+    }
+
+    /// Is the goal at this stop, or still on its way to it?
+    fn holds_for(&self, goal: &Goal) -> bool {
+        let Some(after) = self.after else {
+            return Stop::of(goal).as_ref() == Some(self);
+        };
+        match goal.status() {
+            Status::Gate { .. } => {
+                goal.time("step_started_at") == Some(after)
+                    && goal.cur_step().map(|gate| gate.name()) == self.gate
+            }
+            _ => Stop::ahead(goal).as_ref() == Some(self),
         }
     }
 }
@@ -291,7 +325,8 @@ impl Card {
         if self.goal.is_none() {
             return Fit::Now;
         }
-        if self.stop.is_none() || goal.and_then(Stop::of) != self.stop {
+        let stop = self.stop.as_ref();
+        if !stop.is_some_and(|stop| goal.is_some_and(|goal| stop.holds_for(goal))) {
             return Fit::Over;
         }
         let differs = |then: &Option<String>, now: Option<&str>| {

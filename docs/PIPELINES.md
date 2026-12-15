@@ -62,6 +62,16 @@ The same placeholders count in the `note` of a gate, so it can say where a file 
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
 
+### A card for the gate
+
+If a gate comes after a step, the request says so, and how the worker can write the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`. Whether it writes one is up to your request. The shipped ones ask for it, except for `land.md`. For a request of your own, add this sentence:
+
+```text
+If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.
+```
+
+It does no harm in a step without a gate after it. For no cards from workers, use copies of the shipped requests without the sentence. The worker needs [permission for the command](OPERATING.md#writing-a-card).
+
 ### Shipped pipelines and checks
 
 | Pipeline | Steps |

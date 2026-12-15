@@ -668,12 +668,14 @@ impl Goal {
     /// What the person at the current gate has to know: the above, which somebody has typed for this goal and is left as
     /// it is, and what the pipeline says
     pub fn gate_note(&self, config: &Config) -> Option<String> {
-        let step = self.cur_step();
-        let of_step = step.as_ref().map(|step| step.get("note"));
-        let of_step = of_step.filter(|note| json::truthy(note)).map(json::text);
-        let of_step = of_step.map(|note| self.fill_in(&note, config));
+        let of_step = self.cur_step().and_then(|step| self.note_of(&step, config));
         let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
+    }
+    /// What the pipeline says about one of the gates of this goal
+    pub fn note_of(&self, gate: &Step, config: &Config) -> Option<String> {
+        let note = Some(gate.get("note")).filter(|note| json::truthy(note));
+        note.map(|note| self.fill_in(&json::text(note), config))
     }
     /// Replace the placeholders in a text of the pipeline that a person reads. They are those of the prompt files,
     /// which `request.rs` of the program replaces, so a new one belongs there too. One for which the queue has no value
@@ -751,6 +753,11 @@ impl Goal {
     }
     pub fn cur_step(&self) -> Option<Step<'_>> {
         self.step(self.step_idx())
+    }
+    /// The gate that comes right after the current step. An errand is no step, so none comes after it.
+    pub fn next_gate(&self) -> Option<Step<'_>> {
+        let next = self.step(self.step_idx().checked_add(1)?);
+        next.filter(|step| step.is_gate() && !self.has_errand())
     }
     /// The name of the current step, for a text or as a key
     pub fn step_name(&self) -> String {

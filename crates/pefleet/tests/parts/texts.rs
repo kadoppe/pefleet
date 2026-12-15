@@ -1601,6 +1601,8 @@ fn what_a_worker_is_sent() {
     let new = json!({"step": 3, "status": "gate", "errand": errand, "attempts": {"impl": 1}, "new_worker": true});
     let nowhere = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "status": "gate", "errand": errand,
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
+    let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
+        {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1614,6 +1616,12 @@ fn what_a_worker_is_sent() {
             "And then\nthis\n",
         ),
         ("any branch", scene.goal(json!({"step": 2})), What::Step, ""),
+        (
+            "a gate with a note comes next, and nothing after it",
+            before_gate,
+            What::Step,
+            "",
+        ),
         ("an errand", scene.goal(at_gate), What::Errand, found),
         (
             "an errand for an agent that was taken over",
@@ -1654,6 +1662,20 @@ fn what_a_worker_is_sent() {
         scene.request(&scene.goal(json!({})), What::Nudge, "Hello"),
         Ok("Hello".into())
     );
+}
+
+/// Which of them comes before a gate depends on the pipeline. Nothing comes before one after `land`.
+#[test]
+fn the_shipped_requests_ask_for_a_card() {
+    let sentence = "\nIf the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.\n";
+    let mut without = Vec::new();
+    for file in std::fs::read_dir(root().join("prompts")).unwrap() {
+        let path = file.unwrap().path();
+        if !read(&path).ends_with(sentence) {
+            without.push(path.file_name().unwrap().to_owned());
+        }
+    }
+    assert_eq!(without, ["land.md"]);
 }
 
 /// Claude Code 2.1.346 ran a request that began with `!` in a shell, with all its rules.

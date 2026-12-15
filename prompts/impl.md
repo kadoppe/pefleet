@@ -10,3 +10,5 @@ Implement the goal.
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough. Do not repeat or measure anything that nobody will decide on.
 
 Leave alone what the goal does not ask for. If you notice other problems, list them in `{{state}}/notes.md`.
+
+If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.

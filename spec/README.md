@@ -227,7 +227,7 @@ This file is about the cards that say what a person has to decide. `text` is wha
 | List | Its cases |
 |---|---|
 | `texts` | Whether a text is taken. `refuse` is how each line of the refusal begins, and is empty if there is none. With `goal`, the card is about a goal, which has stopped at `stop` |
-| `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over` |
+| `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over`. A stop with `after` is one that the goal had not reached when its worker wrote the card: `after` is the `step_started_at` of the step before the gate |
 | `answers` | Whether a person can give this `answer` to a `card`. `refuse` is how the refusal begins, and is missing if there is none |
 | `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
 

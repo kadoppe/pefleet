@@ -9,3 +9,5 @@ The branches are in `{{state}}/segments.json`. If there is no such file, there i
 5. If it builds on another pull request, link that one at the top and say that it has to be merged first.
 
 Do not mark anything as ready for review, and do not merge.
+
+If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.

@@ -5,3 +5,5 @@ Work out how to do it. Do not write code yet.
 3. Write down which alternatives you considered for decisions that are costly to reverse, and why you rejected them.
 
 Be specific enough that someone else could implement it without asking.
+
+If the ground rules name a gate after this step, write the card for it as the last thing before you declare completion.

@@ -1582,6 +1582,13 @@ only say where the branch was when the card was written, and not that somebody h
 The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
 reading and writing goes unnoticed.
 
+The worker of the step before a gate writes the first card, because it knows the work best, and often nobody else is
+there to write one. It does so before it declares completion. Until then the goal is not at the gate, so nobody sees the gate
+first and its card later, and pefleet never has to wait for a card, which could hide a goal. Nobody knows the time of arrival
+yet, so such a card names the time at which the step before the gate began. A rejection begins the step anew, and the old card is over.
+The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
+recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
+
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
 checks whether it has followed: a card in another language still says more than none.
 
