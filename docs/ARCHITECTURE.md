@@ -25,7 +25,8 @@ commands  ──▶  orchestrator  ──▶  kernel
 
 Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
 runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
-`terminals.rs` has the table of all terminals, and `include.rs` finds the ignored files that patterns name.
+`terminals.rs` has the table of all terminals, `include.rs` finds the ignored files that patterns name,
+and `leftovers.rs` recognizes the files that a setup has left.
 
 The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that

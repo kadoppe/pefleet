@@ -155,7 +155,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `target` | The branch the work is meant for, settled when the worktree is created. Empty if there is none |
 | `adopted` | When the goal was taken over, the worktree and the agent that came with it, until pefleet makes a new worktree or starts a new worker, and the `--note` for the person at its gate |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason. Each has at most 100 paths that a pattern has named |
-| `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
+| `setup_run` | The last setup: command, where it was set, result, exit code, duration, log. `left` has the new files that it has left although git does not ignore them, each with a mark that changes with the file. [They do not keep the worktree](WORKTREES.md#running-a-setup-command) |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `turned_down` | Where the branch was when the goal was last rejected or reset, or, if git did not say, the commit of its last arrival at a step. A merge of that commit [opens no gate](OPERATING.md#gates-that-open-after-the-merge) |
