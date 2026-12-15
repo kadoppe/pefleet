@@ -27,7 +27,7 @@ case "${1:-}" in ""|--json) ;; *) broken "usage: github/mergeable [--json]" ;; e
 case "$PEFLEET_GITHUB_MERGE_METHOD" in ""|merge|squash|rebase) ;; *) broken "PEFLEET_GITHUB_MERGE_METHOD has to be merge, squash, rebase or empty" ;; esac
 [ -n "${PEFLEET_GOAL_REPO:-}" ] && [ -n "${PEFLEET_GOAL_BRANCH:-}" ] || person "only a goal with a branch of its own has something to merge"
 # With a guessed one, the answer could be wrong without an error.
-[ -n "${PEFLEET_GOAL_TARGET:-}" ] || person "the goal has no branch to merge into"
+[ -n "${PEFLEET_GOAL_TARGET:-}" ] || person "pefleet has not noted which branch the work of this goal goes into"
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
 
 question=$(jq -n -c '{goals: [{goal: env.PEFLEET_GOAL_ID, gate: env.PEFLEET_STEP, since: 0, branch: env.PEFLEET_GOAL_BRANCH,
@@ -193,6 +193,21 @@ if [ "$(jq -r '.approval == null' <<<"$verdict")" != true ]; then
   esac
   text="$text
 $since"
+fi
+# A fix may have gone only into the last segment, so this is nothing but a reason to look.
+segments="$PEFLEET_GOAL_STATE/segments.json"
+if [ -e "$segments" ]; then
+  last=$(jq -r '.segments[-1].branch' "$segments") || exit 1
+  if [ "$last" = "$branch" ]; then
+    git -C "$PEFLEET_GOAL_REPO" diff --quiet --no-ext-diff "refs/heads/$PEFLEET_GOAL_BRANCH" "$head" -- 2>/dev/null
+    case $? in
+      0) ;;
+      1) text="$text
+$PEFLEET_GOAL_BRANCH has other files than this last pull request. Look whether something is missing." ;;
+      *) text="$text
+Nobody can tell whether this last pull request has everything that is on $PEFLEET_GOAL_BRANCH." ;;
+    esac
+  fi
 fi
 text="$text
 $url"

@@ -361,9 +361,9 @@ may-merge: 12@3f2a...
 https://github.com/owner/repository/pull/12
 ```
 
-**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them.
+**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them.
 
-`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
+`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
 
 | Exit code | `github/mergeable` | `github/merge` |
 |---|---|---|
@@ -391,17 +391,17 @@ https://github.com/owner/repository/pull/12
 
 Set them in `pefleet.conf`. A project [cannot set](TEAM.md#settings-of-a-project) them for you.
 
-**What a person has to do** is something that no program can know, such as a key that has to be in production first. So the request for the step `pr` tells the worker to write it into two files in the directory of the goal. `before-merge.md` stops both programs until you have removed it. `after-merge.md` is for afterwards, and `github/merge` reminds you of it. If a file is missing, the worker has noted nothing. That does not mean that there is nothing, so look at the description too.
+**What a person has to do** is something that no program can know, such as a key that has to be in production first. So the request for the step `pr` tells the worker to write it into two files in the directory of the goal. `before-merge.md` stops both programs, for all pull requests of the goal, until you have removed it. If a line is only about a later one of several, keep it somewhere else before you remove the file. `after-merge.md` is for afterwards, and `github/merge` reminds you of it. If a file is missing, the worker has noted nothing. That does not mean that there is nothing, so look at the description too.
 
-**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. If GitHub does not change the base of the next one, because the branch below is still there, do that yourself.
+**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. For the last one, `github/mergeable` says if the branch of the goal has other files. If GitHub does not change the base of the next one, because the branch below is still there, do that yourself.
 
 **An agent can do this for you.** The skill `operate` shows you a list, and merges the goals that you name. [This is an agreement and not a lock](#what-an-agent-may-change): pefleet cannot tell whether you have said yes. If you want to be asked each time, have the settings of your agent ask for `pefleet extension run github/merge`. A worker with your login for GitHub can also merge without any of this.
 
-**For a condition of your own,** write an extension that looks first, and calls the shipped one after that:
+**For a condition of your own,** write an extension with the same name, which [takes the place](EXTENSIONS.md#share-it) of the shipped one, also for your agent. It looks first, and calls the shipped one after that:
 
 ```bash
 #!/usr/bin/env bash
-# .pefleet/extensions/merge: nothing is merged on a Friday afternoon
+# .pefleet/extensions/github/merge: nothing is merged on a Friday afternoon
 # pefleet-needs: jq gh
 # pefleet-changes: merges a pull request on GitHub
 [ "$(date +%u)" != 5 ] || [ "$(date +%H)" -lt 12 ] || { echo "It is Friday afternoon"; exit 20; }

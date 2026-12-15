@@ -17,7 +17,7 @@
 #
 # The mutation `merge` merges, unless the commit is another one. What $STUB/gh-merge says: refuse (GitHub does), lost (it is
 # merged, and the answer does not arrive), die (the same, and gh-down exists from then on), slow (GitHub says yes, and
-# the pull request stays open).
+# the pull request stays open), late (the answer does not arrive, and the pull request is merged only after the next look).
 #
 # Reviews are in $STUB/gh-reviews.json, as an array for all pull requests. api prints them in pages of two, and adds one. If it
 # is pending and there is a pending one already, or if $STUB/gh-refuses exists, it refuses. Whether the real one allows only
@@ -65,6 +65,11 @@ next_of() {
 # The queries and the mutation of github/mergeable and github/merge. $1: which one
 merging() {
   local what="$1" host="$3" arg url="" id="" head="" method="" pr out
+  # These are what a permission rests on, and only the real one would notice that they are missing.
+  case "$what $*" in
+    "mergeable "*"writersOnly: true"*|"merge "*"expectedHeadOid: \$head"*|stack\ *|merged\ *) ;;
+    *) echo "fake-gh: something is missing in the query" >&2; exit 2 ;;
+  esac
   shift 3
   for arg in "$@"; do case "$arg" in url=*) url="${arg#*=}" ;; id=*) id="${arg#*=}" ;; head=*) head="${arg#*=}" ;; method=*) method="${arg#*=}" ;; esac; done
   [ "$what" != merge ] || url=$(jq -r --arg id "$id" '.[] | select("PR_\(.url | split("/") | last)" == $id) | .url' "$prs")
@@ -87,7 +92,8 @@ merging() {
       if [ -e "$STUB/gh-no-stack" ]; then
         out='{"errors":[{"path":["query stack","resource","... on PullRequest","stack"],"extensions":{"code":"undefinedField","typeName":"PullRequest","fieldName":"stack"},"message":"Field '"'stack'"' does not exist on type '"'PullRequest'"'"}]}'
       else out=$(jq -c '{data: {resource: {stack}}}' <<<"$pr"); fi ;;
-    merged) out=$(jq -c '{data: {resource: {title: "EVIL title", state, headRefOid, baseRefName, mergeCommit: (if .state == "MERGED" then {oid: ("7" * 40)} else null end)}}}' <<<"$pr") ;;
+    merged) out=$(jq -c '{data: {resource: {title: "EVIL title", state, headRefOid, baseRefName, mergeCommit: (if .state == "MERGED" then {oid: ("7" * 40)} else null end)}}}' <<<"$pr")
+      [ "$(cat "$STUB/gh-merge" 2>/dev/null)" != late ] || change "$url" '.state = "MERGED"' ;;
     merge)
       arg=$(cat "$STUB/gh-merge" 2>/dev/null)
       if [ "$arg" = refuse ]; then out='{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}'; echo "gh: refused by fake-gh" >&2
@@ -95,9 +101,9 @@ merging() {
         out='{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}'; echo "gh: Head branch was modified. Review and try the merge again." >&2
       else
         case "$method" in MERGE|SQUASH|REBASE) ;; *) echo "fake-gh: no such method: $method" >&2; exit 2 ;; esac
-        [ "$arg" = slow ] || change "$url" '.state = "MERGED"'
+        case "$arg" in slow|late) false ;; esac && change "$url" '.state = "MERGED"'
         [ "$arg" != die ] || touch "$STUB/gh-down"
-        case "$arg" in die|lost) echo "unexpected EOF" >&2; exit 1 ;; esac
+        case "$arg" in die|lost|late) echo "unexpected EOF" >&2; exit 1 ;; esac
         out='{"data":{"mergePullRequest":{"clientMutationId":null}}}'
       fi ;;
   esac

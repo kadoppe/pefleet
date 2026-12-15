@@ -5,20 +5,23 @@
 # pefleet-changes: merges a pull request on GitHub
 #
 #   PEFLEET_MERGE_ALLOWED   what came after "may-merge: " in the answer of github/mergeable that the person has seen.
-#                           Without it, this only looks. So it merges nothing if somebody names it as a check
+#                           Without it, this only looks, and its answer is that of github/mergeable. So it merges
+#                           nothing if somebody names it as a check
 # The settings are those of github/mergeable. Exit codes:
-#   0    it is merged, or there was nothing left to merge
+#   0    it is merged, or there was nothing left to merge. Without a permission: it may be merged
 #   20   it is not merged as it was allowed, and a person has to look
 #   30   nobody can tell now. Calling it again is safe, because the permission names the commit
 set -uo pipefail
 : "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_RETRY_SECS:=2}"
 allowed="${PEFLEET_MERGE_ALLOWED:-}"; full='^[1-9][0-9]*@([0-9a-f]{40}|[0-9a-f]{64})$'
-if ! [[ "$allowed" =~ $full ]]; then
-  echo "This only looks, because PEFLEET_MERGE_ALLOWED is not a number, @ and a full commit" >&2
+person() { printf '%s\n' "$*"; exit 20; }
+if [ -z "$allowed" ]; then
+  echo "This only looks, because PEFLEET_MERGE_ALLOWED is empty" >&2
   exec "$PEFLEET_DIR/extensions/github/mergeable"
 fi
+# Only to look would end with 0 here, and somebody who has named a commit would take that for a merge.
+[[ "$allowed" =~ $full ]] || person "nothing was merged, because PEFLEET_MERGE_ALLOWED is not a number, @ and a full commit"
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
-person() { printf '%s\n' "$*"; exit 20; }
 merged() {
   printf '%s\n' "$1"
   ! grep -q '[^[:space:]]' "$PEFLEET_GOAL_STATE/after-merge.md" 2>/dev/null \
@@ -28,7 +31,7 @@ merged() {
 
 ready=$("$PEFLEET_DIR/extensions/github/mergeable" --json); code=$?
 [ "$code" -eq 0 ] || { printf '%s\n' "$ready"; exit "$code"; }
-key=$(jq -r '.key // ""' <<<"$ready") && text=$(jq -r .text <<<"$ready") || exit 1
+key=$(jq -s -r 'if length == 1 and (.[0] | has("key")) then .[0].key // "" else error("no answer") end' <<<"$ready") && text=$(jq -r .text <<<"$ready") || exit 1
 [ -n "$key" ] || merged "$text"
 if [ "$key" != "$allowed" ]; then
   number=${key%@*}; commit=${key#*@}; was=${allowed#*@}
@@ -42,10 +45,13 @@ host=${url#*://}; host=${host%%/*}
 # Never `gh pr merge`: where there is a merge queue, it adds the pull request there, or switches on the automatic merge.
 # GitHub compares the commit itself, so one that was pushed a moment ago is not merged.
 # shellcheck disable=SC2016
-"$PEFLEET_GH" api graphql --hostname "$host" -f query='mutation merge($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
+said=$("$PEFLEET_GH" api graphql --hostname "$host" -f query='mutation merge($id: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
   mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method}) { clientMutationId } }' \
-  -f id="$id" -f head="$commit" -f method="$method" >/dev/null 2>"$err"
-said=$?; why=$(grep . "$err" | tail -1)
+  -f id="$id" -f head="$commit" -f method="$method" 2>"$err")
+why=$(grep . "$err" | tail -1)
+# Has GitHub refused it? If the connection broke or GitHub took too long, it can still be at it.
+refused=$(jq -s -r 'length == 1 and (.[0] | (.data | type) == "object" and (.data | has("mergePullRequest")) and .data.mergePullRequest == null
+  and (.errors | type) == "array" and .errors != [] and all(.errors[]; (.type | type) == "string"))' <<<"$said" 2>/dev/null)
 
 # Whatever came back, only this says whether it is merged. The answer to the merge can get lost on its way.
 unsure() { echo "nobody knows whether #$number was merged. Ask again"; exit 30; }
@@ -58,14 +64,15 @@ for try in 1 2 3; do
     | if all(.state, .headRefOid, .baseRefName; type == "string" and . != "") then .state, .headRefOid, .baseRefName, (.mergeCommit.oid // "")
       else error("not as expected") end' <<<"$now" 2>/dev/null) || unsure
   { read -r state; read -r head; read -r base; read -r as; } <<<"$now"
-  # GitHub has said yes, so this answer can be older than the merge.
-  [ "$state" = OPEN ] && [ "$said" -eq 0 ] || break
+  # Unless GitHub has refused, this answer can be older than the merge.
+  [ "$state" = OPEN ] && [ "$refused" != true ] || break
 done
 case "$state" in
   MERGED)
     [ "$head" = "$commit" ] || person "#$number was merged at ${head:0:12}, and ${commit:0:12} was allowed. Somebody else may have done that"
+    [ "$base" = "$PEFLEET_GOAL_TARGET" ] || person "#$number was merged into $base and not into $PEFLEET_GOAL_TARGET, because somebody has changed that at the same moment"
     merged "#$number is merged into $base${as:+ as $as}" ;;
-  OPEN) [ "$said" -ne 0 ] || unsure; person "#$number is still open: ${why:-GitHub gave no reason}" ;;
+  OPEN) [ "$refused" = true ] || unsure; person "#$number is still open: ${why:-GitHub gave no reason}" ;;
   CLOSED) person "#$number was closed without a merge" ;;
   *) unsure ;;
 esac

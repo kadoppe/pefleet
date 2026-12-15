@@ -753,7 +753,7 @@ test_github_mergeable_passes_on_what_the_follower_says() {
   change_pull 12 '.moves = {mergeable: "CONFLICTING"}'; run_merge mergeable; answers 30 "#12 conflicts with its base"
   change_pull 12 '.moves = {isInMergeQueue: true}'; run_merge mergeable; answers 30 "#12 merges by itself"
   change_pull 12 '.moves = {} | .errors = [null]'; run_merge mergeable; answers 30 "cannot tell now, because https://github.invalid/o/r/pull/12 cannot be read"
-  change_pull 12 'del(.errors)'; TARGET="" run_merge mergeable; answers 20 "no branch to merge into"
+  change_pull 12 'del(.errors)'; TARGET="" run_merge mergeable; answers 20 "has not noted which branch"
   rm "$S/prs.json"; run_merge mergeable; answers 20 "there is nothing to merge"; eq 0 "$(gh_calls "query mergeable(")"
 }
 
@@ -818,6 +818,8 @@ test_github_mergeable_compares_the_pull_request_with_what_is_here() {
   # Somebody has approved this commit, and a bot that does not count tells nothing
   ready "$(reviews "$(opinion alice User APPROVED 1 "\"$old\"")" "$(opinion bob User APPROVED 2)")" 0 "Approved by alice and bob."; ng grep -q "came after" <<<"$OUT"
   ready "$(reviews "$(opinion alice User APPROVED 1 "\"$old\"")" "$(opinion claude Bot APPROVED 2)")" 0 "1 commit came after the approval of alice."
+  # Two have approved older ones, and the later approval counts
+  ready "$(reviews "$(opinion alice User APPROVED 1 "\"$(tip main)\"")" "$(opinion bob User APPROVED 2 "\"$old\"")")" 0 "1 commit came after the approval of bob."
   ready . 0; change pefleet/a 'echo late > late.txt'; run_merge mergeable; answers 20 "#12 lacks commits of pefleet/a"
   change_pull 12 ".headRefOid = \"$(printf '%040d' 1)\""; ready . 20 "#12 has commits that are not here"
 }
@@ -851,9 +853,9 @@ test_github_mergeable_without_an_answer() {
 }
 
 test_github_merge_without_a_permission_only_looks() {
-  local bad; mergeable
-  for bad in '' 12 "12@${HEAD:0:12}" "#12@$HEAD" "12@$HEAD " "12@$HEAD"$'\n'"12@$HEAD"; do
-    ALLOWED="$bad" run_merge merge; answers 0 "may-merge: 12@$HEAD"; has "$ERR" "This only looks"
+  local bad; mergeable; run_merge merge; answers 0 "may-merge: 12@$HEAD"; has "$ERR" "This only looks"
+  for bad in 12 "12@${HEAD:0:12}" "#12@$HEAD" "12@$HEAD " "12@$HEAD"$'\n'"12@$HEAD"; do
+    ALLOWED="$bad" run_merge merge; answers 20 "nothing was merged, because PEFLEET_MERGE_ALLOWED is not"
   done
   change_pull 12 '.moves = {isDraft: true}'; run_merge merge; answers 20 "#12 is a draft"; mutations 0
 }
@@ -877,6 +879,8 @@ test_github_merge_says_what_became_of_it() {
   echo slow > "$STUB/gh-merge"; run_merge merge; answers 30 "nobody knows whether #12 was merged. Ask again"; mutations 2
   echo '{"data":{"resource":{"state":"MERGED","headRefOid":"other","baseRefName":"main","mergeCommit":null}}}' > "$STUB/gh-answer-merged"
   run_merge merge; answers 20 "#12 was merged at other, and ${HEAD:0:12} was allowed"
+  echo "{\"data\":{\"resource\":{\"state\":\"MERGED\",\"headRefOid\":\"$HEAD\",\"baseRefName\":\"other\"}}}" > "$STUB/gh-answer-merged"
+  run_merge merge; answers 20 "#12 was merged into other and not into main"
   echo '{"data":{"resource":{"state":"CLOSED","headRefOid":"x","baseRefName":"main"}}}' > "$STUB/gh-answer-merged"; run_merge merge; answers 20 "#12 was closed without a merge"
   echo '{"data":{"resource":null}}' > "$STUB/gh-answer-merged"; run_merge merge; answers 30 "nobody knows"; rm "$STUB/gh-answer-merged"
 }
@@ -886,6 +890,11 @@ test_github_merge_if_the_answer_gets_lost() {
   echo die > "$STUB/gh-merge"; run_merge merge; answers 30 "nobody knows whether #12 was merged. Ask again"
   rm "$STUB/gh-down"; run_merge merge; answers 0 "everything is merged"; mutations 1
   change_pull 12 '.state = "OPEN"'; echo lost > "$STUB/gh-merge"; run_merge merge; answers 0 "#12 is merged into main"
+  # GitHub is still at it when it is asked for the first time
+  change_pull 12 '.state = "OPEN"'; echo late > "$STUB/gh-merge"; run_merge merge; answers 0 "#12 is merged into main"
+  # GitHub itself took too long, which is no refusal
+  change_pull 12 '.state = "OPEN"'; echo '{"data":null,"errors":[{"message":"Something went wrong"}]}' > "$STUB/gh-answer-merge"
+  rm "$STUB/gh-merge"; run_merge merge; answers 30 "nobody knows"
 }
 
 # The commit moves between the last look and the merge.
@@ -901,6 +910,9 @@ test_github_merge_takes_only_the_lowest_of_a_stack() {
   # GitHub has changed the base, because the branch is gone there
   change_pull 12 '.baseRefName = "main"'; run_merge merge; answers 20 "#12 is next now, and #11 was allowed"; mutations 1
   run_merge mergeable; eq "may-merge: 12@$HEAD" "$(key)"
+  # The goal has something that its last segment has not. Only there does it say something
+  change pefleet/a 'echo late > late.txt'; run_merge mergeable; answers 0; ng grep -q "other files" <<<"$OUT"
+  merged_at 12 2; change_pull 13 '.baseRefName = "main"'; run_merge mergeable; answers 0 "pefleet/a has other files than this last pull request"
 }
 
 # --- Issues -----------------------------------------------------------------------

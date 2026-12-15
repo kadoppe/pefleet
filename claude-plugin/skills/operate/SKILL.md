@@ -1,6 +1,6 @@
 ---
 name: operate
-description: "Look after a queue of pefleet for a person: see how its goals are doing, start and stop the daemon, wait for events, judge results at gates, deal with parked goals, and report. Use when the person asks about the state of pefleet or its goals, wants to take over or run a queue, or wants to approve, reject or resume a goal. Not for a worker that pefleet has started."
+description: "Look after a queue of pefleet for a person: see how its goals are doing, start and stop the daemon, wait for events, judge results at gates, deal with parked goals, and report. Use when the person asks about the state of pefleet or its goals, wants to take over or run a queue, wants to approve, reject or resume a goal, or wants the pull requests of goals merged. Not for a worker that pefleet has started."
 ---
 
 # Look after a queue of pefleet
@@ -90,7 +90,7 @@ Only if the person wants pull requests merged. If `pefleet extension run github/
    PEFLEET_MERGE_ALLOWED=12@<full commit> pefleet extension run github/merge --goal ID --for-real
    ```
 
-   - `0`: it is merged, or was already.
+   - `0`: it is merged, or was already. If the answer has a line `may-merge: ` instead, the value was missing, and nothing was merged.
    - `20`: leave it out. **Never change the value of `PEFLEET_MERGE_ALLOWED` to make a refusal go away.** Show the person what is different now, and ask.
    - `30`: go on with the others, and come back to it once, with the same value.
    - Anything else: the program is broken. Report it, and do not merge in another way.
