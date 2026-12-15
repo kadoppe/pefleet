@@ -103,7 +103,7 @@ Only if the person wants pull requests merged. If `pefleet extension run github/
 
 If `pefleet help` lists `card`, write a card for everything that the person has to decide: each gate after you have looked at it, each parked goal that you ask about, and each question of your own, such as whether you may delete something. The chat scrolls away, and the person has other sessions.
 
-- A card is a JSON file with the texts `title`, `about`, `decide`, `recommend` and `unsure`, and a list `more` with links and files if there are any. If something is missing, the command says what belongs there. Write it outside the repository, in the language of the person.
+- A card is a JSON file with the texts `title`, `about`, `decide`, `recommend` and `unsure`, and a list `more` with links and files if there are any. If something is missing, the command says what belongs there. Write it outside the repository, in the language of the person. If `pefleet help` lists `card --language`, run that before your first card, and again when you no longer know what it said: the person may have set a language. Only your texts are in it. The keys of the JSON stay as they are.
 - Write for somebody who has forgotten all of it. Name no earlier message, and no word that only this session uses. Begin `about` with what it is and who wanted it. One card is one question.
 - `recommend` is your own opinion after you have looked, and not what the worker says about its work. `unsure` has what you did not check.
 - For a goal, pass the commit that you noted before you read: `pefleet card --goal ID --commit SHA FILE`. If it is refused because the branch has moved, read what is new first. For a question of your own, give it a name: `pefleet card NAME FILE`.
