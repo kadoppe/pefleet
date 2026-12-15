@@ -237,8 +237,12 @@ fn too_late(name: &str, limit: Duration) -> String {
 
 /// The same for a call that also starts the agent. Its place is not known then, so the next launch would not find it.
 fn too_late_to_tell(name: &str, limit: Duration) -> String {
-    let late = too_late(name, limit);
-    format!("{late}. The agent may be running all the same, so look before you use continue")
+    may_run_after(&too_late(name, limit))
+}
+
+/// The reason why a start has failed, with a warning for whoever goes on from there
+pub fn may_run_after(why: &str) -> String {
+    format!("{why}. The agent may be running all the same, so look before you use continue")
 }
 
 /// What keeps a tool from doing its work, and what a person can do about it.

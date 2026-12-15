@@ -181,7 +181,9 @@ impl Engine {
             let may_run = matches!(error, StartError::Passing { may_run: true, .. });
             match self.wait_to_start_again(id, seen, &why) {
                 // The next launch would not know that an agent may be there, so a person has to look.
-                Err(Halt::Stopped) if may_run => return Ok((queue, Some(why))),
+                Err(Halt::Stopped) if may_run => {
+                    return Ok((queue, Some(drivers::may_run_after(&why))));
+                }
                 Err(Halt::Stopped) => {
                     self.end(&format!("{id}: putting off the launch"), self.put_off(id));
                     return Err(Halt::Stopped);
@@ -205,9 +207,12 @@ impl Engine {
             })?;
             match again {
                 Ok(again) => launched = again,
-                Err(()) => self.log(&format!(
-                    "INFO {id}: no other attempt, because nobody can tell that no agent runs there"
-                )),
+                Err(()) => {
+                    self.log(&format!(
+                        "INFO {id}: no other attempt, because nobody can tell that no agent runs there"
+                    ));
+                    launched = Err(StartError::Final(drivers::may_run_after(&why)));
+                }
             }
         }
         // Also after a failure: then a person may have to answer a dialog there.

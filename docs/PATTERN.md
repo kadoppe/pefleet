@@ -804,7 +804,10 @@ The differences between the terminals stay inside the backend functions.
   change with its versions, so nobody reads them. Its program is asked instead: is the file still the one from before
   the start, and does it answer a harmless question? A wrong argument changes neither. After a time limit, the
   agent may be there. So the terminal is asked again, an agent that has come is used, and where something may
-  still run, nothing is started. A second attempt that fails parks the goal, because then a third one would
+  still run, nothing is started. If pefleet has to end during the wait, the next daemon starts the goal, but only
+  if no agent can be there: a later launch would not know of one that is still coming. An agent that runs and does not
+  accept input in time gets no more of it. It has had a minute, most of them show a screen that a person has to answer,
+  and all other goals would wait. A second attempt that fails parks the goal, because then a third one would
   probably not help.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves

@@ -56,19 +56,16 @@ fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
 /// How the log says that a start failed for a reason that may pass
 const ANOTHER: &str = "that may pass, so there is another attempt";
 
+/// The program is whole again as soon as pefleet has asked it for its version, once before the start or once after it.
 #[test]
-fn an_agent_whose_program_is_being_replaced_is_started_again_a_little_later() {
+fn an_agent_whose_program_is_being_replaced_is_started_again() {
     play(|s| {
-        s.set("PEFLEET_START_RETRY_SECS", "5");
         s.run("add a A");
-        s.agent_is_whole(false);
-        let _daemon = s.daemon();
-        s.wait_until("the start fails", || s.log().contains(ANOTHER));
-        assert_eq!(s.status("a"), "launching");
-        s.agent_is_whole(true);
-        s.wait_until("the goal is done", || s.status("a") == "done");
-        assert_eq!(s.prompts("a"), 1);
+        write(&s.stage.stub.join("broken"), "once");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
         assert_eq!(s.log().matches(ANOTHER).count(), 1, "{}", s.log());
+        assert_eq!(s.prompts("a"), 1);
     });
 }
 
@@ -105,6 +102,8 @@ fn no_second_agent_starts_beside_one_that_is_slow() {
         assert_eq!(s.status("a"), "park");
         assert_eq!(s.starts("a"), 1, "{}", s.log());
         assert!(s.log().contains("no other attempt"), "{}", s.log());
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("may be running all the same"), "{reason}");
     });
     play_only_on("herdr", |s| {
         s.set("PEFLEET_START_RETRY_SECS", "5");
@@ -165,20 +164,6 @@ fn a_daemon_that_ends_while_an_agent_may_be_coming_parks_its_goal() {
         s.run("tick");
         assert_eq!((&*s.status("a"), s.starts("a")), ("park", 1));
     });
-}
-
-/// In these, pefleet asks for the version before it starts the agent.
-#[test]
-fn a_program_that_is_whole_right_after_it_failed_is_started_again() {
-    for terminal in ["tmux", "orca"] {
-        play_only_on(terminal, |s| {
-            s.run("add a A");
-            write(&s.stage.stub.join("broken"), "once");
-            s.run("tick");
-            assert_eq!(s.status("a"), "running", "{}", s.log());
-            assert!(s.log().contains(ANOTHER), "{}", s.log());
-        });
-    }
 }
 
 #[test]
