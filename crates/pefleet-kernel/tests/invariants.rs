@@ -128,6 +128,7 @@ fn invariants_hold_in_random_sequences() {
         "conditions_answered",
         "ask_person",
         "OPEN",
+        "MERGED",
         "a late answer",
         "A NEW WORKER",
         "approve",
@@ -1024,8 +1025,8 @@ impl Witness {
         }
     }
 
-    /// 11. A goal leaves a gate only through a person, a verdict, or the agreement of every condition for exactly the
-    ///     commit with which it arrived. A verdict that names a commit counts only for that one. This reads the keys
+    /// 11. A goal leaves a gate only through a person, a verdict, the agreement of every condition for exactly the
+    ///     commit with which it arrived, or a follower that says that the commit of its branch is merged. A verdict that names a commit counts only for that one. This reads the keys
     ///     itself and does not ask the kernel what they mean.
     fn check_gates(&mut self, event: &Event, config: &Config, before: &Queue, decision: &Decision) {
         let all = |goal: &Goal| Value::from(goal.json().clone());
@@ -1042,7 +1043,12 @@ impl Witness {
             {
                 continue;
             }
-            let about = value(event, "goal") == was["id"];
+            let about = match event {
+                Event::Followed { asked, .. } => asked
+                    .iter()
+                    .any(|asked| was["id"] == asked.goal && was["gate_since"] == asked.since),
+                _ => value(event, "goal") == was["id"],
+            };
             assert!(about, "an event moves another goal from its gate");
             match event {
                 Event::Approve {
@@ -1096,6 +1102,30 @@ impl Witness {
                         assert!(is["reached"][next.as_str().unwrap()]["commit"] == **commit);
                     }
                     *self.seen.entry("OPEN".into()).or_default() += 1;
+                }
+                Event::Followed { goals, tips, .. } => {
+                    assert!(config.follows && config.follow_approves && config.approve_if);
+                    let answer = goals.iter().find(|it| was["id"] == it.goal).unwrap();
+                    assert_eq!(answer.next, Some(follow::Next::Over));
+                    let commit = answer.commit.as_ref().expect("nobody knows what is merged");
+                    assert_eq!(tips.get(&answer.goal), Some(commit));
+                    for key in ["ask_person", "look", "errand"] {
+                        assert!(was[key].is_null(), "opened in spite of {key}");
+                    }
+                    let asking = ["due", "asking"].contains(&state(&was).as_str());
+                    assert!(!asking, "its conditions have not answered yet");
+                    let later = was["steps"].as_array().unwrap().iter();
+                    let mut later = later.skip(was["step"].as_u64().unwrap() as usize + 1);
+                    assert!(later.all(|step| step["push"] != true), "a step may push");
+                    let last = approvals(&is).last().unwrap().clone();
+                    assert!(last["via"] == "follower" && last["commit"] == **commit);
+                    let before = approvals(&was);
+                    let mut before = before.iter().filter(|it| it["via"] == "follower");
+                    assert!(
+                        before.all(|it| it["commit"] != **commit),
+                        "one merge, two gates"
+                    );
+                    *self.seen.entry("MERGED".into()).or_default() += 1;
                 }
                 _ => panic!("the gate has opened without a reason"),
             }
@@ -1172,7 +1202,7 @@ impl Witness {
         let checks = before.duty().checks.as_array().unwrap().len();
         match event {
             Event::Finish { .. } => {}
-            Event::Approve { .. } | Event::ConditionsAnswered { .. } => {
+            Event::Approve { .. } | Event::ConditionsAnswered { .. } | Event::Followed { .. } => {
                 assert!(last && before.is_gate());
             }
             Event::Accept {

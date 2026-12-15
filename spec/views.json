@@ -847,10 +847,17 @@
           "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
           "status": "done", "done_at": 50, "started_at": 40,
           "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "cli"}]
+        },
+        {
+          "id": "l",
+          "prompt": "do l",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "follow/x", "via": "follower"}]
         }
       ]
     },
-    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false, "i": false, "j": false, "k": true}
+    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false, "i": false, "j": false, "k": true, "l": false}
   },
   {
     "name": "a goal may have pushed if a step that it got to was allowed to",
@@ -934,7 +941,7 @@
             {"gate": "three", "at": 50, "source": "human", "via": "cli"}
           ]
         },
-        {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "gate/x", "via": "conditions"}]},
+        {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "follow/x", "via": "follower"}]},
         {"id": "c", "prompt": "do c", "status": "done", "approvals": null}
       ],
       "opened": [

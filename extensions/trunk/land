@@ -28,10 +28,10 @@ if real=$(git symbolic-ref -q "refs/heads/$target"); then
   person "$target is only another name for ${real#refs/heads/}. Stop the daemon, set \"target\" of the goal in queue.json to that, start the daemon, and use accept."
 fi
 
-# If the conditions of a gate opened it, nobody will look at what lands. Then what the repository of the worker says
+# If the conditions of a gate opened it, or a follower after a merge, nobody here will look at what lands. Then what the repository of the worker says
 # about its own history does not count either.
 unseen_by_people=""
-if [ "${PEFLEET_STEP_APPROVED_BY:-}" = conditions ]; then unseen_by_people=1; export GIT_NO_REPLACE_OBJECTS=1; fi
+case "${PEFLEET_STEP_APPROVED_BY:-}" in conditions|follower) unseen_by_people=1; export GIT_NO_REPLACE_OBJECTS=1 ;; esac
 
 # From here on, only these two commits count, whatever happens to the branches.
 work=$(commit "refs/heads/$branch") || { echo "cannot read $branch" >&2; exit 1; }

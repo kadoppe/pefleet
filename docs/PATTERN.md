@@ -1453,8 +1453,8 @@ an instruction to agents. The two conditions that come with pefleet go no furthe
 have passed" and "users have to do nothing" are not among them, because both are the word of the worker.
 
 - **Only the gate switches it on.** The person who adds the goal and the settings can only switch it off. Whoever reads
-  the pipeline sees which gates can open, and no setting can open a gate whose author wanted a person there. The most
-  careful one wins.
+  the pipeline sees which gates have conditions, and no setting can add one to a gate whose author wanted a person there.
+  The most careful one wins. [After a merge](#who-has-the-next-move), it is different: then somebody has decided already.
 - **One commit is approved.** The conditions are asked about the commit of the arrival. If the branch, the
   worktree or the list of conditions is another one after that, a person decides.
 - **They are asked once.** After a no, the person has been told and may be reading. A gate that then opened under
@@ -1708,8 +1708,17 @@ one service, reports facts in five words, and judges nothing about pefleet. The 
 answer at a stop is silent, because the gate itself was just announced, and so that switching this on for thirty goals
 sends nothing. After that, each piece of news is told once, and only if the move is that of the person. A conflict is
 the move of the worker, unless no watcher would send it there or the worker is gone, because otherwise it would stay
-for days without a word in just the goals that this is for. `needs_person` of `state` does not change: only a person
-can open the gate in any case.
+for days without a word in just the goals that this is for. `needs_person` of `state` does not change: the
+person can open the gate in any case.
+
+Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
+whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,
+unlike conditions, because goals keep the steps that they came with, and those that wait now are the ones that it is
+for. It is off at first, because the goal goes on without anybody here having said so. The merge speaks for one
+commit, and for one gate: a second gate after it is about something else, such as what came of the merge. And it does
+not speak for a step that may push, so the follower is never asked before such a step. A rejection or a warning from
+before does not count, unlike for conditions: rejecting is how a person answers a review, and the merge came after it.
+It approves the gate and does not end the goal, because somebody who puts steps after a gate wants them to run.
 
 ### Who merges
 

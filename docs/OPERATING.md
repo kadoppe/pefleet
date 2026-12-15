@@ -285,7 +285,7 @@ pefleet card --close release-date                       # it has been answered
 
 ### Who has the next move
 
-A goal that waits at a gate for days often waits for somebody else: a reviewer, CI, or only the merge. With a **follower**, pefleet asks a program who has the next move at each gate, also if the worker of the goal is gone. pefleet comes with `follow/github`, which reads the pull requests that [`github/pr`](EXTENSIONS.md#shipped-watchers) has noted in `prs.json`. It only reads, and approves nothing. Switch it on in `pefleet.conf`:
+A goal that waits at a gate for days often waits for somebody else: a reviewer, CI, or only the merge. With a **follower**, pefleet asks a program who has the next move at each gate, also if the worker of the goal is gone. pefleet comes with `follow/github`, which reads the pull requests that [`github/pr`](EXTENSIONS.md#shipped-watchers) has noted in `prs.json`. It only reads, and no gate opens because of it unless you [allow that](#gates-that-open-after-the-merge). Switch it on in `pefleet.conf`:
 
 ```bash
 PEFLEET_FOLLOW=follow/github
@@ -304,10 +304,10 @@ import  gate    3/3 await-review  -      its worker  waiting for review for 3h12
 
 | WAITING-ON | Means |
 |---|---|
-| `you` | You have to do something other than the merge. Also when everything is merged (`over`), and then the note says how to approve |
+| `you` | You have to do something other than the merge. Also when everything is merged (`over`), and then the note says how to approve, and why the gate has not [opened by itself](#gates-that-open-after-the-merge) if it could have |
 | `the merge` | Only the merge is missing |
 | `others` | Somebody else, or a machine such as CI. The note of the gate is left out, because it says what you have to review |
-| `its worker` | Something is broken that the worker can repair, or it is on an errand. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
+| `its worker` | Something is broken that the worker can repair, or it is on an errand. If everything is merged all the same, the note says so. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
 | `?` | The follower has not answered yet about this stop |
 
 The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates).
@@ -336,9 +336,32 @@ It prints one object, with an entry for each goal that it can judge now:
 | `text` | Why, in one line. pefleet takes out control characters and keeps 200 characters. Agents read it through `wait`, so put no text of others in it, such as a title or a comment |
 | `url` | Where that is to be done, or `null` |
 | `news` | A name for each thing that is new in it. The same thing has the same name each time |
-| `commit` | With `over`, the commit of the goal's branch that was found to be merged. Otherwise `null` |
+| `commit` | With `over`, the commit of the goal's branch that was found to be merged. Otherwise `null`. With `PEFLEET_FOLLOW_APPROVES=1`, this opens the gate, so name it only if that commit is really merged |
 
 A goal that it leaves out keeps what was known. Exit code `0` means that this is the answer, and `30` that it cannot tell now. Anything else, an answer in another form, or a word that pefleet does not know means that it is broken. [`pefleet-needs:`](EXTENSIONS.md#lines-about-the-extension-itself) counts as for every extension. All of this can [still change](STABILITY.md#not-yet).
+
+### Gates that open after the merge
+
+Once everything is merged, a goal at its last gate only waits for your `approve`. To leave that to pefleet, add this to `pefleet.conf` and restart the daemon:
+
+```bash
+PEFLEET_FOLLOW=follow/github
+PEFLEET_FOLLOW_APPROVES=1
+```
+
+When the follower says `over`, the gate then opens by itself, and the goal goes on as after `approve`. In `quick-pr` and `full-pr` it is done. This is also so for goals that were merged before you switched it on: their gates open with the next answer of the follower. A project cannot set it for you.
+
+The branch of the goal has to be at the commit that was merged. With a newer commit, or if git does not answer, the gate stays shut. So it does if:
+
+- the worker is on an errand, which can still change the result. The next answer after the errand counts.
+- a later step of the goal may push. The follower is not asked about such a gate, so approve it yourself.
+- you have used `ask-person` for this goal, or `PEFLEET_APPROVE_IF=0` for all.
+- the goal has come [back to the gate](PIPELINES.md#back-to-the-gate) because a later step needs you.
+- the same merge has already opened an earlier gate of the goal. A second gate asks about something else, such as what came of the merge.
+
+`list` says why a gate stays shut although everything is merged. That the goal was rejected before, or that a check has left a warning, does not matter here: whoever merged the work has decided about it.
+
+You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. [Cleaning up](WORKTREES.md#cleaning-up) goes by what git can prove. After a squash or a rebase, the goal is done, but its worktree and the place of its worker stay until you use `pefleet clean`.
 
 ### Merging what you have allowed
 

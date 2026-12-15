@@ -52,7 +52,7 @@ These can still change. They get the promise once they have proved themselves.
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - [Trackers](ISSUES.md#another-tracker), and the key `from` in `gates` and of a goal in `state`
 - `card` and `inbox`, and the [form of a card](OPERATING.md#writing-a-card)
-- [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, what pefleet makes of it, the key `next_move` in `gates` and of a goal in `state`, and the event `next` of `wait`. Only the name of the setting `PEFLEET_FOLLOW` stays
+- [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, what pefleet makes of it, the key `next_move` in `gates` and of a goal in `state`, and the event `next` of `wait`. Also when a gate [opens after the merge](OPERATING.md#gates-that-open-after-the-merge). Only the names of the settings `PEFLEET_FOLLOW` and `PEFLEET_FOLLOW_APPROVES` stay
 - [Merging what you have allowed](OPERATING.md#merging-what-you-have-allowed): `github/mergeable` and `github/merge`, what they print, when they say yes, `PEFLEET_MERGE_ALLOWED`, the files `before-merge.md` and `after-merge.md`, and the settings that begin with `PEFLEET_GITHUB_MERGE`, also their names
 - The JSON of `insights`, `issues`, `opened` and `times --tokens`
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain

@@ -2315,7 +2315,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "gate/a", "via": "conditions"}, "commit": "abcdef0123"},
-    "refuse": {"kind": "no", "text": "conditions cannot approve or reject like a person"}
+    "refuse": {"kind": "no", "text": "conditions and followers cannot approve or reject like a person"}
   },
   {
     "name": "nobody rejects in the name of conditions",
@@ -2340,7 +2340,7 @@
       ]
     },
     "event": {"type": "reject", "goal": "a", "text": "x", "by": {"source": "gate/a", "via": "conditions"}},
-    "refuse": {"kind": "no", "text": "conditions cannot approve or reject like a person"}
+    "refuse": {"kind": "no", "text": "conditions and followers cannot approve or reject like a person"}
   },
   {
     "name": "a watched gate: no watcher runs before the conditions have answered",

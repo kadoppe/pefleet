@@ -256,8 +256,8 @@ impl Goal {
         Some(By::of(get(last, "via").as_str().unwrap_or_default()))
     }
 
-    /// The gates behind the goal that opened without a person, each with the names of its conditions. A gate that
-    /// was passed again after a rejection counts as it was passed last.
+    /// The gates behind the goal that opened without a person, each with the names of its conditions or that of the
+    /// follower. A gate that was passed again after a rejection counts as it was passed last.
     pub fn opened(&self) -> Vec<(String, String)> {
         // `done` at a gate does not approve it, and leaves the time of the stop.
         let passed_last =
@@ -269,16 +269,17 @@ impl Goal {
                 let mut approvals = items(self.get("approvals")).iter().rev();
                 let last = approvals.find(|a| same(get(a, "gate"), gate.get("name")))?;
                 let by = By::of(get(last, "via").as_str()?);
-                (by == By::Conditions).then(|| (gate.name(), text(get(last, "source"))))
+                by.is_nobody()
+                    .then(|| (gate.name(), text(get(last, "source"))))
             })
             .collect()
     }
 
-    /// Every approval that conditions have given, the oldest first. Unlike [`Goal::opened`], this is a history: it
-    /// also has those of gates that the goal has to pass again.
+    /// Every approval that no person and no verdict has given, the oldest first. Unlike [`Goal::opened`], this is a
+    /// history: it also has those of gates that the goal has to pass again.
     pub(crate) fn openings(&self) -> impl Iterator<Item = &Value> {
         let approvals = items(self.get("approvals")).iter();
-        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()) == By::Conditions)
+        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()).is_nobody())
     }
 
     /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
