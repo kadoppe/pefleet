@@ -6,7 +6,7 @@
 //! those in [`Plain::act`]. `parts/terminals.rs` holds it to what the stand-in for Herdr answers.
 //!
 //! It never fails: every request arrives, every agent starts, and every question has an answer. A test about the
-//! opposite needs a real driver, as in `rounds.rs`.
+//! opposite needs a real driver, or a terminal around this one that gives other answers, as in `rounds.rs`.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
