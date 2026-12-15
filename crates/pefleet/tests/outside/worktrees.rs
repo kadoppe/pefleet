@@ -7,6 +7,7 @@ use std::time::Duration;
 use pefleet::engine::local_time;
 use serde_json::json;
 
+use crate::common::write;
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
@@ -534,6 +535,54 @@ fn a_worktree_that_is_not_whole_is_not_taken_over() {
         assert!(said.contains("is no whole worktree"), "{said}");
         s.git("worktree unlock ../mine");
         s.run(adopt);
+    });
+}
+
+#[test]
+fn whoever_has_the_branch_in_another_worktree_hears_what_is_there_and_what_to_do() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        // As Claude Code does for a subagent
+        s.git("worktree add -q -b pefleet/a .claude/worktrees/agent-1");
+        let held = s.dir().join(".claude/worktrees/agent-1");
+        let held = held.canonicalize().unwrap();
+        let path = held.to_str().unwrap();
+        let reason = || s.goal("a")["park_reason"].as_str().unwrap().to_string();
+
+        s.run("add a A");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let said = reason();
+        for part in [
+            format!("'{path}'. That worktree has no uncommitted changes"),
+            "no commits that are nowhere else".into(),
+            format!("If nobody works there, use `git worktree remove {path}`"),
+        ] {
+            assert!(said.contains(&part), "{part}: {said}");
+        }
+
+        write(&held.join("old.txt"), "old\n");
+        s.git("-C .claude/worktrees/agent-1 add old.txt");
+        s.git("-C .claude/worktrees/agent-1 commit -q -m old");
+        write(&held.join("new.txt"), "new\n");
+        s.run("continue a");
+        s.run("tick");
+        let said = reason();
+        for part in [
+            "has 1 uncommitted or untracked file, and 1 commit that is nowhere else",
+            "Save what you need from it",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(held.join("new.txt").exists());
+
+        // The other way out
+        s.edit("a", "branch", "other".into());
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert!(s.has_branch("other"));
+        assert!(held.join("new.txt").exists(), "pefleet leaves it alone");
     });
 }
 

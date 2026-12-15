@@ -10,9 +10,8 @@ use pefleet_kernel::text::visible;
 use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
-use crate::drivers::program::Program;
+use crate::drivers::program::{Program, quoted};
 use crate::drivers::terminals;
-use crate::place::quoted;
 use crate::project;
 use crate::settings::{Settings, Setup};
 use crate::store;

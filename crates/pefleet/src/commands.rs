@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
+use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
@@ -26,7 +27,6 @@ use crate::options::{
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
-use crate::place::quoted;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{

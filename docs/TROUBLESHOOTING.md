@@ -36,6 +36,15 @@ To close it in Rex, use `rex kill` with the session from the reason. In tmux, us
 
 See what the agent is. If nobody needs it, close it, then use `continue`. If it works for another queue, leave it alone, remove the goal and add it with another ID. Do not just rename an agent that still works in the old worktree: a new goal in the same repository gets that worktree too.
 
+## A branch that another worktree uses
+
+git gives a branch to only one worktree. If another one has the branch of a goal, the goal is parked with `is already used by worktree at`, or `is already checked out at` in an older git. That can be your main checkout, a worktree of your own, or one that another tool has made, as Claude Code does for subagents in `.claude/worktrees/`. `pefleet doctor` says so before the goal starts.
+
+The reason also says what is in that worktree: uncommitted changes, and commits that are on no other branch, remote-tracking branch or tag. pefleet never changes or removes it, because somebody may still need it. You have two ways to go on:
+
+- **If nobody needs that worktree,** remove it with the command from the reason, then use `continue`. git deletes the files that it ignores there, such as a local `.env`. The branch stays with its commits, and the goal goes on from them. In the main checkout, switch to another branch instead.
+- **Otherwise, give the goal another branch:** set its `branch` [in `queue.json`](REFERENCE.md#queuejson), then use `continue`.
+
 ## A worktree that is not whole
 
 Creating a worktree, merging into it, copying a directory into it and removing it may take 30 minutes each, because a large repository or a hook can need many. All other goals wait meanwhile. After that, git is stopped with everything it has started:

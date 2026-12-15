@@ -228,6 +228,115 @@ fn branch_without_its_worktree_goes_on() {
 }
 
 #[test]
+fn another_worktree_with_the_branch_is_described() {
+    let f = fixture();
+    // A name that the shell would take apart
+    let other = f.t.join("of another tool");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "mine", path]);
+    let mut spec = f.spec("a");
+    spec.branch = "mine".into();
+    #[track_caller]
+    fn says(f: &Fixture, spec: &WorkspaceSpec, parts: &[&str]) {
+        let error = f.prepare(spec).0.unwrap_err();
+        assert!(error.starts_with("cannot create the worktree: "), "{error}");
+        for part in parts {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+    }
+    let remove = format!("`git worktree remove '{path}'`");
+    let unlock = format!("`git worktree unlock '{path}'` and {remove}");
+    let nothing = "no uncommitted changes, and no commits that are nowhere else";
+    says(
+        &f,
+        &spec,
+        &[path, nothing, "If nobody works there", &remove],
+    );
+
+    run_git(&f.repo, &["worktree", "lock", path]);
+    says(&f, &spec, &[nothing, "It is locked", &unlock]);
+    run_git(&f.repo, &["worktree", "unlock", path]);
+
+    // What git was told not to show is found too.
+    let name = run_git(&other, &["ls-files"]);
+    let name = name.lines().next().unwrap();
+    run_git(&other, &["update-index", "--assume-unchanged", name]);
+    says(
+        &f,
+        &spec,
+        &["Look at it first (git was told not to", &remove],
+    );
+    run_git(&other, &["update-index", "--no-assume-unchanged", name]);
+
+    let first = commit(&other, "one.txt");
+    commit(&other, "two.txt");
+    says(
+        &f,
+        &spec,
+        &["2 commits that are nowhere else, which stay on this branch"],
+    );
+    run_git(&f.repo, &["tag", "kept", &first]);
+    says(&f, &spec, &["1 commit that is nowhere else, which stays"]);
+    write(&other.join("draft"), "");
+    says(&f, &spec, &["has 1 uncommitted", "Save what you need"]);
+    fs::remove_file(other.join("draft")).unwrap();
+
+    // git does not list the branch in the middle of a rebase.
+    let stop = [
+        "-c",
+        "sequence.editor=true",
+        "rebase",
+        "-q",
+        "--exec",
+        "false",
+        "HEAD~1",
+    ];
+    let mut rebase = std::process::Command::new("git");
+    rebase.arg("-C").arg(&other).args(stop);
+    assert!(!rebase.output().unwrap().status.success());
+    says(&f, &spec, &[nothing, "in the middle of something", &remove]);
+    run_git(&other, &["rebase", "--abort"]);
+
+    fs::remove_dir_all(&other).unwrap();
+    says(
+        &f,
+        &spec,
+        &["is gone, and 1 commit", &format!("Use {remove}")],
+    );
+    run_git(&f.repo, &["worktree", "remove", path]);
+    f.prepare(&spec).0.unwrap();
+
+    // Nobody can remove the main checkout.
+    spec = f.spec("b");
+    spec.branch = "main".into();
+    says(&f, &spec, &["It is the main checkout, so switch"]);
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(!error.contains("worktree remove"), "{error}");
+}
+
+/// The holder can be on a disk that hangs. That is no reason to say less about the goal.
+#[test]
+fn another_worktree_that_does_not_answer_is_still_named() {
+    let mut f = fixture();
+    let other = f.t.join("other");
+    let path = other.to_str().unwrap();
+    run_git(&f.repo, &["worktree", "add", "-q", "-b", "pefleet/a", path]);
+    let slow = f.t.join("slow-git");
+    let text = format!("#!/bin/sh\n[ \"$2\" = '{path}' ] && exec sleep 30\nexec git \"$@\"");
+    script(&slow, &text);
+    f.worktrees.git.path = slow.into();
+    f.worktrees.limit = Duration::from_secs(2);
+    let error = f.prepare(&f.spec("a")).0.unwrap_err();
+    for part in [
+        path,
+        "git does not say whether that worktree",
+        "Save what you need",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
+}
+
+#[test]
 fn adopted_branch_is_never_created() {
     let f = fixture();
     let mut spec = f.spec("a");
