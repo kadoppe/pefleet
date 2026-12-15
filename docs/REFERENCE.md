@@ -169,16 +169,18 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
 | `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
+| `next_move` | What the [follower](OPERATING.md#who-has-the-next-move) said last at this stop: `next`, `text`, `url` and `commit`, since when `next` is this (`since`), when it was last said (`at`), the news that you have heard of (`told`), and the `gate_since` of the stop. It goes when the goal leaves the gate |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, there are five more keys of pefleet:
+Beside `goals`, there are six more keys of pefleet:
 
 - `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version [notifies you once](OPERATING.md#the-daemon) and does nothing until it is [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `disk` says why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left: the `path` that is on that disk, the `limit` in bytes, and since when (`since`). `told_at` is when you were last notified. It is there alone once there is enough room.
+- `follow` says when the [follower](OPERATING.md#who-has-the-next-move) was last asked (`at`), and why it was broken the last time (`broken`), if it was.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
 
 ## Where the state is
@@ -237,6 +239,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](GATES.md#gates-that-open-by-themselves). With `0`, every gate waits for a person |
 | `PEFLEET_TRACKER` | empty | The program that asks about [issues](ISSUES.md#switching-it-on), such as `tracker/github`. Empty means that there are none. The settings of that program are on the same page |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people [whose issues count](ISSUES.md#whose-text-counts), separated by blanks. Empty means nobody |
+| `PEFLEET_FOLLOW` | empty | The program that says [who has the next move](OPERATING.md#who-has-the-next-move) at the gates, such as `follow/github`. Empty means that nobody asks. A project cannot set it |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |

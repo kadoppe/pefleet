@@ -1660,6 +1660,23 @@ crash in the middle, the next daemon finds an errand that has failed, and not a 
 the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
 damage it. The session can also be the reason why the worker ended.
 
+### Who has the next move
+
+At a gate that waits for days, the move is often not that of the person: a reviewer has to look, CI runs, or only
+the merge is missing. Telling these apart looks like a job for a watcher, but a watcher does not fit for three reasons.
+It runs only while the worker is there and free, and the goals that wait for days are those whose worker is gone. It
+has to be named in the gate, and a goal keeps the steps that it came with, so a new one would not reach the goals that
+wait already. And it is called once for each goal, inside the round, while one question to GitHub can answer for
+thirty pull requests in about the time of three.
+
+So a **follower** is asked about all goals at gates at once, every few minutes, like a tracker: a program that knows
+one service, reports facts in five words, and judges nothing about pefleet. The kernel decides what follows. The first
+answer at a stop is silent, because the gate itself was just announced, and so that switching this on for thirty goals
+sends nothing. After that, each piece of news is told once, and only if the move is that of the person. A conflict is
+the move of the worker, unless no watcher would send it there or the worker is gone, because otherwise it would stay
+for days without a word in just the goals that this is for. `needs_person` of `state` does not change: only a person
+can open the gate in any case.
+
 ### Where the time goes
 
 Why did a goal take so long? Often it was not the work. Measured by hand for one day, goals waited at
