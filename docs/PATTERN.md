@@ -631,8 +631,11 @@ place to look. For a parked goal, the working tree itself is what there is to ex
 
 A merge shows that somebody has looked, or has left the decision to a pipeline that lands the work. So
 a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
-only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
-enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
+only proof that git can give. A squash or a rebase makes other commits, and that their patch looks the same is not
+enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. Or a follower
+has found exactly that commit to be merged, and its gate has opened for this reason. The service that merged it
+knows, so nothing is left to look at in the worktree. The branch stays then, because it may be the only place with
+these commits, and a wrong answer must not cost any work. An
 empty branch is in every target, and so is one that has only caught up with it. Its result may be only on
 the screen, so it counts only if the approval of a person was the end of the goal. Conditions do not see a screen. Whatever cannot be proved stays, and `list` says why.
 

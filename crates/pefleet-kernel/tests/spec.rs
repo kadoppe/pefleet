@@ -95,6 +95,9 @@ struct View {
     branch_use: BTreeMap<String, Value>,
     #[serde(default)]
     approved_at_the_end: BTreeMap<String, bool>,
+    /// `null` stands for none.
+    #[serde(default)]
+    merged_commit: BTreeMap<String, Value>,
     #[serde(default)]
     may_have_pushed: BTreeMap<String, bool>,
     /// Is it too early to try again what did not work?
@@ -280,6 +283,10 @@ fn wrong_views(case: &View) -> Vec<String> {
             let answer = json!(ask(goal(id)));
             answers.push((format!("{what} of {id}"), json!(expected), answer));
         }
+    }
+    for (id, commit) in &case.merged_commit {
+        let answer = json!(goal(id).merged_commit());
+        answers.push((format!("merged_commit of {id}"), commit.clone(), answer));
     }
     if let Some(openings) = &case.openings {
         let found = queue.openings().expect(&case.name);

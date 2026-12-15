@@ -299,3 +299,35 @@ fn a_gate_does_not_open_by_itself_for_a_person_who_wants_to_decide_or_for_a_new_
         assert!(list.contains(why), "{list}");
     });
 }
+
+#[test]
+fn after_a_squash_the_worktree_and_the_place_go_and_the_branch_stays() {
+    play_on_one_terminal(|s| {
+        merged_on_github(s);
+        s.set("PEFLEET_FOLLOW_APPROVES", "1");
+        s.set("PEFLEET_TIDY", "0");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        // Its tokens are counted in the next round.
+        s.run("tick");
+        s.set("PEFLEET_TIDY", "1");
+        let list = s.run("list");
+        let note = "merged into develop, cleaned up in the next round";
+        assert!(list.contains(note), "{list}");
+
+        let worktree = s.worktree("a");
+        write(&worktree.join("mine.txt"), "not committed");
+        s.run("tick");
+        assert!(worktree.exists(), "it has a file that nobody has committed");
+        assert_eq!(s.closed(), 0);
+
+        std::fs::remove_file(worktree.join("mine.txt")).unwrap();
+        s.run("tidy");
+        assert!(s.has_left("a"), "{}", s.log());
+        assert!(!worktree.exists());
+        assert_eq!(s.closed(), 1);
+        assert!(s.has_branch("pefleet/a"));
+        let why = "it was merged into develop, but git cannot prove that. To delete it: git branch -D pefleet/a";
+        assert!(s.log().contains(why), "{}", s.log());
+    });
+}

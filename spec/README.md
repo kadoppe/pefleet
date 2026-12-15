@@ -153,6 +153,7 @@ and at least one of these:
 | `tidy_next` | For each goal named: what cleaning up has to do next. `worktree` and `entry` are what may go, `nothing` is for goals that it leaves alone, `adopted` for work that was taken over. An object says why not now: `later` with the reason, or `needed` with the goals that name this one in `after` |
 | `branch_use` | For each goal named: which other goal uses its branch, `unfinished` or `done` |
 | `approved_at_the_end` | For each goal named: was the approval of a person its end, with nothing after it? |
+| `merged_commit` | For each goal named: the commit that a follower has found to be merged, if that has opened a gate since the last `reset`, or `null` |
 | `may_have_pushed` | For each goal named: was a step that it got to allowed to push? |
 | `kept_for_now` | For each goal named: was cleaning up tried too short a time ago to try it again? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |

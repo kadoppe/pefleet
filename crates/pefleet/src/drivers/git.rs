@@ -365,6 +365,18 @@ impl Repo<'_> {
         }
     }
 
+    /// Do two commits have the same files? `None` if git does not say.
+    pub fn same_files(&self, one: &str, other: &str) -> Option<bool> {
+        match self
+            .git
+            .code(&self.args(&["diff-tree", "--quiet", one, other]))
+        {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
     /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
     pub fn is_on_a_ref(&self, commit: &str) -> bool {
         let refs = ["refs/heads", "refs/remotes", "refs/tags"];

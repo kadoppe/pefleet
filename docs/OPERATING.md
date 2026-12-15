@@ -361,7 +361,7 @@ The branch of the goal has to be at the commit that was merged. With a newer com
 
 `list` says why a gate stays shut although everything is merged. That the goal was rejected before, or that a check has left a warning, does not matter here: whoever merged the work has decided about it.
 
-You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. [Cleaning up](WORKTREES.md#cleaning-up) goes by what git can prove. After a squash or a rebase, the goal is done, but its worktree and the place of its worker stay until you use `pefleet clean`.
+You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. Once the goal is done, the next round [cleans up](WORKTREES.md#cleaning-up) after it, also after a squash or a rebase: the worktree goes with the files that git ignores, and the place of the worker is closed. The branch stays then, because git cannot prove the merge.
 
 ### Merging what you have allowed
 
