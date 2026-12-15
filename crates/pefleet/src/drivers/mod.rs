@@ -686,6 +686,12 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    /// What to do so that a running session gets the newest skills of pefleet, as the end of a sentence such as "after a
+    /// yes, ...". `None` if there are no skills for this agent.
+    fn skills_update(&self) -> Option<&'static str> {
+        None
+    }
+
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }

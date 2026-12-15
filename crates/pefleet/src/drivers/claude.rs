@@ -310,6 +310,14 @@ impl Harness for ClaudeCode {
         ids.max().map(|(_, id)| id)
     }
 
+    /// Only what is in its documentation, because older versions of pefleet go on saying it. No page says that the second
+    /// command refreshes the marketplace, or that an agent can reload plugins by itself.
+    fn skills_update(&self) -> Option<&'static str> {
+        Some(
+            "run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and ask the person to type /reload-plugins in this session or to start it again",
+        )
+    }
+
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>) {
         (self.program.clone(), conversation::arguments(conversation))
     }

@@ -1938,6 +1938,12 @@ that something went wrong or came to its end. A gate that opened without a perso
 tells of it. A nudge is not among them, because the orchestrator deals
 with it by itself.
 
+One event is about the agent and not about the goals: that the program was updated. The agent has read its
+instructions before that, and they are updated in another way. So the file with the position also says which version has
+written it, and the first call of another one ends with this event. Its text has to be enough by itself, because the
+instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
+nothing, so it does not know what was there before.
+
 ### Taking over work in progress
 
 Work that was started by hand, or with another orchestrator, can join the queue at a later step. The

@@ -48,6 +48,16 @@ If `pefleet help` lists `orchestrate`, the person can use it to start a session 
 - A change of the settings needs a stop and a start.
 - The daemon ends by itself when nothing is left to do. That is no error.
 
+## After an update of pefleet
+
+This is for the event `updated` of `pefleet wait`, and for when you or the person have just updated pefleet. The skills do not come with pefleet, so this one may be older now. It still works, so what waits for the person goes first.
+
+1. Ask once whether to update the skills. That concerns all sessions of Claude Code that use them.
+2. After a yes, run the two commands that the event names. Without the event, "Skills for Claude Code" in the documentation has them.
+3. Ask the person to type `/reload-plugins` in this session, or to start it again. You cannot do that yourself. If it says that it was not applied, the choice that it offers is theirs.
+4. When it is done, call this skill again. The text above stays as it was, and the newer one counts.
+5. A daemon that runs goes on with the old version. Offer to [stop and start it](#the-daemon).
+
 ## Wait without polling
 
 Run `pefleet wait` as a background command, and only one at a time. It ends when something has happened, and you are called again. Deal with it, and start it again. Do not call `list` in a loop, and do not follow the log.
@@ -59,6 +69,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 - If something is broken that a worker could repair, such as a failed CI, and the worker of that goal is gone, nobody repairs it. If `PEFLEET_ERRAND_NEW_WORKER` is among the settings in the documentation of their version, it lets a new worker start for that, which may push. Say both, and leave the choice to the person.
 - `opened`: a gate has opened without a person. That is no question to them. `pefleet opened` says why. If they want to decide themselves, `pefleet ask-person ID` keeps the gates of a goal for them, and `pefleet ask-person --all` those of all goals that are there now.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
+- `updated`: pefleet is another version now. See [above](#after-an-update-of-pefleet).
 - `warning`: if little disk space is left, no new goal starts until there is more, and those under way go on. Say so, name finished goals whose worktrees `pefleet clean ID` would remove, and ask before you remove any. `PEFLEET_MIN_FREE_GB` sets the limit. Only the person changes it.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - `gate` and `park` are what the sections below are about, and so is `ready`: a parked goal meets its conditions now. `answer` and `closed` are about [cards](#cards). `watch`: a watcher has found something that needs the person. Tell them.
