@@ -1572,7 +1572,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
     let mut first = 0;
     if is_cut {
         let is_at = |line: &Line| matches!(line, Line::Entry(at) if *at == reader.at);
-        let chosen = lines.iter().position(is_at).unwrap_or(0);
+        let chosen = lines.iter().position(is_at).unwrap_or(lines.len() - 1);
         // What was answered or waits for others does not push out what needs the person, unless they go down to it.
         let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].rank < 3);
         let end = lines.iter().rposition(needs).map_or(0, |at| at + 1);
