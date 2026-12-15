@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
-use crate::common::write;
+use crate::common::{root, write};
 use crate::scene::{Daemon, Scene, play_on_one_terminal};
 
 const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
@@ -486,6 +487,76 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
             assert!(!screen.contains("THE OTHERS"), "{screen}");
             pty.keys.write_all(b"q").unwrap();
             assert_eq!(view.ends(), Some(0));
+        }
+    });
+}
+
+/// People copy it, so it has to do what the page says.
+#[test]
+fn the_example_of_the_page_does_only_what_was_chosen() {
+    play_on_one_terminal(|s| {
+        let page = fs::read_to_string(root().join("docs/EXTENSIONS.md")).unwrap();
+        let begin = "#!/usr/bin/env bash\n# Watcher: asks before it deletes";
+        let example = &page[page.find(begin).unwrap()..];
+        let example = &example[..example.find("```").unwrap()];
+        let example = example.replace("pefleet>=0.13", "");
+        let delete = "touch \"$PEFLEET_GOAL_STATE/deleted\"";
+        let example = example.replace("./delete-preview >&2", delete);
+        assert!(example.contains(delete));
+        s.extension_as_it_is("team/preview", &example);
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "watch": ["team/preview"]},
+        ]));
+        let cards = s.stage.dir.join("state-home/pefleet/cards");
+        let files = |dir: &Path| -> Vec<PathBuf> {
+            let all = fs::read_dir(dir).into_iter().flatten();
+            let all = all.map(|file| file.unwrap().path());
+            all.filter(|file| file.extension().is_some_and(|end| end == "json"))
+                .collect()
+        };
+        for (id, answer, deletes) in [
+            (
+                "a",
+                json!({"answer": "text", "text": "Yes, but keep the data"}),
+                false,
+            ),
+            (
+                "b",
+                json!({"answer": "option", "option": 1, "text": "Delete it"}),
+                true,
+            ),
+        ] {
+            s.run(&format!("add {id} A --steps-file steps.json"));
+            s.behave(id, &format!("commit:{id}.txt"));
+            for _ in 0..4 {
+                s.run("tick");
+            }
+            let open = files(&cards);
+            assert_eq!(open.len(), 1, "{}", s.log());
+            let mut card: Value =
+                serde_json::from_str(&fs::read_to_string(&open[0]).unwrap()).unwrap();
+            assert_eq!(card["with"], id);
+            let mut answer = answer;
+            answer["at"] = json!(5);
+            answer["via"] = json!("inbox");
+            card["answers"] = json!([answer]);
+            write(&open[0], &card.to_string());
+            s.run("tick");
+            assert_eq!(s.goal_dir(id).join("deleted").exists(), deletes);
+            assert!(files(&cards).is_empty());
+            let reports = files(&cards.join("closed")).into_iter();
+            let reports: String = reports
+                .map(|file| fs::read_to_string(file).unwrap())
+                .collect();
+            let report = if deletes {
+                "Deleted it."
+            } else {
+                "Did nothing."
+            };
+            assert!(reports.contains(report), "{reports}");
         }
     });
 }

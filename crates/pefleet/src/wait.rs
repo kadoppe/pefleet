@@ -127,14 +127,13 @@ pub fn wait_for_cards(
     for name in names {
         // A question can have the name of a goal.
         let question = place.find(&cards, name, false);
+        let question = question.and_then(|card| match &card.to {
+            Some(to) => Err(cards::reads_itself(to, name)),
+            None => Ok(card),
+        });
         match (question, place.find(&cards, name, true)) {
             (Err(why), Err(_)) => return Err(Failure::Told(why)),
-            (question, goal) => {
-                if let Some(to) = question.as_ref().ok().and_then(|card| card.to.as_deref()) {
-                    return Err(Failure::Told(cards::reads_itself(to, name)));
-                }
-                open.extend(question.into_iter().chain(goal));
-            }
+            (question, goal) => open.extend(question.into_iter().chain(goal)),
         }
     }
     loop {

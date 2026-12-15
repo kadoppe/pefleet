@@ -755,6 +755,44 @@ fn a_card_for_somebody_else_keeps_its_name() {
     scene.says("web", &FOR);
     assert_eq!(scene.the_card()["title"], "Better");
     assert_eq!(scene.closed().len(), 1);
+    // The same program asks about a goal, and must not take the answer for that of another question.
+    let with = [
+        "card",
+        "ask",
+        "--to",
+        "team/thread",
+        "--with",
+        "a",
+        "../card.json",
+    ];
+    let refused = scene.run("web", &with);
+    assert!(
+        refused.err.contains("another card for team/thread already"),
+        "{}",
+        refused.err
+    );
+    scene.says("web", &["card", "--close", "ask"]);
+    scene.says("web", &with);
+    assert!(scene.says("web", &STATE).contains("\"with\":\"a\""));
+    let refused = scene.run("web", &FOR);
+    assert!(
+        refused
+            .err
+            .contains("another card for team/thread with a already"),
+        "{}",
+        refused.err
+    );
+
+    // A question with the name of a goal hides no card about that goal.
+    scene.says("web", &["card", "a", "--to", "team/thread", "../card.json"]);
+    let wait = ["wait", "--card", "a", "--timeout-min", "0"];
+    assert_eq!(scene.run("web", &wait).code, Some(1));
+    scene.says("web", &ABOUT_GOAL);
+    assert!(
+        scene
+            .says("web", &wait)
+            .contains("nobody has answered a yet")
+    );
 }
 
 #[test]
@@ -775,6 +813,8 @@ fn a_question_ends_with_the_goal_that_it_names() {
     assert_ne!(done, open);
     let gone = "{\"version\": 1, \"goals\": []}";
     for over in [&*done, gone] {
+        // Two that are closed in the same second have the same file.
+        fs::remove_dir_all(scene.cards().join("closed")).ok();
         write(&queue, &open);
         scene.says("web", &ask);
         let shown = scene.says("web", &["inbox"]);
@@ -802,6 +842,7 @@ fn a_question_ends_with_the_goal_that_it_names() {
         assert_eq!(scene.open().len(), 2);
         let shown = scene.says("web", &["inbox"]);
         assert!(shown.contains("The goal a is over."), "{shown}");
+        assert_eq!(shown.contains("may never read it"), over == gone, "{shown}");
         let said = scene.run("web", &TAKE_FOR);
         let answer = json_of(&said);
         assert_eq!(
@@ -838,10 +879,10 @@ fn the_state_of_a_question_uses_nothing_up() {
         assert_eq!(files(), before);
         assert!(!said.contains("secret"), "{said}");
         let said: Value = serde_json::from_str(&said.replace("NOW", "1")).unwrap();
-        assert_eq!(said.as_object().unwrap().len(), 4, "{said}");
+        assert_eq!(said.as_object().unwrap().len(), 5, "{said}");
         said
     };
-    let none = json!({"state": "none", "asked_at": null, "answered_at": null, "taken_at": null});
+    let none = json!({"state": "none", "with": null, "asked_at": null, "answered_at": null, "taken_at": null});
     assert_eq!(state(), none);
     // Such a question of a directory that is gone is not this one.
     scene.says("gone", &FOR);

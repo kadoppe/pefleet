@@ -407,6 +407,21 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
 fn waits_for_program(entry: &Entry, waits: i64, can_take_back: bool) -> (String, bool) {
     let program = entry.program().unwrap_or_default();
     let reader = &entry.value["reader"];
+    let back = if can_take_back {
+        " u takes it back until then."
+    } else {
+        ""
+    };
+    if entry.value["with_is_gone"] == true {
+        let text =
+            format!("Not read yet, and {program} may never read it, because its goal is gone.");
+        let back = if can_take_back {
+            " u takes it back."
+        } else {
+            ""
+        };
+        return (text + back, true);
+    }
     let start = text_of(reader, "start");
     if !start.is_empty() {
         let text = format!("Nobody reads this: no daemon is running. Start it with: {start}");
@@ -426,11 +441,6 @@ fn waits_for_program(entry: &Entry, waits: i64, can_take_back: bool) -> (String,
     let when = match every {
         Some(secs) => format!("{program} reads this within about {}.", ago(secs)),
         None => format!("{program} reads this itself."),
-    };
-    let back = if can_take_back {
-        " u takes it back until then."
-    } else {
-        ""
     };
     (when + back, false)
 }

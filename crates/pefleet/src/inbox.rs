@@ -147,8 +147,8 @@ impl Watcher {
         let (settings, now) = (&self.settings, now());
         let mut own = self.cards.all();
         own.retain(|card| card.home.as_ref() == Some(&self.home));
-        // The questions whose goal is over. Without the queue, nobody knows.
-        let mut ended: Vec<&str> = Vec::new();
+        // The questions whose goal is over, and whether it has left the queue. Without the queue, nobody knows.
+        let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
         let (problem, is_open, mut entries) = match self.queue.read() {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
@@ -182,11 +182,12 @@ impl Watcher {
                 let left: Vec<Value> = left.collect();
                 entries.extend(left);
                 let questions = own.iter().filter(|card| card.goal.is_none());
-                let over = questions.filter(|card| {
+                let over = questions.filter_map(|card| {
                     let goal = card.about().and_then(|id| queue.goal(id));
-                    card.fit(goal, None, None) == Fit::Over
+                    let is_over = card.fit(goal, None, None) == Fit::Over;
+                    is_over.then_some((&*card.name, goal.is_none()))
                 });
-                ended = over.map(|card| &*card.name).collect();
+                ended = over.collect();
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
                 (queue.check_usable().err(), is_open, entries)
@@ -195,13 +196,15 @@ impl Watcher {
         let daemon_runs = daemon::running(&settings.home).is_some();
         let questions = own.iter().filter(|card| card.goal.is_none());
         entries.extend(questions.filter_map(|card| {
-            let is_over = ended.contains(&&*card.name);
+            let is_over = ended.contains_key(&*card.name);
             // Such a card goes with the next one that somebody writes. Until then, it must not ask for anything.
             if is_over && !card.answers.last().is_some_and(|last| counts(last, now)) {
                 return None;
             }
             let mut entry = alone(card, now);
             entry["with_is_over"] = is_over.into();
+            // A goal that is done is still watched, until it is cleaned up.
+            entry["with_is_gone"] = ended.get(&*card.name).copied().into();
             if let Some(to) = card.to.as_deref() {
                 entry["reader"] = reader(settings, to, daemon_runs);
             }

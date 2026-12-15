@@ -800,4 +800,9 @@ fn while_a_program_has_not_read_an_answer_it_says_what_to_expect() {
         let shown = text(waits, reader, with);
         assert!(shown.contains(&expected), "no {expected:?} in\n{shown}");
     }
+    // No daemon helps when the goal has left the queue.
+    view.question()["with_is_gone"] = true.into();
+    let shown = view.text();
+    assert!(shown.contains("may never read it"), "{shown}");
+    assert!(!shown.contains("pefleet start"), "{shown}");
 }

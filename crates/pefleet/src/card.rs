@@ -162,7 +162,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return told(format!("{goal} has moved on in the meantime"));
     }
     let mut before = locked.same(&card);
-    if let Some(other) = before.take_if(|before| before.to != card.to) {
+    if let Some(other) =
+        before.take_if(|before| (&before.to, &before.with) != (&card.to, &card.with))
+    {
         need_no_use(engine, &place, &other, queue.as_ref())?;
         locked.close(&other, None, now())?;
     }
@@ -218,13 +220,15 @@ fn take_command(engine: &Engine, card: &Card) -> String {
         .command(&format!("card --take {goal}{}{to}", card.name))
 }
 
-/// A card for somebody else must not lose its place to another one, unless nobody can need it any more.
+/// A card for somebody else, or with another goal, must not lose its place to another one, unless nobody can need it any more.
 fn need_no_use(engine: &Engine, place: &Place, card: &Card, queue: Option<&Queue>) -> Done {
     if place.is_over(card, queue) && card.waiting_answer().is_none() {
         return Ok(());
     }
     let whose = card.to.as_deref().map(|to| format!(" for {to}"));
-    let whose: String = harmless(&whose.unwrap_or_default()).collect();
+    let with = card.with.as_deref().map(|goal| format!(" with {goal}"));
+    let whose = whose.unwrap_or_default() + &with.unwrap_or_default();
+    let whose: String = harmless(&whose).collect();
     let (name, close) = (&card.name, format!("card --close {}", card.name));
     told(format!(
         "{name} is the name of another card{whose} already. Take another name, or close that one first: {}",
@@ -304,7 +308,7 @@ fn state(cards: &Cards, place: &Place, name: &str) -> Done {
         _ => "taken",
     };
     let shown = json!({
-        "state": state, "asked_at": card.as_ref().map(|card| card.asked_at),
+        "state": state, "with": card.as_ref().and_then(|card| card.with.as_deref()), "asked_at": card.as_ref().map(|card| card.asked_at),
         "answered_at": last.map(|last| last.at), "taken_at": last.and_then(|last| last.taken_at),
     });
     say(&shown.to_string());
