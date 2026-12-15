@@ -2,6 +2,8 @@ $ pefleet rm gone
 Removed gone
 $ pefleet rm moved
 Removed moved
+The place of its worker w1 was not closed: its worker is in another workspace now (block)
+  The worker may still run, and pefleet does not end it any more. Close it yourself
 $ pefleet rm unnamed
 Removed unnamed
 The agent pf-unnamed was taken over (adopt, with the agent in the pane block:unnamed), so it keeps running

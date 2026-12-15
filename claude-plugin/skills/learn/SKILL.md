@@ -89,7 +89,7 @@ What can happen on the way:
 
 ## 7. Keep it or not, and clean up
 
-Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows which worktree to remove.
+Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows the worktree and the worker. Only if `pefleet help` lists `rm <id> [--keep]` does `rm` end them too, and `clean` before it does no harm.
 
 | | To keep the work | To throw it away |
 |---|---|---|

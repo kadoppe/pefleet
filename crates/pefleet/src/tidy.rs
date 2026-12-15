@@ -5,10 +5,12 @@
 //! proves that its work has landed, or a follower has found its commit to be merged. The second is no proof for
 //! deleting the branch. `clean` is the word of a person, so after that the entry goes in any case, but the
 //! branch still needs the proof.
+//!
+//! [`Engine::leave`] is for a goal that a person has taken out of the queue, whatever became of its work.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::get;
@@ -17,11 +19,13 @@ use pefleet_kernel::tidying::{self, BranchUse, Next};
 use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
+use crate::drivers::program::quoted;
 use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
 use crate::engine::{Engine, Failure, Fault, Refused, local_time, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
+use crate::setup;
 use crate::store::Store;
 
 /// What cleaning up can do for a goal now
@@ -294,19 +298,19 @@ fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(S
     goals.into_iter().filter_map(verdict).collect()
 }
 
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.into())
+}
+
 /// Why another goal still needs the worktree of this one: it is not over, or its worker may be busy there. The kernel
 /// compares names, but a directory can have several.
 fn needed_inside(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
-    let real = |path: &str| {
-        let path = Path::new(path);
-        path.canonicalize().unwrap_or_else(|_| path.into())
-    };
-    let worktree = real(goal.text("worktree")?);
+    let worktree = real(Path::new(goal.text("worktree")?));
     let others = asking.queue.goals().iter();
     let others = others.filter(|other| other.id() != goal.id());
     let mut inside = others.filter(|other| {
         let mut places = other.places();
-        places.any(|place| real(place).starts_with(&worktree))
+        places.any(|place| real(Path::new(place)).starts_with(&worktree))
     });
     inside.find_map(|other| {
         let over = matches!(other.status(), Status::Done { .. }) && !other.has_errand();
@@ -482,6 +486,36 @@ pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
     staying
 }
 
+/// Does the worktree of a goal belong to whoever began the work: was it there before pefleet, or does an agent that was
+/// taken over go on in it?
+fn is_of_a_person(goal: &Goal) -> bool {
+    let adopted = |key| get(goal.get("adopted"), key);
+    let was_there = !adopted("worktree").is_null() && adopted("worktree") == goal.get("worktree");
+    was_there || !adopted("agent").is_null() && goal.text("workspace").is_none()
+}
+
+/// What `rm --keep` says about what it leaves behind. Asks nobody.
+pub fn left_alone(goal: &Goal) -> Vec<String> {
+    let place = goal.text("workspace").map(|place| {
+        format!(
+            "Its place {place} stays open, and a worker that runs there goes on. pefleet does not close it any more"
+        )
+    });
+    let worktree = goal
+        .text("worktree")
+        .map(|worktree| format!("The worktree and its branch are kept: {worktree}"));
+    place.into_iter().chain(worktree).collect()
+}
+
+/// Why a worktree stayed when its goal was removed, and what a person does with it
+fn stayed(goal: &Goal, worktree: &str, why: &str) -> String {
+    let repo = goal.text("repo").unwrap_or(worktree);
+    let (repo, place) = (quoted(Path::new(repo)), quoted(Path::new(worktree)));
+    format!(
+        "The worktree and its branch are kept: {worktree}\n  Why: {why}\n  Once you have saved what you need from it: git -C {repo} worktree remove {place}\n  git refuses that while files are left there that are not committed. --force deletes them too"
+    )
+}
+
 /// How a pass ended
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
@@ -577,6 +611,90 @@ impl Engine {
         let queue = self.follow(settled)?;
         let goal = queue.goal(id);
         Ok(goal.is_none_or(|goal| goal.text("worktree").is_none()))
+    }
+
+    /// End what pefleet has begun for a goal that a person has just taken out of the queue: close the place of its worker,
+    /// and remove its worktree if nothing is lost with it. The branch stays, so it does not matter whether it is merged.
+    /// Says what has become of both. The goal is gone in any case, so nothing here is a failure.
+    ///
+    /// The files of its workers still have to be there, because some terminals find a worker by them.
+    pub fn leave(&self, goal: &Goal) -> Vec<String> {
+        let id = goal.id();
+        let (place, worktree) = (goal.text("workspace"), goal.text("worktree"));
+        if place.is_none() && worktree.is_none() {
+            return Vec::new();
+        }
+        let held = self.hold_removal(id);
+        if let Ok(None) = held {
+            let what = [place, worktree].into_iter().flatten();
+            let what: Vec<&str> = what.collect();
+            return vec![format!(
+                "Another pefleet is cleaning up after {id} at this moment, so this one has left that alone. See whether something stays: {}",
+                what.join(", ")
+            )];
+        }
+        let mut said = Vec::new();
+        // A person has said that nobody needs the worker, so it does not matter what it does.
+        let ended = match place {
+            Some(place) => self.close(goal, place),
+            None => self.need_no_worker(goal).map(|()| false),
+        };
+        match (&ended, place) {
+            (Ok(true), Some(place)) => {
+                said.push(format!("Closed the place of its worker: {place}"))
+            }
+            (Ok(_), _) => {}
+            (Err(why), _) => {
+                let place = place.map_or(String::new(), |place| format!(" {place}"));
+                let look = facts::how_to_look(&self.settings, goal);
+                let look = look.map_or(String::new(), |look| format!("\n  To see it: {look}"));
+                said.push(format!(
+                    "The place of its worker{place} was not closed: {why}\n  The worker may still run, and pefleet does not end it any more. Close it yourself{look}"
+                ));
+            }
+        }
+        let Some(worktree) = worktree else {
+            return said;
+        };
+        let removed = match (held, ended) {
+            _ if is_of_a_person(goal) => Err(format!("it was {}", taken_over(goal))),
+            (Err(error), _) => Err(format!("cannot lock its removal: {error}")),
+            (_, Err(_)) => Err("its worker may still be at work there".into()),
+            (Ok(_), Ok(_)) => self.remove_left(goal, Path::new(worktree)),
+        };
+        said.push(match removed {
+            Ok(()) => {
+                let branch = goal.text("branch");
+                let branch = branch.map_or(String::new(), |branch| {
+                    format!(". The branch {branch} stays")
+                });
+                format!("Removed the worktree {worktree}{branch}")
+            }
+            Err(why) => stayed(goal, worktree, &why),
+        });
+        said
+    }
+
+    /// Remove the worktree of a goal that is not in the queue any more, unless something would be lost or another goal
+    /// is there.
+    fn remove_left(&self, goal: &Goal, worktree: &Path) -> Result<(), String> {
+        let Some(repo) = goal.text("repo") else {
+            return Err("the queue did not name its repository".into());
+        };
+        let (worktrees, left) = (self.settings.worktrees(), setup::left_behind(goal));
+        worktrees.removable(Path::new(repo), worktree, &left)?;
+        // Closing the place and asking git may have taken a while. Meanwhile somebody can have added a goal, and one with
+        // the same ID goes on in this worktree.
+        let queue = self.store.read()?;
+        let place = real(worktree);
+        let is_there = |other: &&Goal| {
+            let mut places = other.places();
+            other.id() == goal.id() || places.any(|dir| real(Path::new(dir)).starts_with(&place))
+        };
+        if let Some(other) = queue.goals().iter().find(is_there) {
+            return Err(format!("the goal {} uses it", other.id()));
+        }
+        worktrees.remove(Path::new(repo), worktree, &left)
     }
 
     /// Judge a goal without a worktree anew.

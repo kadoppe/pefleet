@@ -111,6 +111,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "tidy",
         "issues",
         "inbox",
+        "rm",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
@@ -392,7 +393,7 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
         instead += &format!(". To approve, and tell the worker this for its next step: {right}");
     }
     let only = match command {
-        "approve" => "nothing else but its options",
+        "approve" | "rm" => "nothing else but its options",
         _ => "nothing else",
     };
     told(format!(
@@ -1267,9 +1268,16 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     Ok(true)
 }
 
+const KEEP: &str = "--keep";
+const RM_USAGE: &str = "usage: rm <id> [--keep]";
+
+/// Take a goal out of the queue, and end what pefleet has begun for it. The queue comes first: from then on, no round
+/// and no other command does anything with the goal, so its worker cannot get another request while its place goes away.
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = only_id(engine, "rm", words, "usage: rm <id>")?;
+    let keep = words.contains(&KEEP);
+    let words: Vec<&str> = words.iter().copied().filter(|word| *word != KEEP).collect();
+    let id = only_id(engine, "rm", &words, RM_USAGE)?;
     if remove_left_behind(engine, &id)? {
         return Ok(());
     }
@@ -1282,8 +1290,20 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
         goal: id,
     };
     let mut settled = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
-    settled.effects.extend(note.map(Effect::Reply));
-    finish(engine, engine.follow(settled)).map(drop)
+    // If two goals had this ID, both are gone.
+    let gone = settled.before.goals().iter();
+    let gone = gone.filter(|goal| settled.queue.goal(goal.id()).is_none());
+    let said: Vec<String> = match keep {
+        true => gone.flat_map(tidy::left_alone).collect(),
+        false => gone.flat_map(|goal| engine.leave(goal)).collect(),
+    };
+    let said = said.into_iter().chain(note);
+    settled.effects.extend(said.map(Effect::Reply));
+    finish(engine, engine.follow(settled))?;
+    match engine.settings.stopped() {
+        true => Err(Failure::Exit(stop::exit_code())),
+        false => Ok(()),
+    }
 }
 
 /// The text for a goal that is resumed, or an empty one

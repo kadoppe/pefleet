@@ -66,7 +66,7 @@ This is what keeps it free of input and output:
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
-| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
+| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. Also what `rm` ends for a goal that a person has taken out of the queue. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |

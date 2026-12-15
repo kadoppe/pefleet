@@ -59,9 +59,22 @@ pefleet clean
 pefleet clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker itself [was taken over](#taking-over-existing-work) with `--agent`. That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, unless these are new files that are just as the [setup](#running-a-setup-command) has left them, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it, or, in Herdr and Orca, if a worker still runs in the worktree whose place pefleet does not know. In Rex and tmux, pefleet does not notice such a worker here, so close it before you clean up. If the worker itself was taken over, an answer of the terminal is not needed: that agent goes on, in a directory that is gone, and `clean` says how to end it. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch. It does not end the worker either, so close that yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as it is there. In Rex and tmux, this is so only if both would work in the same checkout.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker itself [was taken over](#taking-over-existing-work) with `--agent`. That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, unless these are new files that are just as the [setup](#running-a-setup-command) has left them, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it, or, in Herdr and Orca, if a worker still runs in the worktree whose place pefleet does not know. In Rex and tmux, pefleet does not notice such a worker here, so close it before you clean up. If the worker itself was taken over, an answer of the terminal is not needed: that agent goes on, in a directory that is gone, and `clean` says how to end it. The next round takes the goal out of the queue, and deletes its branch if that is merged.
 
 The ID of a goal that has left the queue like this cannot be used again while its notes are there. `pefleet rm ID` deletes them. Leave it out of `--after` too, and make sure that the new goal starts from a branch with its work.
+
+### Removing a goal
+
+`pefleet rm ID` takes a goal out of the queue, whether it is done, parked, at a gate or not started yet, and ends what pefleet has begun for it:
+
+- **The place of its worker is closed**, whatever the worker does at that moment. `rm` refuses a running goal, so use `done` first then. As with `clean`, the place stays open if the terminal does not answer or has another agent in it.
+- **The worktree is removed** if nothing is only there. It stays if it has uncommitted changes or untracked files, if its `HEAD` is detached at a commit that no branch or tag contains, or for any other reason for which `clean` keeps one. It also stays if the place of the worker was not closed, or if another goal in the queue uses it. Files that git ignores are deleted with it, such as build output or a local `.env`.
+- **The branch always stays**, merged or not.
+- **What was [taken over](#taking-over-existing-work) stays:** the agent, and a worktree that was there before. `rm` says how to end the agent. If pefleet has started another worker since, it closes that one.
+
+The goal leaves the queue in any case, and the exit code is `0`. `rm` says what it has closed and removed, and for what stays, why, and what you can do. pefleet does not look at it again.
+
+`pefleet rm ID --keep` leaves the worker and the worktree as they are, for example if you want to go on there yourself. A new goal with the same ID [is parked](TROUBLESHOOTING.md#an-agent-that-belongs-to-another-goal) as long as the old worker is there. In Rex and tmux, this is so only if both would work in the same checkout.
 
 ### Copying untracked files
 
@@ -241,4 +254,4 @@ pefleet rm search
 herdr agent rename pf-search searcher    # or --clear, if it had no name
 ```
 
-`rm` refuses a running goal. Use `done` first then. It also deletes `$PEFLEET_HOME/goals/<goal ID>/`, so save what you need from there. The branch and the worktree stay as they are.
+`rm` refuses a running goal. Use `done` first then. It also deletes `$PEFLEET_HOME/goals/<goal ID>/`, so save what you need from there. The branch and the worktree stay as they are, and so does an agent that was taken over. If pefleet has started a worker for the goal, `rm` [closes that one](#removing-a-goal).

@@ -738,12 +738,12 @@
     ]
   },
   {
-    "name": "its worktree is kept",
+    "name": "what becomes of its worktree is not for the rules to say",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w"}]},
     "event": {"type": "remove", "goal": "a"},
     "removed": ["a"],
-    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}, {"reply": "The worktree and its branch are kept: /w"}]
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
   },
   {
     "name": "what has opened without a person stays on record when its goal is removed, and nothing else does",

@@ -107,7 +107,9 @@ Usage: pefleet <command> [arguments]
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
-  rm <id>                  remove a goal (its worktree and branch are kept), or the notes of one that has left the queue
+  rm <id> [--keep]         remove a goal, or the notes of one that has left the queue. This closes the place of its
+                           worker, and removes its worktree if nothing is only there. The branch is kept. --keep
+                           leaves the worker and the worktree as they are
   clean [id...]            remove the worktrees of finished goals. Ends those that pefleet does not see as merged
   tidy                     clean up after all goals that are merged or cleaned, as each round does, and say
                            why the others stay

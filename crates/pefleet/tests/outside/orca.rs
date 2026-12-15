@@ -183,7 +183,7 @@ fn pefleet_ends_while_orca_looks_for_a_worktree() {
     });
 }
 
-/// `rm` forgets the worker and its reports, and the agent goes on.
+/// `rm --keep` forgets the worker and its reports, and the agent goes on.
 #[test]
 fn removed_and_added_again_a_goal_gets_no_second_agent() {
     play_only_on("orca", |s| {
@@ -192,7 +192,7 @@ fn removed_and_added_again_a_goal_gets_no_second_agent() {
         s.behave("a", "working");
         s.run("tick");
         s.edit("a", "status", json!("park"));
-        s.run("rm a");
+        s.run("rm a --keep");
         s.run("add a 'Do it again'");
         s.run("tick");
         assert_eq!(s.status("a"), "park");
