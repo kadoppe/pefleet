@@ -84,7 +84,7 @@ This is what keeps it free of input and output:
 | `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
-Five things hold for all of them:
+Six things hold for all of them:
 
 - **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Before that,
   the daemon writes in the same way that the machine has slept. Only `init` writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out

@@ -24,7 +24,7 @@ use pefleet::drivers::{
     Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
     StartError, Status, Terminal, Worker,
 };
-use pefleet::engine::{Engine, Failure};
+use pefleet::engine::{Engine, Failure, Fault};
 use pefleet::settings::Settings;
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
@@ -929,6 +929,18 @@ fn an_answer_tells_nobody_of_a_damage_that_is_gone_a_moment_later() {
     assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
     assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
     assert_eq!(notices(&stage), 0);
+}
+
+/// Whether the queue can be written is not seen by looking at it, so the end of the damage says nothing about that.
+#[test]
+fn a_failed_write_is_told_also_if_a_damage_goes_meanwhile() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    repaired_after(&stage.home(), &[Flaw::Twin]);
+    assert!(engine.tell_outage(&Fault::write("cannot write the queue: full".into())));
+    assert!(log(&stage).contains("ERROR the queue cannot be used: cannot write the queue: full"));
+    assert_eq!(notices(&stage), 1);
 }
 
 /// The disk is full by the time of the repair. What waits to be written then waits for something else.
