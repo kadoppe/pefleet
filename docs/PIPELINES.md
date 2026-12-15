@@ -37,6 +37,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
+| `quick_decision` | For a gate: `true` says that the person needs only a minute there. See [Quick decisions](#quick-decisions) |
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
@@ -45,6 +46,20 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
 The paths in `done_when.artifacts` can contain `{{state}}` and `{{id}}`. In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
+
+### Quick decisions
+
+Some gates need a long review, and others only a short look, such as at the result of a trial. If they look the same, the short ones wait as long as the reviews. Mark them:
+
+```json
+{ "name": "decide", "type": "gate", "quick_decision": true, "note": "keep the result of the trial? {{state}}/result.md" }
+```
+
+- **What it does:** such goals come first in [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) and in NEEDS YOU of `top`. `list` names them below its table, the notification and `wait` say that it is a quick decision, and [`insights`](REPORTS.md#finding-the-bottleneck) has their time apart. It opens no gate, and changes nothing about slots, resources and the order in which goals run.
+- **When to use it:** if a minute is enough. If every gate has the mark, it says nothing. No shipped pipeline has it, because their gates are for reviews.
+- **If the gate is the last step,** `approve` ends the goal, whether you want to keep the result or not. `reject` sends the worker back to work, so it does not mean "drop it". What becomes of the branch is up to you.
+- If the goal comes [back to the gate](#back-to-the-gate) because somebody has to look again, it counts as a review.
+- **Goals in the queue keep their steps.** [`change --pipeline`](OPERATING.md#other-steps) brings the mark to a goal that has not reached the gate yet.
 
 ### Prompt files and rules
 

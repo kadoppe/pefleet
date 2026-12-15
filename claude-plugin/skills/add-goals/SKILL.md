@@ -52,6 +52,8 @@ Look in `STATE/pipelines` first. What the person has put there was made for this
 
 A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
 
+**For a trial or a small investigation,** where the person only says in the end whether to keep it, write steps that end with a gate, and mark that gate with `"quick_decision": true`. Then it does not wait behind long reviews. Do so only if the table of keys in "Steps and gates" in the documentation of the installed version has it, because older versions refuse it.
+
 ## 5. Write the brief
 
 Leave out what would be empty.

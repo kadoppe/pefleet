@@ -216,7 +216,7 @@ With less than 5 GB free, no new goal starts, and you are notified once. Goals u
 
 ## When a goal waits for a person
 
-You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone).
+You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone). At a gate that its pipeline has marked, the title says that it needs a [quick decision](PIPELINES.md#quick-decisions), and `list` names these goals below its table.
 
 **On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and pefleet needs it there for workers in Rex and tmux. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
 
@@ -249,7 +249,7 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 The text is a **card**, which the agent that looks after the queue writes [with `pefleet card`](#writing-a-card). A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 - **On a wide terminal,** from 100 columns on, the list is beside the text. On a narrower one, it is above. Below 60 columns or 16 lines, there is only the list, and enter opens the text. At least 40 columns and 8 lines are needed.
-- **The order:** first what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. Within both groups, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
+- **The order:** first [quick decisions](PIPELINES.md#quick-decisions), because each takes only a minute. Then what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. Within each group, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
 - **The keys:** up and down choose, space and `b` scroll the text, `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), and `q` leaves.
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed.
@@ -459,7 +459,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 For other programs, `wait --json` prints one JSON object per line and event:
 
 ```json
-{"at":1797170530,"event":"gate","goal":"search","text":"waiting for a person at 2/3 design-review"}
+{"at":1797170530,"event":"gate","goal":"search","quick_decision":false,"text":"waiting for a person at 2/3 design-review"}
 ```
 
 | Key | Meaning |
@@ -468,6 +468,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `goal` | The ID of the goal, or `null` if it is not about one |
 | `at` | When it happened, in seconds since 1970. The log has local time, so `wait` needs the same time zone as the daemon |
 | `text` | Details for people. The wording can change. Can be empty |
+| `quick_decision` | `true` for the event `gate` if the goal waits for a [quick decision](PIPELINES.md#quick-decisions), otherwise `false` |
 
 | Event | Meaning |
 |---|---|

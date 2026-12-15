@@ -233,6 +233,7 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `since` | When the goal came to this gate, in seconds since 1970 |
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
+| `quick_decision` | `true` if the goal waits for a [quick decision](PIPELINES.md#quick-decisions) |
 | `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
 | `branch`, `worktree` | Where the work is. `worktree` is `null` if the goal has none, and `branch` if none is known |
 | `commit` | Where the goal arrived, or where an errand that succeeded has left it. `null` if that is not known |
