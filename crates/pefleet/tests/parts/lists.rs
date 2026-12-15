@@ -25,6 +25,7 @@ const GROWING: &[(&str, &str)] = &[
     ("crates/pefleet-kernel/tests/spec.rs", "COMMANDS"),
     ("crates/pefleet-kernel/tests/invariants.rs", "SHUT"),
     ("crates/pefleet/tests/outside/scene.rs", "TERMINALS"),
+    ("crates/pefleet/tests/parts/skills.rs", "OMITTED"),
 ];
 
 #[test]

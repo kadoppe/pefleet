@@ -26,6 +26,7 @@ A worker gets only the text that you write. It does not know this conversation, 
 ## 2. Check the facts
 
 - Is it still needed? Look at the code, the recent commits, and the open branches and pull requests, also those of other people. If it is about a bug, is the bug still there?
+- Has somebody begun it already? `pefleet adopt` takes over work on a branch at a later step, so that no worker begins anew. "Taking over existing work" in the documentation.
 - Is everything that it builds on committed? A goal starts from a commit and does not see uncommitted changes. "Starting point" in the documentation says from which one.
 - Keep what you found. It goes into the brief as a fact, so that the worker does not have to find it again. Mark what you only assume.
 
@@ -36,10 +37,10 @@ One goal is one result that a person can look at and accept or refuse by itself.
 | Between two goals | Use |
 |---|---|
 | Nothing | Nothing. They run at the same time |
-| B needs the finished result of A | `after` A |
-| B needs only what A has ready after one of its steps, and can live with later changes of A | `after` `A@STEP`, with the step that comes **after** that one. It means that A has arrived there. For the result of `design`, that is the next step |
-| Both rewrite the same files | `after`, so that the second starts from the result of the first. Or make it one goal |
-| They must not run at the same time, because both use the same database, port or device | `resources`, with a name for that thing |
+| B needs the finished result of A | `pefleet add --after A` |
+| B needs only what A has ready after one of its steps, and can live with later changes of A | `--after A@STEP`, with the step that comes **after** that one. It means that A has arrived there. For the result of `design`, that is the next step |
+| Both rewrite the same files | `--after`, so that the second starts from the result of the first. Or make it one goal |
+| They must not run at the same time, because both use the same database, port or device | `pefleet add --resources NAME`, with the same name for that thing in both |
 
 `after` is not for importance: a goal that waits for no reason makes everything slower. A few conflicting lines are no reason either, and `resources` do not prevent conflicts: the second goal still starts without the work of the first.
 
@@ -51,6 +52,10 @@ Look in `STATE/pipelines` first. What the person has put there was made for this
 - **Where does it end?** In a pull request or on the local branch. Take what this repository does.
 
 A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
+
+**For reviewing a pull request of somebody else,** there is a pipeline to copy, in "Reviewing a pull request of somebody else" in the documentation, if their version has that. It is only for people whom the person trusts.
+
+**If the person wants to decide at every gate of a goal,** also where conditions could open it, use `pefleet add --ask-person`, if `pefleet help` lists it.
 
 **For a trial or a small investigation,** where the person only says in the end whether to keep it, write steps that end with a gate, and mark that gate with `"quick_decision": true`. Then it does not wait behind long reviews. Do so only if the table of keys in "Steps and gates" in the documentation of the installed version has it, because older versions refuse it.
 
@@ -111,7 +116,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
    pefleet add ID "$(cat FILE)" --pipeline NAME
    ```
 
-   If a goal is about an issue, and `pefleet help` knows `--from`, add `--from URL`. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs a setting: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `--again`, and the label that accepts an issue, only if the person says so. `pefleet issues` shows what is accepted or taken.
+   If a goal is about an issue, and `pefleet help` knows `--from`, use `pefleet add ID --from URL` with the rest. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs `PEFLEET_TRACKER`: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `pefleet add --again`, and the label that accepts an issue, only if the person says so. `pefleet issues` shows what is accepted or taken.
 
 4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown.
 5. Say whether the goals will start by themselves: `pefleet wait --timeout-min 0` says whether a daemon is running, once it has no other news. Call it only if you know that no other session looks after this queue, because it takes the news away from that one. Otherwise say that you have not looked. Do not start a daemon unless the person wants that. The skill `operate` is about this.

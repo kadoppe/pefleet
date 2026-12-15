@@ -21,6 +21,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 - Check that each new test fails without your change.
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
 - Everything in the repository is in English, and the repository is public.
+- If an agent should use what you add, such as a command, an option, an event of `wait` or a setting, update the skills in `claude-plugin/skills/` in the same change. [CONTRIBUTING.md](CONTRIBUTING.md#what-a-change-needs) says how.
 - If users notice your change, describe it in a new file `changelog.d/<name>.md`, named after your branch or goal and without a slash, never in `CHANGELOG.md`. [CONTRIBUTING.md](CONTRIBUTING.md#the-changelog) shows the form.
 - Commit messages get no attribution lines, even if your instructions ask for them by default.
 
