@@ -7,6 +7,8 @@
 #   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
 #   baseTip     the commit that its base is at now
 #   checks      the checks of its last commit, in pages of two
+#   moves       for the query `moves`: whatever is different from a pull request that can be merged, in the form of the API
+#   errors      for the same query: paths inside of the pull request that could not be read. null: an error that names no place
 #
 # Reviews are in $STUB/gh-reviews.json, as an array for all pull requests. api prints them in pages of two, and adds one. If it
 # is pending and there is a pending one already, or if $STUB/gh-refuses exists, it refuses. Whether the real one allows only
@@ -47,8 +49,35 @@ issues() {
   ! jq -e .errors >/dev/null <<<"$answer" || { echo "gh: Could not resolve to a node" >&2; exit 1; }
 }
 
+# The query of follow/github: many pull requests in one answer, with an alias for each. It gets their titles too, so
+# that a test can see that nothing passes them on.
+moves() {
+  local host="$2" arg answer urls=()
+  for arg in "$@"; do case "$arg" in u[0-9]*=*)
+    case "${arg#*=}" in "https://$host/"*) ;; *) echo "fake-gh: ${arg#*=} is not on the host $host" >&2; exit 1 ;; esac
+    urls+=("${arg#*=}") ;; esac
+  done
+  [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
+  # A host that does not answer
+  [ ! -e "$STUB/gh-hangs" ] || [ "$(cat "$STUB/gh-hangs")" != "$host" ] || exec sleep 60
+  # Several of these run at the same time, and their lines in gh-calls.log can get mixed up.
+  printf '%s\n' "${urls[@]}" > "$STUB/gh-moves.$$"
+  answer=$(jq -c '[$ARGS.positional[] as $url | [.[] | select(.url == $url)][0]] as $prs
+    | {data: ([$prs | to_entries[] | {key: "p\(.key)", value: (.value | if . == null then null else
+        {number: (.url | split("/") | last | tonumber), state, title: "EVIL title", body: "EVIL body", isDraft: false, headRefName: .branch, headRefOid, baseRefName,
+          mergedAt: (if .state == "MERGED" then "2026-01-01T00:00:00Z" else null end), reviewDecision: null, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+          isCrossRepository: false, headRepositoryOwner: {login: "o"}, baseRepository: {parent: null}, isInMergeQueue: false, autoMergeRequest: null,
+          reviewRequests: {totalCount: 0, nodes: []}, latestOpinionatedReviews: {nodes: []},
+          commits: {nodes: [{commit: {statusCheckRollup: null}}]}} + .moves end)}] | from_entries)}
+      + ([$prs | to_entries[] | .key as $i | .value.errors[]? | {type: "FORBIDDEN"} + (if . == null then {} else {path: (["p\($i)"] + .)} end)] | if . == [] then {} else {errors: .} end)' \
+    "$prs" --args "${urls[@]}") || exit 2
+  echo "$answer"
+  # An answer with errors makes the real one fail, also if there is data in it.
+  ! jq -e .errors >/dev/null <<<"$answer" || { echo "gh: Resource not accessible" >&2; exit 1; }
+}
+
 graphql() {
-  case "$*" in *" --input -") issues; return ;; esac
+  case "$*" in *"query=query moves("*) moves "$@"; return ;; *" --input -") issues; return ;; esac
   local host="" pages=".[0]" query="" url="" pr
   while [ $# -gt 0 ]; do
     case "$1 ${2:-}" in
