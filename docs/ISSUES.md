@@ -61,7 +61,7 @@ The issue lacks something that a worker needs (issue/form):
 If the prompt does not say it either, give the goal a better one before it starts: pefleet change short-list --prompt-file FILE
 ```
 
-**The goal is added all the same.** This goes to the standard error. It looks for these parts:
+**The goal is added all the same.** The hint goes to the standard error. The check `issue/form` looks for these parts:
 
 | Part | Where |
 |---|---|
@@ -71,7 +71,7 @@ If the prompt does not say it either, give the goal a better one before it start
 | What is settled, and why | Below `Already decided` |
 | What a design has to answer first | Below `Open questions`. Not every issue has some, so nobody hears that they are missing |
 
-Headings are lines that begin with `#`, of any level, in upper or lower case. The check only sees whether something is there, and not whether it is good. The [forms of pefleet itself](../.github/ISSUE_TEMPLATE/idea.yml) ask for these parts, and you can copy them into your repository. The skill `add-goals` writes issues in the same way.
+Headings are lines that begin with `#`, of any level, in upper or lower case. Comments (`<!-- ... -->`) and fields of a form that were left empty count as nothing. The check only sees whether something is there, and not whether it is good. The [forms of pefleet itself](../.github/ISSUE_TEMPLATE/idea.yml) ask for these parts, and you can copy them into your repository. The skill `add-goals` writes issues in the same way.
 
 If your issues look different, use [a check of your own](#a-check-of-your-own), or switch it off with `PEFLEET_ISSUE_CHECK=0`. An empty value leads to the default.
 

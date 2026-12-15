@@ -21,23 +21,37 @@ fail() { echo "$*" >&2; exit 1; }
 text=$(jq -r -s 'if length == 1 and (.[0].issue.text | type) == "string" then .[0].issue.text else error("there is no issue.text") end')
 
 missing=$(PARTS="$parts" OPTIONAL="$optional" PROBLEM="$problem" awk '
-  function heading(s) { gsub(/^[ \t]+|[ \t#:]+$/, "", s); return tolower(s) }
+  function heading(s) { gsub(/^[ \t*]+|[ \t#:*]+$/, "", s); return tolower(s) }
+  # The line without its comments. One that begins a line can go on over several, as in templates.
+  function visible(s,   start, end) {
+    if (comment) { end = index(s, "-->"); if (!end) return ""; comment = 0; s = substr(s, end + 3) }
+    while (start = index(s, "<!--")) {
+      end = index(substr(s, start), "-->")
+      if (end) s = substr(s, 1, start - 1) substr(s, start + end + 2)
+      else { if (s ~ /^ ? ? ?<!--/) { comment = 1; s = "" } break }
+    }
+    return s
+  }
   BEGIN {
     count = split(ENVIRON["PARTS"], lines, "\n"); optional = tolower(ENVIRON["OPTIONAL"])
     for (i = 1; i <= count; i++) { name = lines[i]; sub(/:.*/, "", name); known[tolower(name)] = i }
   }
-  { sub(/\r$/, ""); line = $0; gsub(/<!--[^>]*-->/, "", line) }
-  # Between two fences is code, such as the output of a command, where # begins no heading.
-  /^ ? ? ?(```|~~~)/ {
-    mark = substr($0, match($0, /[`~]/), 3)
-    if (fence == "") fence = mark; else if (fence == mark) fence = ""
-    next
+  { sub(/\r$/, ""); line = fence == "" ? visible($0) : $0 }
+  # Between two fences is code, such as the output of a command, where # begins no heading. The second fence is at least
+  # as long as the first and has nothing behind it. With a backtick behind the first, it is code within a line.
+  line ~ /^ ? ? ?(```|~~~)/ {
+    mark = line; sub(/^ +/, "", mark); sign = substr(mark, 1, 1)
+    size = 0; while (substr(mark, size + 1, 1) == sign) size++
+    behind = substr(mark, size + 1)
+    if (fence == "") {
+      if (sign == "~" || index(behind, "`") == 0) { fence = sign; least = size; next }
+    } else if (fence == sign && size >= least && behind ~ /^[ \t]*$/) { fence = ""; next }
   }
   # A part ends at the next heading that is not below its own.
-  fence == "" && /^#+[ \t]/ && !/^#######/ {
-    level = match($0, /[^#]/) - 1; title = heading(substr($0, level + 1))
+  fence == "" && line ~ /^ ? ? ?#+[ \t]/ && line !~ /^ *#######/ {
+    sub(/^ +/, "", line); level = match(line, /[^#]/) - 1; title = heading(substr(line, level + 1))
     if (title in known) { part = known[title]; top = level }
-    else if (index(title, optional) == 1) { part = "optional"; top = level }
+    else if (optional != "" && index(title, optional) == 1) { part = "optional"; top = level }
     else if (level <= top) { part = ""; top = 0 }
     next
   }

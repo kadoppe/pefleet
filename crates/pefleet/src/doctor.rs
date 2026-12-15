@@ -635,7 +635,7 @@ fn look_at_issue_check(engine: &Engine, probe: &Probe, report: &mut Report) {
     );
 }
 
-/// An extension for the whole queue and what it needs. No goal that is here needs it. Whether there is one that can run
+/// An extension for the whole queue and what it needs. No goal that is here needs it. Returns whether there is one that can run
 fn look_at_extension(
     engine: &Engine,
     probe: &Probe,

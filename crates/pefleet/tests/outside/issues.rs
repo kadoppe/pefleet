@@ -352,7 +352,7 @@ fn check(s: &Scene, script: &str) {
 fn a_check_of_issues_of_your_own_can_refuse_one() {
     play_on_one_terminal(|s| {
         tracker(s);
-        check(s, "printf 'No label\\033[2J\\n'; exit 20");
+        check(s, "printf 'No label\\342\\200\\256\\nNor text\\n'; exit 20");
         let checked = s.home().join("checked");
         // It never gets a text that does not count.
         let eve = json!({"id": "x:9", "name": "eve"});
@@ -362,12 +362,11 @@ fn a_check_of_issues_of_your_own_can_refuse_one() {
 
         says(s, "find", &issue(&json!({"text": "x"})).to_string());
         let said = s.refused(&format!("add a A {ADD}"));
-        let why = "no goal can be made from https://x.invalid/1: No label";
+        let why = "no goal can be made from https://x.invalid/1: No label\\u{202e}\n  Nor text";
         assert!(
             said.contains(why) && said.contains("(said by issue/form)"),
             "{said}"
         );
-        assert!(!said.contains('\u{1b}'), "{said}");
         let asked = r#"look {"issue":{"url":"https://x.invalid/1","title":"Broken","text":"x"}}"#;
         assert_eq!(read(&checked).trim(), asked);
         assert_eq!(queue(s)["goals"], json!([]));

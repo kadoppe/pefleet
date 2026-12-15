@@ -33,7 +33,7 @@ body:
     id: done
     attributes:
       label: Done when
-      description: How can somebody check that it is repaired? Leave this empty if it is enough that what you expected happens.
+      description: How can somebody check that it is repaired? If it is enough that what you expected happens, say so.
   - type: textarea
     id: scope
     attributes:

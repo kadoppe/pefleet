@@ -65,7 +65,7 @@ fn remark(settings: &Settings, issue: &Issue, id: &str) -> Result<Option<String>
         Answer::Person => told(format!(
             "no goal can be made from {}: {} (said by {name})",
             issue.url,
-            lines.join("\n")
+            lines.join("\n  ")
         )),
         Answer::Later | Answer::Broken => Ok(Some(format!(
             "Nobody has checked whether the issue says what a worker needs: {}",

@@ -1058,6 +1058,28 @@ test_issue_form_reads_headings() {
   # These are no headings.
   run_form $'Broken\n```text\n# Done when\nx\n```\n#Out of scope\nx\n**Already decided**\nx'; eq "Done when,Out of scope,Already decided" "$LACKS"
   run_form $'Broken\n~~~\n```\n# Done when\n~~~\n'"$PARTS"; eq 0 "$RC" "$OUT$ERR"
+  run_form $'Broken\n   ## **Done when**\nx\n## Out of scope\nx\n## Already decided\nx'; eq 0 "$RC" "$OUT$ERR"
+}
+
+# If the end of the code is not found, everything below it is missing.
+test_issue_form_finds_the_end_of_code() {
+  local code
+  for code in '```make test``` fails' $'````\n```\n````' $'```text\n```sh\n```' $'~~~ a`b\n~~~~'; do
+    run_form "$code"$'\nBroken\n'"$PARTS"; eq 0 "$RC" "$code: $OUT$ERR"
+  done
+}
+
+test_issue_form_does_not_read_comments() {
+  run_form $'Broken\n## Done when\n<!-- How can\n# somebody\ncheck it? -->\n## Out of scope\n<!-- a -> b --> <!-- c -->\n## Already decided\n<!-- why? --> x'
+  eq "Done when,Out of scope" "$LACKS"
+  # This one is only mentioned.
+  run_form $'The text `<!--` is shown\n'"$PARTS"; eq 0 "$RC" "$OUT$ERR"
+}
+
+test_issue_form_with_a_list_of_its_own() {
+  sed "s/^optional=.*/optional=''/" "$ROOT/extensions/issue/form" > "$T/form"
+  OUT=$(bash "$T/form" look <<<'{"issue": {"text": "### What happened?\nx"}}'); RC=$?
+  eq 10 "$RC"; ng grep -q "The problem" <<<"$OUT"
 }
 
 test_issue_form_without_a_proper_question() {
