@@ -3,6 +3,7 @@
 # If $STUB/gh-logged-out exists, auth status fails. If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is, and so does the call that creates a review.
 # Calls that begin with the text in $STUB/gh-silent succeed and print nothing to stdout.
 # If $STUB/gh-error exists, GitHub refuses pr view, pr close and the queries about pull requests, with the text in it as the reason.
+# If it is empty, they fail and only print the hint.
 #
 # Optional fields of a pull request, for api graphql:
 #   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
@@ -29,7 +30,8 @@
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 # The real one prints this in the environment of a coding agent, after some calls about a pull request. It is the last
-# thing on stderr, also behind an error. Not if the connection broke.
+# thing on stderr, and behind a refused merge too. Not if the connection broke. This one prints it after more calls than
+# gh 2.107 does, such as queries, so that no script relies on which ones these are.
 hint() {
   cat >&2 <<'END'
 hint: there is something else you could do:
@@ -41,7 +43,7 @@ END
 }
 [ "$1 ${2:-}" != "pr view" ] || trap hint EXIT
 [ ! -e "$STUB/gh-error" ] || case "$*" in *" --input -") ;; "pr view "*|"pr close "*|"api graphql "*)
-  trap hint EXIT; echo "gh: $(cat "$STUB/gh-error")" >&2; exit 1 ;;
+  trap hint EXIT; [ ! -s "$STUB/gh-error" ] || echo "gh: $(cat "$STUB/gh-error")" >&2; exit 1 ;;
 esac
 [ ! -e "$STUB/gh-silent" ] || case "$*" in "$(cat "$STUB/gh-silent")"*) exit 0 ;; esac
 prs="$STUB/gh.json"; [ -e "$prs" ] || echo '[]' > "$prs"

@@ -460,7 +460,8 @@ nonsense() {
 }
 # gh prints a hint behind the error, and that is not the reason. $1: the extension
 refused_by_github() {
-  echo "Not today" > "$STUB/gh-error"; run_ext "$1"; answers 30; eq "cannot ask GitHub: gh: Not today" "$OUT"; rm "$STUB/gh-error"
+  echo "Not today" > "$STUB/gh-error"; run_ext "$1"; answers 30; eq "cannot ask GitHub: gh: Not today" "$OUT"
+  : > "$STUB/gh-error"; run_ext "$1"; answers 30; eq "cannot ask GitHub: no answer" "$OUT"; rm "$STUB/gh-error"
 }
 
 test_github_conflicts_with_unexpected_answers() {
