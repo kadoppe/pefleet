@@ -35,7 +35,7 @@ Every file except `states.json`, `views.json`, `problems.json`, `insights.json`,
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
-| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
+| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions and followers there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
 | `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
@@ -76,7 +76,7 @@ and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
 
-`follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
+`follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. With `follow_approves` of `config`, an entry with `over` opens the gate if its `commit` is the one that `tips` has for the goal, where its branch is now. `name` is the follower, for the record. If something speaks against it, `next_move` has the reason in `held`, and an entry without its goal in `tips` is skipped. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
 
 A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
 if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
@@ -153,6 +153,7 @@ and at least one of these:
 | `tidy_next` | For each goal named: what cleaning up has to do next. `worktree` and `entry` are what may go, `nothing` is for goals that it leaves alone, `adopted` for work that was taken over. An object says why not now: `later` with the reason, or `needed` with the goals that name this one in `after` |
 | `branch_use` | For each goal named: which other goal uses its branch, `unfinished` or `done` |
 | `approved_at_the_end` | For each goal named: was the approval of a person its end, with nothing after it? |
+| `merged_commit` | For each goal named: the commit that a follower has found to be merged, if that has opened a gate since the last `reset`, or `null` |
 | `may_have_pushed` | For each goal named: was a step that it got to allowed to push? |
 | `kept_for_now` | For each goal named: was cleaning up tried too short a time ago to try it again? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |

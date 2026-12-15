@@ -332,6 +332,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ),
     ("attempts", Type::Object),
     ("reached", Type::Object),
+    ("turned_down", Type::Text),
     ("watching", Type::Table(&[("told", Type::Texts)])),
     ("check_state", Type::Table(&[("waits", Type::Number)])),
     ("check_run", Type::Keys(CHECK_RUN_KEYS)),

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::engine::{local_time, seconds};
 use crate::shown::visible;
 
-/// How much of what the conditions have said is shown
+/// How much of the reason is shown
 const LONG: usize = 120;
 
 const REMOVED: &str = "removed";
@@ -83,7 +83,7 @@ fn status<'a>(opening: &'a Opening) -> &'a str {
     opening.status.as_deref().unwrap_or(REMOVED)
 }
 
-/// What conditions say can fill the screen of a phone. `--json` has all of it.
+/// What conditions and followers say can fill the screen of a phone. `--json` has all of it.
 fn cut(said: &str) -> String {
     match said.char_indices().nth(LONG) {
         Some((end, _)) => format!("{}...", &said[..end]),

@@ -162,7 +162,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Finish { goal }
         }),
         "reset" => mark(engine, command, rest, "usage: reset <id>", |goal| {
-            Event::Reset { goal }
+            let commit = tip_if_known(engine, &goal);
+            Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
         "change" => change::run(engine, rest),
@@ -1076,9 +1077,18 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
             to: to.filter(|to| !to.is_empty()).map(String::from),
             by: by_cli(),
             stop: None,
-            commit: String::new(),
+            commit: tip_if_known(engine, id),
         },
     )
+}
+
+/// Where the branch of a goal is, or nothing. These commands also have to work if git or the goal is broken.
+fn tip_if_known(engine: &Engine, id: &str) -> String {
+    let queue = engine.store.read().ok();
+    let goal = queue.as_ref().and_then(|queue| queue.goal(id));
+    goal.map_or(String::new(), |goal| {
+        facts::branch_tip(&engine.settings, goal)
+    })
 }
 
 fn mark(

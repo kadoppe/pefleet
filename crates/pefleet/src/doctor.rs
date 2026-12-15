@@ -621,6 +621,13 @@ fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
 fn look_at_follower(engine: &Engine, probe: &Probe, queue: Option<&Queue>, report: &mut Report) {
     let settings = &engine.settings;
     if settings.follow.is_empty() {
+        if settings.kernel.follow_approves {
+            let why =
+                "PEFLEET_FOLLOW_APPROVES is on, but PEFLEET_FOLLOW is empty, so it opens no gate"
+                    .into();
+            let repair = "set PEFLEET_FOLLOW to the program that says what is merged, such as follow/github, or leave both out".into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
         return;
     }
     let repair =

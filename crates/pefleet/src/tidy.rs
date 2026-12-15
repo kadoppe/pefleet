@@ -2,7 +2,8 @@
 //! entry in the queue. Each pass looks at everything anew, so it also goes on with what another one has left half done.
 //!
 //! What cannot be proved to be merged stays. Without a person, a goal is over only if it is done and the workspace
-//! proves that its work has landed. `clean` is the word of a person, so after that the entry goes in any case, but the
+//! proves that its work has landed, or a follower has found its commit to be merged. The second is no proof for
+//! deleting the branch. `clean` is the word of a person, so after that the entry goes in any case, but the
 //! branch still needs the proof.
 
 use std::cell::RefCell;
@@ -25,8 +26,8 @@ use crate::store::Store;
 
 /// What cleaning up can do for a goal now
 pub enum Verdict {
-    /// Remove its worktree. The work is in the branch with this name.
-    Worktree { seen: Stamp, into: String },
+    /// Remove its worktree. `merged` says where the work is, as in `in main`.
+    Worktree { seen: Stamp, merged: String },
     /// Take it out of the queue.
     Entry { seen: Stamp, branch: Branch },
     /// It stays for now.
@@ -209,6 +210,7 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
                 started: text(goal, "base_commit"),
                 since: goal.begun_at(),
                 worktree: goal.text("worktree").map(Into::into),
+                merged: goal.merged_commit().map(String::from),
             })
             .collect();
         match settings.worktrees().landed(Path::new(repo), &works) {
@@ -279,6 +281,7 @@ fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(S
                 let by = format!("needed by {}", by.join(", "));
                 let why = match found {
                     Ok(Landed::In(proof)) => format!("in {}, {by}", proof.into),
+                    Ok(Landed::Said { into }) => format!("merged into {into}, {by}"),
                     _ => by,
                 };
                 stays(why, Wait::Person)
@@ -329,8 +332,13 @@ fn with_worktree(
     landed: Result<Landed, String>,
     too_early: bool,
 ) -> Verdict {
-    let proof = match landed {
-        Ok(Landed::In(proof)) => proof,
+    let merged = match landed {
+        // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
+        Ok(Landed::In(proof)) if !proof.has_commits && !goal.approved_at_the_end() => {
+            return by_hand("it has no commits");
+        }
+        Ok(Landed::In(proof)) => format!("in {}", proof.into),
+        Ok(Landed::Said { into }) => format!("merged into {into}"),
         Ok(Landed::NotYet { into }) => {
             let pushed = goal.may_have_pushed();
             return stays(format!("not in {into} yet"), Wait::Merge { pushed });
@@ -339,21 +347,16 @@ fn with_worktree(
         Ok(Landed::Unknown(why)) => return by_hand(&why),
         Err(why) => return stays(why, Wait::NoAnswer),
     };
-    // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
-    if !proof.has_commits && !goal.approved_at_the_end() {
-        return by_hand("it has no commits");
-    }
     if let Some(why) = goal.kept().filter(|_| too_early) {
         return stays(format!("kept: {why}"), Wait::Kept);
     }
-    let into = proof.into;
     let inside = || needed_inside(asking, goal);
     let used = busy(asking, goal).or_else(|| used(asking, goal));
     match used.or_else(inside) {
-        Some((why, wait)) => stays(format!("in {into}, {why}"), wait),
+        Some((why, wait)) => stays(format!("{merged}, {why}"), wait),
         None => {
             let seen = goal.stamp();
-            Verdict::Worktree { seen, into }
+            Verdict::Worktree { seen, merged }
         }
     }
 }
@@ -377,7 +380,7 @@ fn without_worktree(
                 return stays(format!("not in {into} any more"), Wait::Merge { pushed });
             }
             Ok(Landed::Unknown(why)) => return by_hand(why),
-            Ok(Landed::In(_) | Landed::NoBranch) | Err(_) => {}
+            Ok(Landed::In(_) | Landed::Said { .. } | Landed::NoBranch) | Err(_) => {}
         }
     }
     let branch = match landed {
@@ -405,6 +408,12 @@ fn without_worktree(
             let branch = goal.text("branch").unwrap_or_default();
             Branch::Keep(format!(
                 "it is not in {into}. To delete it: git branch -D {branch}"
+            ))
+        }
+        Ok(Landed::Said { into }) => {
+            let branch = goal.text("branch").unwrap_or_default();
+            Branch::Keep(format!(
+                "it was merged into {into}, but git cannot prove that. To delete it: git branch -D {branch}"
             ))
         }
         Ok(Landed::Unknown(why)) => Branch::Keep(why),
@@ -445,7 +454,7 @@ pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, 
         let text = match (verdict, kept) {
             (Verdict::Stays { why, .. }, _) => why,
             (_, Some(why)) => format!("kept: {why}"),
-            (Verdict::Worktree { into, .. }, None) => format!("in {into}, {next}"),
+            (Verdict::Worktree { merged, .. }, None) => format!("{merged}, {next}"),
             (Verdict::Entry { .. }, None) => next.into(),
         };
         (id, text)

@@ -228,7 +228,7 @@
     "change": {
       "a": {
         "set": {
-          "status": "waiting", "reserved": false, "step": 1, "nudges": 0,
+          "status": "waiting", "turned_down": "c2", "reserved": false, "step": 1, "nudges": 0,
           "feedback": [{"step": "try", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
         },
         "unset": ["gate_since"]
@@ -261,7 +261,7 @@
     "change": {
       "a": {
         "set": {
-          "status": "waiting", "reserved": false, "nudges": 0,
+          "status": "waiting", "turned_down": "c1", "reserved": false, "nudges": 0,
           "feedback": [{"step": "land", "from": "land", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
         }
       }
@@ -287,7 +287,7 @@
     "change": {
       "a": {
         "set": {
-          "status": "waiting", "reserved": false, "step": 0, "nudges": 0,
+          "status": "waiting", "turned_down": "c1", "reserved": false, "step": 0, "nudges": 0,
           "feedback": [{"step": "one", "from": "land", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
         }
       },
