@@ -428,15 +428,14 @@ impl Place {
         if self.main {
             return project_in(&self.cwd);
         }
-        let mut home = logical(&self.home);
-        if !home.ends_with(STATE) {
-            // It may be a link to such a directory.
-            home = fs::canonicalize(&home).unwrap_or(home);
+        let home = logical(&self.home);
+        let dir = above_state(&home);
+        if dir != home {
+            return project_in(dir);
         }
-        match home.parent() {
-            Some(above) if home.ends_with(STATE) => project_in(above),
-            _ => project_in(&home),
-        }
+        // It may be a link to such a directory.
+        let real = fs::canonicalize(&home).unwrap_or(home);
+        project_in(above_state(&real))
     }
 
     /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
@@ -624,6 +623,19 @@ fn first_on<'a>(
 fn itself(path: &Path) -> Option<(u64, u64)> {
     let about = fs::symlink_metadata(path).ok()?;
     Some((about.dev(), about.ino()))
+}
+
+/// The directory that a home belongs to, going by its path: that above a hidden one, such as `.pefleet`, `.state` or
+/// `.local/pefleet`. Any other home has a name of its own.
+fn above_state(home: &Path) -> &Path {
+    let is_hidden = |dir: &Path| {
+        let name = dir.file_name().unwrap_or_default();
+        name.to_string_lossy().starts_with('.')
+    };
+    let above = home.parent().filter(|above| is_hidden(above));
+    let dir = above.filter(|_| home.ends_with("pefleet")).unwrap_or(home);
+    let mut dirs = dir.ancestors();
+    dirs.find(|dir| !is_hidden(dir)).unwrap_or(home)
 }
 
 /// The name of a directory, whichever links lead there

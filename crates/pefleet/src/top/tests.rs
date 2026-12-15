@@ -4,7 +4,7 @@ use std::{mem, ptr, thread};
 
 use serde_json::{Value, json};
 
-use super::all::{merged, turns};
+use super::all::{merged, turns, whole_names};
 use super::choice::{Choice, Part, Person, Picture};
 use super::full::{
     self, AMBER, BG, BLUE, CYAN, DIM, EMBER, GRAY, GREEN, INK, LINE, Look, MID, PINK, RED, SPANS,
@@ -870,6 +870,23 @@ fn queues_of_the_same_name_are_told_apart() {
     let other = named("customer-data", "/work/data/.pefleet");
     let whole = ["customer-dashboard", "customer-data"];
     assert_eq!(names(&[&long, &other]), whole);
+    // Two in one project, also if that is called like the directory of the queue
+    let usual = named("pefleet", "/work/pefleet/.pefleet");
+    let local = named("pefleet", "/work/pefleet/.local/pefleet");
+    assert_eq!(
+        whole_names(&[&local, &usual]),
+        ["pefleet/.local", "pefleet"]
+    );
+    let copy = named("pefleet", "/copies/pefleet/.local/pefleet");
+    assert_eq!(
+        whole_names(&[&local, &copy]),
+        ["work/pefleet", "copies/pefleet"]
+    );
+    // One that is kept outside of its project
+    let kept = named("app", "/notes/x");
+    assert_eq!(whole_names(&[one, &kept]), ["one/app", "app"]);
+    let other = named("app", "/notes/y");
+    assert_eq!(whole_names(&[&kept, &other]), ["app/x", "app/y"]);
     // A home beside the one that is in a directory of its name
     let beside = named("app", "/work/one/app");
     let all = names(&[one, &beside]);

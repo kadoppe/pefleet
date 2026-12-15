@@ -332,6 +332,11 @@ fn the_project_has_the_name_of_its_directory() {
     // Not from the current directory, which says nothing about the queue
     assert_eq!(name("linked", Some("../repo/.pefleet")), "pefleet: repo");
     assert_eq!(name("linked", Some("../notes/mine")), "pefleet: mine");
+    for hidden in [".local/pefleet", ".state"] {
+        let home = format!("../repo/{hidden}");
+        assert_eq!(name("linked", Some(&home)), "pefleet: repo", "{hidden}");
+    }
+    assert_eq!(name("linked", Some("../notes/pefleet")), "pefleet: pefleet");
     queue(&top.join("repo/.pefleet"));
     symlink("repo/.pefleet", top.join("state")).unwrap();
     assert_eq!(name("linked", Some("../state")), "pefleet: repo");

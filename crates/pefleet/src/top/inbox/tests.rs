@@ -288,6 +288,34 @@ fn what_is_wrong_with_a_queue_is_said() {
 }
 
 #[test]
+fn the_name_of_a_queue_is_there_as_a_whole_or_not_at_all() {
+    let label = |queue: &str, size| {
+        let mut view = View::new(size);
+        view.objects[0]["queue"]["name"] = queue.into();
+        view.chosen()
+    };
+    let long = "customer-dashboard";
+    assert_eq!(
+        label("customer-portals", (140, 40)),
+        "customer-portals/sear~"
+    );
+    assert_eq!(label(long, (80, 40)), "customer-dashboard/search");
+    assert_eq!(label(long, (100, 40)), "…/search");
+    assert_eq!(label("a-project-with-a-long-name", (50, 14)), "…/search");
+}
+
+#[test]
+fn two_queues_of_one_project_are_told_apart() {
+    let mut view = View::new((140, 40));
+    view.objects[0]["queue"] = json!({"name": "web", "home": "/home/ada/web/.local/pefleet"});
+    view.objects[1]["queue"] = json!({"name": "web", "home": "/home/ada/web/.pefleet"});
+    let text = view.text();
+    assert!(text.contains(" ! web: no daemon"), "{text}");
+    assert!(text.contains("▌web/.local/search "), "{text}");
+    assert!(text.contains(" web/import "), "{text}");
+}
+
+#[test]
 fn a_worker_at_a_dialog_needs_no_card() {
     let mut view = View::new((140, 40));
     let entry = &mut view.entries(0)[0];
@@ -536,8 +564,8 @@ fn an_answer_stays_in_the_list_until_it_is_over() {
     let text = view.text();
     for what in [
         "3 need you, 2 first",
-        " ANSWERED ",
-        " DONE ",
+        " YOU HAVE ANSWERED ",
+        " CLOSED WITH A REPORT ",
         "12s ago. Not read yet.",
         "Answered in another inbox (inbox t1 (pid 2)). Not here.",
         "u take back",

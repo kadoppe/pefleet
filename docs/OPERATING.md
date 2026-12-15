@@ -10,7 +10,7 @@ You can let an agent add goals, report how they are going, and ask you for decis
 pefleet orchestrate
 ```
 
-- **It has a name that you can find:** `pefleet: ` and the directory of the project, such as `pefleet: my-project`. It is in the list of sessions, and in Herdr and Rex the tab gets it too. `PEFLEET_ORCHESTRATE_NAME` sets another one. The tab keeps the name after the session has ended.
+- **It has a name that you can find:** `pefleet: ` and the [name of the project](REPORTS.md#several-queues), such as `pefleet: my-project`. It is in the list of sessions, and in Herdr and Rex the tab gets it too. `PEFLEET_ORCHESTRATE_NAME` sets another one. The tab keeps the name after the session has ended.
 - **There is one for each queue.** If a session with this name is running, pefleet says where and starts nothing. If one has ended, it goes on. For an empty conversation, type `/clear` in the session. It keeps the name.
 - **Anything else you type goes to Claude Code,** for example `pefleet orchestrate --model opus "How is it going?"`. The settings for the workers, such as `PEFLEET_AGENT_ARGS`, do not count here. For another name, use the setting and not `--name`, because pefleet looks for the one of the setting. An `--append-system-prompt` of your own takes the place of what pefleet tells the agent.
 - **It starts in the main checkout,** or in the current directory if you have set `PEFLEET_HOME` or are outside of a repository. It knows where the queue is and that `pefleet help` lists the commands. What it may do without asking is up to your settings for Claude Code.
@@ -250,7 +250,8 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 The text is a **card**, which the agent that looks after the queue writes [with `pefleet card`](#writing-a-card). A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 - **On a wide terminal,** from 100 columns on, the list is beside the text. On a narrower one, it is above. Below 60 columns or 16 lines, there is only the list, and enter opens the text. At least 40 columns and 8 lines are needed.
-- **The order:** first what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. Within both groups, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
+- **The order:** first, under NEEDS YOU FIRST, what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. The rest is under NEEDS YOU. Within both groups, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading.
+- **The names:** with several queues, the name of the project comes before that of the goal, as in `web/search`. Where there is no room for it, the list has `…/search`, and the text of the entry the whole name. [Several queues](REPORTS.md#several-queues) says where the name comes from.
 - **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), and `q` leaves.
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
@@ -281,7 +282,7 @@ After yes, no and an option, pefleet asks once more. Enter sends, and any other 
 
 **At a gate, only a text goes to the agent.** Say yes or no in the chat, or with `pefleet approve` and `pefleet reject`.
 
-**What becomes of it.** The entry moves to ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under DONE for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
+**What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
 
 **Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards, as it can also run `pefleet approve`.
 
