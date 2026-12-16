@@ -189,13 +189,13 @@ fn a_preview_of_a_pipeline_needs_no_goal_and_no_queue() {
         s.repository();
         fs::remove_dir_all(s.home()).unwrap();
         let shown = s.run("preview --pipeline full-pr --step impl");
-        has(&shown, "The request for step 3/7 impl of try.");
+        has(&shown, "The request for step 4/8 impl of try.");
         has(&shown, "\n# the goal\n  (the prompt of the goal)\n");
         has(&shown, "(branch pefleet/try)");
         has(&shown, GROUND_RULES);
         has(
             &s.run("preview --pipeline full-pr"),
-            "step 1/7 requirements",
+            "step 1/8 requirements",
         );
         has(
             &s.run("preview --pipeline full-pr --step pr"),
