@@ -2005,7 +2005,10 @@ points above hold for a question as well, with these differences:
 - **It comes back through `pefleet card`,** because that is the one command that workers may run without asking.
 - **The question is a quotation in the request,** and no instruction. Instructions count over everything else and can allow a push.
 - **The worker does not choose for the person.** If they have to decide, it is told to say so first. Nothing checks that, so the answer
-  stands there as the word of the worker.
+  stands there as the word of the worker. Nearly every question can be read as one for the person, so the request says which are: only a
+  choice between ways that they would have to live with. Others get an answer.
+- **The answer is short,** also with options, because the person reads it between other things that wait. Only the request asks for that.
+  No program judges the length below the limit of 4,000 characters, because a longer answer can be right.
 - **The question goes before the card,** because somebody waits for it.
 
 Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
