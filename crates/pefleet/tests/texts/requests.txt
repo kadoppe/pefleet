@@ -441,7 +441,7 @@ This is an errand, not a step of the goal. The goal waits for a person at the ga
 > Or that?
 
 --- Your answer ---
-Look at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
+Look at the work again before you answer, and do not rely on what you remember. First answer in one to three sentences, with the reason. Add more only if the answer would be wrong or misleading without it, such as what you do not know. If the person has to decide, the options may take more than three sentences. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --answer - <<'ANSWER'
 your answer
@@ -477,7 +477,7 @@ Notes about it, such as a design, can be in DIR/home/goals/a. Read what you need
 > Or that?
 
 --- Your answer ---
-Look at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
+Look at the work again before you answer, and do not rely on what you remember. First answer in one to three sentences, with the reason. Add more only if the answer would be wrong or misleading without it, such as what you do not know. If the person has to decide, the options may take more than three sentences. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --answer - <<'ANSWER'
 your answer

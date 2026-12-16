@@ -60,7 +60,8 @@ const ALONE: &[&str] = &[
     "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
 ];
 
-/// The commands after which something is going to happen that somebody has to hear of
+/// The commands after which something is going to happen that somebody has to hear of. `ask` is one of them only with a
+/// question.
 const MOVES_GOALS: &[&str] = &["add", "approve", "ask", "reject", "continue", "accept"];
 
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
@@ -153,8 +154,10 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         Err(Failure::Exit(_)) => !engine.settings.stopped(),
         Err(_) => false,
     };
+    let moves_goals =
+        MOVES_GOALS.contains(command) && !(*command == "ask" && ask::only_shows(rest));
     if has_moved
-        && MOVES_GOALS.contains(command)
+        && moves_goals
         && let Some(hint) = wait::hint(&engine)
     {
         complain(&hint);
