@@ -44,6 +44,17 @@ Each takes the ID of one goal, where it is about a goal.
 - **A repair** of something that did not do what its page says.
 - **A change that another program or a security hole leaves no choice about.** Then the section of that version in the [changelog](../CHANGELOG.md) begins with what you have to do.
 
+## Which number goes up
+
+The headings in the [changelog](../CHANGELOG.md) decide it:
+
+| What the version brings | Example |
+|---|---|
+| Only something under "Fixed" | 0.14.0 → 0.14.1 |
+| Anything under "What you have to do", "Added" or "Changed" | 0.14.1 → 0.15.0 |
+
+So the number in the middle goes up often, and that alone does not mean that you have to do something. If you do, the section of the version begins with "What you have to do". A person decides when the first number goes up, and 1.0 [removes nothing](#what-you-can-rely-on) of what is promised here.
+
 ## Not yet
 
 These can still change. They get the promise once they have proved themselves.
