@@ -257,7 +257,13 @@ To try the workflow "Release" without a release, start it by hand on GitHub. It 
 - `read` says that you have read what people have to do after the update. Without it, a version with such a section stops.
 - `again` is for a second release on the same day.
 
-The variable `RELEASE_HOLD` stops it, with the reason that you give: `gh variable set RELEASE_HOLD --body "wait for the new driver"`, and later `gh variable delete RELEASE_HOLD`. If the run fails, its summary says why. If it says that `main` has the version and it is not published, open that run and click on "Re-run failed jobs". Afterwards, run `git pull --no-rebase`, because GitHub has made commits that you do not have.
+The variable `RELEASE_HOLD` stops it, with the reason that you give: `gh variable set RELEASE_HOLD --body "wait for the new driver"`, and later `gh variable delete RELEASE_HOLD`. It is read at the beginning and once more before the landing.
+
+If the run stops, its summary says why. If a build or a test fails, see the log of that job. Change nothing in `.github/workflows/` on GitHub while it runs: the release stops then, because GitHub lets no workflow release a commit whose workflows differ from those in `main`.
+
+If it says that `main` has the version and it is not published, open that run and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, publish the draft yourself. It is complete by then.
+
+Afterwards, run `git pull --no-rebase`, because GitHub has made commits that you do not have.
 
 ## Files
 

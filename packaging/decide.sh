@@ -20,7 +20,7 @@ if [ "$published" != true ]; then
   # packaging/commit.sh has put the address of its run below the subject
   run=$(git log -1 --format=%b --grep="^Release $version\$" "$base" | sed -n 's|.*\(https://[^ ]*/actions/runs/[0-9]*\).*|\1|p')
   if [ -n "$run" ]; then
-    todo="Open $run and click on \"Re-run failed jobs\"."
+    todo="Open $run and click on \"Re-run failed jobs\". If that does not help, publish the draft yourself: gh release edit v$version --draft=false --latest"
   else
     todo="Look at the runs of the workflow \"Release\" and at the drafts."
   fi

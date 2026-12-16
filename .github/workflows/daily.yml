@@ -143,6 +143,7 @@ jobs:
         env:
           VERSION: ${{ needs.decide.outputs.version }}
           COMMIT: ${{ needs.prepare.outputs.commit }}
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}   # somebody may have set it during the build
       - run: packaging/branch.sh release/next
         continue-on-error: true   # the version is out, and the next release begins this branch anew
 

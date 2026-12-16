@@ -54,6 +54,8 @@ case "$how" in
   refuse) fails 502 "Bad Gateway" ;;
   *) eval "$how" >&2 ;;
 esac
+# The token of a workflow may not do it if the workflows of the commit are not those of main
+may_release() { [ "$(g rev-parse "$1:.github/workflows")" = "$(g rev-parse main:.github/workflows)" ] || fails 403 "Resource not accessible by integration"; }
 change() { jq "$@" "$STUB/releases.json" > "$STUB/new.json" && mv "$STUB/new.json" "$STUB/releases.json"; }
 
 case "$call" in
@@ -63,6 +65,8 @@ case "$call" in
     answer=$(g for-each-ref --format='{"ref": "%(refname)", "object": {"sha": "%(objectname)"}}' "refs/${path#git/matching-refs/}*" | jq -s .) ;;
   "GET commits/"*"/status?"*) answer=$(jq '{statuses: .}' "$STUB/statuses.json") ;;
   "GET commits/"*) answer=$(jq -n --arg sha "$(g rev-parse "${path#commits/}^{commit}")" '{$sha}') ;;
+  "GET contents/.github?ref="*)
+    answer=$(jq -n --arg sha "$(g rev-parse "${path#*=}:.github/workflows")" '[{name: "ISSUE_TEMPLATE", sha: "1"}, {name: "workflows", $sha}]') ;;
   "GET compare/"*)
     one="${path#compare/}"; two="${one#*...}"; one="${one%%...*}"
     case "$(g rev-list --count "$one..$two") $(g rev-list --count "$two..$one")" in
@@ -104,6 +108,7 @@ case "$call" in
     answer="{\"data\": {\"createCommitOnBranch\": {\"commit\": {\"oid\": \"$made\", \"tree\": {\"oid\": \"$tree\"}, \"signature\": {\"isValid\": true}}}}}" ;;
   "release create "*" --repo ada/tool --draft --target "*)
     answer=""; tag="$3"; target="$8"
+    may_release "$target"
     while [ "$1" != --notes-file ]; do shift; done
     notes=$(cat "$2"); shift 2
     ls "$@" > /dev/null
@@ -112,6 +117,7 @@ case "$call" in
       '. + [{id: (map(.id) | max + 1), tag_name: $tag, draft: true, published_at: null, $target, $notes, $files}]' ;;
   "release edit "*" --repo ada/tool --draft=false --latest")
     answer=""
+    may_release "$(jq -r --arg tag "$3" '.[] | select(.tag_name == $tag) | .target' "$STUB/releases.json")"
     change --arg tag "$3" 'map(if .tag_name == $tag then .draft = false | .published_at = (now | todate) else . end)'
     target=$(jq -r --arg tag "$3" '.[] | select(.tag_name == $tag) | .target' "$STUB/releases.json")
     g rev-parse -q --verify "refs/tags/$3" > /dev/null || g update-ref "refs/tags/$3" "$target" ;;
@@ -163,6 +169,7 @@ impl Scene {
             &mine.join("CHANGELOG.md"),
             "# Changelog\n\n## 0.1.0 - 2026-01-31\n\n### Added\n\n- Everything.\n",
         );
+        write(&mine.join(".github/workflows/a.yml"), "a workflow");
         if !changes.is_empty() {
             write(&mine.join("changelog.d/a b.md"), changes);
         }
@@ -264,6 +271,20 @@ impl Scene {
         commit
     }
 
+    /// `main` has this commit, and a change of a workflow after it
+    fn push_merged(&self, commit: &str) {
+        let theirs = self.dir.join("theirs");
+        run_git(&self.dir, &["clone", "-q", "github", "theirs"]);
+        run_git(&theirs, &["merge-base", "--is-ancestor", commit, "HEAD"]);
+        self.push(".github/workflows/a.yml", "another one");
+    }
+
+    /// `main` is the one from before, with a file that somebody has pushed there
+    fn push_over(&self, file: &str, text: &str) -> String {
+        self.github(&["update-ref", "refs/heads/main", &self.base]);
+        self.push(file, text)
+    }
+
     fn decide(&self, more: &[(&str, &str)]) -> Said {
         self.run("decide.sh", &[&self.base], more)
     }
@@ -315,17 +336,14 @@ impl Scene {
 }
 
 /// A release that was published this many hours ago
-fn release(id: u32, tag: &str, hours: i64) -> Value {
-    json!({"id": id, "tag_name": tag, "draft": false, "published_at": ago(hours * 3600)})
+fn release(id: u32, tag: &str, hours: u32) -> Value {
+    let published = jq(&format!("now - {hours} * 3600 | todate"));
+    json!({"id": id, "tag_name": tag, "draft": false, "published_at": published})
 }
 
-/// The time this many seconds ago, as GitHub writes it
-fn ago(seconds: i64) -> String {
-    let mut jq = Command::new("jq");
-    let output = jq
-        .args(["-nr", &format!("now - {seconds} | floor | todate")])
-        .output()
-        .unwrap();
+fn jq(program: &str) -> String {
+    let output = Command::new("jq").args(["-nr", program]).output().unwrap();
+    assert!(output.status.success(), "{program}: {output:?}");
     String::from_utf8(output.stdout).unwrap().trim_end().into()
 }
 
@@ -373,17 +391,14 @@ fn without_anything_to_do_the_night_ends_well() {
 #[test]
 fn today_is_a_day_in_japan() {
     let here = Scene::new(ADDED);
-    let seconds = r"(now | floor + 9 * 3600) % 86400";
-    let output = Command::new("jq").args(["-n", seconds]).output().unwrap();
-    let since_midnight: i64 = String::from_utf8(output.stdout)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    for (seconds, code) in [(since_midnight - 2, 10), (since_midnight + 2, 0)] {
-        let published =
-            json!({"id": 1, "tag_name": "v0.1.0", "draft": false, "published_at": ago(seconds)});
-        here.json("releases", json!([published]));
+    // The last midnight there, once, so that it stays the same however long this takes
+    let midnight = "now + 9 * 3600 | floor | . - . % 86400 - 9 * 3600";
+    for (second, code) in [("+ 1", 10), ("- 1", 0)] {
+        let published = jq(&format!("({midnight}) {second} | todate"));
+        here.json(
+            "releases",
+            json!([{"id": 1, "tag_name": "v0.1.0", "draft": false, "published_at": published}]),
+        );
         assert_eq!(here.decide(&[]).code, code, "{published}");
     }
 }
@@ -518,7 +533,9 @@ fn waiting_for_ci_has_an_end() {
     );
     // It was started for what main has by now
     here.json("runs", json!([[]]));
-    here.stops(&wait("1"), "Probably main has moved on");
+    let at_once = [("CI_APPEAR", "0")];
+    let said = here.run("wait-for-ci.sh", &[&here.base], &at_once);
+    here.stops(&said, "Probably main has moved on");
     assert_eq!(here.changes().len(), 1);
 
     // No answer is not "there is no run", and one that comes late is early enough
@@ -724,6 +741,96 @@ fn a_conflict_leaves_main_as_it_was_and_no_draft() {
     assert_eq!(here.github(&["tag"]), "");
 }
 
+/// GitHub refuses then, also if the same run is repeated.
+#[test]
+fn other_workflows_in_main_end_the_release_before_it_lands() {
+    for during_the_upload in [false, true] {
+        let here = Scene::new(ADDED);
+        let commit = here.prepared();
+        let theirs = here.push(".github/workflows/a.yml", "another one");
+        if during_the_upload {
+            here.github(&["update-ref", "refs/heads/main", &here.base]);
+            here.trouble(&[
+                "GET git/matching-refs/tags\t:",
+                &format!("GET git/matching-refs/tags\tg update-ref refs/heads/main {theirs}"),
+            ]);
+        }
+        here.stops(&here.land(&commit), "main has got other workflows");
+        assert!(here.summary().contains("Start a new run"));
+        assert_eq!(here.github(&["rev-parse", "main"]), theirs);
+        assert_eq!(here.releases().len(), 1);
+    }
+}
+
+/// Once the version is in `main`, the draft is the only thing that a person can still publish.
+#[test]
+fn a_complete_draft_is_kept() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.trouble(&["release edit\trefuse"; 3]);
+    here.stops(
+        &here.land(&commit),
+        "gh release edit v0.2.0 --draft=false --latest",
+    );
+    here.push_merged(&commit);
+    let draft = here.releases().pop();
+    here.stops(&here.land(&commit), "it is not published");
+    assert_eq!(here.releases().pop(), draft);
+}
+
+#[test]
+fn a_release_that_a_person_has_published_still_gets_into_main() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.trouble(&["PATCH git\trefuse"; 3]);
+    here.stops(&here.land(&commit), "could not be brought into main");
+    let mut releases = here.releases();
+    releases[1]["draft"] = false.into();
+    here.json("releases", json!(releases));
+    here.github(&["tag", "v0.2.0", &commit]);
+    let said = here.land(&commit);
+    assert_eq!(said.code, 0, "{}", said.err);
+    here.is_out(&commit);
+
+    let theirs = here.push_over("Cargo.toml", "something else");
+    here.stops(
+        &here.land(&commit),
+        "v0.2.0 is published, but it has a conflict with main",
+    );
+    assert_eq!(here.github(&["rev-parse", "main"]), theirs);
+}
+
+#[test]
+fn a_hold_that_was_set_during_the_build_stops_the_landing_but_not_the_publishing() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    let dist = here.dir.join("dist");
+    let words = ["0.2.0", &*commit, dist.to_str().unwrap()];
+    let hold = [("RELEASE_HOLD", "wait")];
+    here.stops(
+        &here.run("land.sh", &words, &hold),
+        "RELEASE_HOLD is set: wait",
+    );
+    assert!(here.changes().is_empty());
+    here.trouble(&["release edit\trefuse"; 3]);
+    here.stops(&here.land(&commit), "it is not published");
+    assert_eq!(here.run("land.sh", &words, &hold).code, 0);
+    here.is_out(&commit);
+}
+
+#[test]
+fn a_tag_that_somebody_sets_during_the_upload_stops_the_landing() {
+    let here = Scene::new(ADDED);
+    let commit = here.prepared();
+    here.trouble(&[&format!(
+        "release create\tg update-ref refs/tags/v0.2.0 {}",
+        here.base
+    )]);
+    here.stops(&here.land(&commit), "The tag v0.2.0 is at");
+    assert_eq!(here.github(&["rev-parse", "main"]), here.base);
+    assert_eq!(here.releases()[1]["draft"], true);
+}
+
 /// Wherever GitHub stops answering, the same again finishes the release.
 #[test]
 fn a_landing_that_was_interrupted_is_finished_by_the_next_run() {
@@ -842,6 +949,9 @@ fn steps_with_tests(workflow: &str) -> Vec<(String, BTreeSet<String>)> {
             continue;
         }
         let indent = line.len() - text.len();
+        // In another form, this would not see them
+        assert!(text == "env:" || !text.contains("env:"), "{line}");
+        assert!(!text.contains("GITHUB_ENV"), "{line}");
         if env_at.is_some_and(|at| indent <= at) {
             env_at = None;
         }

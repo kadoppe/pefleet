@@ -3,7 +3,8 @@
 # has pushed. If the first attempt is not green, it repeats the whole run once, because sometimes there is no machine.
 # How often there was an attempt is known to GitHub, so somebody who asks again later does not repeat it once more.
 # Exit codes: 0 green, anything else it is not, or there is no answer.
-# CI_LOOK_EVERY and CI_WAIT are seconds. The latter counts for each attempt.
+# CI_LOOK_EVERY, CI_WAIT and CI_APPEAR are seconds: between two looks, for each attempt, and until a run that was
+# started is there.
 # Usage: GITHUB_REPOSITORY=owner/name packaging/wait-for-ci.sh <commit>
 set -euo pipefail
 
@@ -12,7 +13,7 @@ base="$1"
 cd "$(dirname "$0")/.."
 . packaging/github.sh
 every="${CI_LOOK_EVERY:-30}" wait="${CI_WAIT:-5400}"
-to_appear=$((wait < 600 ? wait : 600))
+to_appear="${CI_APPEAR:-600}"
 
 # The newest run. One for a pull request has tested something else: the commit merged into its base.
 look() {
