@@ -20,6 +20,7 @@
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, `--ascii` uses only characters that every terminal has, and `--terminal-colors` the [colors of your terminal](REPORTS.md#the-queue-on-the-whole-screen). See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
 | `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted |
 | `card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
+| `card --ask ID`, `card --ask --all` | Have the worker of a goal at a gate [write the card](OPERATING.md#asking-the-worker-for-a-card) that is missing there, or those of all such goals |
 | `card --take NAME [--again]`, `card --take --goal ID [--again]` | Print [the answer of the person](OPERATING.md#reading-an-answer) as JSON, once |
 | `card NAME --to PROGRAM [--with ID] [--from TEXT] FILE`, `card --take NAME --to PROGRAM`, `card --state NAME` | For [a program that asks](EXTENSIONS.md#asking-a-person) and reads the answer itself: ask, read the answer as often as it wants, and print whether there is one, without using it up |
 | `state [--span 3h] [--work] [--all]` | Print everything about the queue as one JSON object, or with `--all` one for each of [your queues](REPORTS.md#several-queues). See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
@@ -32,7 +33,7 @@
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
-| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
+| `continue <id> [text]` | Resume a parked goal, or let one that waits for the end of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) try again now. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
 | `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
@@ -168,8 +169,10 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](REPORTS.md#tokens) |
-| `errand`, `errands` | The errand the worker is on, and all errands with their keys and results. `launched_at` is there if the errand needed a new worker, and `null` while that starts. `new_worker` marks such an errand in `errands` |
+| `errand`, `errands` | The errand the worker is on, and all errands with their keys and results. `launched_at` is there if the errand needed a new worker, and `null` while that starts. `new_worker` marks such an errand in `errands`. `kind` is `card` if it is for [the card](OPERATING.md#asking-the-worker-for-a-card), and `commit` is where the branch was then |
+| `card_wish`, `card_failed` | That somebody has asked for the card of this gate (`at`), since when the worker cannot be asked (`tried_at`), and whether one about older work is to be written again (`again`). Or when and why there is none, with the `commit` at which the errand began until pefleet has compared the branch with it. Both go when the goal leaves the gate |
 | `failed_start` | Why the worker could not start, if that [may pass](TROUBLESHOOTING.md#an-agent-that-does-not-start), and when the other attempt is due (`again_at`). Without `again_at`, that attempt has begun. It goes when the worker is there or the goal is parked |
+| `usage_limit` | The [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) that the worker has met with the request in `token`: since when the goal waits (`since`), the time of the agent's record (`at`), the end if the agent has said one (`until`), when the worker is told to carry on (`again_at`, absent once it was told), how many tries have failed (`tries`), and `over` if another goal has shown that the limit is over. `agent` stands for the program and its arguments without naming them |
 | `new_worker` | `true` from the moment an errand needs a new worker until a request has arrived there |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves) or a [follower](OPERATING.md#gates-that-open-after-the-merge), also the commit and what they said |
@@ -182,12 +185,13 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, there are six more keys of pefleet:
+Beside `goals`, there are seven more keys of pefleet:
 
 - `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version [notifies you once](OPERATING.md#the-daemon) and does nothing until it is [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `disk` says why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left: the `path` that is on that disk, the `limit` in bytes, and since when (`since`). `told_at` is when you were last notified. It is there alone once there is enough room.
+- `usage_limit` says in `told` when you were last notified of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit), and of which end, for each kind of agent. Whether a limit holds is not in there, but follows from the goals.
 - `follow` says when the [follower](OPERATING.md#who-has-the-next-move) was last asked (`at`), and why it was broken the last time (`broken`), if it was.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
 
@@ -216,25 +220,52 @@ git config pefleet.home ../notes/pefleet
 - Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
 
+### Trying things in a sandbox
+
+To try pefleet, a setting or an extension without touching your queues, set `PEFLEET_SANDBOX` to an existing directory. Every command and the daemon then keep everything of pefleet's in there:
+
+```bash
+mkdir /tmp/try && cd /tmp/try
+export PEFLEET_SANDBOX=$PWD
+pefleet init && pefleet inbox    # SANDBOX /tmp/try: queues outside of it are not shown
+```
+
+| What | Where it is in a sandbox |
+|---|---|
+| The queue and the files beside it | `.pefleet` in the sandbox. git is not asked for another place. `PEFLEET_HOME` can name one, also for a second queue, but only in the sandbox. A queue that was not created in a sandbox is refused, also a copy |
+| What your queues share: the [list of queues](REPORTS.md#several-queues) and the [cards](OPERATING.md#writing-a-card) | `state` |
+| Notifications | lines in `notifications.log`. Only a program in `PEFLEET_NOTIFY` whose path is in the sandbox is called instead |
+| Temporary files of pefleet | `tmp` |
+| Transcripts of the agent | `projects`. `PEFLEET_TRANSCRIPT_ROOT` can name another place, also one outside |
+
+- **What leads out is refused,** and the message says what it is: one of the paths in the settings, or a goal in a repository outside. So clone a repository into the sandbox to try goals with it. A queue with a goal from outside is not used at all, because cleaning up would delete a branch there. A `pefleet.conf` from outside never runs.
+- **Name the terminal for the workers** with `PEFLEET_BACKEND`. Without it, `start`, `run`, `tick` and `adopt` are refused, because the terminal is the real one, also in a sandbox.
+- `inbox`, `top`, `check` and `doctor` say that you are in a sandbox, and commands to copy begin with the variable. It cannot be set in `pefleet.conf`.
+- **It is no protection.** It separates what pefleet itself reads and writes, and keeps its own calls of git out of a repository around the sandbox. A worker, a check or a setup command can do there what it can do everywhere. Workers do not get the variable. Their request names it in the command for [their card](OPERATING.md#writing-a-card), but a worker that calls pefleet in another way uses your real queues.
+- **Take a new directory.** The variable must not be empty, and the directory cannot be one around the list of your real queues. The main checkout of a repository with a real queue does not work either: pefleet refuses that queue.
+- An older pefleet ignores the variable. `pefleet help` names it if yours knows it.
+- To end it, stop its daemon with `pefleet stop`, `unset PEFLEET_SANDBOX` and delete the directory.
+
 ## Settings
 
 Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
 **Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` give a hint for such a line if it begins with the name of a setting and has nothing but plain words after it. This works for most of the settings below. They do not find every such line, for example not `export PEFLEET_WORKTREE_SETUP=npm ci`, one with `&&` or quotes in it, or one whose second word is `exec`, which ends pefleet before it can say anything. If you do want to run a command with such a variable, write `env` before the line.
 
-A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
+A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` and `PEFLEET_SANDBOX` can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | **General** | | |
 | `PEFLEET_HOME` | `.pefleet` in the main checkout | [Where pefleet keeps its state](#where-the-state-is) |
+| `PEFLEET_SANDBOX` | not set | A directory in which you [try things](#trying-things-in-a-sandbox), away from your queues |
 | `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
 | `PEFLEET_PROJECT` | `1` | Use what the [project brings for pefleet](TEAM.md#sharing-with-a-team), once you have allowed it. With `0`, it is ignored |
 | `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time. Steps with `past_limit` and one [urgent](CONCEPTS.md#putting-a-goal-first) goal can begin beyond that. With `0`, no goal starts or resumes |
 | `PEFLEET_MIN_FREE_GB` | `5` | With fewer GB free on a disk that goals use, [no new goal starts](OPERATING.md#when-little-disk-space-is-left). A whole number. `0` switches this off |
-| `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time. With `0`, watchers still run, but no worker gets an errand |
+| `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time, also those for [a card](OPERATING.md#asking-the-worker-for-a-card). With `0`, watchers still run, but no worker gets an errand |
 | `PEFLEET_ERRAND_NEW_WORKER` | `0` | With `1`, an errand of a goal at a gate starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone) if the old one is gone. It may push if an earlier step was allowed to |
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |
@@ -247,6 +278,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](GATES.md#gates-that-open-by-themselves). With `0`, every gate waits for a person, also with `PEFLEET_FOLLOW_APPROVES=1` |
 | `PEFLEET_TRACKER` | empty | The program that asks about [issues](ISSUES.md#switching-it-on), such as `tracker/github`. Empty means that there are none. The settings of that program are on the same page |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people [whose issues count](ISSUES.md#whose-text-counts), separated by blanks. Empty means nobody |
+| `PEFLEET_ISSUE_CHECK` | `issue/form` | The program that says [what an issue lacks](ISSUES.md#what-an-issue-should-say) when a goal is made from it with `--from`. `0` switches it off. A project cannot set this, but can [replace the program](ISSUES.md#a-check-of-your-own) |
 | `PEFLEET_FOLLOW` | empty | The program that says [who has the next move](OPERATING.md#who-has-the-next-move) at the gates, such as `follow/github`. Empty means that nobody asks. A project cannot set it |
 | `PEFLEET_FOLLOW_APPROVES` | `0` | Open a gate [once the follower says that everything is merged](OPERATING.md#gates-that-open-after-the-merge). Does nothing without `PEFLEET_FOLLOW`. A project cannot set it |
 | `PEFLEET_GITHUB_MERGE_BOTS`, `PEFLEET_GITHUB_MERGE_METHOD`, `PEFLEET_GITHUB_MERGE_UNCHECKED` | empty, empty, `0` | What has to be true before a pull request [is merged](OPERATING.md#merging-what-you-have-allowed) with `github/merge`. A project cannot set them |

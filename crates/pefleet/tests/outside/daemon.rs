@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::common::{read, root, script};
-use crate::scene::{Scene, play_on_one_terminal, play_with_fake_clock};
+use crate::scene::{Scene, play_on_one_terminal, play_outside_of_a_sandbox, play_with_fake_clock};
 
 #[test]
 fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
@@ -253,7 +253,7 @@ fn warns_that_nobody_hears(s: &mut Scene, goals: &[&str], program: &str, reasons
 
 #[test]
 fn a_missing_program_for_notifications_is_in_the_log_once() {
-    play_on_one_terminal(|s| {
+    play_outside_of_a_sandbox(|s| {
         let why = "no-such-notifier is not in the PATH";
         warns_that_nobody_hears(s, &["a", "b"], "no-such-notifier", &[why]);
     });
@@ -278,7 +278,7 @@ fn a_program_for_notifications_that_fails_is_in_the_log_once_for_each_reason() {
 
 #[test]
 fn a_program_for_notifications_that_hangs_is_in_the_log() {
-    play_on_one_terminal(|s| {
+    play_outside_of_a_sandbox(|s| {
         let path = s.dir().join("hangs");
         script(&path, "#!/usr/bin/env bash\nsleep 60");
         let path = path.to_str().unwrap();
@@ -289,7 +289,7 @@ fn a_program_for_notifications_that_hangs_is_in_the_log() {
 
 #[test]
 fn a_terminal_that_cannot_show_notifications_is_in_the_log_once() {
-    play_on_one_terminal(|s| {
+    play_outside_of_a_sandbox(|s| {
         let path = s.dir().join("herdr");
         let real = root().join("tests/fake-herdr");
         let text = format!(

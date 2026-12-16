@@ -54,6 +54,14 @@ impl Needs<'_> {
         Program::new(self.values.path(setting))
     }
 
+    /// The same for that of the terminal itself. It may start a server, which would pass this variable on to places that
+    /// are none of the sandbox.
+    pub fn terminal(&self, setting: &str) -> Program {
+        let mut program = self.program(setting);
+        program.env.push(("PEFLEET_SANDBOX".into(), None));
+        program
+    }
+
     pub fn limits(&self) -> Limits {
         Limits::new(self.home.into())
     }

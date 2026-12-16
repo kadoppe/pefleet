@@ -1089,6 +1089,9 @@ const EVENTS: &[&str] = &[
     "ask_conditions",
     "conditions_answered",
     "ask_person",
+    "ask_card",
+    "write_card",
+    "card_left",
     "approve",
     "reject",
     "continue",
@@ -1118,6 +1121,7 @@ const COMMANDS: &[&str] = &[
     "remove",
     "clean",
     "ask_person",
+    "ask_card",
 ];
 const CHECKS: [&str; 4] = [
     "a check that is queued",

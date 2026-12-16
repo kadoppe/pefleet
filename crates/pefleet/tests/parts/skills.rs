@@ -1,0 +1,559 @@
+//! Whether the skills for agents know what pefleet can do. An agent does not use what no skill names. So each command,
+//! option, event of `wait` and setting is named in a skill, or in [`OMITTED`] with the reason why not. Of the settings,
+//! these are the ones in the table of docs/REFERENCE.md, and not those that a shipped extension reads.
+//!
+//! This reads files and runs nothing. It cannot see whether a skill says the right thing, or whether `wait` has an event
+//! that its table in docs/OPERATING.md lacks. A review has to look for that.
+
+use crate::common;
+
+use std::collections::BTreeSet;
+use std::fs;
+
+use common::{read, root};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Command,
+    /// With its command before it, as in `add --after`
+    Option,
+    Event,
+    Setting,
+}
+
+type Omitted<'a> = (Kind, &'a [&'a str], &'a str);
+
+/// What no skill names on purpose, and why. A command that is here covers its options.
+const OMITTED: &[Omitted] = &[
+    (Kind::Command, &["tick"], "the daemon does the rounds"),
+    (
+        Kind::Command,
+        &["tidy"],
+        "each round does it, and `clean` is for what is left",
+    ),
+    (
+        Kind::Command,
+        &["top"],
+        "a view for the eyes of a person. An agent has `list` and `gates`",
+    ),
+    (
+        Kind::Command,
+        &["state"],
+        "for programs that show the queue. An agent has `list` and `gates`",
+    ),
+    (
+        Kind::Command,
+        &["extension new"],
+        "writing an extension is a work of its own, and docs/EXTENSIONS.md has all of it",
+    ),
+    (
+        Kind::Option,
+        &["extension run --watch", "extension run --base"],
+        "for whoever writes an extension, like `extension new`",
+    ),
+    (
+        Kind::Option,
+        &["card --to", "card --with", "card --state"],
+        "for programs that ask a person and read the answer themselves. The skill says to leave such a card alone",
+    ),
+    (
+        Kind::Setting,
+        &["PEFLEET_CARD_CHECK", "PEFLEET_ISSUE_CHECK"],
+        "the person decides who looks at the texts. What the check finds is in what the command prints",
+    ),
+    (
+        Kind::Setting,
+        &["PEFLEET_SANDBOX"],
+        "for trying pefleet or an extension away from the queue, and the skills are about the real one",
+    ),
+    (
+        Kind::Option,
+        &[
+            "adopt --branch",
+            "adopt --at",
+            "adopt --pipeline",
+            "adopt --steps-file",
+            "adopt --worktree",
+            "adopt --agent",
+            "adopt --park",
+            "adopt --note",
+            "adopt --base-commit",
+            "adopt --asked",
+            "adopt --prompt-file",
+            "adopt --resources",
+            "adopt --timeout-min",
+            "adopt --cwd",
+            "adopt --base",
+            "adopt --copy",
+            "adopt --setup",
+            "adopt --backend",
+            "adopt --agent-args",
+            "adopt --ask-person",
+        ],
+        "the skill names the section \"Taking over existing work\", which has them",
+    ),
+    (
+        Kind::Option,
+        &[
+            "add --artifact",
+            "add --timeout-min",
+            "add --cwd",
+            "add --base",
+            "add --copy",
+            "add --setup",
+            "add --backend",
+            "add --branch",
+            "add --agent-args",
+        ],
+        "the pipeline and the settings say it for most goals",
+    ),
+    (
+        Kind::Option,
+        &[
+            "change --after",
+            "change --not-after",
+            "change --prompt",
+            "change --prompt-file",
+            "change --pipeline",
+        ],
+        "the skill names the section \"Changing a goal in the queue\", which has them",
+    ),
+    (
+        Kind::Option,
+        &[
+            "issues --json",
+            "opened --json",
+            "times --json",
+            "wait --json",
+        ],
+        "for programs",
+    ),
+    (
+        Kind::Option,
+        &[
+            "opened --since",
+            "insights --until",
+            "insights --compare-until",
+            "times --tokens",
+        ],
+        "only narrows down or adds to what a skill names already",
+    ),
+    (
+        Kind::Option,
+        &["card --from"],
+        "the person answers in the chat or in `inbox` unless it says something else",
+    ),
+    (
+        Kind::Setting,
+        &[
+            "PEFLEET_QUEUE",
+            "PEFLEET_VERDICT_DIR",
+            "PEFLEET_WORKTREE_ROOT",
+            "PEFLEET_BRANCH_PREFIX",
+            "PEFLEET_CLAUDE",
+            "PEFLEET_ORCHESTRATE_NAME",
+            "PEFLEET_NOTIFY",
+        ],
+        "a place or a name that a person chooses",
+    ),
+    (
+        Kind::Setting,
+        &[
+            "PEFLEET_TICK_SECS",
+            "PEFLEET_WATCH_SECS",
+            "PEFLEET_TIMEOUT_MIN",
+            "PEFLEET_EXTENSION_TIMEOUT_SECS",
+            "PEFLEET_SETUP_TIMEOUT_SECS",
+            "PEFLEET_VERIFY_SECS",
+            "PEFLEET_READ_LINES",
+            "PEFLEET_IDLE_GRACE_SECS",
+            "PEFLEET_STALL_SECS",
+            "PEFLEET_STALL_COMMAND_SECS",
+            "PEFLEET_DIALOG_SECS",
+            "PEFLEET_COMMAND_WAIT",
+            "PEFLEET_TRANSCRIPT_TAIL",
+        ],
+        "a limit or a switch with a default that fits. `setup` proposes one only for a reason that it has found",
+    ),
+    (
+        Kind::Setting,
+        &[
+            "PEFLEET_REX_READY_SECS",
+            "PEFLEET_REX_ENTER_DELAY",
+            "PEFLEET_TMUX_SERVER",
+            "PEFLEET_TMUX_CONF",
+            "PEFLEET_TMUX_READY_SECS",
+            "PEFLEET_TMUX_ENTER_DELAY",
+            "PEFLEET_ORCA_READY_SECS",
+        ],
+        "for one terminal, if something is wrong with it",
+    ),
+    (
+        Kind::Setting,
+        &[
+            "PEFLEET_WAIT_HUMAN",
+            "PEFLEET_TIDY",
+            "PEFLEET_PLACES",
+            "PEFLEET_PARK_HOLDS",
+            "PEFLEET_MAX_ERRANDS",
+            "PEFLEET_MERGE_AFTER",
+            "PEFLEET_REQUIRE_COMMIT",
+            "PEFLEET_BASE",
+            "PEFLEET_PROJECT",
+            "PEFLEET_APPROVE_IF",
+            "PEFLEET_TRACKER_PEOPLE",
+        ],
+        "how the person wants the queue to work, which an agent does not propose by itself",
+    ),
+];
+
+/// The section of a skill that has the events. Elsewhere, words such as `done` and `opened` are commands.
+const EVENTS_IN: &str = "\n## Wait without polling\n";
+
+#[test]
+fn the_skills_name_what_pefleet_can_do_or_the_list_says_why_not() {
+    let usage = read(&root().join("crates/pefleet/src/usage.txt"));
+    let operating = read(&root().join("docs/OPERATING.md"));
+    let reference = read(&root().join("docs/REFERENCE.md"));
+    let dir = root().join("claude-plugin/skills");
+    let skills = fs::read_dir(&dir).unwrap();
+    let skills: Vec<String> = skills
+        .map(|entry| read(&entry.unwrap().path().join("SKILL.md")))
+        .collect();
+
+    let names = names(&usage, &operating, &reference);
+    // If the form of a source changes, nothing would be missing.
+    for (kind, at_least) in [
+        (Kind::Command, 30),
+        (Kind::Option, 70),
+        (Kind::Event, 15),
+        (Kind::Setting, 50),
+    ] {
+        let count = names.iter().filter(|(of, _)| *of == kind).count();
+        assert!(count >= at_least, "only {count} names of {kind:?} found");
+    }
+    let problems = problems(&names, &skills, OMITTED);
+    assert!(
+        problems.is_empty(),
+        "The skills do not fit what pefleet can do. The top of {} explains this.\n\n{}\n",
+        file!(),
+        problems.join("\n")
+    );
+}
+
+type Names = BTreeSet<(Kind, String)>;
+
+/// All that a skill can name, from the text of `pefleet help` and the two pages
+fn names(usage: &str, operating: &str, reference: &str) -> Names {
+    let mut names = of_usage(usage);
+    let events = rows(operating, "| Event | Meaning |");
+    names.extend(events.map(|event| (Kind::Event, event)));
+    let (_, settings) = reference.split_once("\n## Settings\n").unwrap_or_default();
+    let settings = rows(settings, "| Variable | Default | Meaning |");
+    names.extend(settings.map(|setting| (Kind::Setting, setting)));
+    names
+}
+
+/// A command stands after two blanks. Its options are in its lines and in those below it.
+fn of_usage(usage: &str) -> Names {
+    let mut names = Names::new();
+    let mut commands: Vec<String> = Vec::new();
+    for line in usage.lines() {
+        if line.starts_with("State lives") {
+            break;
+        }
+        let begins = line
+            .strip_prefix("  ")
+            .filter(|rest| !rest.starts_with(' '));
+        if let Some(rest) = begins {
+            // Two commands in one line, as in `done <id> / reset <id>`
+            let calls = rest.split("  ").next().unwrap_or_default().split(" / ");
+            commands = calls.filter_map(command).collect();
+            names.extend(commands.iter().map(|name| (Kind::Command, name.clone())));
+        }
+        for option in line
+            .split(|c: char| !is_part_of_word(c))
+            .filter(|word| is_option(word))
+        {
+            names.extend(
+                commands
+                    .iter()
+                    .map(|name| (Kind::Option, format!("{name} {option}"))),
+            );
+        }
+    }
+    names
+}
+
+/// The name at the beginning of a call. That of an extension has two words.
+fn command(call: &str) -> Option<String> {
+    let mut words = call.split_whitespace();
+    let name = words
+        .next()
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase()))?;
+    Some(match words.next() {
+        Some(second) if name == "extension" => format!("{name} {second}"),
+        _ => name.into(),
+    })
+}
+
+fn is_part_of_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+fn is_option(word: &str) -> bool {
+    word.strip_prefix("--")
+        .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_lowercase()))
+}
+
+/// What is in backticks in the first column of the table with this head
+fn rows<'a>(page: &'a str, head: &str) -> impl Iterator<Item = String> + 'a {
+    let (_, table) = page.split_once(head).unwrap_or_default();
+    let rows = table
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with('|'));
+    rows.flat_map(|row| code_in(row.split('|').nth(1).unwrap_or_default()))
+}
+
+/// What is in backticks in a line
+fn code_in(line: &str) -> Vec<String> {
+    line.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(String::from)
+        .collect()
+}
+
+/// The code of a skill, line by line. Plain text does not count, because `next` and `done` are words too.
+fn code(skill: &str) -> Vec<Vec<String>> {
+    let mut is_block = false;
+    let mut lines = Vec::new();
+    for line in skill.lines() {
+        if line.trim_start().starts_with("```") {
+            is_block = !is_block;
+        } else if is_block {
+            lines.push(vec![line.trim().into()]);
+        } else {
+            lines.push(code_in(line));
+        }
+    }
+    lines
+}
+
+/// Is this in the code as a whole, and not as a part of a longer name?
+fn has(code: &str, name: &str) -> bool {
+    code.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&code[..at], &code[at + name.len()..]);
+        !before.ends_with(is_part_of_word) && !after.starts_with(is_part_of_word)
+    })
+}
+
+/// Does it begin with this command, or have it after `pefleet`?
+fn calls(code: &str, command: &str) -> bool {
+    let begins = |rest: &str| {
+        let after = rest.strip_prefix(command);
+        after.is_some_and(|after| !after.starts_with(is_part_of_word))
+    };
+    begins(code) || code.split("pefleet ").skip(1).any(begins)
+}
+
+fn is_named(kind: Kind, name: &str, skills: &[String]) -> bool {
+    let any = |fits: &dyn Fn(&[String]) -> bool| {
+        skills
+            .iter()
+            .any(|skill| code(skill).iter().any(|line| fits(line)))
+    };
+    match kind {
+        // With `pefleet` before it at least once, because `state` and `done` are also keys and events
+        Kind::Command => any(&|line| {
+            line.iter()
+                .any(|code| has(code, &format!("pefleet {name}")))
+        }),
+        // Beside its command, because many commands have a `--json`
+        Kind::Option => {
+            let (command, option) = name.rsplit_once(' ').unwrap();
+            any(&|line| {
+                line.iter().any(|code| calls(code, command))
+                    && line.iter().any(|code| has(code, option))
+            })
+        }
+        Kind::Event => skills.iter().any(|skill| {
+            let section = skill.split_once(EVENTS_IN).map(|(_, rest)| rest);
+            let section = section.map(|rest| rest.split("\n## ").next().unwrap_or_default());
+            let lines = section.map(code).unwrap_or_default();
+            lines.iter().flatten().any(|code| code == name)
+        }),
+        Kind::Setting => any(&|line| line.iter().any(|code| has(code, name))),
+    }
+}
+
+fn problems(names: &Names, skills: &[String], omitted: &[Omitted]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut left_out = Names::new();
+    for (kind, group, reason) in omitted {
+        for name in *group {
+            let entry = (*kind, name.to_string());
+            if reason.trim().is_empty() {
+                problems.push(format!("- OMITTED gives no reason for `{name}`."));
+            }
+            if !names.contains(&entry) {
+                problems.push(format!(
+                    "- There is no `{name}` any more. Take it out of OMITTED."
+                ));
+            } else if is_named(*kind, name, skills) {
+                problems.push(format!(
+                    "- A skill names `{name}` now. Good. Take it out of OMITTED."
+                ));
+            }
+            left_out.insert(entry);
+        }
+    }
+    for entry in names {
+        let (kind, name) = entry;
+        let command = match kind {
+            Kind::Option => name.rsplit_once(' ').map(|(command, _)| command),
+            _ => None,
+        };
+        let is_covered =
+            command.is_some_and(|command| left_out.contains(&(Kind::Command, command.into())));
+        if !is_covered && !left_out.contains(entry) && !is_named(*kind, name, skills) {
+            let what = match kind {
+                Kind::Command => "the command",
+                Kind::Option => "the option",
+                Kind::Event => "the event of `wait`",
+                Kind::Setting => "the setting",
+            };
+            let place = match kind {
+                Kind::Event => ", in its section \"Wait without polling\"",
+                _ => "",
+            };
+            problems.push(format!(
+                "- No skill names {what} `{name}`. If an agent should use it, say when in the skill that fits{place}. \"Changing the skills\" in claude-plugin/README.md says how. Otherwise put it into OMITTED, with the reason."
+            ));
+        }
+    }
+    problems
+}
+
+const USAGE: &str = "\
+pefleet: a text
+
+Usage: pefleet <command>
+  list                     show them, also with --json
+  clean [id...]            remove worktrees
+                             --all   of all goals
+  done <id> / reset <id>   set it
+  extension new NAME       create one
+  --version                print the version, not --this
+
+State lives in --that
+";
+const OPERATING: &str = "| Key | Meaning |\n|---|---|\n| `at` | x |\n\n| Event | Meaning |\n|---|---|\n| `done` | x |\n| `warning`, `error` | `x` |\n\n| `no` | x |\n";
+const REFERENCE: &str = "## Commands\n\n## Settings\n\n| Variable | Default | Meaning |\n|---|---|---|\n| **General** | | |\n| `PEFLEET_A` | `1` | x |\n| `PEFLEET_A_B`, `PEFLEET_C` | `1` | `PEFLEET_D` |\n";
+
+#[test]
+fn names_come_from_the_usage_and_the_tables() {
+    let found: Vec<String> = names(USAGE, OPERATING, REFERENCE)
+        .into_iter()
+        .map(|(kind, name)| format!("{kind:?} {name}"))
+        .collect();
+    let expected = [
+        "Command clean",
+        "Command done",
+        "Command extension new",
+        "Command list",
+        "Command reset",
+        "Option clean --all",
+        "Option list --json",
+        "Event done",
+        "Event error",
+        "Event warning",
+        "Setting PEFLEET_A",
+        "Setting PEFLEET_A_B",
+        "Setting PEFLEET_C",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_gap_and_an_entry_that_is_out_of_date_are_found() {
+    let names = names(USAGE, OPERATING, REFERENCE);
+    let skill = "\
+# A skill
+
+Run `pefleet list --json`. `pefleet clean` is for later, `pefleet reset ID` too, and done is a word.
+
+## Wait without polling
+
+- `done`, `error` and `warning` are events.
+
+## Later
+
+```bash
+PEFLEET_A_B=1 pefleet extension new x
+```
+
+`pefleet done ID` ends it. `PEFLEET_C` is a setting.
+";
+    let found = |skill: &str, omitted: &[Omitted]| {
+        let problems = problems(&names, &[skill.into()], omitted);
+        // The first name in backticks is the one that it is about.
+        let about = |text: &String| {
+            let start = text
+                .split(" `")
+                .next()
+                .unwrap()
+                .trim_start_matches("- ")
+                .to_string();
+            let name = code_in(&text.replace("event of `wait`", "event"))[0].clone();
+            format!("{start}: {name}")
+        };
+        problems.iter().map(about).collect::<Vec<_>>()
+    };
+    // An option beside another command, and a part of a longer name
+    let gaps = [
+        "No skill names the option: clean --all",
+        "No skill names the setting: PEFLEET_A",
+    ];
+    assert_eq!(found(skill, &[]), gaps);
+    let omitted: &[Omitted] = &[
+        (Kind::Option, &["clean --all"], "why"),
+        (Kind::Setting, &["PEFLEET_A"], "why"),
+    ];
+    assert_eq!(found(skill, omitted), [""; 0]);
+
+    // A command, and an event that is only named elsewhere
+    let less = skill
+        .replace("`pefleet clean` is", "`clean` is")
+        .replace("- `done`, ", "- ");
+    assert_eq!(
+        found(&less, omitted),
+        [
+            "No skill names the command: clean",
+            "No skill names the event of: done"
+        ]
+    );
+    // A command that is left out covers its options.
+    let clean: &[Omitted] = &[
+        (Kind::Command, &["clean"], "why"),
+        (Kind::Event, &["done"], "why"),
+        (Kind::Setting, &["PEFLEET_A"], "why"),
+    ];
+    assert_eq!(found(&less, clean), [""; 0]);
+
+    let stale: &[Omitted] = &[
+        (Kind::Option, &["clean --all"], " "),
+        (
+            Kind::Setting,
+            &["PEFLEET_A", "PEFLEET_C", "PEFLEET_GONE"],
+            "why",
+        ),
+    ];
+    let expected = [
+        "OMITTED gives no reason for: clean --all",
+        "A skill names: PEFLEET_C",
+        "There is no: PEFLEET_GONE",
+    ];
+    assert_eq!(found(skill, stale), expected);
+}

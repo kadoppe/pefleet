@@ -32,17 +32,23 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 /// Play a story on every terminal, on each with a queue of its own.
 pub fn play(story: impl Fn(&mut Scene) + Sync) {
-    play_on(TERMINALS, &under_test(), &story);
+    play_on(TERMINALS, &under_test(), Stage::new, &story);
 }
 
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
 pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
-    play_on(&TERMINALS[..1], &under_test(), &story);
+    play_on(&TERMINALS[..1], &under_test(), Stage::new, &story);
+}
+
+/// Play a story that has nothing to do with the terminal as somebody who uses pefleet for real, in no sandbox. See
+/// [`Stage::outside`].
+pub fn play_outside_of_a_sandbox(story: impl Fn(&mut Scene) + Sync) {
+    play_on(&TERMINALS[..1], &under_test(), Stage::outside, &story);
 }
 
 /// Play a story that only this terminal has.
 pub fn play_only_on(terminal: &'static str, story: impl Fn(&mut Scene) + Sync) {
-    play_on(&[terminal], &under_test(), &story);
+    play_on(&[terminal], &under_test(), Stage::new, &story);
 }
 
 /// The same, and pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move. The programs that it
@@ -81,13 +87,13 @@ pub fn play_with_update(story: impl Fn(&mut Scene) + Sync) {
         known
     });
     assert!(!terminals.is_empty(), "the older pefleet knows no terminal");
-    play_on(&terminals, &before, &story);
+    play_on(&terminals, &before, Stage::outside, &story);
 }
 
 /// Can this pefleet use the terminal? Any other trouble is a failure, so that it does not pass for an unknown terminal.
 #[track_caller]
 fn knows(program: &Path, terminal: &str) -> bool {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let output = stage.command(program, terminal).arg("init").output();
     let output = output.unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
@@ -96,14 +102,19 @@ fn knows(program: &Path, terminal: &str) -> bool {
     !unknown
 }
 
-fn play_on(terminals: &[&'static str], program: &Path, story: &(impl Fn(&mut Scene) + Sync)) {
+fn play_on(
+    terminals: &[&'static str],
+    program: &Path,
+    stage: fn() -> Stage,
+    story: &(impl Fn(&mut Scene) + Sync),
+) {
     let test = thread::current().name().unwrap_or("a test").to_string();
     let failed = thread::scope(|scope| {
         let start = |terminal: &&'static str| {
             let terminal = *terminal;
             // A panic says the name of its thread.
             let thread = thread::Builder::new().name(format!("{test} on {terminal}"));
-            let play = move || play_once(terminal, program, story);
+            let play = move || play_once(terminal, program, stage(), story);
             thread.spawn_scoped(scope, play).unwrap()
         };
         let playing: Vec<_> = terminals.iter().map(start).collect();
@@ -114,8 +125,8 @@ fn play_on(terminals: &[&'static str], program: &Path, story: &(impl Fn(&mut Sce
     assert!(failed == 0, "failed on {failed} of {all} terminals");
 }
 
-fn play_once(terminal: &'static str, program: &Path, story: &impl Fn(&mut Scene)) {
-    let mut scene = Scene::new(terminal, program);
+fn play_once(terminal: &'static str, program: &Path, stage: Stage, story: &impl Fn(&mut Scene)) {
+    let mut scene = Scene::new(terminal, program, stage);
     story(&mut scene);
     // A round survives a crash while it handles one goal, and only the log tells.
     assert!(!scene.log().contains("crashed"), "pefleet crashed");
@@ -135,9 +146,9 @@ pub struct Scene {
 }
 
 impl Scene {
-    fn new(terminal: &'static str, program: &Path) -> Self {
+    fn new(terminal: &'static str, program: &Path, stage: Stage) -> Self {
         let mut scene = Scene {
-            stage: Stage::new(),
+            stage,
             terminal,
             program: program.to_path_buf(),
             settings: vec![],
@@ -517,17 +528,43 @@ exec git \"$@\"",
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
-    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open.
+    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open. If it has met a
+    /// usage limit, the record is from after that.
     #[track_caller]
     pub fn transcript(&self, id: &str) {
+        self.records(id, "{}");
+    }
+
+    /// The worker of a goal has met a usage limit that ends in so many seconds, if the agent says when. It is idle then.
+    #[track_caller]
+    pub fn meets_limit(&self, id: &str, ends_in: Option<u32>) {
+        let quota = ends_in.map(|secs| {
+            format!(r#"quotaLimits: {{status: "rejected", resetsAt: ((now | floor) + {secs}), rateLimitType: "five_hour"}},"#)
+        });
+        let quota = quota.unwrap_or_default();
+        self.records(
+            id,
+            &format!(
+                r#"{{isApiErrorMessage: true, {quota} error: "rate_limit", apiErrorStatus: 429}}"#
+            ),
+        );
+        self.stage.agent(&format!("pf-{id}"), "idle 99");
+    }
+
+    /// Write a transcript for the worker of a goal, with one record of its agent from now that has `more` in it.
+    #[track_caller]
+    fn records(&self, id: &str, more: &str) {
         let goal = self.goal(id);
         let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
         let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-        let record = r#"{type: "assistant", timestamp: (now | floor | todate),
+        let record = r#"{type: "assistant", timestamp: ([now | floor, $after + 1] | max | todate),
             message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
+        let record = format!("{record} + {more}");
         let mut jq = Command::new("jq");
-        jq.args(["-cn", "--arg", "id", id, "--arg", "token"]);
-        jq.args([token.as_str().unwrap(), record]);
+        let after = goal["usage_limit"]["at"].as_i64().unwrap_or(0);
+        jq.args(["-cn", "--argjson", "after", &after.to_string()]);
+        jq.args(["--arg", "id", id, "--arg", "token"]);
+        jq.args([token.as_str().unwrap(), &record]);
         let (code, said) = self.said(jq);
         assert_eq!(code, Some(0), "jq: {said}");
         let projects = self.stage.dir.join("projects");
@@ -621,6 +658,17 @@ exec git \"$@\"",
         let at = failed["again_at"].as_i64().expect("it waits for nothing");
         failed["again_at"] = (at - 60).into();
         self.edit(id, "failed_start", failed);
+    }
+
+    /// The time has come for a goal that waits for the end of a usage limit.
+    pub fn limit_ends(&self, id: &str) {
+        let mut limit = self.goal(id)["usage_limit"].clone();
+        assert!(limit["again_at"].is_number(), "{id} waits for nothing");
+        limit["again_at"] = limit["since"].clone();
+        if limit["until"].is_number() {
+            limit["until"] = (limit["at"].as_i64().unwrap() + 1).into();
+        }
+        self.edit(id, "usage_limit", limit);
     }
 
     /// How often the agent of a goal was started, also in vain

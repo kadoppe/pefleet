@@ -99,6 +99,129 @@ fn the_formula_refuses_intel_macs_and_nothing_else() {
     );
 }
 
+/// The script of a step in `packaging/tap-update.yml`
+fn step(name: &str) -> String {
+    let workflow = common::read(&repository().join("packaging/tap-update.yml"));
+    let start = format!("      - name: {name}\n");
+    let (_, step) = workflow.split_once(&start).unwrap();
+    let (step, _) = step.split_once("\n      - ").unwrap_or((step, ""));
+    let (_, script) = step.split_once("        run: |\n").unwrap();
+    let lines = script.lines();
+    let lines = lines.map_while(|line| line.strip_prefix("          "));
+    lines.map(|line| format!("{line}\n")).collect()
+}
+
+/// The machine on which the tap looks for a new version: `tap`, whose `origin` is beside it, `pefleet`, and a `gh` that
+/// answers with the text in `latest` and the checksums in `sums`
+struct Tap {
+    dir: common::Temp,
+}
+
+impl Tap {
+    fn new(version: &str) -> Self {
+        let dir = common::Temp::new();
+        let clone = dir.join("tap");
+        common::repository(&clone);
+        common::run_git(&dir, &["init", "-q", "--bare", "-b", "main", "origin"]);
+        let formula = format!("class Pefleet < Formula\n  version \"{version}\"\nend\n");
+        common::commit_text(&clone, "Formula/pefleet.rb", &formula);
+        common::run_git(&clone, &["remote", "add", "origin", "../origin"]);
+        common::run_git(&clone, &["push", "-q", "origin", "main"]);
+        std::os::unix::fs::symlink(repository(), dir.join("pefleet")).unwrap();
+        let gh = r#"#!/bin/bash
+cd "$(dirname "$0")/.." || exit
+case "$*" in
+  "release view --repo github.com/kadoppe/pefleet --json tagName --jq .tagName") cat latest ;;
+  "release download v1.2.3 --repo github.com/kadoppe/pefleet --pattern SHA256SUMS --output -") cat sums ;;
+  "auth setup-git") ;;
+  *) echo "not expected: $*" >&2; exit 1 ;;
+esac"#;
+        std::fs::create_dir(dir.join("bin")).unwrap();
+        common::script(&dir.join("bin/gh"), gh);
+        Tap { dir }
+    }
+
+    /// Run a step as GitHub does. Whether it succeeds, and what it says
+    fn run(&self, name: &str, tag: &str) -> (bool, String) {
+        let script = self.dir.join("step.sh");
+        common::write(&script, &step(name));
+        let path = std::env::var("PATH").unwrap();
+        let mut command = Command::new("bash");
+        let words = ["--noprofile", "--norc", "-eo", "pipefail"];
+        command.args(words).arg(script).current_dir(&*self.dir);
+        for (name, value) in common::git_env() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command
+            .env("PATH", format!("{}/bin:{path}", self.dir.display()))
+            .env("GITHUB_OUTPUT", self.dir.join("output"))
+            .env("GITHUB_REF", "refs/heads/main")
+            .env("TAG", tag);
+        let output = command.output().unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(said).unwrap())
+    }
+
+    /// What the first step makes of this answer about the latest release: whether it succeeds, and what it hands on
+    fn look(&self, latest: &str) -> (bool, String) {
+        common::write(&self.dir.join("latest"), latest);
+        common::write(&self.dir.join("output"), "");
+        let (fine, _) = self.run("Look for another version", "");
+        (fine, common::read(&self.dir.join("output")))
+    }
+}
+
+#[test]
+fn the_tap_follows_the_latest_release_in_both_directions() {
+    let tap = Tap::new("0.11.0");
+    assert_eq!(tap.look("v0.11.0\n"), (true, String::new()));
+    assert_eq!(tap.look("v0.12.0\n"), (true, "tag=v0.12.0\n".into()));
+    // Somebody has taken 0.11.0 back.
+    assert_eq!(tap.look("v0.10.0\n"), (true, "tag=v0.10.0\n".into()));
+}
+
+/// A run that does nothing is green, and nobody hears of it.
+#[test]
+fn without_an_answer_the_tap_does_not_say_that_nothing_is_new() {
+    let tap = Tap::new("0.10.0");
+    for strange in ["", "nightly\n", "v0.11.0-rc.1\n"] {
+        assert_eq!(tap.look(strange), (false, String::new()), "{strange}");
+    }
+    // GitHub does not answer, or the formula cannot be read.
+    common::script(&tap.dir.join("bin/gh"), "#!/bin/bash\nexit 1");
+    assert_eq!(tap.look("v0.10.0\n"), (false, String::new()));
+    assert_eq!(Tap::new("").look("v0.10.0\n"), (false, String::new()));
+}
+
+#[test]
+fn the_tap_makes_the_formula_and_pushes_it() {
+    let tap = Tap::new("0.10.0");
+    // Without the checksums, it gets no further.
+    let (fine, said) = tap.run("Make the formula", "v1.2.3");
+    assert!(!fine, "{said}");
+
+    let sum = "a".repeat(64);
+    let line = |target: &String| format!("{sum}  pefleet-1.2.3-{target}.tar.gz\n");
+    let sums: String = targets().iter().map(line).collect();
+    common::write(&tap.dir.join("sums"), &sums);
+    for name in ["Make the formula", "Commit and push it"] {
+        let (fine, said) = tap.run(name, "v1.2.3");
+        assert!(fine, "{said}");
+    }
+    let origin = tap.dir.join("origin");
+    let pushed = common::run_git(&origin, &["show", "main:Formula/pefleet.rb"]);
+    let expected = String::from_utf8(formula(&targets()).stdout).unwrap();
+    assert_eq!(pushed.trim_end(), expected.trim_end());
+    let words = ["log", "-1", "--format=%s", "--name-only", "main"];
+    let last = common::run_git(&origin, &words);
+    assert_eq!(last.trim_end(), "pefleet 1.2.3\n\nFormula/pefleet.rb");
+    // The next run can read what this one has made.
+    assert_eq!(tap.look("v1.2.3\n"), (true, String::new()));
+}
+
 /// Is `dpkg-deb` here? Most systems have none. The CI for Linux does, so there its absence is a failure further on.
 fn can_pack() -> bool {
     let found = Command::new("dpkg-deb").arg("--version").output().is_ok();

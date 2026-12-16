@@ -11,7 +11,7 @@ use super::heads;
 use super::object::{
     Steps, at_dialog, at_work, call, goals, is_damaged, list, number, text, under_way, words,
 };
-use super::panels::{Need, needs, quiet, word};
+use super::panels::{Need, needs, quiet, stillness, word};
 use super::rows::{Piece, Place, Row, cut, keys, piece, put};
 use crate::screen::{Color, Grid, Style, columns};
 
@@ -225,6 +225,7 @@ fn groups<'a>(object: &'a Value, in_line: Vec<&'a Value>) -> Vec<Group<'a>> {
             "turn" => format!("for {name}, behind {whose}"),
             "slot" => "for a slot".into(),
             "check" => "for a check".into(),
+            "usage_limit" => "for the end of the usage limit".into(),
             "disk" => "for room on the disk".into(),
             "after" => format!("for {whose}"),
             "" => "for the next round".into(),
@@ -368,14 +369,14 @@ impl View<'_> {
         shown.sort_unstable();
         for n in shown {
             let goal = all[n];
-            let quiet = number(goal, "quiet").filter(|_| self.parts.is_quiet(goal));
+            let still = stillness(self.parts.object, goal, self.look.now);
             let remark = match goal["busy_with"].as_str() {
                 Some(busy) => Some(piece(
                     3,
                     format!("on a{} {busy}", if busy == "errand" { "n" } else { "" }),
                     MID,
                 )),
-                None => quiet.map(|quiet| piece(3, format!("quiet {}", ago(quiet)), AMBER)),
+                None => still.map(|still| piece(3, still, AMBER)),
             };
             rows.push(self.goal(goal, None, width, remark));
         }
@@ -602,6 +603,9 @@ fn flow(goals: &[&Value], begin: Row, width: usize, (lines, part): (usize, Part)
 fn head(grid: &mut Grid, view: &View) {
     let (object, look) = (view.parts.object, view.look);
     let mut x = grid.put(1, 0, "pefleet", Style::bold(GREEN)) + 3;
+    if look.sandbox {
+        x = grid.put(x, 0, "SANDBOX", Style::bold(AMBER)) + 3;
+    }
     let mut facts: Vec<(String, String, Style)> = Vec::new();
     let goals = list(object, "goals");
     let open = goals.iter().filter(|goal| text(goal, "status") != "done");

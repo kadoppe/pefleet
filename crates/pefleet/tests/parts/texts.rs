@@ -7,7 +7,6 @@ use crate::common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -282,7 +281,7 @@ fn what_people_see_of_a_queue() {
         ("quick decisions", quick()),
         ("running goals", running()),
     ] {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         put(&stage, &goals);
         if title == "gates with a follower" {
             let queue = json!({"version": 1, "goals": goals,
@@ -949,7 +948,7 @@ fn what_insights_says_about_cards() {
         line(3660, "done", "export", Some(60)),
     ];
     history::append(&stage.home(), &lines).unwrap();
-    let cards = stage.dir.join("state-home/pefleet/cards");
+    let cards = stage.dir.join("state/cards");
     let file = |name: &str,
                 home: &str,
                 gate: Option<i64>,
@@ -1109,7 +1108,7 @@ fn what_times_says_about_tokens() {
 
 #[test]
 fn what_check_says_about_the_files_that_a_goal_names() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"});
     let mut second = goal("b");
     second["steps"] = json!([
@@ -1250,7 +1249,7 @@ fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
 
 #[test]
 fn what_decisions_say_and_write() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     run_git(&repo, &["branch", "pefleet/a"]);
@@ -1421,7 +1420,7 @@ fn what_change_says_and_writes() {
 
 #[test]
 fn what_change_says_about_steps() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let pipeline = |name: &str, steps: &Value| {
         let file = stage.home().join(format!("pipelines/{name}.json"));
         write(&file, &steps.to_string());
@@ -1517,7 +1516,7 @@ fn what_change_says_about_the_branch() {
 
 #[test]
 fn what_clean_says_and_does() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     let done = |id: &str, more: Value| {
@@ -1754,6 +1753,11 @@ fn what_a_worker_is_sent() {
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
     let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
         {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
+    let card = json!({"key": "", "kind": "card", "watcher": "pefleet", "text": "Write the card for the gate review", "at": 5});
+    let of_worker = json!({"step": 3, "status": "gate", "errand": card, "attempts": {"impl": 1}});
+    let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
+    let mut of_new = nowhere.clone();
+    of_new["errand"] = card.clone();
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1797,6 +1801,24 @@ fn what_a_worker_is_sent() {
             scene.goal(done),
             What::Errand,
             found,
+        ),
+        (
+            "an errand for the card",
+            scene.goal(of_worker),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for an agent that was taken over",
+            scene.goal(of_adopted),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for a new worker without a worktree",
+            of_new,
+            What::Errand,
+            "",
         ),
         (
             "a check that failed",
@@ -1910,30 +1932,19 @@ fn a_worker_learns_where_else_its_goal_has_worked() {
         let (_, rest) = request.split_once("other branches: ")?;
         Some(rest.split_once(". ").unwrap().0.to_string())
     };
-    let goal = scene.goal(json!({"other_branches": ["one", "gone"]}));
+    // That of the goal itself is there only if a person has changed `branch` in the queue.
+    let goal = scene.goal(json!({"other_branches": ["one", "gone", "pefleet/a"]}));
     for name in ["one", "two"] {
         run_git(&scene.stage.dir.join("repo"), &["branch", name]);
     }
-    assert_eq!(told(&goal).as_deref(), Some("one"));
-    // A worker writes this file, so anything can be in it.
-    let segments = json!({"segments": [{"branch": "pefleet/a"}, {"branch": "two"}, {"branch": "one"}, {"branch": 1}, 2, {"branch": "x\ny"}]});
+    // Only the queue counts, and not what the worker of a split has written for the extensions.
+    let segments = json!({"segments": [{"branch": "one"}, {"branch": "two"}]});
     write(&file, &segments.to_string());
-    assert_eq!(told(&goal).as_deref(), Some("one, two"));
-    assert_eq!(told(&scene.goal(json!({"step": 2}))), None);
-    for broken in ["", "no json", "[]", r#"{"segments": 1}"#] {
-        write(&file, broken);
-        assert_eq!(told(&scene.goal(json!({}))), None);
-    }
-    // Nobody writes into it, so reading it would take for ever.
-    fs::remove_file(&file).unwrap();
-    assert!(
-        Command::new("mkfifo")
-            .arg(&file)
-            .status()
-            .unwrap()
-            .success()
-    );
     assert_eq!(told(&goal).as_deref(), Some("one"));
+    assert_eq!(told(&scene.goal(json!({}))), None);
+    // This step may be on any of them.
+    let stray = scene.goal(json!({"step": 2, "other_branches": ["one"]}));
+    assert_eq!(told(&stray), None);
 }
 
 #[test]

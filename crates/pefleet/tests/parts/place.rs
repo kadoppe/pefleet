@@ -530,7 +530,7 @@ fn a_goal_means_the_same_wherever_it_is_added() {
 /// The whole program: the process goes to the main checkout, and only typed paths start at the person.
 #[test]
 fn the_program_works_in_the_main_checkout() {
-    let stage = common::Stage::new();
+    let stage = common::Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     run_git(&repo, &["worktree", "add", "-q", "--detach", "../linked"]);
@@ -821,7 +821,7 @@ fn the_name_of_a_tracked_file_is_shown_harmlessly() {
 /// The whole program, with every kind of command
 #[test]
 fn no_command_uses_a_queue_that_comes_with_the_repository() {
-    let stage = common::Stage::new();
+    let stage = common::Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     let ran = format!("touch '{}'\n", stage.dir.join("ran").display());

@@ -7,7 +7,7 @@ use std::fs;
 use serde_json::{Value, json};
 
 use crate::common::{promised, read};
-use crate::scene::{Scene, play_on_one_terminal};
+use crate::scene::{Scene, play_outside_of_a_sandbox};
 
 /// All five answers, as the files in `promised/` name the goals that get them
 const ANSWERS: [&str; 5] = ["fine", "fix", "person", "later", "broken"];
@@ -42,7 +42,7 @@ fn needs(s: &Scene, id: &str) -> String {
 #[test]
 fn a_script_goes_on_working() {
     for (name, text) in promised("script", ".sh") {
-        play_on_one_terminal(|s| {
+        play_outside_of_a_sandbox(|s| {
             s.repository();
             // It makes a queue by itself.
             fs::remove_file(s.home().join("queue.json")).unwrap();
@@ -56,7 +56,7 @@ fn a_script_goes_on_working() {
 fn the_answers_of_a_check_keep_their_meaning() {
     for (name, text) in promised("check", ".sh") {
         eprintln!("--- {name}");
-        play_on_one_terminal(|s| {
+        play_outside_of_a_sandbox(|s| {
             s.extension_as_it_is("mine", &text);
             add_all(
                 s,
@@ -99,7 +99,7 @@ fn the_answers_of_a_watcher_keep_their_meaning() {
     let checks = promised("check", ".sh");
     for (name, text) in promised("watcher", ".sh") {
         eprintln!("--- {name}");
-        play_on_one_terminal(|s| {
+        play_outside_of_a_sandbox(|s| {
             s.extension_as_it_is("sees", &text);
             let names: Vec<String> = (1..=checks.len()).map(|n| format!("after{n}")).collect();
             for (name, (_, text)) in names.iter().zip(&checks) {
@@ -152,7 +152,7 @@ fn the_answers_of_a_watcher_keep_their_meaning() {
 fn an_adapter_goes_on_passing_verdicts() {
     for (name, text) in promised("adapter", ".sh") {
         eprintln!("--- {name}");
-        play_on_one_terminal(|s| {
+        play_outside_of_a_sandbox(|s| {
             s.repository();
             s.steps(&json!([
                 {"name": "design", "prompt": "D"},
@@ -218,7 +218,7 @@ fn an_adapter_goes_on_passing_verdicts() {
 #[test]
 fn steps_are_still_accepted() {
     for (name, text) in promised("steps", ".json") {
-        play_on_one_terminal(|s| {
+        play_outside_of_a_sandbox(|s| {
             s.repository();
             for extension in ["watcher", "after", "hint"] {
                 s.extension(extension, "exit 0");
@@ -236,7 +236,7 @@ fn the_keys_of_steps_still_do_something() {
     let mut files = promised("steps", ".json").into_iter();
     // This story is about these steps. A newer file needs one of its own.
     let (_, text) = files.find(|(name, _)| name == "steps.json").unwrap();
-    play_on_one_terminal(|s| {
+    play_outside_of_a_sandbox(|s| {
         s.repository();
         s.steps(&serde_json::from_str(&text).unwrap());
         let home = s.home();

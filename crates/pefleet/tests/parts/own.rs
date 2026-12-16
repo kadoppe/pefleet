@@ -37,7 +37,7 @@ fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
 
 impl Scene {
     fn new(steps: &Value) -> Self {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         let repo = stage.dir.join("repo");
         repository(&repo);
         write(&repo.join(".git/info/exclude"), ".pefleet/\n");
