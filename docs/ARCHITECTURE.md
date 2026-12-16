@@ -115,7 +115,7 @@ CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists
 | Rule | Checked by |
 |---|---|
 | Dependencies point inwards, and each module has a row | `LAYERS` in `layers.rs` |
-| No new circle between modules, also not within a row. `drivers/` and `top/` count as one module each | `CIRCLES` in `layers.rs` |
+| No new circle between modules of `crates/pefleet` through their paths, also not within a row. A directory counts as one module | `CIRCLES` in `layers.rs` |
 | Only a driver knows its tool by name, and only `settings.rs` picks one | `NAMES` and `DRIVERS` in `layers.rs` |
 | A driver does not read the environment | `ENVIRONMENT` in `layers.rs` |
 | `top` knows only the object that it shows and the screen | `ONLY` in `layers.rs` |
@@ -165,6 +165,8 @@ agent are read.
 Do not take these as examples.
 
 - `chain.rs`, `setup.rs` and `tidy.rs` use each other in a circle, and so do `settings.rs`, `files.rs` and `place.rs`.
+- More circles go through methods of `Engine`, which several modules add to. The test does not see these: `chain.rs` with
+  `launch.rs`, `conditions.rs` and `follow.rs`, `engine.rs` with `own.rs`, and `conditions.rs` with `rounds.rs`.
 - `drivers/program.rs` reads `PATH` from the environment, if the caller gives it no other one.
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.

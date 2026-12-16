@@ -17,6 +17,9 @@
 //!
 //! `docs/ARCHITECTURE.md` says what each module is about and where something new goes.
 //!
+//! This follows paths such as `crate::chain`, and no calls of methods. `impl Engine` is spread over several modules, so
+//! one can call into another with `self.launch()` unseen, and some circles are only there.
+//!
 //! This cannot see what a thing means, for example that one answer stands for two different facts. A review has
 //! to look for that.
 
@@ -110,8 +113,8 @@ const NAMES: &[&str] = &["claude", "herdr", "orca", "osascript", "rex", "tmux"];
 /// and the like look at the disk, and `clippy.toml` of the kernel has those.
 const OUTSIDE: &[&str] = &["env", "fs", "io", "net", "process", "thread", "time"];
 
-/// What reads the environment, of `std::env`
-const READING: &[&str] = &["var", "var_os", "vars", "vars_os"];
+/// What reads the environment, of `std::env`. The last two look at `TMPDIR` and `HOME`.
+const READING: &[&str] = &["var", "var_os", "vars", "vars_os", "temp_dir", "home_dir"];
 
 /// Macros that print, so the kernel must not use them either
 const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"];
@@ -126,7 +129,8 @@ const NAMED: &[(&str, usize)] = &[
 /// Who uses something against the rules: the module, what it uses, and why that is so
 const EXCEPTIONS: &[(&str, &str, &str)] = &[];
 
-/// Which drivers read the environment all the same: the file, the variable, and why that is so
+/// Which drivers read the environment all the same: the file, the variable, and why that is so. The name of the variable
+/// has to be in the line that reads it.
 const ENVIRONMENT: &[(&str, &str, &str)] = &[(
     "crates/pefleet/src/drivers/program.rs",
     "PATH",
@@ -265,7 +269,7 @@ fn check_environment(files: &[(String, String)], known: &[(&str, &str, &str)]) -
                 continue;
             }
             problems.push(format!(
-                "{file}:{line} uses `env::{what}`. A driver does not read the environment by itself, so that a test or another caller can give it another one. Let the caller pass it in, as `Needs` in drivers/terminals.rs does for a terminal. If this has to wait, add it to ENVIRONMENT in {HERE}, with the reason."
+                "{file}:{line} uses `env::{what}`. A driver does not read the environment by itself, so that a test or another caller can give it another one. Let the caller pass it in, as `Needs` in drivers/terminals.rs does for a terminal. If this has to wait, add it to ENVIRONMENT in {HERE}, with the reason, and write the name of the variable into this line as a text."
             ));
         }
     }
@@ -310,7 +314,7 @@ fn check_circles(files: &[(String, String)], known: &[(&str, &str)]) -> Vec<Stri
         }
         let circle = back.join("` uses `");
         problems.push(format!(
-            "{place} uses `{to}`, which closes a circle: `{from}` uses `{circle}`. None of them can be understood or tested alone then. Each pair of a new circle is listed, and `git diff` shows which of them is new. Move what both need into a module that is further in and about that subject, or let the caller pass it in. If this has to wait, add the pair to CIRCLES in {HERE}."
+            "{place} uses `{to}`, which closes a circle: `{from}` uses `{circle}`. None of them can be understood or tested alone then. Each pair that is not in CIRCLES yet is listed, and `git diff` shows which of them is new. Move what both need into a module that is further in and about that subject, or let the caller pass it in. If this has to wait, add the pair to CIRCLES in {HERE}."
         ));
     }
     for (from, to) in known {
@@ -843,8 +847,9 @@ fn a_driver_gets_the_environment_from_the_caller() {
         "use std::env;\nfn f() { env::vars_os(); }",
         "\nuse std::env::{self, var_os};",
         "\nuse std::{env::var, fs};",
+        "\nfn f() { std::env::temp_dir(); }",
     ] {
-        let words = ["drivers/tmux.rs:2", "`env::var", "caller", "ENVIRONMENT"];
+        let words = ["drivers/tmux.rs:2", "`env::", "caller", "ENVIRONMENT"];
         assert_told(&told(file, text, &[]), &words);
         assert!(told("crates/pefleet/src/top.rs", text, &[]).is_empty());
     }

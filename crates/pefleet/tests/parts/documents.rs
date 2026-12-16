@@ -340,10 +340,13 @@ fn the_readme_leads_to_every_page_in_docs() {
 
 /// Commands that work and that neither the usage nor the page names. This may only become shorter.
 const UNNAMED: &[&str] = &[
-    "ls", // a short form of `list`
+    "ls",           // a short form of `list`
+    "-h",           // the same as `help`
+    "--help",       // the same as `help`
+    "worker-event", // only the hook of a worker calls it
 ];
 
-/// The commands as the program looks for them. `main` has the last two.
+/// The commands as the program looks for them. The words for the help are the only ones that are not read from the source.
 fn commands() -> Vec<String> {
     let source = read(&root().join("crates/pefleet/src/commands.rs"));
     let (_, all) = source.split_once("\nfn run_command(").unwrap();
@@ -355,8 +358,11 @@ fn commands() -> Vec<String> {
     let names = names.flat_map(|arm| arm.split('"').skip(1).step_by(2));
     let mut names: Vec<_> = names.map(String::from).collect();
     // `run` looks at these before.
-    names.extend(between(&source, "if *command == \"", '"'));
-    names.extend(["help", "--version"].map(String::from));
+    names.extend(between(&source, "*command == \"", '"'));
+    // So does `main`, which calls each of them `word`.
+    let main = read(&root().join("crates/pefleet/src/main.rs"));
+    names.extend(between(&main, "word == \"", '"'));
+    names.extend(["help", "-h", "--help"].map(String::from));
     names
 }
 
@@ -364,7 +370,7 @@ fn commands() -> Vec<String> {
 #[test]
 fn every_command_is_in_the_usage_and_on_the_page() {
     let commands = commands();
-    for known in ["init", "list", "ls", "done", "extension", "top", "inbox"] {
+    for known in ["init", "ls", "extension", "top", "inbox", "--version"] {
         assert!(
             commands.iter().any(|name| name == known),
             "{known} is not found in the source: {commands:?}"
