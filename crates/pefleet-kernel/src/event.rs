@@ -1,5 +1,6 @@
 //! What can happen to a goal. In JSON, an event is an object with its name in `type`.
 
+use crate::cards::Asks;
 use crate::disk::Room;
 use crate::effect::What;
 use crate::follow::{self, Move};
@@ -559,6 +560,9 @@ pub struct Facts {
     /// `unmet`, so the kernel does not ask for it. Absent if unknown
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Does the worker ask something at the gate after its step? Only a gate with `only_if_asked` needs it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Asks>,
 }
 
 /// What the terminal says about the agent

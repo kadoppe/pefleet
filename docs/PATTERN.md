@@ -1385,6 +1385,12 @@ typical places:
   should approve the result before it enters the queue. Running an approved goal and creating new
   goals are not the same, because mistakes have different consequences.
 
+A gate after every design makes each goal wait, often for a whole night, and most designs leave nothing open. Without
+one, a worker that has a question guesses, or asks when the code is there. So a gate can be there only for questions.
+The worker has to say whether it has one, because nobody can tell silence from a question that was forgotten. What it
+decides without asking is seen at the next gate, and the request names what is worth a question. An answer goes back
+through the step that has asked: the design is then one that can be followed, and not one with a list of answers beside it.
+
 Gates directly reduce what parallel work gains. Five goals with three gates each call a person 15
 times. Adding checks that a program can do (tests, lint, the format of artifacts) is
 also a way to need fewer gates. Another one is to let some of them open by themselves, see "Gates that open
@@ -1683,7 +1689,9 @@ written down once, as a card: what it is about, what to decide, what the agent r
 checked. The last two are required, because a person can weigh a recommendation only if they know what it
 rests on.
 
-Nothing is ever decided by a card. The queue alone says which goals need a person, so a card that nobody wrote
+A card decides nothing, with one exception: at a gate with `only_if_asked`, the worker says whether there is a question
+at all. Only the clear statement that there is none lets the goal pass. A missing, damaged or old one stops it. The
+statement takes the place of the card, so the two cannot contradict each other. The queue alone says which goals need a person, so a card that nobody wrote
 hides no goal, and one that stays behind keeps none in the list. That is also why cards are not in the queue:
 each would be an event there, and questions that are about no goal would have no place. They belong to the user
 and not to the project, because the person has one view for all projects.
@@ -1749,7 +1757,7 @@ answer, so nobody acts on that line.
 A program can ask too, such as a watcher that has found a comment on a pull request. Its card says who reads the
 answer, and then no agent does: the one that looks first would use the answer up, and the program would wait for ever.
 So an answer can start something without an agent that judges it before. For pefleet nothing is different. The kernel
-says what fits a card and whether it is over, and no decision about a goal looks at one. But the text has to be more exact: a
+says what fits a card and whether it is over, and no decision about a goal looks at what is in one. But the text has to be more exact: a
 person who says yes to a program gets what the program does, and not what they meant. The name of the program is there
 against accidents. It is no lock, for the same reason as above.
 
@@ -1890,6 +1898,17 @@ before the rest is known.
 
 The worker gets the names and links of the failed checks, and not the logs. Strangers can write into
 logs and descriptions, and what a watcher prints is an instruction.
+
+Comments are different, because their text is the whole point. So the worker gets it, but only in a file, only from
+people whom the person has listed by ID, and with the request to propose and not to obey. A proposal is a card, and
+the person decides about each thread. Only then is something changed, and only a script posts, word by word what was on the
+card. It compares the card with its own file first, because a worker could have written to either. This avoids
+accidents and is no lock: the worker has the login of the person.
+
+Whether a comment is dealt with is not in a list of pefleet's, but on GitHub, as a 👀 of the person. They can set it
+or take it away by hand, the reviewer sees it, and no second record can differ from it. The reply goes out before the 👀.
+A crash in between leaves a reply without its mark, and the last line of the reply says which decision it belongs to, so
+it is found and not posted again. The other way round, a comment could be lost without a word.
 
 A request that cannot be sent yet, because a resource is taken, is thrown away. By the time there is
 room, the problem may be gone or another one. The watcher is asked again instead.
@@ -2267,8 +2286,8 @@ gates. It does not do the following.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
   it.
-- **Watching anything but conflicts and CI on GitHub.** The watchers that come with it look at these
-  two. Review comments and other services need a watcher of your own.
+- **Watching anything but pull requests on GitHub.** The watchers that come with it look at conflicts, CI and
+  comments there. Other services need a watcher of your own.
 - **A limit on errands.** The key keeps a goal from getting two errands for the same problem. A worker
   whose fixes never work makes a new problem with every push, and gets an errand for each.
 - **Splitting up work.** There is no way to have an agent propose goals from a large request and

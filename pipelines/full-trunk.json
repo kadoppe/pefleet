@@ -1,6 +1,8 @@
 [
   { "name": "requirements", "prompt_file": "requirements.md", "done_when": { "artifacts": ["{{state}}/design.md"] } },
-  { "name": "design", "prompt_file": "design.md" },
+  { "name": "design", "prompt_file": "design.md", "done_when": { "artifacts": ["{{state}}/design.md"] } },
+  { "name": "decisions", "type": "gate", "only_if_asked": true,
+    "note": "answer what the design leaves open. The design: {{state}}/design.md" },
   { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
   { "name": "verify", "prompt_file": "verify.md", "timeout_min": 180 },
   { "name": "suite", "prompt_file": "suite.md", "timeout_min": 180, "resources": ["suite"],

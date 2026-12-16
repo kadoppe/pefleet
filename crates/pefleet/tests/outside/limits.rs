@@ -56,7 +56,8 @@ fn after_a_limit_right_after_the_start_all_go_on_in_their_sessions() {
             );
         }
         let found = state(s);
-        let limit = &found["goals"][0]["usage_limit"];
+        // The queue shows the later end. `b` has met its limit last, perhaps a second after `a`.
+        let limit = &found["goals"][1]["usage_limit"];
         assert_eq!(found["usage_limit"]["until"], limit["until"]);
         let lasts = limit["until"].as_i64().unwrap() - found["as_of"].as_i64().unwrap();
         assert!((35000..=36000).contains(&lasts), "{limit}");

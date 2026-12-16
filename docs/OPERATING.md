@@ -290,7 +290,7 @@ What you answer goes into the card, and the agent that looks after the queue get
 |---|---|
 | `y`, `n` | Yes or no. At a gate, `n` asks what has to change |
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
-| `a` | Write a text |
+| `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
@@ -308,6 +308,8 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 ##### Yes and no at a gate
 
 `y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and the gate stays shut.
+
+At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommendations of the worker. `a` and `n` do the same: your text goes to the worker, which puts the answers into its result. Below your text, it gets the questions and recommendations of the card once more.
 
 **A yes is only for what you have seen:** the commit in the line below the title, and the files that the last step had to write, such as a design. When you press enter, pefleet looks again. It approves nothing, and says why, if
 
@@ -328,7 +330,7 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 - The view says "Answered in another inbox ... Not here" for each answer that it has not taken itself, also after you have started it again.
 - If the worker of a goal has written a card, the card says so. Whoever writes one can avoid that.
-- If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without.
+- If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without. Only before a [gate for questions](GATES.md#gates-for-questions), such as `decisions` in the `full-` pipelines, they are parked: take a pipeline without that gate.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
 
 #### Writing a card
@@ -350,6 +352,7 @@ A card is a JSON object for somebody who has forgotten all of it:
 pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate or at the step before it, or a parked one
 pefleet card release-date card.json                     # a question that is about no goal
 pefleet card --close release-date --say "It is out."    # what came of the answer
+pefleet card --goal search --nothing-open               # the worker asks nothing before a gate for questions
 ```
 
 The same without JSON, for an agent that writes it into the command. Each text begins on a line of its own with its key, and goes on until the next key. `more` and `options` have one entry on each line:
@@ -368,7 +371,7 @@ CARD
 - `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
-- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one. You can [ask for it](#asking-the-worker-for-a-card) then.
+- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Before a [gate for questions](GATES.md#gates-for-questions), it still counts while the goal is parked, and `accept` takes the goal to the gate. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one, but not before a [gate for questions](GATES.md#gates-for-questions). You can [ask for it](#asking-the-worker-for-a-card) then.
 - **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. A second one is for the same command with `PEFLEET_HOME=` before it, which the request uses if you have set that variable, or if the goal works in another repository than that of the queue.
 - **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
@@ -557,6 +560,62 @@ The branch of the goal has to be at the commit that was merged. With a newer com
 
 You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. Once the goal is done, the next round [cleans up](WORKTREES.md#cleaning-up) after it, also after a squash or a rebase: the worktree goes with the files that git ignores, and the place of the worker is closed. The branch stays then, because git cannot prove the merge.
 
+### Comments on your pull requests
+
+When somebody comments on a pull request of a goal, its worker can propose what to do, and you decide. The watcher `github/comments` does that, if you name it at a gate, together with the check `github/answers`. **The check comes before `github/pr`**, because `github/pr` would tell a worker that should only propose to push its commits. If there is `split/check`, that stays first:
+
+```json
+{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci", "github/comments"],
+  "watch_checks": ["github/answers", "github/pr"] }
+```
+
+In `pefleet.conf`, say whose comments count, and restart the daemon:
+
+```bash
+PEFLEET_GITHUB_COMMENT_PEOPLE="github:1001 github:1002"
+PEFLEET_ERRAND_NEW_WORKER=1   # otherwise nothing happens once the worker is gone
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PEFLEET_GITHUB_COMMENT_PEOPLE` | empty | The IDs of the people whose comments count, separated by blanks. Empty means nobody, and the watcher says that it is broken |
+| `PEFLEET_GITHUB_COMMENT_ROUNDS` | `10` | How often the worker of one goal proposes something. After that, you are told to look yourself |
+
+`gh api users/LOGIN --jq '"github:\(.id)"'` prints the ID of a person. A bot has `github:` and its `node_id`. **Whoever is on this list can give work to an agent on your machine,** so a project [cannot set](TEAM.md#settings-of-a-project) either of them. What others write never reaches the worker. It only learns how many such comments a thread has. The same goes for a comment that somebody else has edited.
+
+**From a comment to a reply:**
+
+1. Once nobody has written for 5 minutes, the worker gets an errand that only proposes. It changes nothing. One errand has up to 10 threads.
+2. Each thread becomes a [card](#writing-a-card) in `pefleet inbox`, with the comments, the reason, what would change, and each reply word by word.
+3. You decide. Nothing has been changed, pushed or posted up to here.
+4. If something has to change, the worker gets a second errand, makes the changes and pushes them. It waits until you have answered all these cards, or for 10 minutes after your last answer.
+5. pefleet posts the reply **with your login**, reacts with 👀 to the comments, and after a change asks those for another review who have nothing open any more. Then it closes the card and says there what it has done.
+
+| You answer | What happens |
+|---|---|
+| Change it | The worker makes the change. Then the reply is posted, with the commit |
+| Post the reply | Only the reply is posted, without an errand |
+| Leave it alone | Nothing is changed or posted. The comments get the 👀 |
+| `a` and a text | The worker does what the text says. Its new reply comes back as a card, and is posted only after another yes |
+| `a` and `reply: ...` | Your own words are posted as they are |
+
+You have read all that is posted, except for these fixed parts: `Answered by an agent` before the words of the worker, the address of a comment that is in no thread, `Changed in` with the commit, and a line that GitHub does not show, by which pefleet finds its reply again.
+
+**👀 from you is the sign that a comment is dealt with.** React yourself, or resolve the thread, before you answer its card, and pefleet leaves it alone and closes the card. After your answer, the decision stands: a change is still made. The reply is posted too, unless the comments have your 👀 by then. If you take the 👀 away later, the comment counts again.
+
+**What can happen in between:**
+
+- **Somebody writes again or edits a comment before your answer has been carried out.** The answer is not used. There will be a new card, and it says so, also if the change is pushed already. If no round is left, the card is closed instead and says that.
+- **You have a review on that pull request that is not submitted.** Nothing is posted until you submit or delete it, and you are told.
+- **GitHub does not answer.** What is missing is done at a later look, and a reply is not posted twice. If GitHub refuses a reply, the card is closed with `Nothing was posted`.
+- **An errand fails.** You are told, and the same errand is never sent again. After one that should propose, deal with the comments on GitHub, or wait for a new one. After one that should change something, press `a` on the card and write `try again`.
+- **The worker is busy, or gone** without `PEFLEET_ERRAND_NEW_WORKER=1`. No watcher runs then, so no reply is posted either.
+- **The pull request is merged or closed, or the goal is done.** The cards are closed, and nothing more is done.
+
+After a change, the card for the gate is about older work, and `inbox` says so. `pefleet card --ask ID` gets a new one.
+
+Trouble is in NOTE in `list`, and you are notified of it only once until it is over. What was done and what was not is on the closed cards. `pefleet extension run github/comments --goal ID --watch --for-real` shows what the watcher answers now, and it does whatever is due. The worker uses your login, so nothing but its instructions keeps it from posting by itself. We have not tried this on GitHub Enterprise. All of this [can still change](STABILITY.md#not-yet).
+
 ### Merging what you have allowed
 
 With `github/pr`, the last thing that a goal waits for is often a merge on GitHub. pefleet merges nothing by itself. But two programs that come with it take the clicking off you: one says what can be merged and why not, and the other merges one pull request at the commit that you have seen. Nothing calls them unless you or your agent do.
@@ -578,7 +637,7 @@ may-merge: 12@3f2a...
 https://github.com/owner/repository/pull/12
 ```
 
-**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them.
+**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them. The watcher [`github/ask-again`](EXTENSIONS.md#asking-for-another-review) can ask these people for another review. Until they have answered, nothing can be merged here.
 
 `github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
 

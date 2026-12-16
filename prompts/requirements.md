@@ -5,4 +5,4 @@ Find out what has to be solved. Do not write code yet.
    - the background and the purpose
    - the requirements, and what is out of scope
    - how to tell that the goal is reached, as a list of things a person can try out
-   - open questions. Where the goal leaves something open, decide, and say what you decided and why.
+   - open questions. Where the goal leaves something open, decide, and say what you decided and why. If only a person can decide it, say so and what you recommend. The step `design` asks them.

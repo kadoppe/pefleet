@@ -406,6 +406,88 @@ Only for the review
 - Do only what this errand asks for. It is not a step of the goal.
 - Do not push.
 
+=== a gate for questions comes next
+This is a request from pefleet.
+
+Do it
+
+--- This step (1/4 design) ---
+Think
+
+--- Rules ---
+
+For all: DIR/home/goals/a
+
+--- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
+- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
+- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do only what this step asks for. Do not go on to the work of later steps.
+- Do not push.
+- After this step, the goal stops at the gate `decisions` only if you ask something. After a yes there, or without a stop, the step `impl` begins. The person is told there: "answer what is open". Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
+
+  If something is open, write the card. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+
+PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
+title: the question, on one line of at most 100 characters
+about: why this exists, who wanted it and what changes
+decide: what the person has to decide, and what happens after a yes
+recommend: what you would do, and why
+unsure: what you did not check, and what can go wrong
+more: links and files, each on a line of its own. Without any, leave this out
+CARD
+
+  You may run these two commands without being asked, but only as they are here, with nothing before or after them. In `decide`, number the questions, with the options of each. In `recommend`, use the same numbers, with the reason and what it costs to change later. In your result, say what you recommend as if it were decided, and mark it "asked the person" with the same number. Write the card after your last change, because a yes counts only for the files as they were then.
+
+  If nothing is open, run this, also without being asked: PEFLEET_HOME=DIR/home pefleet card --goal a --nothing-open
+
+  Do one of the two before you declare completion, then declare as usual. If the command fails, ask for a human decision, and name the reason.
+
+=== a gate for questions has sent the goal back, and a later one too
+This is a request from pefleet.
+
+Do it
+
+--- This step (1/4 design) ---
+Think
+
+--- Rules ---
+
+For all: DIR/home/goals/a
+
+--- Feedback ---
+This step was rejected. Continue from your earlier work and address the following.
+- (from review) Start again
+
+--- Feedback ---
+A person has answered what you asked. Put the answers into your result as decided. What they do not mention is as you recommended. If nothing is open now, say so as the rules describe.
+- (from decisions) 1: the old one
+
+--- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
+- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
+- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do only what this step asks for. Do not go on to the work of later steps.
+- Do not push.
+- After this step, the goal stops at the gate `decisions` only if you ask something. After a yes there, or without a stop, the step `impl` begins. The person is told there: "answer what is open". Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
+
+  If something is open, write the card. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+
+PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
+title: the question, on one line of at most 100 characters
+about: why this exists, who wanted it and what changes
+decide: what the person has to decide, and what happens after a yes
+recommend: what you would do, and why
+unsure: what you did not check, and what can go wrong
+more: links and files, each on a line of its own. Without any, leave this out
+CARD
+
+  You may run these two commands without being asked, but only as they are here, with nothing before or after them. In `decide`, number the questions, with the options of each. In `recommend`, use the same numbers, with the reason and what it costs to change later. In your result, say what you recommend as if it were decided, and mark it "asked the person" with the same number. Write the card after your last change, because a yes counts only for the files as they were then.
+
+  If nothing is open, run this, also without being asked: PEFLEET_HOME=DIR/home pefleet card --goal a --nothing-open
+
+  Do one of the two before you declare completion, then declare as usual. If the command fails, ask for a human decision, and name the reason.
+
 === a check that failed
 This is a request from pefleet.
 

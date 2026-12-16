@@ -119,9 +119,13 @@ pub struct NextMove {
 
 impl Goal {
     /// Is the follower asked about this goal? It is at a gate whose conditions are not being asked, and no step after
-    /// the gate may push. Before such a step, the pull requests are not what the person is asked about.
+    /// the gate may push. Before such a step, the pull requests are not what the person is asked about. Nor are they at a
+    /// gate that is only for questions.
     pub fn is_followed(&self) -> bool {
         if !matches!(self.status(), Status::Gate { .. }) || self.asks_conditions() {
+            return false;
+        }
+        if self.cur_step().is_some_and(|gate| gate.is_only_if_asked()) {
             return false;
         }
         let later = (self.step_idx() + 1..self.step_count()).filter_map(|i| self.step(i));

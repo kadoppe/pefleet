@@ -13,9 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::card_times::{Kept, Record};
-use pefleet_kernel::cards::{Answer, Card, Fit, Text};
+use pefleet_kernel::cards::{Answer, Card, Fit, Nothing, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::{Queue, Time};
+use serde_json::Value;
 
 use crate::flock::{self, flock};
 use crate::queues::{self, fingerprint};
@@ -62,8 +63,16 @@ pub fn counts(answer: &Answer, now: Time) -> bool {
 pub fn key(card: &Card) -> String {
     let place = card.home.as_deref().or(card.dir.as_deref());
     let kind = if card.goal.is_some() { "goal" } else { "card" };
-    let hash = fingerprint(place.unwrap_or_default().as_bytes());
-    format!("{hash}-{kind}-{}", card.name)
+    key_in(place.unwrap_or_default(), kind, &card.name)
+}
+
+/// The same for the statement that nothing is open, which takes the place of the card of its goal
+fn key_of_nothing(said: &Nothing) -> String {
+    key_in(&said.home, "goal", &said.goal)
+}
+
+fn key_in(place: &str, kind: &str, name: &str) -> String {
+    format!("{}-{kind}-{name}", fingerprint(place.as_bytes()))
 }
 
 impl Cards {
@@ -96,6 +105,22 @@ impl Cards {
     /// The same for a program, which would ask once more if there were no card. So a file that cannot be read is an error.
     pub fn look(&self, card: &Card) -> Result<Option<Card>, String> {
         try_read(&self.path(&key(card)))
+    }
+
+    /// Whatever is in the place of this card, for the kernel to say what it means. Null if nothing can be read
+    pub fn kept(&self, card: &Card) -> Value {
+        let text = fs::read(self.path(&key(card))).unwrap_or_default();
+        serde_json::from_slice(&text).unwrap_or_default()
+    }
+
+    /// The statements of workers that nothing is open
+    fn nothings(&self) -> Vec<Nothing> {
+        let files = files(&self.dir).ok().flatten().unwrap_or_default();
+        let said = files.iter().filter_map(|file| {
+            let said: Nothing = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+            (*file == self.path(&key_of_nothing(&said))).then_some(said)
+        });
+        said.collect()
     }
 
     /// The one with the same name and place that was closed last, as long as it is kept
@@ -223,10 +248,12 @@ impl Cards {
 /// Does the queue or the directory of a card not exist any more? Then nobody can go there to close it.
 pub fn place_is_gone(card: &Card) -> bool {
     let place = card.home.as_ref().or(card.dir.as_ref());
-    place.is_some_and(|place| {
-        let found = fs::metadata(place);
-        found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
-    })
+    place.is_some_and(|place| is_gone(place))
+}
+
+fn is_gone(place: &str) -> bool {
+    let found = fs::metadata(place);
+    found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 /// What is in a directory. `None` if it does not exist
@@ -247,7 +274,7 @@ fn read(file: &Path) -> Option<Card> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
-/// `None` only if there is no such file
+/// `None` only if there is no such file, or if it says that nothing is open
 fn try_read(file: &Path) -> Result<Option<Card>, String> {
     let failed = |why: String| format!("cannot read the card {}: {why}", file.display());
     match fs::read(file) {
@@ -255,6 +282,9 @@ fn try_read(file: &Path) -> Result<Option<Card>, String> {
         Err(error) => Err(failed(error.to_string())),
         Ok(text) => {
             let card = serde_json::from_slice(&text);
+            if card.is_err() && serde_json::from_slice::<Nothing>(&text).is_ok() {
+                return Ok(None);
+            }
             card.map(Some).map_err(|error| failed(error.to_string()))
         }
     }
@@ -278,20 +308,28 @@ impl Locked<'_> {
         self.cards.same(card)
     }
 
-    /// Whoever reads the file sees the old card or the new one.
     pub fn write(&self, card: &Card) -> Result<(), String> {
-        let key = key(card);
-        let text = serde_json::to_string_pretty(card).map_err(|error| error.to_string())?;
+        self.put(&key(card), serde_json::to_string_pretty(card))
+    }
+
+    /// Take the place of the card with the statement that nothing is open.
+    pub fn write_nothing(&self, said: &Nothing) -> Result<(), String> {
+        self.put(&key_of_nothing(said), serde_json::to_string_pretty(said))
+    }
+
+    /// Whoever reads the file sees what was there or what is new.
+    fn put(&self, key: &str, text: serde_json::Result<String>) -> Result<(), String> {
+        let text = text.map_err(|error| error.to_string())?;
         let new = self.cards.dir.join(format!(".{key}.{}", process::id()));
         let write = || {
             let mut file = OpenOptions::new();
             let file = file.create(true).write(true).truncate(true).mode(0o600);
             file.open(&new)?.write_all(format!("{text}\n").as_bytes())?;
-            fs::rename(&new, self.cards.path(&key))
+            fs::rename(&new, self.cards.path(key))
         };
         write().map_err(|error| {
             let _ = fs::remove_file(&new);
-            format!("cannot write {}: {error}", self.cards.path(&key).display())
+            format!("cannot write {}: {error}", self.cards.path(key).display())
         })
     }
 
@@ -311,17 +349,26 @@ impl Locked<'_> {
             .map_err(|error| format!("cannot move {}: {error}", self.cards.path(&key).display()))
     }
 
-    /// Close what is over, and forget what has been closed for long. `is_over` is asked about every open card. One whose
-    /// queue or directory does not exist any more goes when it is as old as that. One with an answer stays also when it is
-    /// over: somebody may still read that, or say what they have done. This is only tidying, so nothing depends on whether
-    /// it works.
-    pub fn tidy(&self, is_over: impl Fn(&Card) -> bool, now: Time) {
+    /// Close what is over, and forget what has been closed for long. `queue` is the one of this place, as it is while this is
+    /// locked. A card whose queue or directory does not exist any more goes when it is as old as that. One with an answer
+    /// stays also when it is over: somebody may still read that, or say what they have done. This is only tidying, so
+    /// nothing depends on whether it works.
+    pub fn tidy(&self, place: &Place, queue: Option<&Queue>, now: Time) {
         for card in self.cards.all() {
             let is_old = now - card.asked_at > KEPT;
             let answer = card.answers.last();
             let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT);
-            if (is_over(&card) && !is_needed) || (is_old && place_is_gone(&card)) {
+            if (place.is_over(&card, queue) && !is_needed && !place.is_asked(&card, queue))
+                || (is_old && place_is_gone(&card))
+            {
                 let _ = self.close(&card, None, now);
+            }
+        }
+        // Nobody reads these later.
+        for said in self.cards.nothings() {
+            let is_old = now - said.said_at > KEPT;
+            if place.is_past(&said, queue) || (is_old && is_gone(&said.home)) {
+                let _ = fs::remove_file(self.cards.path(&key_of_nothing(&said)));
             }
         }
         let closed = fs::read_dir(self.cards.dir.join("closed"));
@@ -443,6 +490,22 @@ impl Place {
         };
         let goal = card.about().and_then(|id| queue.goal(id));
         card.fit(goal, None, None) == Fit::Over
+    }
+
+    /// Has the worker of a goal asked this before its goal was parked? Then it counts as soon as the goal goes on.
+    fn is_asked(&self, card: &Card, queue: Option<&Queue>) -> bool {
+        let goal = card.goal.as_deref().filter(|_| self.has(card));
+        let goal = goal.and_then(|id| queue?.goal(id));
+        goal.is_some_and(|goal| card.asks_ahead(goal))
+    }
+
+    /// The same as `is_over` for the statement that nothing is open
+    fn is_past(&self, said: &Nothing, queue: Option<&Queue>) -> bool {
+        let Some(queue) = queue.filter(|_| self.home.as_deref() == Some(&said.home)) else {
+            return false;
+        };
+        let goal = queue.goal(&said.goal);
+        !goal.is_some_and(|goal| said.is_about(goal))
     }
 
     pub fn in_words(&self) -> &'static str {

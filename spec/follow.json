@@ -4048,5 +4048,134 @@
       }
     },
     "do": []
+  },
+  {
+    "name": "a gate that is only for questions is not followed",
+    "config": {"follows": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "follow"},
+    "do": []
+  },
+  {
+    "name": "an answer about a gate that is only for questions opens nothing",
+    "config": {"follows": true, "follow_approves": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [{"goal": "a", "since": 9000}],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": ["over:12"],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {"a": "abcdef1234"}
+    },
+    "do": []
+  },
+  {
+    "name": "a gate that is only for questions does not count as the one that a merge has opened",
+    "config": {"follows": true, "follow_approves": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "step": 3,
+          "gate_since": 9000,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "look", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [{"goal": "a", "since": 9000}],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": ["over:12"],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {"a": "abcdef1234"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": null,
+              "said": "follow/x: #12 is merged"
+            }
+          ]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [{"log": "OPEN a: 4/4 look without a person at abcdef1 (follow/x: #12 is merged)"}, {"log": "DONE a"}]
   }
 ]

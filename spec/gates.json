@@ -1411,5 +1411,541 @@
       {"log": "REJECT a: sent back to step 1/4 one"},
       {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
     ]
+  },
+  {
+    "name": "a gate for questions: the kernel asks whether the worker has one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "refuse": {"kind": "need", "fact": "asks"}
+  },
+  {
+    "name": "nothing is open: the goal goes past the gate, and both steps count as reached",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "moves": [
+      {
+        "at": 10000,
+        "event": "launch",
+        "goal": "a",
+        "was": "design/working",
+        "since": 9900,
+        "step": "impl",
+        "index": 2,
+        "of": 3,
+        "gate": false,
+        "resources": [],
+        "state": "starting",
+        "commit": "abc",
+        "ready": 0
+      }
+    ],
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "step": 2,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "impl": {"at": 10000, "commit": "abc"}}
+        }
+      }
+    },
+    "do": [{"log": "SKIP a: decisions, nothing is open"}, {"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "past the gate, the goal keeps its resources, although another one waits for them",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design", "resources": ["db"]},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl", "resources": ["db"]}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "step": 2,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "impl": {"at": 10000, "commit": "abc"}}
+        }
+      }
+    },
+    "do": [{"log": "SKIP a: decisions, nothing is open"}, {"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "past the gate, the next step waits for what another goal has",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl", "resources": ["db"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "b1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "resources": ["db"]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 2,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "impl": {"at": 10000, "commit": "abc"}}
+        }
+      }
+    },
+    "do": [{"log": "SKIP a: decisions, nothing is open"}, {"log": "WAIT a: step 3/3 impl waits for its resources (res:db)"}]
+  },
+  {
+    "name": "there is a card with questions: the goal stops",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "card"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"decisions": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
+  },
+  {
+    "name": "the worker has said neither: the goal stops",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "unsaid"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"decisions": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
+  },
+  {
+    "name": "a person wants to decide at every gate: the goal stops although nothing is open",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "ask_person": true,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"decisions": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
+  },
+  {
+    "name": "with only_if_asked set to false, it is a gate like any other",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": false},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"decisions": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
+  },
+  {
+    "name": "past the gate comes another one, which asks its conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "look", "type": "gate", "approve_if": ["gate/x"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 2,
+          "gate_since": 10000,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "look": {"at": 10000, "commit": "abc"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "due"}
+        }
+      }
+    },
+    "do": [{"log": "SKIP a: decisions, nothing is open"}]
+  },
+  {
+    "name": "past the gate comes another one, and a person hears of that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "look", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 2,
+          "gate_since": 10000,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "look": {"at": 10000, "commit": "abc"}}
+        }
+      }
+    },
+    "do": [
+      {"log": "SKIP a: decisions, nothing is open"},
+      {"log": "GATE a: waiting for a person at 3/3 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 look"}}
+    ]
+  },
+  {
+    "name": "nothing is open at the last gate: the goal is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "design", "prompt": "do design"}, {"name": "decisions", "type": "gate", "only_if_asked": true}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "done", "step": 1, "done_at": 10000, "reached": {"decisions": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [{"log": "SKIP a: decisions, nothing is open"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "without a commit, no earlier arrival at the gate stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "reached": {"decisions": {"at": 5, "commit": "old"}},
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "", "asks": "nothing"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 2, "reached": {}}}},
+    "do": [{"log": "SKIP a: decisions, nothing is open"}, {"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a goal that waits for such a gate starts when another one has gone past it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 2,
+          "step": 2,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "impl": {"at": 10000, "commit": "abc"}},
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["a@decisions"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "going past such a gate approves nothing: a rejection is about the work before it too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "step": 3,
+          "gate_since": 9950,
+          "reached": {
+            "design": {"at": 1, "commit": "d0"},
+            "decisions": {"at": 2, "commit": "c1"},
+            "impl": {"at": 2, "commit": "c1"},
+            "look": {"at": 3, "commit": "c2"}
+          },
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "look", "type": "gate"}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "b1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "after": ["a@decisions"]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "no", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "nudges": 0,
+          "turned_down": "c2",
+          "feedback": [{"step": "impl", "from": "look", "text": "no", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since", "prompted_step"]
+      },
+      "b": {"set": {"rejected_bases": [{"goal": "a", "commit": "c1", "at": 10000}]}}
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 3/4 impl"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
   }
 ]
