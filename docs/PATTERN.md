@@ -1598,20 +1598,20 @@ the list only makes the queue in front of them visible. So the agent is asked to
 fixed set of texts, and the person reads the same things in the same order for every project.
 
 The person reads the cards in one view, `pefleet inbox`, and can answer there. Such an answer has a fixed form too:
-yes, no, one of the options, or a text. It belongs to one question, which is a card or one stop of a goal at a gate, so whoever reads it need not
-guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies itself. pefleet does
-not know what follows from any other answer, so it leaves that to the reader: an agent, or the program that has asked,
-such as a watcher. The card names such a program, and then no agent reads the answer.
+yes, no, one of the options, or a text. It belongs to one question, which is a card or one stop of a goal at a gate,
+so whoever reads it need not guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies
+itself. pefleet does not know what follows from any other answer, so it leaves that to the reader: an agent, or the
+program that has asked, such as a watcher. The card names such a program, and then no agent reads the answer.
 
 Work can change between reading and answering. A yes at a gate therefore counts only for the commit that the view has
-shown, if the goal has a branch, and for the files that the last step had to write. Any other answer is not
-refused because the work has changed. An agent that reads one to a card about a goal is told whether the work is
-still what the card is about, if pefleet can tell. A program has to look at the work itself. The command `approve` does not know what the person has read, so it takes
-the commit that the branch is at when it is called.
+shown, if the goal has a branch, and for the files that the last step had to write. Any other answer is not refused
+because the work has changed. An agent that reads one to a card about a goal is told whether the work is still what
+the card is about, if pefleet can tell. A program has to look at the work itself. The command `approve` does not know
+what the person has read, so it takes the commit that the branch is at when it is called.
 
-An answer does not prove that the work is right. The person may have read only the card, and the first card is
-from the worker, about its own work. So the checks and the diff are still needed. An answer does not prove who gave
-it either. The next section says why, and has the other details.
+An answer does not prove that the work is right. The person may have read only the card, and the first card is from
+the worker, about its own work. So the checks and the diff are still needed. An answer does not prove who gave it
+either. The next section says why, and has the other details.
 
 ### Saying what a person has to decide
 
