@@ -219,8 +219,8 @@ calls=$(printf %q "$CALLS")
 $(printf %q "$PEFLEET") "\$@" 2> "\$calls.\$\$"
 code=\$?
 cat "\$calls.\$\$" >&2
-echo "\$code \$* | \$(cat "\$calls.\$\$")" | tr '\n' ' ' >> "\$calls"
-echo >> "\$calls"
+line=\$(echo "\$code \$* | \$(cat "\$calls.\$\$")" | tr '\n' ' ')
+echo "\$line" >> "\$calls"
 rm -f "\$calls.\$\$"
 exit "\$code"
 SCRIPT
@@ -229,7 +229,7 @@ SCRIPT
 # A new repository with one commit. Its settings let the agent do what the goal needs, and nothing else.
 new_repository() {
   rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt" "${DIR:?}/answer.txt" \
-    "${DIR:?}/state" "${DIR:?}/tmp" "${DIR:?}/notifications.log" "${CALLS:?}"
+    "${DIR:?}/state" "${DIR:?}/tmp" "${DIR:?}/notifications.log" "${CALLS:?}" "${CALLS:?}".*
   tested_for_agent && mkdir -p "$REPO/.claude" && cd "$REPO" && git init -q . && git symbolic-ref HEAD refs/heads/main &&
     git config user.name "pefleet real run" && git config user.email real-run@example.invalid &&
     git config commit.gpgsign false && git config core.hooksPath /dev/null &&

@@ -378,7 +378,13 @@ fn a_request_that_arrives_at_the_second_attempt_is_no_no() {
         s.behave(GOAL, "nodeliver");
         let mut command = s.real_run(&[]);
         let running = Started(command.stdout(Stdio::piped()).spawn().unwrap());
-        s.wait_until("the first attempt", || s.prompts(GOAL) == 1);
+        // pefleet looks at the agent again once the first attempt is over, and for some seconds before the second one.
+        s.wait_until("the end of the first attempt", || {
+            let calls = s.stage.calls("calls.log");
+            let mut calls = calls.iter();
+            calls.any(|call| call.starts_with("agent prompt "))
+                && calls.any(|call| call.starts_with("agent get "))
+        });
         s.behave(GOAL, "working");
         s.wait_until("the second attempt", || s.prompts(GOAL) == 2);
         let output = running.output();
@@ -401,6 +407,7 @@ fn each_thing_that_is_not_as_expected_is_named() {
         prepared(s);
         let twice = "for n in 1 2; do git commit -q --allow-empty -m $n; done; echo > greeting.txt
             git add greeting.txt; git commit -q --amend -m 2; rm -f \"$STUB\"/open/*
+            echo '2026-01-01 00:00:00 WARN a: cannot confirm that the prompt arrived (attempt 1)' >> ~/pefleet-real-run/repo/.pefleet/pefleet.log
             echo '2026-01-01 00:00:00 WARN made up' >> ~/pefleet-real-run/repo/.pefleet/pefleet.log";
         write(&s.stage.stub.join("on-prompt"), twice);
         s.behave(GOAL, "done");
@@ -418,6 +425,7 @@ fn each_thing_that_is_not_as_expected_is_named() {
                 .any(|line| line.starts_with("FAIL") && line.contains(part));
             assert!(found, "no {part:?} in {said}");
         }
+        assert!(said.contains("only at the second attempt"), "{said}");
     });
 }
 
@@ -539,6 +547,18 @@ fn all_that_a_person_has_to_do_is_said_before_anything_starts() {
         // This is where the person has to start the agent once.
         assert!(place(s).join("repo/.claude/settings.json").exists());
         nothing_else_is_left(s);
+    });
+}
+
+/// The agent would find another pefleet.
+#[test]
+fn a_directory_that_cannot_be_in_a_path_is_refused() {
+    play_on_one_terminal(|s| {
+        let mut command = s.real_run(&[]);
+        command.env("REAL_RUN_DIR", s.stage.dir.join("a:b"));
+        let said = ends(command, 2);
+        assert!(said.contains("with a colon"), "{said}");
+        assert_eq!(s.opened(), 0);
     });
 }
 
