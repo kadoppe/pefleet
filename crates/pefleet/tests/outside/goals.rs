@@ -284,7 +284,7 @@ fn continue_goes_on_with_the_step_that_was_parked() {
         let said = "\n--- Additional instructions ---\nuse approach A\n";
         assert!(request.contains(said), "{request}");
         assert!(
-            request.contains("Do not push, unless the additional instructions ask for it"),
+            request.contains("Do not push, unless the additional instructions directly above"),
             "{request}"
         );
         assert_eq!(s.status("a"), "running");

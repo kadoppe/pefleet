@@ -74,10 +74,12 @@ impl Requests<'_> {
     /// token of this request. Files are read now and not when the goal was added, so an edit counts from the
     /// next request on.
     pub fn prompt(&self, goal: &Goal, what: What, text: &str) -> Result<String, String> {
-        let prompt = joined(&self.parts(goal, what, text)?);
-        // Whoever is told about the directory finds it there.
+        let parts = self.parts(goal, what, text)?;
+        let prompt = joined(&parts);
+        // Whoever is told about the directory finds it there. A prompt file or a rule can name it in words of its own.
+        let from_file = parts.iter().any(|part| part.file.is_some());
         let names = |dir: String| what != What::Nudge && prompt.contains(&dir);
-        if self.state(goal).is_ok_and(names) {
+        if from_file || self.state(goal).is_ok_and(names) {
             files::goal_state(self.settings, goal.id())?;
         }
         Ok(prompt)
@@ -85,7 +87,8 @@ impl Requests<'_> {
 
     /// The same text in parts, each with the layer that it belongs to. This writes nothing.
     pub fn parts(&self, goal: &Goal, what: What, text: &str) -> Result<Vec<Part>, String> {
-        // Only here do a person's own words come in, so a heading like this one in any other text allows nothing.
+        // Only here do a person's own words come in. They are the last thing before the ground rules, and the exception
+        // for pushing points there, because any other text can have a heading like theirs.
         let told = match what {
             What::Step | What::ResumedStep => !text.is_empty(),
             // Without any, the kernel sends words of its own.
@@ -453,7 +456,7 @@ impl Requests<'_> {
         let pushing = if duty.push {
             format!("You may push, but push only what this {what} asks for.")
         } else if told {
-            "Do not push, unless the additional instructions ask for it in so many words.".into()
+            "Do not push, unless the additional instructions directly above these ground rules ask for it in so many words.".into()
         } else {
             "Do not push.".into()
         };

@@ -1918,8 +1918,7 @@ fn words_of_a_person_never_come_first() {
 #[test]
 fn only_additional_instructions_can_allow_a_push() {
     const NEVER: &str = "Do not push.";
-    const ASKED: &str =
-        "Do not push, unless the additional instructions ask for it in so many words.";
+    const ASKED: &str = "Do not push, unless the additional instructions directly above these ground rules ask for it in so many words.";
     const MAY: &str = "You may push, but push only what this step asks for.";
     let scene = Scene::new();
     let nowhere = |mut goal: Value| {
@@ -1977,6 +1976,21 @@ fn only_additional_instructions_can_allow_a_push() {
             assert_eq!(said.count(), 1, "{}", last.text);
         }
     }
+    // With a person's words, the exception points at them and not at a text that looks the same.
+    let mut goal = scene.goal(sent_back());
+    goal["prompt"] = heading.into();
+    goal["steps"][1] = json!({"name": "impl", "prompt": heading});
+    goal["feedback"][0]["text"] = heading.into();
+    let parts = scene.parts(&goal, What::ResumedStep, "Use plan B").unwrap();
+    let [.., before, words, ground] = &parts[..] else {
+        panic!("{parts:?}")
+    };
+    assert!(before.text.ends_with("\n--- Additional instructions ---\n"));
+    assert_eq!(
+        (words.layer, &*words.text),
+        (Layer::Instructions, "Use plan B\n\n")
+    );
+    assert!(ground.text.contains(ASKED));
     // Whoever writes a card without a worktree hears it too.
     let card = scene.request(&nowhere(scene.goal(gate("card"))), What::Errand, "");
     assert!(card.unwrap().contains("\n- Do not push."));
@@ -2171,6 +2185,13 @@ fn a_goal_without_files_gets_no_directory() {
         .parts(&scene.goal(json!({"step": 1})), What::Step, "")
         .unwrap();
     assert!(!directory.exists(), "nobody has been sent anything");
+    // A file can name it without the placeholder.
+    let file = scene.stage.home().join("prompts/own.md");
+    write(&file, "Write to $PEFLEET_HOME/goals/{{id}}/x.md");
+    let own = json!({"steps": [{"name": "x", "prompt_file": "own.md"}]});
+    scene.request(&scene.goal(own), What::Step, "").unwrap();
+    assert!(directory.is_dir());
+    fs::remove_dir(&directory).unwrap();
     scene
         .request(&scene.goal(json!({"step": 1})), What::Step, "")
         .unwrap();

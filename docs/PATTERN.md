@@ -1195,7 +1195,7 @@ does not know what happened in earlier steps.
 
 A request has text from several people: whoever added the goal, the pipeline, the project, the user, and whoever
 rejected or resumed the goal. They do not know of each other, so they can contradict each other, and an agent then
-picks one. So the request says what wins: the later part. That fits the order in which people speak. What was said
+picks one. So the request for a step says what wins: the later part. That fits the order in which people speak. What was said
 last, by somebody who has seen the most, comes last.
 
 The ground rules of the orchestrator come at the very end and count above everything. They have what the orchestrator
@@ -1206,8 +1206,9 @@ tested commit, is not in them but in the request of the step. Otherwise every wo
 pipeline does not have. The price is that whoever replaces such a request has to keep that part.
 
 One ground rule can be lifted: a person who resumes a goal or approves a gate can ask for a push. Otherwise the worker
-would have to refuse the very person it works for. The exception is in the request only if such a text is too, so
-a heading that looks the same, in a goal or in the output of a check, allows nothing. The orchestrator cannot tell
+would have to refuse the very person it works for. The exception is in the request only if such a text is too,
+and it names the place: directly above the ground rules, where nobody else can write. So a heading that looks the same,
+in a goal or in the output of a check, is not meant. That is an instruction to the agent and no lock. The orchestrator cannot tell
 whether a person or their agent ran the command. The same is true of an approval.
 
 Completion is decided per step, with the same three conditions: declaration, artifacts, commits.

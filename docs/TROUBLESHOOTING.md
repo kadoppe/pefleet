@@ -18,7 +18,7 @@ The last three can free resources that a busy worker is still using. They warn y
 
 If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
-**What the text can do:** it counts over the goal, the step, the rules and earlier feedback, but not over the ground rules of pefleet. There is one exception: if it asks for a push in so many words, the worker may push, also in a step without `push`. See [What a worker reads](PIPELINES.md#what-a-worker-reads).
+**What the text can do:** it is the last word on the goal, the step, the rules and earlier feedback, but does not count over the ground rules of pefleet. There is one exception: if it asks for a push in so many words, the worker may push until its next request, also in a step without `push`. See [What a worker reads](PIPELINES.md#what-a-worker-reads).
 
 **A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it. A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) is kept in the same way, for the step that it is for.
 
