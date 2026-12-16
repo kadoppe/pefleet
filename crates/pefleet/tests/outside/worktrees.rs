@@ -1511,6 +1511,7 @@ fn a_done_goal_without_its_worktree_is_not_watched_and_needs_nobody() {
         assert!(s.goal("a")["watching"].is_null(), "{}", s.goal("a"));
         assert_eq!(s.notices(), notices, "{}", s.log());
         // Its worker is still there, and nothing is left to do for it.
+        s.set("PEFLEET_WAIT_HUMAN", "1");
         assert_eq!(s.daemon().ends(), Some(0), "{}", s.log());
     });
 }
