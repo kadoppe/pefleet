@@ -219,6 +219,13 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     report
         .about
         .push(format!("State: {}", settings.home.display()));
+    if let Some(sandbox) = settings.sandbox() {
+        report.about.push(format!(
+            "This is the sandbox {}. Notifications go into {}",
+            sandbox.dir().display(),
+            sandbox.notifications().display()
+        ));
+    }
     report.about.push(match daemon::running(&settings.home) {
         Some(pid) => format!("The daemon is running (PID {pid})"),
         None => format!(
@@ -232,6 +239,10 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
 /// What keeps notifications from a person, as far as that is known without showing one
 fn cannot_notify(engine: &Engine) -> Option<Obstacle> {
     let settings = &engine.settings;
+    // They go into a file then.
+    if settings.sandbox().is_some() {
+        return None;
+    }
     let Some(program) = settings.notifier() else {
         let Obstacle { why, repair } = settings.terminal(&settings.backend)?.cannot_notify()?;
         let repair = format!("{repair}, or set PEFLEET_NOTIFY to a program that reaches you");

@@ -66,7 +66,7 @@ This is what keeps it free of input and output:
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
-| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
+| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. Also what `rm` ends for a goal that a person has taken out of the queue. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox` |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
@@ -78,13 +78,14 @@ This is what keeps it free of input and output:
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
 | `conf.rs` | A hint for a line of `pefleet.conf` without quotes, which runs a command and sets nothing. It looks at single lines, and never runs the file |
 | `cards.rs` | The cards of a user, with what a person has to decide: their files, who may change them, and where a name is looked up. The kernel's `cards.rs` says what belongs in one, whether it is still about its goal or has ended with it, and which answers fit it. `answer.rs`, a command, puts an answer into one, and `card.rs` reads it. A yes or no at a gate is none of these: `answer.rs` makes a verdict of it |
+| `sandbox.rs` | The directory in `PEFLEET_SANDBOX`, what is where in there, and the refusal of a path that leads out. A new file that queues share goes below `queues::dir_of_user`, and a new setting with a path for writing into `Settings::stay_in` |
 | `queues.rs` | The notes about the queues of a user, and the settings of each of them |
 | `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
 | `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
-| `scratch.rs` | A directory for short-lived files outside of the state |
+| `scratch.rs` | A directory for short-lived files outside of the state. Ask it for the directory for temporary files, because that is another one in a sandbox |
 
 Six things hold for all of them:
 

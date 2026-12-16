@@ -51,7 +51,8 @@ pending ----> launching ----> running ----> done
 park". The only thing that can happen without one is that it goes back to a gate. See "Landing". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
 the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
-sent goes back to `waiting`.
+sent goes back to `waiting`. One that has failed for a reason that may pass stays `launching` until there is another
+attempt. See "Starting" under the differences between the terminals.
 
 ## Why dependencies and resources are declared separately
 
@@ -821,9 +822,23 @@ The differences between the terminals stay inside the backend functions.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
   be ready yet, so a failed start is worth retrying. Herdr calls an agent ready if it shows nothing unusual
   for 3 seconds, so the driver also waits until the agent reads its terminal. Under Rex, the agent is the block's own
-  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+  command. If it exits at startup, there is nothing left to retry in at once.
   Orca types a line into a login shell, which may be any. So the line has only what all shells read in the
   same way, and the shell ends with the agent. Otherwise it would run the next request as commands.
+  Some failures pass by themselves, and a person who finds the goal parked would only type `continue`. So there is
+  one more attempt after a while, but only if there is a sign for that. An agent that has ended says why in words that
+  change with its versions, so nobody reads them. Its program is asked instead: is the file still the one from before
+  the start, and does it answer a harmless question? A wrong argument changes neither. After a time limit, the
+  agent may be there. So the terminal is asked again, an agent that has come is used, and where something may
+  still run, nothing is started. A second attempt that fails parks the goal, because then a third one would
+  probably not help.
+  No round waits for that minute. The goal has a record of when the attempt is due, and stays `launching`. So it keeps
+  its slot, for two reasons. A goal that came in its place would start the same program and most likely fail too, until
+  the whole queue waits. And an agent that is only late takes that slot already. The record also tells the next daemon
+  that the next start is a second attempt, so that it looks at the old place first, and that nobody was in
+  the middle of a launch, for which it would park the goal.
+  An agent that runs and does not accept input in time gets no more of it. It has had a minute, and most of them show a
+  screen that a person has to answer.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
@@ -1009,6 +1024,27 @@ once more before the goal is parked. The timeout may come first.
 The format of these records is not promised either. Without them, or if anything else follows the
 request, the normal rule applies. There is one exception: some versions write a prompt after the
 request that it belongs to, but with an earlier time.
+
+### A usage limit is not a stall
+
+A worker whose model refuses to answer because a limit is used up is idle and silent, too. In one night, four goals
+met a weekly limit. Each got a nudge, met the limit again and was parked, and each free slot went to the next goal,
+which did the same.
+
+**That a limit holds is not stored by itself.** It follows from the goals whose workers have met it and have had no
+answer since. So it ends when the first of them gets one, also if that is days before the time that the agent named,
+which has happened. And if the last of these goals is parked, reset or removed, nothing is left behind that would hold
+up the others: the next start is the try.
+
+**The goal stays `running` and keeps its slot.** Nothing else could use it, because a new worker would meet the same
+limit. Its request is in the session, so a short message is enough to go on.
+
+**A round does not start others in the moment in which it lets the first ones go on.** Until one has an answer, nobody
+knows whether the limit is over, so goals that try count as goals at the limit.
+
+**What the driver reports is a fact: the model has answered, or it has not, until when.** The format of the record stays
+in the driver, and so do the names of the limits. The kernel does not know which of them are for one model only. It
+takes goals with the same program and arguments for one kind.
 
 ### A dialog is not a stall
 
@@ -1663,6 +1699,34 @@ write too. A password or a signature in between would be in their reach as well.
 view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
+
+### Trying something apart from the real queues
+
+Queues of one person share a list, cards and notifications, because the person has one view for all of them. So a
+queue that somebody has made only to try something would be in that view too, and the trial would see the real cards.
+An agent that tests pefleet does this all day.
+
+`PEFLEET_SANDBOX` names a directory that holds all of it. It is a variable and not an option, because the daemon,
+checks and setup commands inherit it. One call without the option would be enough to reach the real queues.
+
+pefleet does not guess that a queue is a trial. For a guess, there is only a `PEFLEET_HOME` that the list does not
+know, and a real queue looks the same before the first start of its daemon. A wrong guess hides a goal that waits for
+the person.
+
+For the same reason, what leads out of the sandbox is refused and not bent into it, and an empty value is refused too:
+it is what a shell gives for a misspelled name. A warning would come too late, because the file is written by then.
+
+`init` marks the queue of a sandbox. A queue without the mark is refused, because the directory that somebody names can
+be that of a real project, and a copy of a real queue has goals whose worktrees and branches are the real ones. Where
+the goals are is looked at each time the queue is read, and not only when one starts: cleaning up deletes more than
+starting does.
+
+It is no protection, and workers do not even get the variable. Only the command for their card names it. A terminal cannot be put into a directory either, so a
+sandbox has no default for it, and somebody has to name one.
+
+Outside of a sandbox, a view still runs the `pefleet.conf` of every queue that it shows. That file says where the queue
+is, who waits for whom and how to look at a worker. If the daemon wrote these values down instead, they would be missing
+from an older daemon and wrong after a change.
 
 ### Gates that take a minute
 

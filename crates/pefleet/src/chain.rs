@@ -656,7 +656,7 @@ impl Engine {
         let removed = removable.and_then(|()| {
             // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
             match workspace {
-                Some(place) => self.close(goal, place),
+                Some(place) => self.close(goal, place).map(drop),
                 None => self.need_no_worker(goal),
             }
         });
@@ -694,7 +694,7 @@ impl Engine {
     }
 
     /// `None` if somebody else has it. If this process dies, it is free again.
-    fn hold_removal(&self, id: &str) -> io::Result<Option<Held>> {
+    pub fn hold_removal(&self, id: &str) -> io::Result<Option<Held>> {
         let (locks, name) = (Locks::new(&self.settings.home), format!("clean.{id}"));
         if locks.is_held(&name)? {
             return Ok(None);
@@ -710,7 +710,7 @@ impl Engine {
     /// Fails if a goal whose place nobody knows has a worker all the same: the terminal may have opened it without an
     /// answer. An agent that was taken over goes on, as it did before. If the terminal does not answer, there
     /// is nothing that says that it has ever opened a place.
-    fn need_no_worker(&self, goal: &Goal) -> Result<(), String> {
+    pub fn need_no_worker(&self, goal: &Goal) -> Result<(), String> {
         // Work can be taken over without an agent. Then pefleet has started the worker.
         let agent = get(goal.get("adopted"), "agent");
         if !agent.is_null() || goal.text("workspace").is_some() {
@@ -730,8 +730,9 @@ impl Engine {
         }
     }
 
-    /// Close the place of a worker. Fails if the worker may still be there.
-    fn close(&self, goal: &Goal, place: &str) -> Result<(), String> {
+    /// Close the place of a worker. False if it was not closed and the worker is gone all the same. Fails if the worker may
+    /// still be there.
+    pub fn close(&self, goal: &Goal, place: &str) -> Result<bool, String> {
         match facts::stranger(&self.settings, goal) {
             Ok(None) => {}
             Ok(Some(why)) => return Err(why),
@@ -739,13 +740,13 @@ impl Engine {
         }
         let terminal = self.settings.terminal(facts::backend(&self.settings, goal));
         if terminal.is_some_and(|terminal| terminal.close(place)) {
-            return Ok(());
+            return Ok(true);
         }
         match facts::presence(&self.settings, goal) {
             Presence::Gone => {
                 let text = format!("its place {place} was not closed. Maybe it was gone already");
                 self.note(goal.id(), Level::Info, &text);
-                Ok(())
+                Ok(false)
             }
             Presence::NoAnswer => Err(facts::why_silent(&self.settings, goal)),
             Presence::Alive { .. } => Err(format!("the terminal does not close its place {place}")),

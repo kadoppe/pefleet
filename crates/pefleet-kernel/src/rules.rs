@@ -11,6 +11,9 @@ use crate::waits::{Wait, sorted};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+/// The blocker of an errand whose worker would meet a usage limit
+const USAGE_LIMIT: &str = "usage-limit";
+
 /// What a goal waits for that only a person can do
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -916,6 +919,14 @@ impl Queue {
 
     /// What keeps an errand for a card from starting now. It needs no resources, because it only reads.
     pub fn card_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
+        let mut blockers = self.busy_blockers(goal, config);
+        // A new worker would meet it, and so would the one that is there.
+        blockers.extend(self.limit_for(goal, config).map(|_| USAGE_LIMIT));
+        blockers
+    }
+
+    /// What keeps every errand from starting, whatever it is for, as far as that is about the work of others
+    fn busy_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
         let full = self.open_errands() >= config.max_errands;
         let limit = full.then_some("limit");
         let check = goal.running_check().map(|_| "check");
@@ -925,7 +936,8 @@ impl Queue {
     /// What keeps an errand that repairs something from starting now
     pub fn errand_blockers(&self, goal: &Goal, config: &Config) -> Vec<String> {
         let held = self.held_from(goal, config);
-        let general = self.card_blockers(goal, config).into_iter();
+        let general = self.busy_blockers(goal, config).into_iter();
+        let usage = self.limit_for(goal, config);
         let taken = goal
             .needs_after_work()
             .into_iter()
@@ -933,6 +945,7 @@ impl Queue {
         general
             .map(String::from)
             .chain(taken.map(|r| format!("res:{r}")))
+            .chain(usage.map(|_| USAGE_LIMIT.to_string()))
             .collect()
     }
 
@@ -1009,12 +1022,15 @@ impl Queue {
     /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless others
     ///   have them by now
     /// - the next step has its resources: launching (held without a gap)
+    /// - its agent has reached a usage limit: waiting (with its resources, if it can have them all)
     /// - others hold all places of one of them, or need them and are ahead in line: waiting (releases everything
     ///   meanwhile)
     pub(crate) fn advance(&mut self, id: &str, config: &Config, now: Time) {
         let Some(goal) = self.goal(id) else { return };
         let held = self.held_from(goal, config);
         let taken = self.taken_at(goal, goal.step_idx() + 1, config);
+        let kept = goal.holds(config.park_holds);
+        let limited = self.limit_for(goal, config).is_some();
         self.update(id, |g| {
             g.del(&["idle_since", "park_reason"]);
             if g.step_idx() + 1 >= g.step_count() {
@@ -1023,6 +1039,8 @@ impl Queue {
             g.set("step", g.step_idx() + 1);
             if g.is_gate() {
                 g.enter_gate(now, &held);
+            } else if limited {
+                g.wait_turn(&kept, &taken);
             } else if g.can_have(&taken) {
                 g.set("status", "launching");
             } else {

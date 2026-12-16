@@ -25,6 +25,7 @@ pub mod worktree;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -121,10 +122,65 @@ pub enum Presence {
 /// Why an agent did not start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartError {
-    /// Worth another attempt.
+    /// Worth another attempt at once.
     Retry(String),
     /// Do not touch it again. Another attempt could type into a dialog.
     Final(String),
+    /// The agent has ended, or could not even be called. Only its program tells whether that may pass, see
+    /// [`Harness::is_in_flux`].
+    Ended {
+        why: String,
+        /// Worth another attempt at once, like [`StartError::Retry`]?
+        at_once: bool,
+    },
+    /// A time limit is over, or something did not answer, which may pass.
+    Passing {
+        why: String,
+        /// Can the agent be there all the same, or still be coming?
+        may_run: bool,
+    },
+}
+
+impl StartError {
+    pub fn why(self) -> String {
+        match self {
+            StartError::Retry(why)
+            | StartError::Final(why)
+            | StartError::Ended { why, .. }
+            | StartError::Passing { why, .. } => why,
+        }
+    }
+
+    pub fn may_run(&self) -> bool {
+        matches!(self, StartError::Passing { may_run: true, .. })
+    }
+}
+
+/// Most of what keeps a place from being opened does not pass by itself.
+impl From<String> for StartError {
+    fn from(why: String) -> Self {
+        StartError::Final(why)
+    }
+}
+
+/// The file of a program, to notice that another one has taken its place
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Build {
+    /// With links resolved
+    path: PathBuf,
+    /// The device, the number and the size of the file, and when it was changed, in seconds and nanoseconds
+    file: (u64, u64, u64, i64, i64),
+}
+
+impl Build {
+    /// `None` if there is no such program.
+    fn of(program: &Program) -> Option<Self> {
+        let path = program.find()?.canonicalize().ok()?;
+        let about = path.metadata().ok()?;
+        let changed = (about.mtime(), about.mtime_nsec());
+        let file = (about.dev(), about.ino(), about.size(), changed.0, changed.1);
+        Some(Build { path, file })
+    }
 }
 
 /// What a driver may use to ask its tool something without leaving a trace.
@@ -187,8 +243,12 @@ fn too_late(name: &str, limit: Duration) -> String {
 
 /// The same for a call that also starts the agent. Its place is not known then, so the next launch would not find it.
 fn too_late_to_tell(name: &str, limit: Duration) -> String {
-    let late = too_late(name, limit);
-    format!("{late}. The agent may be running all the same, so look before you use continue")
+    may_run_after(&too_late(name, limit))
+}
+
+/// The reason why a start has failed, with a warning for whoever goes on from there
+pub fn may_run_after(why: &str) -> String {
+    format!("{why}. The agent may be running all the same, so look before you use continue")
 }
 
 /// What keeps a tool from doing its work, and what a person can do about it.
@@ -440,15 +500,27 @@ pub trait Terminal: Send + Sync {
     }
 
     /// Open a place without taking the focus.
-    fn open(&self, opening: &Opening) -> Result<Place, String>;
+    fn open(&self, opening: &Opening) -> Result<Place, StartError>;
+
+    /// A place for another attempt, after one in the old place of `opening` has failed and its agent is gone. If something
+    /// may still run there, the error says so ([`StartError::may_run`]).
+    fn open_again(&self, opening: &Opening) -> Result<Place, StartError> {
+        self.open(opening)
+    }
 
     /// Show the place under its repository. Only the display depends on this.
     fn file_under(&self, _label: &str, _repo: &Path, _worktree: &Path) -> Result<(), String> {
         Ok(())
     }
 
-    /// Start the agent in its place, and wait until it accepts input.
-    fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError>;
+    /// Start the agent in its place, and wait until it accepts input. In most terminals, it runs since the place was
+    /// opened.
+    fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
+        self.wait_for_input(worker)
+    }
+
+    /// Wait until an agent that runs already accepts input. Starts nothing.
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError>;
 
     fn state(&self, worker: &Worker) -> Presence;
 
@@ -635,6 +707,13 @@ pub trait Harness: Send + Sync {
     /// nothing is known gets no such permission.
     fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec;
 
+    /// The program of the agent as it is now. `None` if it cannot be found.
+    fn build(&self) -> Option<Build>;
+
+    /// Is the program of the agent being replaced, so that an agent that has just ended may start in a moment? `before` is
+    /// what [`Harness::build`] said before the start. Starts no session.
+    fn is_in_flux(&self, before: Option<&Build>, probe: &Probe) -> bool;
+
     /// The record of the session that was given the request with this token. `known` is one that was
     /// found for the same token before.
     fn session(&self, dir: &Path, token: &str, known: Option<&Path>) -> Option<PathBuf>;
@@ -652,6 +731,11 @@ pub trait Harness: Send + Sync {
     /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
     /// is unclear. What a subagent waits for does not count.
     fn awaits_model(&self, session: &Path) -> bool;
+
+    /// What the model has said last to this session. `None` if nobody can tell. What a subagent was told does not count.
+    fn said(&self, _session: &Path) -> Option<Said> {
+        None
+    }
 
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
@@ -688,6 +772,20 @@ pub trait Harness: Send + Sync {
 
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
+}
+
+/// What the model of an agent has said last. The times are in seconds since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    Answer {
+        at: i64,
+    },
+    /// Nothing, because a usage limit is reached, and nobody has asked again since.
+    Limit {
+        at: i64,
+        /// When it ends, if the agent says so
+        until: Option<i64>,
+    },
 }
 
 /// A message, a call or a result in the records of an agent. One record can have several of them.

@@ -71,6 +71,9 @@ pub enum Event {
         goal: String,
         seen: Stamp,
         reason: String,
+        /// Can the same start work in a moment? Then there is one more attempt.
+        #[serde(default)]
+        may_pass: bool,
     },
     /// The launch ended before the prompt was sent, for a reason that says nothing about the goal. It can begin again.
     LaunchPutOff {
@@ -593,6 +596,25 @@ pub struct Transcript {
     /// Has the worker asked its model for something, without an answer so far?
     #[serde(default)]
     pub model: bool,
+    /// What its model has said last, if the agent shows that
+    #[serde(default)]
+    pub said: Option<Said>,
+}
+
+/// What the model of a worker has said last
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Said {
+    Answer {
+        at: Time,
+    },
+    /// Nothing, because a usage limit is reached, and nobody has asked again since.
+    Limit {
+        at: Time,
+        /// When it ends, if the agent says so
+        #[serde(default)]
+        until: Option<Time>,
+    },
 }
 
 /// What the worker has written in the agreed format, with the token of its current request. The last line counts.

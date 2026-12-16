@@ -9,12 +9,16 @@ use std::path::{Path, PathBuf};
 use pefleet_kernel::cards::{Card, Fit};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript, Worker as State};
+use pefleet_kernel::{
+    Facts, Goal, Need, Queue, Record, Said, Screen, Time, Transcript, Worker as State,
+};
 
 use crate::cards::{Cards, Place as CardPlace};
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
-use crate::drivers::{Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace};
+use crate::drivers::{
+    self, Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace,
+};
 use crate::files;
 use crate::queues::fingerprint;
 use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
@@ -51,7 +55,7 @@ pub fn backend<'a>(settings: &'a Settings, goal: &'a Goal) -> &'a str {
     goal.text("backend").unwrap_or(&settings.backend)
 }
 
-fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
+pub fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
     settings.terminal(backend(settings, goal))
 }
 
@@ -286,11 +290,16 @@ fn record(harness: &dyn Harness, goal: &Goal) -> Record {
         let background = harness.background(&session);
         let tools = harness.open_calls(&session).join(",");
         let model = harness.awaits_model(&session);
+        let said = harness.said(&session).map(|said| match said {
+            drivers::Said::Answer { at } => Said::Answer { at },
+            drivers::Said::Limit { at, until } => Said::Limit { at, until },
+        });
         Some(Transcript {
             tools,
             background: !background.commands.is_empty(),
             agents: !background.agents.is_empty(),
             model,
+            said,
             // After the rest. If the worker goes on in the meantime, the time is new, and nothing looks like a stall.
             last: harness.last_record(&session)?,
             path: session.to_string_lossy().into_owned(),

@@ -292,5 +292,17 @@
     "event": {"type": "card_left", "goal": "a", "commit": "abc"},
     "change": {"a": {"set": {"card_failed": {"at": 9000, "why": "x"}}}},
     "do": []
+  },
+  {
+    "name": "the agents have reached their usage limit: the wish waits, because its worker would meet that too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "t8", "usage_limit": {"token": "t8", "agent": "", "since": 9000, "at": 9000, "until": 20000, "again_at": 20120, "tries": 0}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "do": []
   }
 ]

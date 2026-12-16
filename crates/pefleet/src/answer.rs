@@ -18,7 +18,6 @@ use crate::engine::now;
 use crate::inbox::{given, given_at_gate};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::store::Store;
 use crate::verdicts::{self, At, Seen};
 use crate::{daemon, facts, stop};
 
@@ -113,10 +112,7 @@ impl<'a> AtGate<'a> {
                 "No daemon is running, so nothing was answered. Start one: {start}"
             ));
         }
-        let store = Store {
-            path: self.settings.queue.clone(),
-        };
-        let queue = store.read()?;
+        let queue = self.settings.store().read()?;
         let goal = queue.goal(self.at.goal);
         let is_there = |goal: &&Goal| {
             matches!(goal.status(), Status::Gate { .. })

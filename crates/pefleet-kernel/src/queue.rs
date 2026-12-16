@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::json::{self, Map, get, int, items, truthy};
 use crate::status::{
-    CheckRun, Conditions, Delivery, Errand, ParkedBy, Phase, Request, Status, Time,
+    CheckRun, Conditions, Delivery, Errand, FailedStart, ParkedBy, Phase, Request, Status, Time,
 };
 use crate::text::QUICK_DECISION;
 use serde::{Deserialize, Serialize};
@@ -248,6 +248,11 @@ const CARD_FAILED_KEYS: &[(&str, Type)] = &[
     ("why", Type::Text),
     ("commit", Type::Text),
 ];
+const FAILED_START_KEYS: &[(&str, Type)] = &[
+    ("token", Type::Text),
+    ("again_at", Type::Number),
+    ("why", Type::Text),
+];
 const CHECK_RUN_KEYS: &[(&str, Type)] = &[
     ("phase", Type::Text),
     ("index", Type::Position),
@@ -282,6 +287,15 @@ const REJECTED_BASES_KEYS: &[(&str, Type)] = &[
     ("goal", Type::Text),
     ("commit", Type::Text),
     ("at", Type::Number),
+];
+const USAGE_LIMIT_KEYS: &[(&str, Type)] = &[
+    ("token", Type::Text),
+    ("agent", Type::Text),
+    ("since", Type::Number),
+    ("at", Type::Number),
+    ("until", Type::Number),
+    ("again_at", Type::Number),
+    ("tries", Type::Number),
 ];
 const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
 const OPENED: &[(&str, Type)] = &[(
@@ -328,6 +342,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("prompted_step", Type::Number),
     ("command_wait", Type::Text),
     ("errand", Type::Keys(ERRAND_KEYS)),
+    ("failed_start", Type::Keys(FAILED_START_KEYS)),
     ("errands", Type::List(&[("key", Type::Text)])),
     ("card_wish", Type::Keys(CARD_WISH_KEYS)),
     ("card_failed", Type::Keys(CARD_FAILED_KEYS)),
@@ -358,6 +373,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("urgent_at", Type::Number),
     ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     ("other_branches", Type::Texts),
+    ("usage_limit", Type::Keys(USAGE_LIMIT_KEYS)),
     (
         "from",
         Type::Keys(&[("item", Type::Text), ("url", Type::Text)]),
@@ -618,6 +634,25 @@ impl Goal {
     /// Is a worker being started, for a step or for an errand?
     pub fn is_launching(&self) -> bool {
         self.status() == Status::Launching || self.errand_launching()
+    }
+    /// The first attempt of the launch that is under way, if that has failed. A version that knows nothing of the record
+    /// can have left it behind, but every request has a new token.
+    pub fn failed_start(&self) -> Option<FailedStart> {
+        let record = self.get("failed_start");
+        let current = self.is_launching()
+            && record.is_object()
+            && json::same(get(record, "token"), self.get("token"));
+        current.then(|| FailedStart {
+            again_at: Some(get(record, "again_at"))
+                .filter(|at| at.is_number())
+                .map(int),
+            why: get(record, "why").as_str().unwrap_or_default().into(),
+        })
+    }
+    /// Is the goal launching, but nobody is at it, because it waits for the other attempt?
+    pub fn waits_to_start_again(&self) -> bool {
+        self.failed_start()
+            .is_some_and(|failed| failed.again_at.is_some())
     }
     /// Is an errand on its way to a worker that is there?
     pub fn errand_sending(&self) -> bool {

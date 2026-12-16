@@ -475,5 +475,130 @@
         }
       }
     ]
+  },
+  {
+    "name": "the agent did not start for a reason that may pass: the goal keeps its slot and its place, and there is another attempt later",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1", "pane": "p1", "workspace": "w1"}]},
+    "event": {"type": "launch_failed", "goal": "a", "reason": "timeout", "may_pass": true},
+    "change": {"a": {"set": {"failed_start": {"token": "t1", "again_at": 10060, "why": "timeout"}}}},
+    "do": [{"log": "INFO a: the agent did not start, but that may pass, so there is another attempt in 1m00s: timeout"}]
+  },
+  {
+    "name": "too early for the other attempt, but another goal gets the next slot",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10001, "why": "timeout"}}, {"id": "b", "prompt": "do b", "status": "pending"}]},
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "the goal that waits to start again takes the only slot",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10001, "why": "timeout"}}, {"id": "b", "prompt": "do b", "status": "pending"}]},
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "the time has come for the other attempt, which needs no other slot",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10000, "why": "timeout"}}, {"id": "b", "prompt": "do b", "status": "pending"}]},
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"failed_start": {"token": null, "why": "timeout"}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "the clock was set back, so the other attempt does not wait for the old time",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 20000, "why": "timeout"}}]},
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"failed_start": {"token": null, "why": "timeout"}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "no goal is to start, so there is no other attempt either",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 9000, "why": "timeout"}}]},
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "the other attempt goes on, so nobody begins a third one",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "why": "timeout"}}]},
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "the other attempt failed too, also for a reason that may pass",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "why": "timeout"}}]},
+    "event": {"type": "launch_failed", "goal": "a", "reason": "timeout again", "may_pass": true},
+    "change": {"a": {"set": {"status": "park", "park_reason": "timeout again", "parked_at": 10000}, "unset": ["failed_start"]}},
+    "do": [{"log": "PARK a: timeout again"}, {"notify": {"title": "pefleet: a is parked", "body": "timeout again"}}]
+  },
+  {
+    "name": "the other attempt has worked",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "why": "timeout"}}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "change": {"a": {"set": {"token": "t1", "agent": "pf-a", "nudges": 0, "attempts": {"main": 1}}, "unset": ["failed_start"]}},
+    "do": [{"send": {"goal": "a", "what": "step", "text": ""}}]
+  },
+  {
+    "name": "the other attempt was put off: the next one still knows of the first",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "why": "timeout"}}]},
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "change": {"a": {"set": {"failed_start": {"token": null, "again_at": 10000, "why": "timeout"}}}},
+    "do": [{"log": "INFO a: the launch was put off"}]
+  },
+  {
+    "name": "nobody is at the launch while it waits for the other attempt, so an answer about it is old",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10060, "why": "timeout"}}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a launch that waits for the other attempt cannot be put off again",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10060, "why": "timeout"}}]},
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "the daemon was stopped before the other attempt: the next one leaves the goal as it is",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10060, "why": "timeout"}}]},
+    "event": {"type": "recovered", "goal": "a"},
+    "do": []
+  },
+  {
+    "name": "pefleet was killed in the middle of the other attempt",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "why": "timeout"}}]},
+    "event": {"type": "recovered", "goal": "a"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "the last launch was interrupted (the prompt may or may not have been sent)", "parked_at": 10000}, "unset": ["failed_start"]}},
+    "do": [{"log": "PARK a: the last launch was interrupted (the prompt may or may not have been sent)"}, {"notify": {"title": "pefleet: a is parked", "body": "the last launch was interrupted (the prompt may or may not have been sent)"}}]
+  },
+  {
+    "name": "an older version has left the record of another request behind",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t2", "failed_start": {"token": null, "again_at": 10060, "why": "timeout"}}]},
+    "event": {"type": "recovered", "goal": "a"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "the last launch was interrupted (the prompt may or may not have been sent)", "parked_at": 10000}, "unset": ["failed_start"]}},
+    "do": [{"log": "PARK a: the last launch was interrupted (the prompt may or may not have been sent)"}, {"notify": {"title": "pefleet: a is parked", "body": "the last launch was interrupted (the prompt may or may not have been sent)"}}]
+  },
+  {
+    "name": "a person resets a goal that waits for the other attempt",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "failed_start": {"token": null, "again_at": 10060, "why": "timeout"}}]},
+    "event": {"type": "reset", "goal": "a"},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["failed_start"]}},
+    "do": [{"log": "MARK a: set to pending by a person"}]
   }
 ]

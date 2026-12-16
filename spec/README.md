@@ -67,6 +67,8 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`launch_failed` says with `may_pass` whether the same start can work in a moment. Then the goal stays as it is and gets `failed_start`, with the `token` that it had, `why`, and `again_at`, when `start` launches it again. That takes `again_at` away, and the next failure is the last one. As long as `again_at` is there, nobody is at the launch. `launch.json` has the cases about it.
+
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
@@ -75,6 +77,8 @@ the record goes away, and the log says so. Nothing else happens.
 and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
+
+A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}}`, or `{"limit": {"at": 1, "until": 2}}` if it has reached a usage limit. `until` is missing if the agent does not say when that ends. The goal then gets the key `usage_limit` and waits. `limit.json` has the cases about it. `agent` of `config` stands for the program with its arguments. Only goals with the same one and the same `agent_args` share a limit.
 
 `follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. With `follow_approves` of `config`, an entry with `over` opens the gate if its `commit` is the one that `tips` has for the goal, where its branch is now. `name` is the follower, for the record. If something speaks against it, `next_move` has the reason in `held`, and an entry without its goal in `tips` is skipped. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
 

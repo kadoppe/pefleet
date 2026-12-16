@@ -1,3 +1,4 @@
 #!/bin/bash
-# Records a notification through fake-herdr
-exec "$(dirname "$0")/fake-herdr" notification show "$1" --body "$2"
+# Records a notification through fake-herdr. Tests call it through a link, because only a program in a sandbox counts
+# there
+exec "$(dirname "$(readlink "$0" || echo "$0")")/fake-herdr" notification show "$1" --body "$2"

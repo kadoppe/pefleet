@@ -2155,5 +2155,28 @@
       ]
     },
     "outlook": {"busy": 1, "waiting_for_a_person": 1, "summary": "gate=1"}
+  },
+  {
+    "name": "goals of the same agent wait for the end of a usage limit, and so does an errand",
+    "now": 10000,
+    "config": {"max_parallel": 5},
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "t1", "resources": ["db"], "usage_limit": {"token": "t1", "agent": "", "since": 9000, "at": 9000, "until": 20000, "again_at": 20120, "tries": 0}},
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "after": ["b"]},
+        {"id": "e", "prompt": "do e", "status": "waiting", "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "y"}], "step": 1},
+        {"id": "f", "prompt": "do f", "status": "pending", "agent_args": "--model m"},
+        {"id": "g", "prompt": "do g", "status": "gate", "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "step": 1, "errand_wait": true, "watched_at": 9999}
+      ]
+    },
+    "waits_for": {"b": ["usage-limit"], "c": ["res:db", "usage-limit"], "d": ["after:b"], "e": ["usage-limit"], "f": []},
+    "waits": {"b": [{"kind": "usage_limit", "resource": null, "goals": [], "step": null}]},
+    "claimable": ["f"],
+    "order": ["f"],
+    "watch_order": [],
+    "bottleneck": null,
+    "outlook": {"busy": 2, "waiting_for_a_person": 1, "summary": "gate=1 pending=4 running=1 waiting=1"}
   }
 ]

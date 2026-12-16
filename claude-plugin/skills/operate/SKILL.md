@@ -41,11 +41,13 @@ If `pefleet help` lists `orchestrate`, the person can use it to start a session 
 Run `pefleet wait` as a background command, and only one at a time. It ends when something has happened, and you are called again. Deal with it, and start it again. Do not call `list` in a loop, and do not follow the log.
 
 - Read what your own `approve`, `accept`, `continue` and other commands print, also on the standard error. Newer versions do not repeat it in `wait`, so nothing else tells you that the goal is done, or already at its next gate. Older ones end `wait` with it: then there is nothing more to do about it.
+- **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
 - `next`: a follower says that the next move at a gate is the person's, such as a review that wants changes or a pull request that can be merged. Tell them, with the address. `next_move` in `pefleet gates` has the same for each goal, and `others` there means that nobody here has to do anything yet. If everything is merged (`over`) and the gate stays shut, `pefleet list` says what to do. If that happens often, and `PEFLEET_FOLLOW_APPROVES` is among the settings in the documentation of their version, tell the person that it opens such gates by itself, and leave the choice to them.
 - `opened`: a gate has opened without a person. That is no question to them. `pefleet opened` says why.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
+- `warning` about a usage limit: tell the person once. The goals wait and go on by themselves after the reset, so do not `reset`, `reject` or stop them. If the person says that the limit is over already, use `continue` on **one** of the goals that `pefleet list` shows with `usage-limit` and the status `running`, if `pefleet help` mentions the usage limit at `continue`. The others follow.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - "Letting an agent look after the queue" in the documentation has all events.
 - Not every event is worth a message. If a goal is done and nobody has to do anything, one line is enough.
@@ -163,7 +165,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - push, publish, or comment on or change a pull request. Merge only [what the person has named](#merge-what-the-person-has-named)
 - answer a permission or trust dialog, or give workers more permissions
 - stop or close what you did not start: daemons, workers, sessions, other programs
-- remove goals or worktrees, or edit `queue.json`
+- remove goals or worktrees, or edit `queue.json`. If `pefleet help` lists `rm <id> [--keep]`, `rm` also closes the worker and removes its worktree
 - give an answer in `pefleet inbox`, or write into the directory of the cards or of the verdicts
 - `change` a goal that somebody else has added, or put any goal ahead of others. Afterwards say who was passed or waits longer
 
