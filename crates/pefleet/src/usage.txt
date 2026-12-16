@@ -15,9 +15,11 @@ Usage: pefleet <command> [arguments]
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
+                             --theme NAME        what it is about. Goals of a theme in focus go first
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                              --from URL          the goal is about this issue. Refused if the issue was taken before,
                                                  or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
+                                                 Says what the issue lacks, see PEFLEET_ISSUE_CHECK
                              --again             another goal from an issue that was taken before
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
@@ -44,7 +46,7 @@ Usage: pefleet <command> [arguments]
                            gate, parked, watched or waiting to be merged keep it waiting
   run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
-  continue <id> [text]     resume a parked goal at the step where it stopped
+  continue <id> [text]     resume a parked goal at the step where it stopped, or one at a usage limit before its end
   approve <id> [--tell TEXT]
                            approve the gate a goal is waiting at and move on (not during an errand). The worker gets
                            the text with its next step. Refused if no step for a worker follows
@@ -95,6 +97,9 @@ Usage: pefleet <command> [arguments]
   card --close <name> [--say TEXT] | --close --goal ID [--say TEXT]
                            take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
                            shows the person for a day what came of their answer
+  card --ask ID | --ask --all
+                           have the worker of a goal at a gate write the card that is missing there, or those of all
+                           such goals. Needs a daemon. At most PEFLEET_MAX_ERRANDS workers write at the same time
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
@@ -106,11 +111,15 @@ Usage: pefleet <command> [arguments]
   accept <id>              accept a parked goal that has met its conditions since, and move on
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
+  focus [THEME,THEME...]   let the goals of these themes go first, in this order, or with --off, of none. The list takes
+                           the place of the old one. Without it, show what is in focus, and the other themes. Only a
+                           person decides that: an agent uses it only when its person asks for it
   change <id> [...]        change a goal that is in the queue. Options:
                              --after a,b@STEP    wait for these too, before it starts
                              --not-after a,b     no longer wait for these
                              --prompt TEXT       another prompt, before it starts. Or --prompt-file FILE
                              --pipeline NAME     steps from pipelines/NAME.json for what it has not begun
+                             --theme NAME        another theme, or none with --no-theme
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
@@ -142,3 +151,6 @@ State lives in .pefleet at the top of the main checkout, from wherever in the re
 For another place: git config pefleet.home PATH, or PEFLEET_HOME in the environment. Outside of a repository
 it is ./.pefleet. `check` says which one is used. Settings come from pefleet.conf there, or from PEFLEET_*
 environment variables.
+
+To try something away from your queues, set PEFLEET_SANDBOX to a directory. The queue, the list of queues, cards and
+notifications are in there then, and pefleet refuses what leads out of it.

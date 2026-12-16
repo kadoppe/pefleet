@@ -40,7 +40,7 @@ line       running  -     ?      -                     -
 tidy       pending  -     -      after:e2e,after:line  -
 guide      pending  -     -      slot                  passed 3 times
 e2e        pending  -     -      after:guide           passed 2 times
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
 $ pefleet change line --after guide
 ! pefleet: line has started (running), so it waits for no other goal any more
 (exit code 1)
@@ -54,30 +54,30 @@ $ pefleet change nobody --first
 ! pefleet: no such goal: nobody
 (exit code 1)
 $ pefleet change
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change --first
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --after ,
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --prompt 
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --first --ahead-of guide
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --ahead-of
 ! pefleet: unknown option, or one without a value: --ahead-of
-! usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --before guide
 ! pefleet: unknown option: --before
-! usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+! usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 
 === pefleet.log

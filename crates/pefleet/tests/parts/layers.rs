@@ -8,17 +8,23 @@
 //! - In `crates/pefleet`, [`LAYERS`] has the rest. A module may use those in its own row and in the rows above.
 //! - Each file in `drivers/` that is in [`DRIVERS`] knows one tool, and nobody else knows the name of that tool.
 //!   `settings.rs` picks the driver. All others use it through a trait in `drivers/mod.rs`.
+//! - Nothing in `drivers/` reads the environment. What a driver needs of it comes from the caller.
+//! - Modules do not use each other in a circle, also not within a row.
+//! - The [`FILES_OF_EXTENSIONS`] are between the requests and the extensions. No Rust code names one.
 //!
 //! When this fails, the message says what to do. The program does not follow these rules everywhere yet.
-//! [`NAMED`] and [`EXCEPTIONS`] have what is left, and are there to become shorter. If your change really needs
-//! a larger number or another exception, put it there, and a review will see it.
+//! [`NAMED`], [`EXCEPTIONS`], [`ENVIRONMENT`] and [`CIRCLES`] have what is left, and are there to become shorter. If
+//! your change really needs a larger number or another exception, put it there, and a review will see it.
 //!
 //! `docs/ARCHITECTURE.md` says what each module is about and where something new goes.
+//!
+//! This follows paths such as `crate::chain`, and no calls of methods. `impl Engine` is spread over several modules, so
+//! one can call into another with `self.launch()` unseen, and some circles are only there.
 //!
 //! This cannot see what a thing means, for example that one answer stands for two different facts. A review has
 //! to look for that.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -33,7 +39,7 @@ const LAYERS: &[&[&str]] = &[
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
     &[
-        "cards", "conf", "files", "place", "project", "queues", "settings",
+        "cards", "conf", "files", "place", "project", "queues", "sandbox", "settings",
     ],
     // Facts: find out what the kernel asks for, without judging it
     &["checks", "extension", "facts", "request", "space"],
@@ -45,6 +51,7 @@ const LAYERS: &[&[&str]] = &[
         "daemon",
         "engine",
         "follow",
+        "issue_check",
         "launch",
         "own",
         "preview",
@@ -68,6 +75,7 @@ const LAYERS: &[&[&str]] = &[
         "card",
         "change",
         "doctor",
+        "focus",
         "issues",
         "orchestrate",
         "top",
@@ -104,9 +112,16 @@ const HELPERS: &[&str] = &[
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
 const NAMES: &[&str] = &["claude", "herdr", "orca", "osascript", "rex", "tmux"];
 
-/// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. But `Path::exists`
-/// and the like look at the disk, and only a review can see that.
+/// Files in the state of a goal whose form only requests and extensions know, so that a project can replace both. If
+/// a new extension that comes with pefleet has such a file, put it here.
+const FILES_OF_EXTENSIONS: &[&str] = &["prs.json", "segments.json"];
+
+/// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. `Path::exists`
+/// and the like look at the disk, and `clippy.toml` of the kernel has those.
 const OUTSIDE: &[&str] = &["env", "fs", "io", "net", "process", "thread", "time"];
+
+/// What reads the environment, of `std::env`. The last two look at `TMPDIR` and `HOME`.
+const READING: &[&str] = &["var", "var_os", "vars", "vars_os", "temp_dir", "home_dir"];
 
 /// Macros that print, so the kernel must not use them either
 const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"];
@@ -120,6 +135,36 @@ const NAMED: &[(&str, usize)] = &[
 
 /// Who uses something against the rules: the module, what it uses, and why that is so
 const EXCEPTIONS: &[(&str, &str, &str)] = &[];
+
+/// Which drivers read the environment all the same: the file, the variable, and why that is so. The name of the variable
+/// has to be in the line that reads it.
+const ENVIRONMENT: &[(&str, &str, &str)] = &[(
+    "crates/pefleet/src/drivers/program.rs",
+    "PATH",
+    "a program is looked up where the system would look, unless the caller gives it another PATH",
+)];
+
+/// The circles that there are: which module uses which. Each pair is a part of one. A pair and not a whole group,
+/// because one more pair within a group is one more circle.
+const CIRCLES: &[(&str, &str)] = &[
+    ("chain", "setup"),
+    ("setup", "chain"),
+    ("setup", "tidy"),
+    ("tidy", "chain"),
+    ("tidy", "setup"),
+    ("files", "settings"),
+    ("place", "settings"),
+    ("settings", "files"),
+    ("settings", "place"),
+    ("place", "sandbox"),
+    ("queues", "place"),
+    ("queues", "sandbox"),
+    ("queues", "settings"),
+    ("sandbox", "queues"),
+    ("sandbox", "settings"),
+    ("settings", "queues"),
+    ("settings", "sandbox"),
+];
 
 const HERE: &str = file!();
 const PROGRAM: &str = "crates/pefleet/src/";
@@ -136,7 +181,9 @@ fn every_part_uses_only_what_is_further_in() {
         }
     }
     files.sort();
-    let problems = check(&files, NAMED, EXCEPTIONS);
+    let mut problems = check(&files, NAMED, EXCEPTIONS);
+    problems.extend(check_environment(&files, ENVIRONMENT));
+    problems.extend(check_circles(&files, CIRCLES));
     assert!(
         problems.is_empty(),
         "The source breaks the rules about layers. The top of {HERE} explains them.\n\n{}\n",
@@ -167,6 +214,7 @@ fn check(
     let mut needed = BTreeSet::new();
     for (file, text) in files {
         let text = code(text);
+        check_files(file, &text, &mut problems);
         if let Some(inside) = file.strip_prefix(PROGRAM) {
             if ["lib.rs", "main.rs"].contains(&inside) {
                 continue;
@@ -206,6 +254,128 @@ fn check(
         }
     }
     problems
+}
+
+/// Does everything in `drivers/` get the environment from the caller?
+fn check_environment(files: &[(String, String)], known: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut needed = BTreeSet::new();
+    for (file, text) in files {
+        let inside = file.strip_prefix(PROGRAM).unwrap_or_default();
+        if !inside.starts_with("drivers/") {
+            continue;
+        }
+        let text = code(text);
+        let mut found = paths(&text, "env");
+        let of_std = paths(&text, "std").into_iter();
+        found.extend(of_std.filter_map(|(line, path)| {
+            let rest = path.strip_prefix(&["env"])?;
+            Some((line, rest.to_vec()))
+        }));
+        let reading = found.iter().filter_map(|(line, path)| {
+            let what = path.first().filter(|what| READING.contains(what))?;
+            Some((*line, *what))
+        });
+        for (line, what) in reading.collect::<BTreeSet<_>>() {
+            let words = text.lines().nth(line - 1).unwrap_or_default();
+            let names = |variable: &str| words.contains(&format!("\"{variable}\""));
+            let place = known.iter().find(|(f, v, _)| f == file && names(v));
+            if let Some((file, variable, _)) = place {
+                needed.insert((*file, *variable));
+                continue;
+            }
+            problems.push(format!(
+                "{file}:{line} uses `env::{what}`. A driver does not read the environment by itself, so that a test or another caller can give it another one. Let the caller pass it in, as `Needs` in drivers/terminals.rs does for a terminal. If this has to wait, add it to ENVIRONMENT in {HERE}, with the reason, and write the name of the variable into this line as a text."
+            ));
+        }
+    }
+    for (file, variable, _) in known {
+        if !needed.contains(&(*file, *variable)) {
+            problems.push(format!(
+                "{file} does not read `{variable}` from the environment any more. Good. Remove that entry from ENVIRONMENT in {HERE}, so that it stays this way."
+            ));
+        }
+    }
+    problems
+}
+
+/// Are there no circles but the known ones? A directory such as `drivers/` counts as one module.
+fn check_circles(files: &[(String, String)], known: &[(&str, &str)]) -> Vec<String> {
+    // Which module uses which, and the first place where it does
+    let mut uses = BTreeMap::<(String, String), String>::new();
+    for (file, text) in files {
+        let Some(inside) = file.strip_prefix(PROGRAM) else {
+            continue;
+        };
+        let module: Vec<&str> = inside.trim_end_matches(".rs").split('/').collect();
+        let from = module[0];
+        for (line, path) in paths_from_the_top(&module, &code(text)) {
+            let to = path.first().filter(|to| **to != from && row(to).is_some());
+            if let (Some(to), Some(_)) = (to, row(from)) {
+                let place = uses.entry((from.into(), to.to_string()));
+                place.or_insert_with(|| format!("{file}:{line}"));
+            }
+        }
+    }
+    let mut problems = Vec::new();
+    let mut needed = BTreeSet::new();
+    for ((from, to), place) in &uses {
+        let Some(back) = way(&uses, to, from) else {
+            continue;
+        };
+        let pair = (from.as_str(), to.as_str());
+        if known.contains(&pair) {
+            needed.insert(pair);
+            continue;
+        }
+        let circle = back.join("` uses `");
+        problems.push(format!(
+            "{place} uses `{to}`, which closes a circle: `{from}` uses `{circle}`. None of them can be understood or tested alone then. Each pair that is not in CIRCLES yet is listed, and `git diff` shows which of them is new. Move what both need into a module that is further in and about that subject, or let the caller pass it in. If this has to wait, add the pair to CIRCLES in {HERE}."
+        ));
+    }
+    for (from, to) in known {
+        if !needed.contains(&(*from, *to)) {
+            problems.push(format!(
+                "That `{from}` uses `{to}` is not a part of a circle any more. Good. Remove that pair from CIRCLES in {HERE}, so that it stays this way."
+            ));
+        }
+    }
+    problems
+}
+
+/// The shortest way from one module to another, with both of them, along what they use
+fn way<'a>(
+    uses: &'a BTreeMap<(String, String), String>,
+    from: &'a str,
+    to: &str,
+) -> Option<Vec<&'a str>> {
+    let mut ways = VecDeque::from([vec![from]]);
+    let mut seen = BTreeSet::from([from]);
+    while let Some(way) = ways.pop_front() {
+        let last = *way.last()?;
+        if last == to {
+            return Some(way);
+        }
+        for (_, next) in uses.keys().filter(|(user, _)| user == last) {
+            if seen.insert(next) {
+                ways.push_back([&way[..], &[next]].concat());
+            }
+        }
+    }
+    None
+}
+
+/// Does the file leave those of the extensions alone?
+fn check_files(file: &str, text: &str, problems: &mut Vec<String>) {
+    for (line, n) in text.lines().zip(1..) {
+        for name in FILES_OF_EXTENSIONS {
+            if line.contains(name) {
+                problems.push(format!(
+                    "{file}:{n} names `{name}`. Only requests and extensions know this file, so that a project can have others in their place. Use what the queue knows, or let an extension read the file and answer."
+                ));
+            }
+        }
+    }
 }
 
 /// Does this part of the kernel only decide?
@@ -662,6 +832,22 @@ fn only_a_driver_knows_the_name_of_its_tool() {
 }
 
 #[test]
+fn no_rust_code_knows_the_files_of_extensions() {
+    for file in [
+        "crates/pefleet-kernel/src/rules.rs",
+        "crates/pefleet/src/files.rs",
+        "crates/pefleet/src/main.rs",
+        "crates/pefleet/src/drivers/worktree.rs",
+    ] {
+        for name in FILES_OF_EXTENSIONS {
+            let text = format!("\nlet path = dir.join(\"{name}\");");
+            assert_told(&told(file, &text), &[&format!("{file}:2"), name]);
+        }
+        assert!(told(file, "// Like segments.json").is_empty());
+    }
+}
+
+#[test]
 fn the_kernel_does_no_input_or_output_and_knows_no_tool() {
     let file = "crates/pefleet-kernel/src/decide/round.rs";
     let words = ["decide/round.rs:1", "std::fs", "kernel"];
@@ -693,4 +879,83 @@ fn an_exception_ends_when_nobody_needs_it() {
     let other = "use crate::{rounds, verdicts};";
     assert_told(&with(other), &["`verdicts`"]);
     assert_told(&with(""), &["`facts`", "`rounds`", "EXCEPTIONS"]);
+}
+
+#[test]
+fn a_driver_gets_the_environment_from_the_caller() {
+    let file = "crates/pefleet/src/drivers/tmux.rs";
+    let told = |file: &str, text: &str, known: &[(&str, &str, &str)]| {
+        check_environment(&[(file.into(), text.into())], known)
+    };
+    for text in [
+        "\nfn f() { std::env::var(\"TMUX\"); }",
+        "use std::env;\nfn f() { env::vars_os(); }",
+        "\nuse std::env::{self, var_os};",
+        "\nuse std::{env::var, fs};",
+        "\nfn f() { std::env::temp_dir(); }",
+    ] {
+        let words = ["drivers/tmux.rs:2", "`env::", "caller", "ENVIRONMENT"];
+        assert_told(&told(file, text, &[]), &words);
+        assert!(told("crates/pefleet/src/top.rs", text, &[]).is_empty());
+    }
+    for fine in [
+        "use std::env;\nfn f() { env::split_paths(a); }",
+        "fn f() {} // like std::env::var",
+        "#[cfg(test)]\nmod tests {\n    use std::env::var;\n}",
+    ] {
+        assert!(told(file, fine, &[]).is_empty(), "{fine}");
+    }
+
+    let known = [(file, "TMUX", "a reason")];
+    let text = "fn f() { std::env::var(\"TMUX\"); }";
+    assert!(told(file, text, &known).is_empty());
+    let more = format!("{text}\nfn g() {{ std::env::var(\"TMPDIR\"); }}");
+    assert_told(&told(file, &more, &known), &["drivers/tmux.rs:2"]);
+    let words = ["drivers/tmux.rs", "`TMUX`", "Remove", "ENVIRONMENT"];
+    assert_told(&told(file, "", &known), &words);
+}
+
+#[test]
+fn modules_do_not_use_each_other_in_a_circle() {
+    let told = |modules: &[(&str, &str)], known: &[(&str, &str)]| {
+        let file = |name: &str| format!("crates/pefleet/src/{name}.rs");
+        let files = modules
+            .iter()
+            .map(|(name, text)| (file(name), text.to_string()));
+        check_circles(&files.collect::<Vec<_>>(), known)
+    };
+    let two = [
+        ("chain", "\nuse crate::{launch, store};"),
+        ("launch", "use super::chain::Halt;"),
+    ];
+    let problems = told(&two, &[]);
+    assert_eq!(problems.len(), 2, "{problems:#?}");
+    let words = [
+        "src/chain.rs:2",
+        "`chain` uses `launch` uses `chain`",
+        "CIRCLES",
+    ];
+    assert_told(&problems[..1], &words);
+    let both = [("chain", "launch"), ("launch", "chain")];
+    assert!(told(&two, &both).is_empty());
+    assert_told(&told(&two, &both[..1]), &["src/launch.rs:1"]);
+
+    // A third one joins them.
+    let three = [two[0], two[1], ("setup", "use crate::chain;")];
+    assert!(told(&three, &both).is_empty());
+    let launch = ("launch", "use crate::{chain, setup};");
+    let problems = told(&[two[0], launch, three[2]], &both);
+    assert_eq!(problems.len(), 2, "{problems:#?}");
+    assert_told(&problems[..1], &["`launch` uses `setup` uses `chain` uses"]);
+    assert_told(&problems[1..], &["`setup` uses `chain` uses `launch` uses"]);
+
+    let problems = told(&two[..1], &both);
+    assert_eq!(problems.len(), 2, "{problems:#?}");
+    assert_told(&problems[..1], &["`chain` uses `launch`", "Remove"]);
+    let fine = [
+        ("top/panels", "use crate::top::full;"),
+        ("top", "use crate::screen; // and crate::chain"),
+        ("chain", "use crate::top;"),
+    ];
+    assert!(told(&fine, &[]).is_empty());
 }

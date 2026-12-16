@@ -94,10 +94,13 @@ fn play_side_by_side(
 
 #[test]
 fn invariants_hold_in_random_sequences() {
-    let seen = play_side_by_side(360, |seed, witness| {
+    let seen = play_side_by_side(420, |seed, witness| {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
+            if let Some(turn) = player.turn_about_themes() {
+                witness.look(&player, turn, &format!("seed {seed}, before event {i}"));
+            }
             let asked = player
                 .rng
                 .chance(3)
@@ -127,10 +130,14 @@ fn invariants_hold_in_random_sequences() {
         "ask_conditions",
         "conditions_answered",
         "ask_person",
+        "ask_card",
+        "write_card",
+        "A CARD",
         "OPEN",
         "MERGED",
         "a late answer",
         "A NEW WORKER",
+        "A USAGE LIMIT",
         "approve",
         "reject",
         "continue",
@@ -141,6 +148,9 @@ fn invariants_hold_in_random_sequences() {
         "another after",
         "another prompt",
         "another place",
+        "focus",
+        "another theme",
+        "THE FOCUS FIRST",
         "other steps for a goal that has not started",
         "other steps for a goal that stays where it is",
         "a place for a new goal",
@@ -187,6 +197,9 @@ fn invariants_hold_while_goals_land() {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
+            if let Some(turn) = player.turn_about_themes() {
+                witness.look(&player, turn, &format!("landing {seed}, before event {i}"));
+            }
             let turn = match player.rng.below(10) {
                 0 => Some(player.turn()),
                 1..3 => player.turn_of_a_person(),
@@ -203,6 +216,7 @@ fn invariants_hold_while_goals_land() {
         everything_gets_done(&mut player, witness, &format!("landing {seed}"));
     });
     for event in [
+        "THE FOCUS FIRST",
         "BEYOND THE LIMIT",
         "URGENT BEYOND THE LIMIT",
         "URGENT WITHOUT A SLOT",
@@ -255,9 +269,10 @@ fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
 }
 
 /// Where a goal stands among those that wait, as docs/PATTERN.md says it: urgent goals first, then landings, then goals
-/// that are under way, then new ones, and then the order of the queue. Written once more, and not taken from the kernel. `at` is
+/// that are under way, then new ones. Within each of these, the themes go in the order of the focus, with all that are not in
+/// it at the end, and then the order of the queue counts. For urgent goals, only that does. Written once more, and not taken from the kernel. `at` is
 /// the goal with its step, `queue` has its status.
-fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
+fn place(queue: &Queue, at: &Goal) -> (u8, usize, usize) {
     let goals = queue.goals().iter();
     let index = goals.clone().position(|g| g.id() == at.id()).unwrap();
     let new = queue.goals()[index].get("status") == "pending";
@@ -267,7 +282,20 @@ fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
         (_, false, false) => 2,
         (_, false, true) => 3,
     };
-    (class, index)
+    let focus = focus(queue);
+    let theme = queue.goals()[index].get("theme");
+    let in_focus = focus.iter().position(|name| name == theme);
+    let theme = match urgent(at) {
+        true => 0,
+        false => in_focus.unwrap_or(focus.len()),
+    };
+    (class, theme, index)
+}
+
+/// The key as it is in the queue
+fn focus(queue: &Queue) -> Vec<Value> {
+    let focus = queue.to_json()["focus"].take();
+    focus.as_array().cloned().unwrap_or_default()
 }
 
 fn lands(at: &Goal) -> bool {
@@ -312,6 +340,12 @@ fn is_in_use(queue: &Queue, goal: &Goal, config: &Config) -> bool {
     })
 }
 
+/// Has its worker met a usage limit that is not over, as far as anybody has seen?
+fn is_limited(goal: &Goal) -> bool {
+    let limit = goal.get("usage_limit");
+    !limit.is_null() && limit["over"] != true
+}
+
 /// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
 fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
     let park_holds = config.park_holds;
@@ -333,7 +367,15 @@ fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
         let new = *g.get("status") == "pending" && queue.unmet_after(g).is_empty();
         new || *g.get("status") == "waiting"
     };
+    // Another goal has met a usage limit.
+    let limited = |g: &Goal| {
+        queue
+            .goals()
+            .iter()
+            .any(|o| o.id() != g.id() && is_limited(o))
+    };
     let goals = goals.filter(waits).filter(|g| g.running_check().is_none());
+    let goals = goals.filter(|g| !limited(g));
     goals
         .filter(|g| {
             let holds = g.holds(park_holds);
@@ -418,7 +460,19 @@ impl Witness {
                     *self.seen.entry("LETS ANOTHER PASS".into()).or_default() += 1;
                 }
             }
+            if begins {
+                // A goal that has met a usage limit stands in the way until somebody has had an answer.
+                let mut limits = after.goals().iter().filter(|g| g.id() != goal.id());
+                let limits = limits.find(|g| is_limited(g));
+                assert!(limits.is_none(), "{} starts at a limit", goal.id());
+            }
             if begins && matches!(event, Event::Start {}) {
+                let (class, theme, index) = place(before, goal);
+                let passes = line(before, "", config).into_iter().any(|other| {
+                    let (other_class, other_theme, other_index) = place(before, other);
+                    other_class == class && other_theme > theme && other_index < index
+                });
+                *self.seen.entry("THE FOCUS FIRST".into()).or_default() += usize::from(passes);
                 let active =
                     |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
                 let full = before.goals().iter().filter(active).count() >= config.max_parallel;
@@ -431,6 +485,10 @@ impl Witness {
                     *self.seen.entry(kind).or_default() += 1;
                 }
             }
+        }
+        let limits = |queue: &Queue| queue.goals().iter().filter(|g| is_limited(g)).count();
+        if limits(after) > limits(before) {
+            *self.seen.entry("A USAGE LIMIT".into()).or_default() += 1;
         }
         if matches!(
             event,
@@ -506,9 +564,31 @@ impl Witness {
         assert!(!has_place || lines.is_empty(), "another place is no move");
         self.note_lines(lines);
         self.note_evidence(event, &id, &turn.before);
+
+        // 15. Only a person changes the focus, or the theme of a goal.
+        match event {
+            Event::Focus { themes } => assert_eq!(focus(queue), *themes),
+            _ => assert_eq!(focus(queue), focus(&turn.before)),
+        }
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
             self.check_done(event, before, goal);
+            if let Some(before) = before {
+                let was = before.get("theme").as_str().unwrap_or_default();
+                let wanted = match event {
+                    Event::Change {
+                        goal: changed,
+                        theme: Some(theme),
+                        ..
+                    } if changed == goal.id() => theme,
+                    _ => was,
+                };
+                let theme = goal.get("theme").as_str().unwrap_or_default();
+                assert_eq!(theme, wanted, "the theme of {}", goal.id());
+                if theme != was {
+                    self.saw("another theme");
+                }
+            }
 
             self.check_times(goal, player.now);
             check_usage(before, goal);
@@ -664,6 +744,33 @@ impl Witness {
                 assert!(failed <= 1, "one new worker after the other");
             }
 
+            // 15. While its worker writes a card, a goal is at its gate and has what it would have there anyway. What was
+            //     asked for at one stop is not there at the next.
+            if goal.writes_card() {
+                assert!(at_gate && goal.check_run().is_none(), "a card errand works");
+                let kept = match goal.keeps_at_gate() {
+                    true => goal.needs_after_work(),
+                    false => Vec::new(),
+                };
+                assert_eq!(goal.holds_by_status(config.park_holds), kept);
+            }
+            let wrote = before.is_some_and(|b| b.writes_card()) && !goal.has_errand();
+            if let Some(before) = before.filter(|_| wrote && at_gate) {
+                for key in [
+                    "gate_since",
+                    "reached",
+                    "warnings",
+                    "watching",
+                    "errand_wait",
+                ] {
+                    assert_eq!(before.get(key), goal.get(key), "{key} after a card");
+                }
+                self.saw("A CARD");
+            }
+            for key in ["card_wish", "card_failed"] {
+                assert!(at_gate || goal.get(key).is_null(), "a stale {key}");
+            }
+
             // Nothing that the kernel does not know gets lost.
             if let Some(before) = before {
                 assert_eq!(before.get("later"), goal.get("later"));
@@ -801,7 +908,7 @@ impl Witness {
             ];
             let same = |key: &str| {
                 key == "passed"
-                    || mine && ["after", "prompt"].contains(&key)
+                    || mine && ["after", "prompt", "theme"].contains(&key)
                     || mine && steps.is_some() && with_steps.contains(&key)
                     || moves && moving.contains(&key)
                     // A parked goal spends its time at another first step then.

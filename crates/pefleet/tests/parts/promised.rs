@@ -222,6 +222,75 @@ fn at<'a>(object: &'a Value, path: &str) -> Vec<&'a Value> {
     found
 }
 
+/// What docs/STABILITY.md lists below a command as output that can still change, one line for each key or event
+fn can_change(command: &str) -> Vec<String> {
+    let page = read(&root().join("docs/STABILITY.md"));
+    let (_, section) = page
+        .split_once("\n### Output that can still change\n")
+        .unwrap();
+    let (section, _) = section.split_once("\n## ").unwrap();
+    let lines = section.lines();
+    let mut below = lines.skip_while(|line| *line != format!("- `{command}`"));
+    below.next();
+    let below = below.map_while(|line| line.strip_prefix("  - "));
+    below.map(String::from).collect()
+}
+
+/// The places of the keys in that list, such as `goals[].from`
+fn keys_that_can_change(command: &str) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for line in can_change(command) {
+        let Some(key) = line.strip_prefix("the key `") else {
+            continue;
+        };
+        let (key, place) = key.split_once('`').unwrap();
+        let above = match place {
+            "" => "",
+            " of a goal" => "goals[].",
+            " in `needs_person` of a goal" => "goals[].needs_person.",
+            _ => panic!("{command}: add the place in {line:?} to this `match`"),
+        };
+        keys.insert(format!("{above}{key}"));
+    }
+    keys
+}
+
+/// Each key that a command has printed is either in a file with names or in the list on the page.
+#[track_caller]
+fn promised_or_listed(command: &str, seen: &Types) {
+    // The pages promise these, but no file has them yet.
+    let only_on_the_page: &[&str] = match command {
+        "state" => &["disk", "queue.sandbox"],
+        _ => &[],
+    };
+    let listed = keys_that_can_change(command);
+    let mut promised = BTreeSet::new();
+    for file in all_names() {
+        let keys = file["output"][command].as_object().into_iter().flatten();
+        promised.extend(keys.map(|(path, _)| path.clone()));
+    }
+    for path in &listed {
+        assert!(!promised.contains(path), "{command}: {path} is promised");
+        assert!(seen.contains_key(path), "{command} has no {path}");
+    }
+    let inside = |path: &str, key: &str| {
+        let rest = path.strip_prefix(key);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+    };
+    let open = seen.keys().filter(|path| {
+        let listed = listed.iter().map(String::as_str);
+        let mut known = listed.chain(only_on_the_page.iter().copied());
+        let is_key = !path.is_empty() && !path.ends_with("[]");
+        is_key && !promised.contains(*path) && !known.any(|key| inside(path, key))
+    });
+    let open: Vec<_> = open.collect();
+    assert!(
+        open.is_empty(),
+        "{command}: {open:?} is neither promised nor listed. Add it to \"Output that can still change\" in \
+         docs/STABILITY.md or, to promise it, to a new names-*.json"
+    );
+}
+
 /// Compare what a command has printed with all that was promised about it. `null` alone shows nothing, so each other
 /// type has to be among the examples.
 #[track_caller]
@@ -262,6 +331,7 @@ fn compare(command: &str, printed: &[Value]) {
         }
     }
     assert!(compared, "nothing is promised about {command}");
+    promised_or_listed(command, &seen);
 }
 
 /// Each line that a command prints
@@ -278,7 +348,7 @@ fn lines(stage: &Stage, words: &[&str]) -> Vec<Value> {
 
 #[test]
 fn gates_keeps_its_keys() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let steps = json!([{"name": "impl", "prompt": "x"},
         {"name": "look", "type": "gate", "note": "read it", "hold": true}]);
     let bare = json!([{"name": "impl", "prompt": "x"}, {"name": "look", "type": "gate"}]);
@@ -522,6 +592,42 @@ fn the_page_and_the_files_promise_the_same() {
         }
     }
     assert_eq!(on_page, promised);
+}
+
+/// Each event in the table of `wait` is either in a file with names or in the list of what can still change.
+#[test]
+fn every_event_is_promised_or_listed() {
+    let page = read(&root().join("docs/OPERATING.md"));
+    let (_, table) = page.split_once("\n| Event | Meaning |\n").unwrap();
+    let rows = table.lines().take_while(|line| line.starts_with('|'));
+    let cells = rows.map(|row| row.split('|').nth(1).unwrap());
+    let on_page: BTreeSet<&str> = cells
+        .flat_map(|cell| cell.split('`').skip(1).step_by(2))
+        .collect();
+
+    let listed = can_change("wait --json");
+    let listed = listed.iter().filter_map(|line| {
+        let event = line.strip_prefix("the event `")?;
+        event.strip_suffix('`')
+    });
+    let promised = names("events");
+    let mut known: Vec<&str> = promised.iter().map(String::as_str).chain(listed).collect();
+    known.sort_unstable();
+    // An event that is in both is there twice.
+    let on_page: Vec<&str> = on_page.into_iter().collect();
+    assert_eq!(
+        known, on_page,
+        "left: in a names*.json or in \"Output that can still change\" of docs/STABILITY.md, and only in one of them. \
+         right: in the table of docs/OPERATING.md"
+    );
+}
+
+/// No test compares these with what the commands print, so a merge could lose them without a sign.
+#[test]
+fn whole_outputs_stay_in_the_list() {
+    for command in ["insights", "issues", "opened", "times --tokens"] {
+        assert_eq!(can_change(command), ["all of its JSON"], "{command}");
+    }
 }
 
 /// Everything else that has a name is in the tables of the pages that this one links to.

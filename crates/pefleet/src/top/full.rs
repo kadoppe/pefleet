@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::choice::{Choice, Picture, once};
-use super::object::{Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way};
+use super::object::{
+    Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way, words,
+};
 use super::rows::chosen_or;
 use super::signs::Signs;
 use super::{heads, panels, past, pulse};
@@ -67,6 +69,8 @@ pub struct Look<'a> {
     pub colors: bool,
     /// What the terminal cannot show. Who draws something that another character would not do for has to look at it.
     pub signs: Signs,
+    /// Is this only somebody's trial?
+    pub sandbox: bool,
 }
 
 impl Look<'_> {
@@ -344,6 +348,9 @@ fn head_of_one(grid: &mut Grid, object: &Value, look: &Look, x: usize) -> usize 
 fn head(grid: &mut Grid, object: &Value, look: &Look) {
     let mut x = grid.put(1, 0, "▓▒░", GREEN);
     x = grid.put(x, 0, " pefleet ", block(GREEN));
+    if look.sandbox {
+        x = grid.put(x, 0, " SANDBOX ", block(AMBER));
+    }
     x = grid.put(x, 0, "░▒▓ ", GREEN);
     let several = object["queues"].as_array();
     x = match several {
@@ -370,13 +377,17 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
     let passed = [(0, 3600), (3, 60), (6, 1)].map(|(at, secs)| part(at).unwrap_or(0) * secs);
     let midnight = look.now - passed.iter().sum::<i64>();
     let today = done(object).into_iter().filter(|at| *at >= midnight);
-    let facts = [
+    let focus = words(object, "focus").join(", ");
+    let mut facts = vec![
         ("slots", slots, if slots_are_short { AMBER } else { CYAN }),
         ("you", you.to_string(), if you > 0 { PINK } else { DIM }),
         ("waiting", count(&["waiting"]).to_string(), AMBER),
         ("next", count(&["pending"]).to_string(), BLUE),
         ("done today", today.count().to_string(), GREEN),
     ];
+    if !focus.is_empty() {
+        facts.push(("focus", focus, CYAN));
+    }
 
     let time = look.time(look.now);
     let mut end = grid.width - 2 - columns(&time);

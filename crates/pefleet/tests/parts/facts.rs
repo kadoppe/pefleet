@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use common::{DAY, Session, Silence, Stage, commit, repository, run_git, script, write};
 use pefleet::facts::{arrived, branch_tip, changes, head, supply, uncommitted};
 use pefleet::settings::Settings;
-use pefleet_kernel::{Facts, Need, Queue, Record, Screen, Transcript};
+use pefleet_kernel::{Facts, Need, Queue, Record, Said, Screen, Transcript};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "0a1b";
@@ -171,9 +171,11 @@ fn the_record_tells_what_is_still_open() {
     let plain = Transcript {
         last: DAY + 1002,
         tools: "Bash,Read".into(),
+        said: Some(Said::Answer { at: DAY + 1002 }),
         ..Transcript::default()
     };
     let answers = |about| Session::new(1000, TOKEN).answers(1001, "t1", about);
+    let (at, until) = (DAY + 1001, Some(DAY + 9000));
     let cases = [
         (request, plain),
         (
@@ -197,6 +199,14 @@ fn the_record_tells_what_is_still_open() {
             Transcript {
                 last: DAY + 1001,
                 model: true,
+                ..Transcript::default()
+            },
+        ),
+        (
+            Session::new(1000, TOKEN).meets_limit(1001, Some(9000)),
+            Transcript {
+                last: DAY + 1001,
+                said: Some(Said::Limit { at, until }),
                 ..Transcript::default()
             },
         ),

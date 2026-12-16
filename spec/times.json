@@ -565,6 +565,59 @@
     "do": [{"log": "ERRAND a: from w/x (k1): fix it"}, {"send": {"goal": "a", "what": "errand", "text": "fix it"}}]
   },
   {
+    "name": "the errand for a card takes no resources, so others can have them",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "workdir": "/w",
+          "watched_at": 1,
+          "card_wish": {"at": 9000},
+          "times": {"since": 1000, "at": 4000, "step": "look", "state": "gate", "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "write_card",
+      "goal": "a",
+      "has_card": false,
+      "facts": {"worker": "idle", "record": "none", "commit": "abc"},
+      "token": "t9",
+      "sender": 7
+    },
+    "moves": [{"at": 10000, "event": "errand", "goal": "a", "was": "look/gate", "since": 4000, "step": "look", "index": 1, "of": 3, "gate": true, "resources": [], "state": "errand", "commit": null, "ready": 0}],
+    "change": {
+      "a": {
+        "set": {
+          "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t9", "text": "Write the card for the gate look", "commit": "abc", "at": 10000, "sender": 7, "sent_at": null},
+          "errands": [{"key": "card:t9", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "card"}],
+          "token": "t9",
+          "started_at": 10000,
+          "nudges": 0,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1, "gate": 6000}}
+          }
+        },
+        "unset": ["card_wish"]
+      }
+    },
+    "do": [{"log": "ERRAND a: from pefleet (card): Write the card for the gate look"}, {"send": {"goal": "a", "what": "errand", "text": "Write the card for the gate look"}}]
+  },
+  {
     "name": "after the errand the gate counts again",
     "now": 10000,
     "queue": {
@@ -2408,5 +2461,18 @@
         "reply": "a: the worker is gone, so the goal is pending again"
       }
     ]
+  },
+  {
+    "name": "a line of the history says the theme that the goal has then",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}]
+    },
+    "event": {"type": "start"},
+    "moves": [{"at": 10000, "event": "launch", "goal": "a", "theme": "inbox", "was": null, "since": null, "step": "main", "index": 0, "of": 1, "gate": false, "resources": [], "state": "starting", "commit": null, "ready": 0}],
+    "change": {
+      "a": {"set": {"status": "launching", "claimed_at": 10000, "times": {"since": 10000, "at": 10000, "step": "main", "state": "starting", "steps": {"main": {"visits": 1}}}}}
+    },
+    "do": [{"launch": {"goal": "a"}}]
   }
 ]

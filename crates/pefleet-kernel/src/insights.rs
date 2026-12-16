@@ -71,6 +71,8 @@ pub struct Insights {
     /// How long decisions waited, as far as the cards say. None if nobody knows that for all of the period
     pub cards: Option<CardInsights>,
     pub steps: Vec<StepInsights>,
+    /// Empty if no goal had a theme. The most work comes first, and goals without a theme are the last entry.
+    pub themes: Vec<ThemeInsights>,
     pub suggestions: Vec<Suggestion>,
 }
 
@@ -201,6 +203,22 @@ pub struct StepInsights {
     pub fixes: Vec<Fixes>,
     /// How often a goal was sent back from here
     pub sent_back: usize,
+}
+
+/// Where the time of the goals of a theme went. What a goal did before it got the theme counts for the one before.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ThemeInsights {
+    /// None for goals without one
+    pub theme: Option<String>,
+    /// How many were under way or got done
+    pub goals: usize,
+    pub done: usize,
+    /// With launches and errands
+    pub working_secs: i64,
+    /// For a slot or a resource
+    pub waited_secs: i64,
+    /// At gates and parked
+    pub person_secs: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -366,6 +384,7 @@ pub fn find(
         person: Person::default(),
         cards: cards.and_then(|cards| card_times::find(cards, &halts, past, queue, period)),
         steps: Vec::new(),
+        themes: Vec::new(),
         suggestions: Vec::new(),
     };
     let mut steps = Steps::default();
@@ -383,6 +402,7 @@ pub fn find(
     }
     visits(past, period, &mut found, &mut steps);
     found.steps = steps.in_order();
+    found.themes = themes(past, &stays, &found.done, period);
 
     found.complete = known && found.unknown_secs == 0;
     found.why_not = match () {
@@ -488,7 +508,14 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
         });
         let since = here.since.unwrap_or(as_of);
         hole(goal.id(), begin.unwrap_or(since), since);
-        stays.extend(Stay::of(here));
+        let mut here = Stay::of(here);
+        // The queue knows only the theme that the goal has by now.
+        if let (Some(here), Some(stay)) = (&mut here, stay)
+            && (here.from, &here.step, here.state) == (stay.from, &stay.step, stay.state)
+        {
+            here.theme.clone_from(&stay.theme);
+        }
+        stays.extend(here);
     }
     // What the queue does not know yet. If it has forgotten the goal without a line, nobody knows how long it was
     // there, and it may have been gone at once.
@@ -826,6 +853,41 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
         here.insert(&line.goal, next);
     }
     found.moved = moved.len();
+}
+
+/// Add up for each theme what its goals did.
+fn themes(past: &Past, stays: &[Stay], done: &[Done], period: Period) -> Vec<ThemeInsights> {
+    let mut all: BTreeMap<Option<&str>, (BTreeSet<&str>, ThemeInsights)> = BTreeMap::new();
+    for stay in stays {
+        let (goals, sums) = all.entry(stay.theme.as_deref()).or_default();
+        goals.insert(&stay.goal);
+        let sum = match stay.state {
+            State::Starting | State::Working | State::Errand => &mut sums.working_secs,
+            State::Waiting => &mut sums.waited_secs,
+            State::Gate | State::Parked => &mut sums.person_secs,
+        };
+        *sum += stay.within(period);
+    }
+    for done in done {
+        let same =
+            |line: &&Move| (line.at, &*line.event, &line.goal) == (done.at, "done", &done.goal);
+        let line = past.moves.iter().find(same);
+        let theme = line.and_then(|line| line.theme.as_deref());
+        let (goals, sums) = all.entry(theme).or_default();
+        goals.insert(&done.goal);
+        sums.done += 1;
+    }
+    if all.keys().all(Option::is_none) {
+        return Vec::new();
+    }
+    let themes = all.into_iter().map(|(theme, (goals, sums))| ThemeInsights {
+        theme: theme.map(String::from),
+        goals: goals.len(),
+        ..sums
+    });
+    let mut themes: Vec<ThemeInsights> = themes.collect();
+    themes.sort_by_key(|sums| (sums.theme.is_none(), Reverse(sums.working_secs)));
+    themes
 }
 
 fn add_fix(step: &mut StepInsights, check: &str) {

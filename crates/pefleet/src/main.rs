@@ -1,3 +1,6 @@
+// The same as in lib.rs, because this is a crate of its own
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 use std::ffi::OsString;
 use std::io::Read;
 use std::process::ExitCode;
@@ -6,6 +9,8 @@ use pefleet::commands::{self, need_nothing};
 use pefleet::daemon;
 use pefleet::drivers::reports;
 use pefleet::engine::{Failure, complain, say};
+use pefleet::sandbox::Sandbox;
+use pefleet::scratch;
 use pefleet::settings::{self, Given, Stop};
 
 fn main() -> ExitCode {
@@ -21,7 +26,7 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let given = match Given::of_this_process() {
+    let mut given = match Given::of_this_process() {
         Ok(given) => given,
         Err(why) => return fail(Failure::Told(why)),
     };
@@ -48,6 +53,16 @@ fn main() -> ExitCode {
         }
         say(commands::usage().trim_end());
         return ExitCode::SUCCESS;
+    }
+    match Sandbox::of(&given) {
+        Ok(None) => {}
+        Ok(Some(sandbox)) => {
+            let (name, value) = sandbox.enter(&mut given);
+            // SAFETY: as below, there is only this thread so far.
+            unsafe { std::env::set_var(name, value) }
+            scratch::use_dir(sandbox.temporary());
+        }
+        Err(why) => return fail(Failure::Told(why)),
     }
     let loaded = match settings::load(&given, daemon::kept) {
         Ok(loaded) => loaded,

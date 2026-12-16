@@ -1,0 +1,1129 @@
+[
+  {
+    "name": "a worker meets a limit in the middle of its work: it waits, and a person hears of it",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 90000, "prompted_step": 0, "nudges": 1, "nudged_at": 99500, "idle_since": 99500, "command_wait": "Bash"}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}, "unset": ["nudged_at", "idle_since", "command_wait"]}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 110000}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "the limit can be older than the moment at which the request was seen to arrive",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99901, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 110000}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "the time of a step does not run out at a limit, also if nobody has looked before",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 110000}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "a limit that the agent shows as a dialog is no dialog",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "dialog_since": 99000}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}, "unset": ["dialog_since"]}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 110000}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "a worker that has declared completion before it met the limit is done",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}, "unmet": [], "commit": "c1", "head": "c1"}, "token": "new"},
+    "change": {"a": {"set": {"status": "done", "done_at": 100000}}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "the second goal at the same limit is no news",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 111000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 111000, "again_at": 111120}}}
+    },
+    "do": [{"log": "INFO a: the agent has reached its usage limit, which ends in 3h03m"}]
+  },
+  {
+    "name": "a person hears of a limit that lasts over an hour longer than they know",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 90000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 113601}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 113601, "again_at": 113721}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 113601}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 3h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 3h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "a person hears of each kind of agent once",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_args": "--model m"}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}}
+    },
+    "top": {
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}, {"agent": "", "agent_args": "--model m", "at": 100000, "until": 110000}]}
+    },
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "without an end, the next try is soon, and no person hears of it yet",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "again_at": 100120}}}
+    },
+    "do": [
+      {"log": "INFO a: the agent has reached its usage limit, and does not say until when. The next try is in 2m00s"}
+    ]
+  },
+  {
+    "name": "an end before the limit is none",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "again_at": 100120}}}
+    },
+    "do": [
+      {"log": "INFO a: the agent has reached its usage limit, and does not say until when. The next try is in 2m00s"}
+    ]
+  },
+  {
+    "name": "an end in more than 35 days is none",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 3123901}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "again_at": 100120}}}
+    },
+    "do": [
+      {"log": "INFO a: the agent has reached its usage limit, and does not say until when. The next try is in 2m00s"}
+    ]
+  },
+  {
+    "name": "an end in 35 days is one",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 3123900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 3123900, "again_at": 3124020}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 3123900}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 839h58m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 839h58m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "the limit should be over already: the next try is soon",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99000, "until": 99950}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99000, "tries": 0, "until": 99950, "again_at": 100120}}}
+    },
+    "do": [{"log": "INFO a: the agent has reached its usage limit, which should be over. The next try is in 2m00s"}]
+  },
+  {
+    "name": "the limit is met again after 1 try",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 1, "again_at": 100240}}}
+    },
+    "do": [
+      {"log": "INFO a: the agent has reached its usage limit, and does not say until when. The next try is in 4m00s"}
+    ]
+  },
+  {
+    "name": "the limit is met again after 2 tries",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 1}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 2, "again_at": 100480}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": null}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, and does not say until when. The next try is in 8m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, and does not say until when. The next try is in 8m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "the limit is met again after 3 tries",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 2}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 3, "again_at": 100960}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": null}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, and does not say until when. The next try is in 16m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, and does not say until when. The next try is in 16m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "the limit is met again after 4 tries",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 3}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 4, "again_at": 101800}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": null}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "the limit is met again after 8 tries",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 7}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 8, "again_at": 101800}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": null}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "while a limit without an end lasts, a person hears of it once a day",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 9}}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 13601, "until": null}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 10, "again_at": 101800}}}
+    },
+    "do": [
+      {"log": "INFO a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s"}
+    ]
+  },
+  {
+    "name": "and again after a day",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 9}}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 13600, "until": null}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 10, "again_at": 101800}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": null}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, and does not say until when. The next try is in 30m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "a goal that waits for the reset gets no nudge, and its time does not run out",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99000, "said": {"limit": {"at": 99000, "until": 110000}}}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "a dialog does not matter while a goal waits for the reset",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99000, "until": 110000}}}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "a goal goes on waiting if the terminal does not answer",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "a request without an answer does not end the wait",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99900}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "somebody has tried by hand: the new limit counts, and it is no failed try",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 111000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99900, "tries": 0, "until": 111000, "again_at": 111120}}}
+    },
+    "do": [{"log": "INFO a: the agent has reached its usage limit, which ends in 3h03m"}]
+  },
+  {
+    "name": "a worker that is gone has nothing to wait for",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99000, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "the worker is gone (pf-a)", "parked_at": 100000}, "unset": ["usage_limit"]}
+    },
+    "do": [
+      {"log": "PARK a: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "a record of an earlier request does not count",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99950, "prompted_step": 0, "usage_limit": {"token": "t0", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900}}, "token": "new"},
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "ta"}, "unset": ["usage_limit"]}},
+    "do": []
+  },
+  {
+    "name": "after the reset, the worker is told to carry on, and has its whole time again",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99000, "said": {"limit": {"at": 99000, "until": 99880}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": [
+      {"log": "INFO a: carrying on, because the usage limit should be over"},
+      {"send": {"goal": "a", "what": "nudge", "text": "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done."}}
+    ]
+  },
+  {
+    "name": "a worker that looks busy and has stopped is told as well",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99000, "said": {"limit": {"at": 99000, "until": 99880}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": [
+      {"log": "INFO a: carrying on, because the usage limit should be over"},
+      {"send": {"goal": "a", "what": "nudge", "text": "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done."}}
+    ]
+  },
+  {
+    "name": "a worker that is at work is told nothing",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990}}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": []
+  },
+  {
+    "name": "at a dialog, nothing can be typed, so from now on it counts as one",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99000, "until": 99880}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": []
+  },
+  {
+    "name": "without a transcript, the worker is told when the time has come",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": "none"}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": [
+      {"log": "INFO a: carrying on, because the usage limit should be over"},
+      {"send": {"goal": "a", "what": "nudge", "text": "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done."}}
+    ]
+  },
+  {
+    "name": "after it was told, the known limit is no new one",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99990, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "nudges": 0}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99000, "until": 99880}}}}, "token": "new"},
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "ta"}}},
+    "do": []
+  },
+  {
+    "name": "a message that got lost ends as a stall",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99800, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "nudges": 0, "transcript": "/t", "transcript_token": "ta"}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99000, "said": {"limit": {"at": 99000, "until": 99880}}}}, "token": "new"},
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 100000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: idle without a declaration, and the transcript has been silent for 3m20s"},
+      {"send": {"goal": "a", "what": "nudge", "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."}}
+    ]
+  },
+  {
+    "name": "an answer ends the limit for all who wait for the same one, and for no others",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "c", "prompt": "do c", "status": "running", "token": "tc", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tc", "agent": "", "since": 99000, "at": 99000, "tries": 0}},
+        {"id": "d", "prompt": "do d", "status": "running", "token": "td", "started_at": 99000, "prompted_step": 0, "agent_args": "--model m", "usage_limit": {"token": "td", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "e", "prompt": "do e", "status": "running", "token": "te", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "te", "agent": "other", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {
+      "a": {"unset": ["usage_limit"]},
+      "b": {"set": {"usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 100000, "over": true}}},
+      "c": {"set": {"usage_limit": {"token": "tc", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}}}
+    },
+    "do": [{"log": "INFO a: the usage limit is over"}]
+  },
+  {
+    "name": "an answer from before the limit says nothing",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "transcript": "/t", "transcript_token": "ta"}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"answer": {"at": 99000}}}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "an answer of a worker that has met no limit says nothing",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "a worker that goes on by itself ends the limit too, and has its whole time again",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "nudges": 1, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}, "transcript": "/t", "transcript_token": "ta"}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {"a": {"set": {"started_at": 100000, "nudges": 0}, "unset": ["usage_limit"]}},
+    "do": [{"log": "INFO a: the usage limit is over"}]
+  },
+  {
+    "name": "only the first answer is news",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {"a": {"unset": ["usage_limit"]}},
+    "do": []
+  },
+  {
+    "name": "a limit that another goal has seen the end of is met again",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99990, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99990, "tries": 1, "until": 110000, "again_at": 110120}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 110000}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "a worker that answers and declares completion between two rounds ends the limit for the others",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": {"path": "/t", "last": 99900, "said": {"answer": {"at": 99990}}}, "unmet": [], "commit": "c1", "head": "c1"}, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "done", "done_at": 100000}, "unset": ["usage_limit"]},
+      "b": {"set": {"usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 100000, "over": true}}}
+    },
+    "do": [{"log": "INFO a: the usage limit is over"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "so does a declaration that comes before the record of the answer",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": {"path": "/t", "last": 99900}, "unmet": [], "commit": "c1", "head": "c1"}, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "done", "done_at": 100000}, "unset": ["usage_limit"]},
+      "b": {"set": {"usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 100000, "over": true}}}
+    },
+    "do": [{"log": "INFO a: the usage limit is over"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "and an answer of a worker that is gone by now",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone", "record": {"path": "/t", "last": 99900, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "the worker is gone (pf-a)", "parked_at": 100000}, "unset": ["usage_limit"]},
+      "b": {"set": {"usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 100000, "over": true}}}
+    },
+    "do": [
+      {"log": "INFO a: the usage limit is over"},
+      {"log": "PARK a: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "an answer says nothing about a limit that another goal has met after it",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99995, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "c", "prompt": "do c", "status": "running", "token": "tc", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tc", "agent": "", "since": 99000, "at": 99000, "tries": 0}}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {
+      "a": {"unset": ["usage_limit"]},
+      "c": {"set": {"usage_limit": {"token": "tc", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}}}
+    },
+    "do": [{"log": "INFO a: the usage limit is over"}]
+  },
+  {
+    "name": "a parked goal that tries for others proves nothing with an answer from before that",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99999, "tries": 0}, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "once a limit is over, a person hears of the next one even if it ends at the same time",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "transcript": "/t", "transcript_token": "ta"}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}, {"agent": "", "agent_args": "--model m", "at": 99000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {"a": {"unset": ["usage_limit"]}},
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "--model m", "at": 99000, "until": 110000}]}},
+    "do": [{"log": "INFO a: the usage limit is over"}]
+  },
+  {
+    "name": "if the terminal does not answer after the reset, the goal waits no longer",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": []
+  },
+  {
+    "name": "if the clock was set back, the goal does not wait for the old time",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 1000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 900000, "tries": 0, "again_at": 900120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900}}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 100000, "tries": 0}}}
+    },
+    "do": [
+      {"log": "INFO a: carrying on, because the usage limit should be over"},
+      {"send": {"goal": "a", "what": "nudge", "text": "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done."}}
+    ]
+  },
+  {
+    "name": "and a record from before that is no new limit",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99990, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0}, "transcript": "/t", "transcript_token": "ta"}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"limit": {"at": 900000}}}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "a declaration proves nothing while an agent in the background is open",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99990, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": {"path": "/t", "last": 99990, "agents": true}}, "token": "new"},
+    "do": []
+  },
+  {
+    "name": "a person hears of a limit without an end also if the agent tries again by itself",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 98000, "at": 99000, "tries": 0, "again_at": 100060}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 98000, "at": 99900, "tries": 0, "again_at": 100120}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": null}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, and does not say until when. The next try is in 2m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, and does not say until when. The next try is in 2m00s. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "a worker on an errand meets a limit too",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "token": "ta", "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "step": 1, "started_at": 99000, "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 99000, "sent_at": 99000}, "errands": [{"key": "k", "watcher": "w/x", "gate": "look", "at": 99000}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}}
+    },
+    "top": {"usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 100000, "until": 110000}]}},
+    "do": [
+      {"log": "LIMIT a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"},
+      {"notify": {"title": "pefleet: the agents have reached their usage limit", "body": "a: the agent has reached its usage limit, which ends in 2h46m. No new goal starts with this agent until then, and those that wait go on by themselves. If it ends earlier, use continue on one of them"}}
+    ]
+  },
+  {
+    "name": "and carries on with its errand after the reset",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "token": "ta", "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "step": 1, "started_at": 99000, "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 99000, "sent_at": 99000}, "errands": [{"key": "k", "watcher": "w/x", "gate": "look", "at": 99000}], "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880, "again_at": 100000}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99000, "until": 99880}}}}, "token": "new"},
+    "change": {
+      "a": {"set": {"started_at": 100000, "nudges": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}}}
+    },
+    "do": [
+      {"log": "INFO a: carrying on, because the usage limit should be over"},
+      {"send": {"goal": "a", "what": "nudge", "text": "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done."}}
+    ]
+  },
+  {
+    "name": "no goal starts while another one waits for the reset",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "nor while it tries whether the limit is over",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "nor one that is under way",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "waiting", "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "y"}], "step": 1}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a goal starts as soon as one worker has shown that the limit is over",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 100000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal with other arguments starts",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending", "agent_args": "--model m"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 100000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal starts with an agent that the settings have now",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "before", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 100000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a limit of an earlier request holds up nobody",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "t0", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"unset": ["usage_limit"]}, "b": {"set": {"status": "launching", "claimed_at": 100000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "the other attempt at a start waits for the reset too",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "launching", "failed_start": {"token": null, "again_at": 99990, "why": "timeout"}}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "and comes as soon as the limit is over",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "over": true}},
+        {"id": "b", "prompt": "do b", "status": "launching", "failed_start": {"token": null, "again_at": 99990, "why": "timeout"}}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"failed_start": {"token": null, "why": "timeout"}}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal that has finished a step waits with the next one, and keeps its resources",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "steps": [{"name": "one", "prompt": "x", "resources": ["db"]}, {"name": "two", "prompt": "y", "resources": ["db"]}]},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": {"path": "/t", "last": 99900}, "unmet": [], "commit": "c1", "head": "c1"}, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "waiting", "step": 1, "reserved": true, "reached": {"two": {"at": 100000, "commit": "c1"}}}}
+    },
+    "do": [{"log": "WAIT a: step 2/2 two cannot start: the agent has reached its usage limit, which ends in 2h46m"}]
+  },
+  {
+    "name": "the next step of a worker that had declared completion before its limit is a try",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching", "token": "ta", "started_at": 99000, "prompted_step": 0, "steps": [{"name": "one", "prompt": "x", "resources": ["db"]}, {"name": "two", "prompt": "y", "resources": ["db"]}], "step": 1, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "launched", "goal": "a", "token": "new"},
+    "change": {
+      "a": {"set": {"token": "new", "agent": "pf-a", "nudges": 0, "attempts": {"two": 1}, "usage_limit": {"token": "new", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000}}}
+    },
+    "do": [{"send": {"goal": "a", "what": "step", "text": ""}}]
+  },
+  {
+    "name": "a person lets a goal try before the reset",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "nudges": 1, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "launching", "token": "new", "nudges": 0, "usage_limit": {"token": "new", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000}}}
+    },
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  },
+  {
+    "name": "the same with a text",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "be quick", "alive": true, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "launching", "token": "new", "nudges": 0, "instructions": [{"step": "main", "text": "be quick", "at": 100000}], "usage_limit": {"token": "new", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000}}}
+    },
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "be quick"}}]
+  },
+  {
+    "name": "a goal that waits for the reset and has lost its worker begins again, but not yet",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": false, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "pending", "parked_at": 100000, "marked_by_human_at": 100000}, "unset": ["usage_limit", "prompted_step"]}
+    },
+    "do": [
+      {"log": "MARK a: set to pending by a person"},
+      {"reply": "a: the worker is gone, so the goal is pending again"},
+      {"reply": "a: not before the usage limit is over: the agent has reached its usage limit, which ends in 2h46m"}
+    ]
+  },
+  {
+    "name": "a parked goal that a person continues tries for all others",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "park_reason": "x", "parked_at": 99000, "token": "ta", "started_at": 99000, "prompted_step": 0},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "new"},
+    "change": {
+      "a": {"set": {"status": "launching", "token": "new", "nudges": 0, "usage_limit": {"token": "new", "agent": "", "since": 99000, "at": 99999, "tries": 0, "until": 110000}}, "unset": ["park_reason"]}
+    },
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  },
+  {
+    "name": "a goal that tries already cannot be continued",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0}}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "new"},
+    "refuse": {"kind": "no", "text": "a is not parked. It is trying already whether the usage limit is over"}
+  },
+  {
+    "name": "a worker on an errand carries on in the next round if a person says so",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "token": "ta", "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "step": 1, "started_at": 99000, "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 99000, "sent_at": 99000}, "errands": [{"key": "k", "watcher": "w/x", "gate": "look", "at": 99000}], "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "new"},
+    "change": {
+      "a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 100000}}}
+    },
+    "do": [{"reply": "a: the next round tells its worker to carry on (use run or tick if no daemon is running)"}]
+  },
+  {
+    "name": "but it gets no text then",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "token": "ta", "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "step": 1, "started_at": 99000, "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 99000, "sent_at": 99000}, "errands": [{"key": "k", "watcher": "w/x", "gate": "look", "at": 99000}], "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "go", "alive": true, "token": "new"},
+    "refuse": {"kind": "no", "text": "a is on an errand, so its worker cannot get your text. Use continue without one to find out now whether the usage limit is over"}
+  },
+  {
+    "name": "a goal that runs without a limit cannot be continued",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "new"},
+    "refuse": {"kind": "no", "text": "a is not parked"}
+  },
+  {
+    "name": "an urgent goal waits for the reset as well",
+    "config": {"max_parallel": 5},
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "b", "on": true},
+    "change": {"b": {"set": {"urgent_at": 100000}}},
+    "do": [
+      {"log": "URGENT b: marked by a person"},
+      {"reply": "b is urgent. It waits for: usage-limit (the agent has reached its usage limit, which ends in 2h46m)"}
+    ]
+  },
+  {
+    "name": "a person who approves a gate hears that the next step starts later",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "token": "ta", "gate_since": 99000, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}, {"name": "two", "prompt": "y"}], "step": 1, "watched_at": 99000},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "tester", "via": "cli"}, "text": "", "commit": "c1"},
+    "change": {
+      "a": {"set": {"status": "waiting", "step": 2, "reserved": false, "approvals": [{"gate": "look", "at": 100000, "source": "tester", "via": "cli"}], "reached": {"two": {"at": 100000, "commit": "c1"}}}, "unset": ["gate_since", "watched_at"]}
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: step 3/3 two starts later, because the agent has reached its usage limit, which ends in 2h46m"}
+    ]
+  },
+  {
+    "name": "an errand waits for the reset as well",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "token": "ta", "gate_since": 99000, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w/x"]}, {"name": "two", "prompt": "y"}], "step": 1, "watched_at": 99000},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "waited": false, "answer": "fix", "message": "k\nfix it", "facts": {"worker": "idle", "screen": "nothing", "record": "none"}, "token": "new", "sender": 7},
+    "change": {"a": {"set": {"errand_wait": true}}},
+    "do": [{"log": "WAIT a: an errand from w/x has to wait"}]
+  }
+]

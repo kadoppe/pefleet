@@ -13,11 +13,22 @@ use std::process;
 use serde_json::{Value, json};
 
 use crate::place::{self, is_same};
+use crate::sandbox::{self, Sandbox};
 use crate::settings::{self, Given, Kept, Settings, Stop};
 
-/// Where pefleet keeps what belongs to this user and to no queue. A relative `XDG_STATE_HOME` does not count, as its
-/// specification says.
+/// Where pefleet keeps what belongs to this user and to no queue. In a sandbox, that is in there.
 pub fn dir_of_user(given: &Given) -> Option<PathBuf> {
+    match Sandbox::of(given) {
+        Ok(Some(sandbox)) => Some(sandbox.state()),
+        Ok(None) => ordinary_dir(given),
+        // Never the real one
+        Err(_) => None,
+    }
+}
+
+/// The same without a look at the sandbox. A relative `XDG_STATE_HOME` does not count, as its
+/// specification says.
+pub fn ordinary_dir(given: &Given) -> Option<PathBuf> {
     let absolute = |name| {
         let path = given.variable(name).map(PathBuf::from);
         path.filter(|path| path.is_absolute())
@@ -111,7 +122,13 @@ impl Note {
     /// looks at the files again before each view of all queues. So here, git is asked about this one too.
     fn ask_git(&self, caller: &Given) -> Result<(), String> {
         let mut given = self.given(caller);
-        given.environment.remove(OsStr::new("PEFLEET_HOME"));
+        if let Some(sandbox) = Sandbox::of(caller)? {
+            let (name, value) = sandbox.for_git(None);
+            given.environment.insert(name, value);
+        }
+        for name in ["PEFLEET_HOME", sandbox::NAME] {
+            given.environment.remove(OsStr::new(name));
+        }
         given
             .environment
             .insert("PWD".into(), self.home.clone().into());
@@ -125,7 +142,11 @@ impl Note {
     fn given(&self, caller: &Given) -> Given {
         let of_caller = caller.environment.iter();
         let mut environment: std::collections::BTreeMap<OsString, OsString> = of_caller
-            .filter(|(name, _)| !name.to_string_lossy().starts_with("PEFLEET_"))
+            .filter(|(name, _)| {
+                // Who sees only the queues of a sandbox stays in there.
+                let name = name.to_string_lossy();
+                name == sandbox::NAME || !name.starts_with("PEFLEET_")
+            })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         environment.insert("PWD".into(), self.dir.clone().into());
@@ -179,6 +200,9 @@ pub fn others(own: &Settings, kept: Kept) -> (Vec<Settings>, Vec<String>) {
 fn load(note: &Note, caller: &Given, kept: Kept) -> Result<Option<Settings>, String> {
     if !note.dir.is_dir() {
         return Err(format!("there is no {} any more", note.dir.display()));
+    }
+    if let Some(sandbox) = Sandbox::of(caller)? {
+        sandbox.need("its directory", &note.home)?;
     }
     if note.named.is_some() {
         note.ask_git(caller)?;

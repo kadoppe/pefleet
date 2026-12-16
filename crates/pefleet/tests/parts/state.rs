@@ -40,7 +40,7 @@ fn goal(id: &str, status: &str, step: usize, place: Option<(&str, i64)>, more: V
 }
 
 fn object(settings: &Settings, goals: &Value, past: &Past, ask: &Ask) -> Value {
-    let queue = Queue::from_json(json!({"goals": goals})).unwrap();
+    let queue = Queue::from_json(json!({"focus": ["fixes", "inbox"], "goals": goals})).unwrap();
     let sessions = &mut Sessions::default();
     state::object(settings, Ok(&queue), past, Some(42), sessions, NOW, ask)
 }
@@ -165,14 +165,14 @@ fn scene(stage: &Stage) -> (Value, Past) {
             "waiting",
             3,
             Some(("waiting", DAY + 9100)),
-            json!({})
+            json!({"theme": "inbox"})
         ),
         goal(
             "after",
             "pending",
             0,
             None,
-            json!({"after": ["stopped", "next@land"], "passed": 3})
+            json!({"after": ["stopped", "next@land"], "passed": 3, "theme": "docs"})
         ),
     ]);
     let lines = [
@@ -560,7 +560,7 @@ fn parsed(out: &str) -> Value {
 
 #[test]
 fn texts_of_workers_come_only_if_asked_for() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let dir = stage.dir.join("work");
     fs::create_dir(&dir).unwrap();
     let started = now() - 600;
@@ -635,7 +635,7 @@ fn texts_of_workers_come_only_if_asked_for() {
 
 #[test]
 fn no_terminal_is_asked() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     // `list` asks for the worker of this one.
     let more = json!({"workdir": "/w", "watching": {"w/x": {"note": "look"}}, "gate_since": 1,
         "pane": "%1", "workspace": "srv:pf-a:l1"});

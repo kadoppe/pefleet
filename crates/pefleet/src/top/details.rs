@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::choice::Page;
 use super::full::{AMBER, Area, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, panel};
 use super::object::{self, Steps, at_dialog, holds_up, list, number, text, words};
-use super::panels::{doing, needs, quiet};
+use super::panels::{doing, needs, stillness};
 use super::rows::{Place, Row, clear, keys, piece, put, wrap};
 use super::small::{DIFF, KEYS, mark};
 use crate::screen::{Color, Grid, Style, columns};
@@ -150,6 +150,18 @@ fn long(secs: i64) -> String {
     }
 }
 
+/// The number of a place, such as `1st` or `12th`
+fn nth(place: i64) -> String {
+    let end = match (place % 100, place % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{place}{end}")
+}
+
 /// What a person can copy into a shell for a program with its arguments
 fn typed(words: &[&str]) -> String {
     let quoted = words.iter().map(|word| {
@@ -229,6 +241,11 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
     let mut why = need.map_or(Vec::new(), |need| wrapped(&need.why));
 
     let mut rest = Vec::new();
+    if let Some(theme) = goal["theme"].as_str() {
+        let place = number(goal, "focus_place").map(nth);
+        let place = place.map_or(String::new(), |nth| format!(", {nth} in focus"));
+        rest.extend(about("THEME", vec![format!("{theme}{place}")], INK));
+    }
     let waits = list(goal, "waits_for").iter().map(|wait| {
         let goals = words(wait, "goals").join(", ");
         let resource = text(wait, "resource");
@@ -238,6 +255,7 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
             ("resource", _) => format!("{resource}, which {goals} has"),
             ("turn", _) => format!("{resource}, behind {goals}"),
             ("slot" | "check", _) => format!("a {}", text(wait, "kind")),
+            ("usage_limit", _) => "the end of the usage limit".into(),
             ("disk", _) => "room on the disk".into(),
             (other, _) => other.into(),
         }
@@ -248,13 +266,16 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
     }
     let (tool, what) = doing(goal);
     if !tool.is_empty() {
-        let quiet =
-            quiet(object, goal).map_or(String::new(), |quiet| format!(" (quiet {})", ago(quiet)));
+        let still = stillness(object, goal, look.now);
+        let still = still.map_or(String::new(), |still| format!(" ({still})"));
         rest.extend(about(
             "DOES",
-            wrapped(&format!("{tool} {what}{quiet}")),
+            wrapped(&format!("{tool} {what}{still}")),
             INK,
         ));
+    }
+    if let Some(limit) = goal["usage_limit"]["text"].as_str() {
+        rest.extend(about("LIMIT", wrapped(limit), AMBER));
     }
     if holds_up(goal) > 0 {
         rest.extend(about(

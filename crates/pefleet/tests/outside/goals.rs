@@ -280,6 +280,13 @@ fn continue_goes_on_with_the_step_that_was_parked() {
 
         s.behave("a", "done");
         s.run("continue a 'use approach A'");
+        let request = s.last_request("a");
+        let said = "\n--- Additional instructions ---\nuse approach A\n";
+        assert!(request.contains(said), "{request}");
+        assert!(
+            request.contains("Do not push, unless the additional instructions directly above"),
+            "{request}"
+        );
         assert_eq!(s.status("a"), "running");
         assert_eq!(s.step("a"), "2/2 impl");
         s.run("tick");
@@ -580,5 +587,18 @@ fn a_goal_with_a_key_that_nobody_knows_goes_on() {
         assert_eq!(s.step("a"), "2/2 two");
         s.run("tick");
         assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_goal_of_a_theme_in_focus_starts_before_one_that_was_added_earlier() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_MAX_PARALLEL", "1");
+        s.run("focus inbox");
+        s.run("add a A");
+        s.run("add b B --theme inbox");
+        s.run("tick");
+        assert_eq!((&*s.status("a"), &*s.status("b")), ("pending", "running"));
+        assert_eq!((s.prompts("a"), s.prompts("b")), (0, 1));
     });
 }
