@@ -309,13 +309,20 @@ fn why_is_the_section_with_what_a_person_has_to_do() {
 
 #[test]
 fn a_version_is_prepared_as_a_whole() {
-    let dir = workspace("0.9.0", "", &[("a.md", ADDED)]);
-    let (good, said) = run(&dir, "prepare.sh", "0.10.0");
-    assert!(good, "{said}");
-    assert_eq!(read(&dir.join("Cargo.toml")), cargo_toml("0.10.0"));
-    assert_eq!(read(&dir.join("Cargo.lock")), cargo_lock("0.10.0"));
-    assert_eq!(run(&dir, "changelog.sh", "0.10.0"), (true, ADDED.into()));
-    assert!(!dir.join("changelog.d/a.md").exists());
+    for (old, new) in [
+        ("0.9.0", "0.10.0"),
+        // A later number may be lower than before
+        ("0.9.5", "0.10.0"),
+        ("0.9.5", "1.0.0"),
+    ] {
+        let dir = workspace(old, "", &[("a.md", ADDED)]);
+        let (good, said) = run(&dir, "prepare.sh", new);
+        assert!(good, "{old}: {said}");
+        assert_eq!(read(&dir.join("Cargo.toml")), cargo_toml(new));
+        assert_eq!(read(&dir.join("Cargo.lock")), cargo_lock(new));
+        assert_eq!(run(&dir, "changelog.sh", new), (true, ADDED.into()));
+        assert!(!dir.join("changelog.d/a.md").exists());
+    }
 }
 
 #[test]
