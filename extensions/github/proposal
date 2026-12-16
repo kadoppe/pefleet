@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# Helper of github/comments and github/answers: the card about one thread of comments, and what is done after the answer.
+# Only this program posts anything, and only what the person has read in the card.
+# pefleet-needs: jq gh pefleet>=0.14
+# pefleet-changes: asks a person about comments, answers them on GitHub, and asks for another review
+# Usage, with the variables that a check gets:
+#   proposal ask NAME           asks the person, with the card in the file of the proposal
+#   proposal take NAME          reads the answer, and notes in the file what it means
+#   proposal settle NAME FILE   does what needs no worker, or no worker any more: reply, 👀, another review, close the card
+#                               FILE is what github/open-comments has printed
+# 0: done, or somebody else has to do something first. 20: a person has to look, 30: try again later, 1: broken
+#
+# The file is $PEFLEET_HOME/proposals/NAME.json. Each step is noted there, so a second call does only what is missing. A
+# reply that was posted without an answer from GitHub is found by its last line.
+# shellcheck disable=SC2016  # the $ in the filters of jq and in queries
+set -uo pipefail
+: "${PEFLEET_GH:=gh}"
+[ $# -ge 2 ] || { echo "usage: proposal ask|take NAME | settle NAME FILE" >&2; exit 1; }
+what=$1 name=$2 live="${3:-}"; file="$PEFLEET_HOME/proposals/$name.json"
+jq -s -e 'length == 1 and (.[0] | type == "object" and (.card | type) == "object" and (.thread.id | type) == "string")' "$file" >/dev/null 2>&1 \
+  || { echo "$file is not what github/answers writes" >&2; exit 1; }
+dir=$(mktemp -d) || exit 1; trap 'rm -rf "${dir:?}"' EXIT
+reason() { sed '/^hint: /,$d' "$dir/err" | grep . | tail -1 | grep . || echo "no answer"; }
+later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
+get() { jq -r "$1 // empty" "$file"; }
+# Change the file. A program that is killed leaves the old one or the new one.
+note() {
+  if jq "$@" "$file" >"$file.tmp" && mv "$file.tmp" "$file"; then return; fi
+  echo "cannot write $file" >&2; exit 1
+}
+card() { "$PEFLEET_PROGRAM" card "$@"; }
+state() { card --state "$name" 2>"$dir/err" | jq -er .state || { cat "$dir/err" >&2; exit 1; }; }
+number=$(get .pr.number)
+
+# Is the text that the person has answered, in the file answer, the one in the file of the proposal?
+is_same() {
+  jq -e --slurpfile answer "$dir/answer" 'def texts: {title, about, decide, recommend, unsure, options, yes};
+    (.card | texts) == ($answer[0].card | texts)' "$file" >/dev/null
+}
+
+ask() {
+  local state
+  jq -c .card "$file" >"$dir/card" || exit 1
+  if ! card "$name" --to github/comments --with "$PEFLEET_GOAL_ID" --from "$PEFLEET_GOAL_ID" - <"$dir/card" 2>"$dir/err"; then
+    state=$(state) || exit 1
+    [ "$state" = answered ] || { cat "$dir/err" >&2; exit 1; }
+    # The person was faster. If that is an answer to this text, a run before this one has ended in the middle.
+    card --take "$name" --to github/comments >"$dir/answer" 2>"$dir/err" || exit 30
+    if ! is_same; then
+      note --arg said "You had answered the card before this one. That answer was not used." '.card.about |= "\($said)\n\n\(.)"'
+      jq -c .card "$file" | card "$name" --to github/comments --with "$PEFLEET_GOAL_ID" --from "$PEFLEET_GOAL_ID" - 2>"$dir/err" || { cat "$dir/err" >&2; exit 1; }
+    fi
+  fi
+  note '.asked = true'
+}
+
+# Close the card with a sentence about what was done, and note that nothing is left to do
+finish() {
+  local state
+  if ! card --close "$name" --say "$2" 2>"$dir/err"; then
+    state=$(state) || exit 1
+    case "$state" in
+      answered) exit 0 ;;        # The person has written something new. The next look reads it.
+      closed|none) ;;
+      *) cat "$dir/err" >&2; exit 30 ;;
+    esac
+  fi
+  note --arg how "$1" '.done = ((.done // {}) + {how: $how, at: (now | floor)})'
+}
+
+take() {
+  # Taken back a moment ago, or somebody else holds the cards
+  card --take "$name" --to github/comments >"$dir/answer" 2>"$dir/err" || { echo "cannot read the answer to $name"; exit 30; }
+  jq -s -e 'length == 1 and (.[0].fit | type) == "string" and (.[0].at | type) == "number"' "$dir/answer" >/dev/null \
+    || { echo "cannot read the answer to $name"; exit 30; }
+  if ! is_same; then
+    finish differs "Nothing was posted: the card was not the one that was proposed."
+    echo "The card $name was not the one that was proposed. Nothing was posted"; exit 20
+  fi
+  # A new answer begins anew. What was pushed stays.
+  note --slurpfile answer "$dir/answer" '$answer[0] as $a | if .decided.at == $a.at then . else
+    (if $a.answer == "option" then .actions[$a.option - 1]
+     elif $a.answer == "text" then (if $a.text | test("^\\s*reply:\\s*\\S"; "i") then "own" else "text" end) else null end) as $action
+    | if $action == null then error("unknown answer") else . end
+    | .decided = {answer: $a.answer, option: $a.option, action: $action, text: ($a.text // ""), at: $a.at,
+        earlier: (if .decided then .decided | del(.earlier) else null end)} | .carried = null | .done = null end'
+}
+
+# Send a mutation. $1: its text, $2: the variables. 0: done, 1: GitHub has refused, and will again. The answer is in the file answer
+change() {
+  # Texts go through a file and not through the arguments, which other users can see.
+  jq -n --arg query "$1" --slurpfile variables "$2" '{$query, variables: $variables[0]}' >"$dir/question" || exit 1
+  "$PEFLEET_GH" api graphql --hostname "$host" -H "X-Github-Next-Global-ID: 1" --input - <"$dir/question" >"$dir/answer" 2>"$dir/err" && return 0
+  # Without a reason, nobody knows whether it was done.
+  jq -s -e 'length == 1 and (.[0].errors | type == "array" and length > 0 and all(.[]; (.type | type) == "string" and .type != "RATE_LIMITED"))' "$dir/answer" >/dev/null 2>&1 || later
+  return 1
+}
+
+reply() {
+  local kind body subject at
+  # What the person was there for themselves needs no reply any more.
+  [ "$waiting" != "[]" ] || return 0
+  kind=$(get .thread.kind)
+  jq '.decided.action as $action | .made as $made
+    | (if $action == "change" then (if $made then .proposal.replies.change else null end)
+       elif $action == "answer" then .proposal.replies.answer elif $action == "post" then .reply
+       elif $action == "own" then .decided.text | sub("^\\s*reply:\\s*"; ""; "i") | sub("\\s+$"; "") else null end) as $text
+    | if $text == null then null else
+        (if .thread.kind == "thread" then (if $action == "own" then "" else "Answered by an agent:\n\n" end)
+         else (if $action == "own" then "To" else "Answered by an agent, to" end) + " \(.thread.url):\n\n" end) + $text
+        + (if $made and $action != "own" then "\n\nChanged in \($made[:8])\(if .made_in then ", in #\(.made_in)" else "" end)." else "" end)
+        + "\n\n<!-- pefleet:answer \(.thread.id) \(.decided.at) -->" end' "$file" >"$dir/body" || exit 1
+  ! jq -e '. == null' "$dir/body" >/dev/null || return 0
+  subject=$(if [ "$kind" = thread ]; then get .thread.id; else get .pr.id; fi)
+  jq -n --arg subject "$subject" --slurpfile body "$dir/body" '{$subject, body: $body[0]}' >"$dir/variables" || exit 1
+  if [ "$kind" = thread ]; then
+    change 'mutation reply($subject: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $subject, body: $body}) { comment { url state } } }' "$dir/variables"
+  else
+    change 'mutation talk($subject: ID!, $body: String!) { addComment(input: {subjectId: $subject, body: $body}) { commentEdge { node { url } } } }' "$dir/variables"
+  fi || {
+    body=$(get .made)
+    finish refused "Nothing was posted: GitHub refused the reply to $(get .thread.url).${body:+ The change is in ${body:0:8}.}"
+    echo "GitHub refused a reply on #$number. Answer there yourself"; exit 20
+  }
+  at=$(jq -r '.data | (.addPullRequestReviewThreadReply.comment // .addComment.commentEdge.node).url // empty' "$dir/answer")
+  [ -n "$at" ] || later "unexpected answer to a reply"
+  note --arg at "$at" --argjson hidden "$(jq '.data.addPullRequestReviewThreadReply.comment.state == "PENDING"' "$dir/answer")" \
+    '.done.reply = $at | if $hidden then .done.hidden = true else . end'
+}
+
+# React to each comment that the person has decided about, and to no other
+see() {
+  [ "$waiting" != "[]" ] || return 0
+  jq -n --argjson ids "$waiting" '[$ids | to_entries[] | {key: "c\(.key)", value}] | from_entries' >"$dir/variables" || exit 1
+  if change "$(jq -r 'keys_unsorted | "mutation react(" + (map("$\(.): ID!") | join(", ")) + ") { "
+      + (map("\(.): addReaction(input: {subjectId: $\(.), content: EYES}) { clientMutationId }") | join(" ")) + " }"' "$dir/variables")" "$dir/variables"
+  then note '.done.seen = true'; else note '.done.seen = false'; fi
+}
+
+# Ask those for another review whose comments have led to a change, and who have nothing open any more
+again() {
+  local out rc ids id commit
+  [ -n "$(get .made)" ] && [ -z "$(get .done.asked)" ] || return 0
+  out=$("$PEFLEET_DIR/extensions/github/open-comments" "$(get .pr.url)"); rc=$?
+  [ "$rc" -eq 0 ] || { echo "$out"; exit 30; }
+  ids="[]"
+  while IFS=$'\t' read -r id commit; do
+    [ -n "$id" ] || continue
+    if [ -n "$commit" ] && "$PEFLEET_DIR/extensions/github/covers" "$commit" "$(jq -r .head <<<"$out")" "$(jq -r .base <<<"$out")"; then continue; fi
+    ids=$(jq -c --arg id "$id" '. + [$id]' <<<"$ids") || exit 1
+  done < <(jq -r --slurpfile proposal "$file" '. as $pr | .reviewers[] | .id as $id
+    | select((.is_bot or $id == $pr.author or $id == $pr.me) | not) | select(any($proposal[0].people[]; .id == $id)) | select($id | IN($pr.requested[]) | not)
+    | select(any($pr.threads[] | select(.open) | .comments[]; .counts and .node == $id) | not)
+    | [$id, (if .opinion.state == "APPROVED" then .opinion.commit else "" end)] | @tsv' <<<"$out")
+  if [ "$ids" = "[]" ]; then note '.done.asked = "nobody"'; return; fi
+  jq -n --arg pr "$(get .pr.id)" --argjson ids "$ids" '{$pr, $ids}' >"$dir/variables" || exit 1
+  if change 'mutation again($pr: ID!, $ids: [ID!]!) { requestReviews(input: {pullRequestId: $pr, userIds: $ids, union: true}) { clientMutationId } }' "$dir/variables"
+  then note --argjson ids "$ids" '.done.asked = ([.people[] | select(.id | IN($ids[])) | .login] | join(", "))'
+  else note '.done.asked = "refused"'; fi
+}
+
+settle() {
+  local before newer gone marker
+  jq -s -e 'length == 1 and (.[0].threads | type) == "array"' "$live" >/dev/null 2>&1 || { echo "usage: proposal settle NAME FILE" >&2; exit 1; }
+  [ -z "$(get .done.how)" ] || exit 0
+  before=$(get .decided.at); take
+  [ -n "$before" ] && [ "$before" = "$(get .decided.at)" ] || exit 0
+  case "$(get .decided.action)" in answer|leave|post|nothing|own) ;; *) [ -n "$(get .carried)" ] || exit 0 ;; esac
+  # The reply can be there without an answer from GitHub. The next card has to know that too.
+  marker=$(jq -r --slurpfile live "$live" '.thread.id as $id | .decided.at as $at | [$live[0].markers[] | select(.thread == $id and .decided == $at)][0].url // empty' "$file") || exit 1
+  if [ -n "$marker" ] && [ -z "$(get .done.reply)" ]; then note --arg at "$marker" '.done.reply = $at'; fi
+  # Somebody has written again or changed a text, so the decision was about something else.
+  newer=$(jq --slurpfile live "$live" '.thread.id as $id | [$live[0].threads[] | select(.id == $id) | .version[]] - .version != []' "$file") || exit 1
+  [ "$newer" = false ] || exit 0
+  if jq -e .draft_review "$live" >/dev/null; then
+    echo "You have a review on #$number that is not submitted. Submit or delete it, and the replies are posted after that"; exit 20
+  fi
+  host=$(get .pr.url); host=${host#*://}; host=${host%%/*}
+  gone=$(jq --slurpfile live "$live" '.thread.id as $id | any($live[0].threads[]; .id == $id) | not' "$file") || exit 1
+  # The comments that wait for this, without those that have a 👀 already
+  waiting=$(jq -c --slurpfile live "$live" '.thread.id as $id | [$live[0].threads[] | select(.id == $id) | .comments[] | select(.counts) | .id]' "$file") || exit 1
+  note '.done = (.done // {})'
+  [ -n "$(get .done.reply)" ] || reply
+  [ -n "$(get .done.seen)" ] || see
+  again
+  finish answered "$(jq -r --argjson gone "$gone" --argjson waited "$([ "$waiting" = "[]" ] && echo false || echo true)" '
+    [(if .made then "Changed in \(.made[:8])\(if .made_in then ", in #\(.made_in)" else "" end)." else "Changed nothing." end),
+     (if .done.reply then "Posted the reply: \(.done.reply)\(if .done.hidden then " It is in a review of yours that you have not submitted." else "" end)"
+      elif $gone then "Posted nothing, because the comment is gone."
+      elif $waited then "Posted nothing." else "Posted nothing, because the comments had your 👀 already." end),
+     (if .done.seen == false then "GitHub did not take the 👀." else empty end),
+     (.done.asked // "nobody" | if . == "nobody" then empty elif . == "refused" then "GitHub did not let me ask for another review." else "Asked \(.) for another review." end)]
+    | join(" ") | .[:500]' "$file")"
+}
+
+case "$what" in ask|take|settle) "$what" ;; *) echo "usage: proposal ask|take NAME | settle NAME FILE" >&2; exit 1 ;; esac

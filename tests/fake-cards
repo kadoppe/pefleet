@@ -1,0 +1,51 @@
+#!/bin/bash
+# Stand-in for `pefleet card` with --to, for tests/extensions.sh, which needs no build. The cards are in $STUB/cards/NAME.json:
+# {to, with, card, answers: [{answer, option, text, at, taken_at}], closed, say}. It refuses what the real one refuses. That they
+# agree is tested in crates/pefleet/tests/outside/comments.rs, with the real one.
+# If $STUB/cards-down exists, every call fails.
+# shellcheck disable=SC2016  # the $ in the filters of jq
+[ "$1" = card ] || { echo "fake-cards: unsupported: $*" >&2; exit 2; }
+shift; echo "$*" | tr '\n' ' ' >> "$STUB/cards.log"; echo >> "$STUB/cards.log"
+[ ! -e "$STUB/cards-down" ] || { echo "the cards are locked" >&2; exit 1; }
+mkdir -p "$STUB/cards"
+no() { echo "pefleet: $*" >&2; exit 1; }
+what=ask name="" to="" with="" say="" from=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --take|--state|--close) what="${1#--}"; name="$2"; shift 2 ;;
+    --to) to="$2"; shift 2 ;;
+    --with) with="$2"; shift 2 ;;
+    --from) from="$2"; shift 2 ;;
+    --say) say="$2"; shift 2 ;;
+    -) shift ;;
+    *) name="$1"; shift ;;
+  esac
+done
+[[ "$name" =~ ^[a-z][a-z0-9-]{0,28}$ ]] || no "malformed name: $name"
+file="$STUB/cards/$name.json"; [ -e "$file" ] || echo '{"closed": true, "none": true}' > "$file"
+is() { jq -e "$@" "$file" >/dev/null; }
+change() { jq "$@" "$file" > "$file.tmp" && mv "$file.tmp" "$file"; }
+unread='(.closed | not) and (.answers != []) and .answers[-1].taken_at == null'
+case "$what" in
+  state) jq -c '{state: (if .none then "none" elif .closed then "closed" elif .answers == [] then "open" elif .answers[-1].taken_at == null then "answered" else "taken" end)}' "$file" ;;
+  ask)
+    [ -n "$from" ] || no "fake-cards: no --from"
+    card=$(cat)
+    jq -e 'def one($most): type == "string" and test("\\S") and length <= $most and (test("\\p{Cc}") | not);
+      (.title | one(100)) and all(.about, .decide, .recommend, .unsure; type == "string" and test("\\S")) and (.options | length >= 2 and length <= 6 and all(.[]; one(100)))
+      and (.yes | type == "number") and ([.title, .about, .decide, .recommend, .unsure, .options[]] | map(length) | add) <= 4000' <<<"$card" >/dev/null || no "this is no card"
+    ! is "$unread" || no "$name has been answered. Read that first"
+    if is '.closed | not' && ! is --arg to "$to" --arg with "$with" '.to == $to and .with == $with'; then no "$name is the name of another card"; fi
+    jq -n --arg to "$to" --arg with "$with" --argjson card "$card" '{$to, $with, $card, answers: [], closed: false}' > "$file" ;;
+  take)
+    is '.closed | not' || no "there is no card $name"
+    is --arg to "$to" '.to == $to' || no "$name is not for $to"
+    is '.answers != []' || no "nobody has answered $name yet"
+    jq '.card as $card | .answers[-1] + {fit: "now", card: ($card | {title, about, decide, recommend, unsure, options, yes})}' "$file"
+    change 'if .answers[-1].taken_at then . else .answers[-1].taken_at = (now | floor) end' ;;
+  close)
+    [ ${#say} -le 500 ] || no "--say has at most 500 characters"
+    is '.closed | not' || no "there is no card $name"
+    ! is "$unread" || no "$name has been answered. Read that first"
+    change --arg say "$say" '.closed = true | .say = $say' ;;
+esac
