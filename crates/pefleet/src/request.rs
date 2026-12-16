@@ -12,7 +12,7 @@ use crate::drivers::git::Repo;
 use crate::drivers::program::{self, Program};
 use crate::files;
 use crate::sandbox;
-use crate::settings::Settings;
+use crate::settings::{ByName, Settings};
 
 /// The words that declare completion, and ask for a person. The request never has the finished line in it
 /// (word, ID and token in a row): the terminal shows the request, and that would be taken for a declaration.
@@ -598,16 +598,45 @@ impl Requests<'_> {
 
     /// Every way in which a request can call `card`, for the permission of a worker. That counts from its start on, and a
     /// later request can come from a process with another environment, or at a time when git does not answer.
-    pub fn card_commands(&self) -> [String; 2] {
+    pub fn card_commands(&self) -> Vec<String> {
+        let programs = ["pefleet".to_string()].into_iter().chain(self.own_path());
+        programs
+            .flat_map(|program| self.calls_of_card(&program))
+            .collect()
+    }
+
+    /// The path of this pefleet, for the shell. `None` if it is not known.
+    fn own_path(&self) -> Option<String> {
+        let path = &self.settings.executable;
+        path.is_absolute().then(|| in_double_quotes(path))
+    }
+
+    /// How a worker calls the pefleet that writes the request. By its name, it could reach an older one that does not
+    /// understand what the request asks for, or none.
+    fn program(&self) -> String {
+        let by_path = || {
+            self.own_path()
+                .filter(|_| self.settings.executable.is_file())
+        };
+        let named = match self.settings.by_name() {
+            ByName::This => None,
+            ByName::Another(_) | ByName::Nothing => by_path(),
+        };
+        named.unwrap_or_else(|| "pefleet".into())
+    }
+
+    /// `card` without `PEFLEET_HOME` and with it
+    fn calls_of_card(&self, program: &str) -> [String; 2] {
         let settings = self.settings;
         let own = || settings.cwd.join(&settings.home);
         let home = settings.given_home().map_or_else(own, Path::to_path_buf);
-        let named = format!("PEFLEET_HOME={} pefleet card", in_double_quotes(&home));
+        let plain = format!("{program} card");
+        let named = format!("PEFLEET_HOME={} {plain}", in_double_quotes(&home));
         // Workers do not get the variable, and without it the card would be with those of the real queues.
         let sandbox = settings.sandbox().map_or_else(String::new, |sandbox| {
             format!("{}={} ", sandbox::NAME, in_double_quotes(sandbox.dir()))
         });
-        ["pefleet card", &named].map(|command| format!("{sandbox}{command}"))
+        [plain, named].map(|command| format!("{sandbox}{command}"))
     }
 
     /// How the worker of a goal calls `card` where it is. In another repository than that of the queue, it has to name the
@@ -623,7 +652,7 @@ impl Requests<'_> {
             (None, None) => dir == settings.cwd,
             (its, ours) => its == ours,
         };
-        let [plain, named] = self.card_commands();
+        let [plain, named] = self.calls_of_card(&self.program());
         match settings.given_home().is_none() && finds_queue() {
             true => plain,
             false => named,

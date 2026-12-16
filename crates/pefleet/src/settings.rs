@@ -174,7 +174,19 @@ fn lasting(executable: &Path, dir: &Path) -> PathBuf {
     let found = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&found).map(|place| place.join("pefleet"));
     let mut paths = called.into_iter().chain(found).map(|path| dir.join(path));
-    paths.find(same).unwrap_or_else(|| executable.into())
+    let path = paths.find(same).unwrap_or_else(|| executable.into());
+    // A worker has the permission for one spelling of it, however the next process is called.
+    Some(logical(&path)).filter(same).unwrap_or(path)
+}
+
+/// What the name `pefleet` leads to in the `PATH`
+#[derive(Debug, PartialEq, Eq)]
+pub enum ByName {
+    /// Only to this pefleet
+    This,
+    /// Also or only to another one, such as this
+    Another(PathBuf),
+    Nothing,
 }
 
 pub struct Loaded {
@@ -791,6 +803,18 @@ impl Settings {
         let without = elsewhere.caller_names_home && !place.contains("PEFLEET_HOME=");
         let env = if without { "env -u PEFLEET_HOME " } else { "" };
         format!("cd {} && {env}{place}pefleet", quoted(&self.cwd))
+    }
+
+    /// What somebody finds who calls `pefleet`. Workers can have the same directories in another order, because the
+    /// terminal and the files of their shell have a say in it. So another one counts wherever it is. What only they have
+    /// in their `PATH`, nobody can know here.
+    pub fn by_name(&self) -> ByName {
+        let mut found = Program::new("pefleet").all().peekable();
+        if found.peek().is_none() {
+            return ByName::Nothing;
+        }
+        let another = found.find(|path| !is_same(path, &self.executable));
+        another.map_or(ByName::This, ByName::Another)
     }
 
     /// `PEFLEET_HOME` as it was given, absolute

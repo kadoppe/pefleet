@@ -121,6 +121,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 - It cannot tell about the login, and says so, if Claude Code is older than 2.1.325 or gives another answer. The same goes if Claude Code knows of no login, but a key may come from where `claude auth status` does not look: the `env` of a project's `.claude/settings.json`, or `--settings` in the arguments of the agent.
 - It cannot know whether the agent trusts the directory and has enough permissions. It says where to look.
 - The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several. It may also have another environment, so a login that is only a variable there or here can be missed or mistaken.
+- It says if its `PATH` has another pefleet, with the version, or none. Requests then tell workers to call this one [by its path](OPERATING.md#writing-a-card), so this stops no goal. Commands that you type still reach the first one in your `PATH`.
 - It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
 - It says if the program for notifications is missing. Whether one that is there can show them, it cannot know: `notify-send` fails without a desktop. This stops no goal.
 - It says if git does not ignore the queue or the log, with the line for `.gitignore`. `init` says this too. Other files of the directory can be in git on purpose, so it says nothing about those.

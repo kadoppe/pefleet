@@ -482,7 +482,7 @@ fn not_found(name: &str) -> String {
 }
 
 /// A tool with the version that it tells. It is only for the reader, so a program that tells none is fine.
-fn with_version(name: &str, program: &Program, args: &[&str], probe: &Probe) -> String {
+pub(crate) fn with_version(name: &str, program: &Program, args: &[&str], probe: &Probe) -> String {
     let version = match program.limited(args, probe) {
         (End::Exited(0), answer) => version_in(&answer),
         _ => None,

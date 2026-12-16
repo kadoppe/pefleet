@@ -15,7 +15,7 @@ const GOAL: &str = "two-step-trial";
 
 /// The shell in which Claude Code runs commands. The `PATH` is not that of the trial, and an older `pefleet` is first in it,
 /// because the server of the terminal was there before, or because a file of the person says so. After that comes what
-/// the hooks in the settings of the repository have written.
+/// the hooks in the settings of the repository have written, which puts another older one first.
 const SHELL_OF_AGENT: &str = r#"
 unset PEFLEET_SANDBOX PEFLEET_HOME
 export PATH="$STUB/installed:$PATH"
@@ -30,7 +30,7 @@ const INSTALLED: &str = "#!/bin/bash\necho \"$*\" >> \"$STUB/installed-calls\"\n
 
 /// The last request may ask for a card. Then the worker calls what is in there.
 const WRITES_CARD: &str = r#"
-card=$(awk '/^❯ / {text = ""; on = 0} / pefleet card --goal / {on = 1} on {text = text $0 "\n"} /^CARD$/ {on = 0}
+card=$(awk '/^❯ / {text = ""; on = 0} /pefleet card --goal / {on = 1} on {text = text $0 "\n"} /^CARD$/ {on = 0}
   END {printf "%s", text}' "$STUB/out/pf-two-step-trial")
 [ -z "$card" ] || bash -c "${card/--commit SHA/--commit $(git rev-parse HEAD)}"
 "#;
@@ -348,25 +348,26 @@ fn a_gate_without_a_card_is_a_no_with_the_reason() {
             assert!(said.contains("\nNO: pefleet "), "{said}");
         };
         works(s, &[SHELL_OF_AGENT, WORKS]);
-        no_for("has not called the tested pefleet");
+        no_for("there is none. The transcript");
 
         let wrong = WRITES_CARD.replace("$(git rev-parse HEAD)", "0000000");
         works(s, &[SHELL_OF_AGENT, WORKS, &wrong]);
-        no_for("refused it: pefleet: you have read 0000000");
+        no_for("there is none. The transcript");
 
         let later = "git commit -q --amend -m later\n";
         works(s, &[SHELL_OF_AGENT, WORKS, WRITES_CARD, later]);
         no_for("it is about the commit ");
 
-        // The installed one knows the form, but is not the one that is tested.
-        let other = format!("exec '{}' \"$@\"", under_test().display());
-        script(
-            &s.stage.stub.join("installed/pefleet"),
-            &format!("#!/bin/bash\n{other}"),
+        // The agent calls the one that it finds by the name.
+        let by_name = WRITES_CARD.replace(
+            "bash -c \"$",
+            &format!(
+                "card=${{card//\"{}\"/pefleet}}; bash -c \"$",
+                under_test().display()
+            ),
         );
-        let (path, _) = SHELL_OF_AGENT.split_once(": >").unwrap();
-        works(s, &[path, WORKS, WRITES_CARD]);
-        no_for("another pefleet than the tested one");
+        works(s, &[SHELL_OF_AGENT, WORKS, &by_name]);
+        no_for("called another pefleet than the request names: pefleet card --goal two-step-trial");
     });
 }
 

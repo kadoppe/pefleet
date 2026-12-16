@@ -1729,6 +1729,7 @@ fn the_calls_of_the_first_rounds() {
         for log in logs {
             text += &format!("\n=== {log}\n{}\n", stage.calls(log).join("\n"));
         }
+        let text = text.replace(executable().to_str().unwrap(), "/PATH/OF/pefleet");
         expect(&format!("calls-{backend}.txt"), &text);
     }
 }

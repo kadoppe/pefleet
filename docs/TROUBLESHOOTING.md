@@ -29,7 +29,7 @@ pefleet card --goal search --nothing-open
 pefleet accept search
 ```
 
-If something is open, use `continue` and let the worker ask. If this happens to every goal, the worker cannot run `pefleet card`: look at [its permissions](OPERATING.md#writing-a-card), and whether it may write into `~/.local/state/pefleet`. The worker and the daemon also need the same `XDG_STATE_HOME`.
+If something is open, use `continue` and let the worker ask. If this happens to every goal, the worker cannot run `pefleet card`: look at [its permissions](OPERATING.md#writing-a-card), which pefleet it calls (`pefleet doctor` says if there is another one), and whether it may write into `~/.local/state/pefleet`. The worker and the daemon also need the same `XDG_STATE_HOME`.
 
 - If the worker had a question when the goal was parked, `--nothing-open` is refused and shows it. `accept` then takes the goal to the gate, where you can answer.
 - A card that somebody writes about the park takes the place of what the worker has said. Then this reason comes although the worker has said it, so look at its result.
