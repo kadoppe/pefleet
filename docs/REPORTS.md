@@ -25,7 +25,7 @@ total          -       1h48m    5m12s    -       3h12m  6m40s    -
 | WORKING | The worker had the step. This includes the launch, the setup and the checks |
 | WAITING | The goal waited for a slot or a resource before a step |
 | PARKED, GATE | It waited for a person |
-| ERRANDS | The worker was on an [errand](EXTENSIONS.md#watching-goals-that-wait). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
+| ERRANDS | The worker was on an [errand](EXTENSIONS.md#watching-goals-that-wait), also one for [a card](OPERATING.md#asking-the-worker-for-a-card). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
 
 - Time passes by the clock, also while no daemon is running. The end of a step counts from the round that notices it, and a parked goal counts as parked even if its worker goes on.
 - The time before the first start does not count, nor does the time after `reset` until the next start. What was recorded before a `reset` stays. `continue` has the same effect as `reset` if the goal is at its first step and its worker is gone.
@@ -363,6 +363,7 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 - **The name of a queue** is that of its repository. With `PEFLEET_HOME` or outside of a repository, it is the directory above a home such as `.pefleet`, `.local/pefleet` or `.state`, and any other home has its own name. Of two queues in one project, the one that is not in `.pefleet` has its place behind the name, as in `web/.local`. [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) uses the same names and does not cut them.
 - **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. You are told why when `top` starts, and see it again when you quit.
 - `PEFLEET_*` variables in your environment do not count for the other queues. What you have set only in the environment of their daemon is not known, except for `PEFLEET_HOME`.
+- **In a [sandbox](REFERENCE.md#trying-things-in-a-sandbox),** `top` and `inbox` show only the queues of that sandbox, with `SANDBOX` in the first line. Queues of a sandbox are never in your ordinary views.
 - `top` looks for queues when it starts. Start it again to see one that is new.
 - Before there is a view, `top` reads the settings of one queue after the other, so a `pefleet.conf` that takes long holds it up. After that, if one queue gives no answer, the others go on, and the first line says how old it is.
 
@@ -390,13 +391,14 @@ All times are in seconds since 1970, and durations in seconds.
 | Key | Meaning |
 |---|---|
 | `as_of` | The time at which all of this is right |
-| `queue` | `name` of the project, `home` (the directory with the state), `call` (how to call pefleet for this queue in the directory and environment in which you have called `state`: `pefleet`, or with `--all` also such as `cd /path/web && pefleet`) and `problem` |
+| `queue` | `name` of the project, `home` (the directory with the state), `call` (how to call pefleet for this queue in the directory and environment in which you have called `state`: `pefleet`, or with `--all` also such as `cd /path/web && pefleet`), `problem` and `sandbox` (the directory of the [sandbox](REFERENCE.md#trying-things-in-a-sandbox), or `null`) |
 | `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |
 | `order` | The goals that wait for their turn, the next one first. See [Who goes first](CONCEPTS.md#who-goes-first). Goals that need something that only a person can free are not in it. Those behind a worker at a dialog are, because it can go on by itself |
 | `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
 | `disk` | Why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left, or `null`: `path` (on that disk), `limit` and `needed` (so many bytes have to be free before goals start again), `since` and `text`. It is what the last round has found |
+| `usage_limit` | The [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) that goals wait for, or `null`: `since`, `until` (`null` if the agent has not said when it ends), `again_at` (when the workers are told to carry on) and `text`. If there are several, it is the one that lasts longest |
 | `goals` | The goals, see below |
 | `pulse` | How busy the workers are: `counts` has the number of records that they wrote in each part of the last hour. A part has `every` seconds and begins at a multiple of that, so the last one is not over yet |
 | `quiet_from` | After so many seconds of silence, a worker is worth a look. It is half of `PEFLEET_STALL_SECS`, and `null` if that is 0 |
@@ -417,13 +419,14 @@ A goal has these keys:
 | `done_at` | When it got done |
 | `needs_person` | What only a person can do, or `null`, as while the [conditions](GATES.md#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal), `dialog` (the worker is [at a dialog](OPERATING.md#a-worker-at-a-dialog) and has to be answered in its terminal, also during an errand) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, `commit` the one that the goal had when it got there, and `quick_decision` whether the gate needs only a [quick decision](PIPELINES.md#quick-decisions) |
 | `next_move` | Who has the next move at the gate, if a [follower](OPERATING.md#who-has-the-next-move) has said it, as in [`gates`](GATES.md#the-keys-of-gates). During an errand, it is what the follower said last, and `busy_with` says the rest. `needs_person` stays as it is |
-| `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot`, `check` (a check of the goal itself has to end) or `disk` (little disk space is left). Empty if the next round starts the goal |
+| `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot`, `check` (a check of the goal itself has to end), `disk` (little disk space is left) or `usage_limit` (a new worker would meet the usage limit that another goal has met). Empty if the next round starts the goal |
 | `passed` | How often you have [put another goal ahead of it](OPERATING.md#changing-a-goal-in-the-queue), or `0`. It ends when the goal starts. Being passed because of [who goes first](CONCEPTS.md#who-goes-first) does not count |
 | `holds` | The resources that it holds |
 | `holds_up` | The goals that cannot go on before this one does, also because of others in between. If it shares a resource with several places, another holder can let go of it first |
 | `quiet`, `record_at` | How long the worker has been silent, as QUIET in `list` and without the time that the machine [slept](TROUBLESHOOTING.md#when-the-machine-sleeps), and when it wrote its last record. `null` if it is not at work |
 | `doing` | What the worker is doing, or `null` if it is not at work: the call of a tool that has not ended, with `open` as `true`, or else the last one since the request: `tool`, `at`, `open` and `text` |
 | `busy_with` | `check` while a check runs for the goal, `errand` while its worker is on one, otherwise `null` |
+| `usage_limit` | The usage limit that its own worker has met, with the same keys as for the whole queue, or `null`. `again_at` is `null` while the worker tries again |
 | `activity` | The number of records that the worker wrote in each of the last 60 minutes of the clock, the present one included, or `null` if it is not at work |
 | `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
 | `branch`, `worktree`, `target` | Where the work is and where it goes |
@@ -431,9 +434,9 @@ A goal has these keys:
 | `commands` | What you can type as it is to let a goal go on that needs you: `approve` at a gate, `continue` for a parked goal unless another one has a resource that it needs, and `accept` before that if the goal meets its conditions by now. `[]` in all other cases, and for a parked goal also during a check. Rejecting also needs your feedback, so it is not here |
 | `diff` | The program with its arguments that shows what the goal has changed, or `null` if there is no worktree or no branch that the work goes to |
 
-There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it, and neither do those that wait for disk space. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
+There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it, and neither do those that wait for disk space or the end of a usage limit. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
 
-These keys [keep their meaning](STABILITY.md), except for the `from` and the `next_move` of a goal, which can still change. All of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
+These keys [keep their meaning](STABILITY.md), except for `usage_limit` and for the `from` and the `next_move` of a goal, which can still change. All of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 
 ## Tokens
 

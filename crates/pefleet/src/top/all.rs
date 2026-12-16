@@ -38,7 +38,8 @@ pub fn merged(objects: &[&Value], now: i64) -> Value {
         .iter()
         .map(|part| {
             json!({"as_of": part["as_of"], "queue": part["queue"], "daemon": part["daemon"], "slots": part["slots"],
-                "bottleneck": part["bottleneck"], "disk": part["disk"], "open": open(part)})
+                "bottleneck": part["bottleneck"], "disk": part["disk"],
+                "usage_limit": part["usage_limit"], "open": open(part)})
         })
         .collect();
     json!({

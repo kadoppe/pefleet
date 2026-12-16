@@ -560,7 +560,7 @@ fn parsed(out: &str) -> Value {
 
 #[test]
 fn texts_of_workers_come_only_if_asked_for() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let dir = stage.dir.join("work");
     fs::create_dir(&dir).unwrap();
     let started = now() - 600;
@@ -635,7 +635,7 @@ fn texts_of_workers_come_only_if_asked_for() {
 
 #[test]
 fn no_terminal_is_asked() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     // `list` asks for the worker of this one.
     let more = json!({"workdir": "/w", "watching": {"w/x": {"note": "look"}}, "gate_since": 1,
         "pane": "%1", "workspace": "srv:pf-a:l1"});

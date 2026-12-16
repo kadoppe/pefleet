@@ -281,7 +281,7 @@ fn what_people_see_of_a_queue() {
         ("quick decisions", quick()),
         ("running goals", running()),
     ] {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         put(&stage, &goals);
         if title == "gates with a follower" {
             let queue = json!({"version": 1, "goals": goals,
@@ -948,7 +948,7 @@ fn what_insights_says_about_cards() {
         line(3660, "done", "export", Some(60)),
     ];
     history::append(&stage.home(), &lines).unwrap();
-    let cards = stage.dir.join("state-home/pefleet/cards");
+    let cards = stage.dir.join("state/cards");
     let file = |name: &str,
                 home: &str,
                 gate: Option<i64>,
@@ -1108,7 +1108,7 @@ fn what_times_says_about_tokens() {
 
 #[test]
 fn what_check_says_about_the_files_that_a_goal_names() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"});
     let mut second = goal("b");
     second["steps"] = json!([
@@ -1249,7 +1249,7 @@ fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
 
 #[test]
 fn what_decisions_say_and_write() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     run_git(&repo, &["branch", "pefleet/a"]);
@@ -1420,7 +1420,7 @@ fn what_change_says_and_writes() {
 
 #[test]
 fn what_change_says_about_steps() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let pipeline = |name: &str, steps: &Value| {
         let file = stage.home().join(format!("pipelines/{name}.json"));
         write(&file, &steps.to_string());
@@ -1516,7 +1516,7 @@ fn what_change_says_about_the_branch() {
 
 #[test]
 fn what_clean_says_and_does() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     let done = |id: &str, more: Value| {
@@ -1753,6 +1753,11 @@ fn what_a_worker_is_sent() {
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
     let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
         {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
+    let card = json!({"key": "", "kind": "card", "watcher": "pefleet", "text": "Write the card for the gate review", "at": 5});
+    let of_worker = json!({"step": 3, "status": "gate", "errand": card, "attempts": {"impl": 1}});
+    let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
+    let mut of_new = nowhere.clone();
+    of_new["errand"] = card.clone();
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1796,6 +1801,24 @@ fn what_a_worker_is_sent() {
             scene.goal(done),
             What::Errand,
             found,
+        ),
+        (
+            "an errand for the card",
+            scene.goal(of_worker),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for an agent that was taken over",
+            scene.goal(of_adopted),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for a new worker without a worktree",
+            of_new,
+            What::Errand,
+            "",
         ),
         (
             "a check that failed",

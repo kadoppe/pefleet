@@ -1026,6 +1026,72 @@ test_tracker_github_without_a_proper_answer() {
   run_tracker look '{"items": [], "accepted": true}'; refuses 30 "error connecting"
 }
 
+# Ask issue/form about an issue with this text. What is missing goes to LACKS, without what it says about each
+run_form() {
+  OUT=$(jq -n --arg text "$1" '{issue: {url: "https://x.invalid/1", title: "T", $text}}' | "$ROOT/extensions/issue/form" look 2>"$T/err"); RC=$?
+  ERR=$(cat "$T/err"); LACKS=$(cut -d: -f1 <<<"$OUT" | paste -s -d, -)
+}
+PARTS=$'### Done when\n\n- It works\n\n### Out of scope\n\nNothing\n\n### Already decided\n\nBlue'
+
+test_issue_form_says_what_is_missing() {
+  run_form $'It is broken\n\n'"$PARTS"; eq 0 "$RC" "$ERR"; eq "" "$OUT"
+  run_form "Only an idea"; eq 10 "$RC" "$ERR"; eq "Done when,Out of scope,Already decided" "$LACKS"
+  has "$OUT" "Done when: how somebody can check that the work is done"
+  run_form ""; eq 10 "$RC" "$ERR"; eq "The problem,Done when,Out of scope,Already decided" "$LACKS"
+  run_form "$PARTS"; eq "The problem" "$LACKS"
+  # What strangers may have written is not repeated.
+  run_form $'SECRET\n### Out of scope\nSECRET\n### SECRET'; eq 10 "$RC" "$ERR"; ng grep -q SECRET <<<"$OUT$ERR"
+}
+
+test_issue_form_reads_what_the_form_on_github_makes() {
+  run_form $'### What is in the way?\n\nMuch\n\n### Done when\n\n_No response_\n\n### Out of scope\n\n<!-- nothing yet -->\n\n### Already decided\n\nBlue\n\n### Open questions\n\n_No response_'
+  eq "Done when,Out of scope" "$LACKS"
+  run_form $'### What is in the way?\r\n\r\nMuch\r\n\r\n'"${PARTS//$'\n'/$'\r\n'}"; eq 0 "$RC" "$OUT$ERR"
+  # An open question is no problem, and nobody hears that there is none.
+  run_form "$PARTS"$'\n\n### Open questions for the design\n\nWhich blue?'; eq "The problem" "$LACKS"
+}
+
+test_issue_form_reads_headings() {
+  run_form $'Broken\n# DONE WHEN: ##\nx\n## Out of scope\n### More\ny\n###### Already decided\nz'; eq 0 "$RC" "$OUT$ERR"
+  # The next heading ends a part, and one that is further down does not.
+  run_form $'Broken\n## Done when\n### Other\n## Out of scope\n## Other\nx\n## Already decided\nz'; eq "Done when,Out of scope" "$LACKS"
+  # These are no headings.
+  run_form $'Broken\n```text\n# Done when\nx\n```\n#Out of scope\nx\n**Already decided**\nx'; eq "Done when,Out of scope,Already decided" "$LACKS"
+  run_form $'Broken\n~~~\n```\n# Done when\n~~~\n'"$PARTS"; eq 0 "$RC" "$OUT$ERR"
+  run_form $'Broken\n   ## **Done when**\nx\n## Out of scope\nx\n## Already decided\nx'; eq 0 "$RC" "$OUT$ERR"
+}
+
+# If the end of the code is not found, everything below it is missing.
+test_issue_form_finds_the_end_of_code() {
+  local code
+  for code in '```make test``` fails' $'````\n```\n````' $'```text\n```sh\n```' $'~~~ a`b\n~~~~'; do
+    run_form "$code"$'\nBroken\n'"$PARTS"; eq 0 "$RC" "$code: $OUT$ERR"
+  done
+}
+
+test_issue_form_does_not_read_comments() {
+  run_form $'Broken\n## Done when\n<!-- How can\n# somebody\ncheck it? -->\n## Out of scope\n<!-- a -> b --> <!-- c -->\n## Already decided\n<!-- why? --> x'
+  eq "Done when,Out of scope" "$LACKS"
+  # This one is only mentioned.
+  run_form $'The text `<!--` is shown\n'"$PARTS"; eq 0 "$RC" "$OUT$ERR"
+}
+
+test_issue_form_with_a_list_of_its_own() {
+  sed "s/^optional=.*/optional=''/" "$ROOT/extensions/issue/form" > "$T/form"
+  OUT=$(bash "$T/form" look <<<'{"issue": {"text": "### What happened?\nx"}}'); RC=$?
+  eq 10 "$RC"; ng grep -q "The problem" <<<"$OUT"
+}
+
+test_issue_form_without_a_proper_question() {
+  local question
+  for question in '' 'no json' '{}' '{"issue": {"text": null}}'; do
+    OUT=$("$ROOT/extensions/issue/form" look <<<"$question" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
+    case "$RC" in 0|10|20|30) fail "answered $RC: $question" ;; esac
+    eq "" "$OUT"; ng test -z "$ERR"
+  done
+  OUT=$("$ROOT/extensions/issue/form" <<<'{"issue": {"text": "x"}}' 2>"$T/err"); RC=$?; ERR=$(cat "$T/err"); refuses 1 "usage"
+}
+
 test_review_ran_check() {
   goal_with_work; TRANSCRIPT="$T/session.jsonl"
   jq -cn '(now - 100 | floor | todate | sub("Z$"; ".000Z")) as $at

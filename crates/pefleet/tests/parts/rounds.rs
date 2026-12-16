@@ -26,7 +26,7 @@ use pefleet::drivers::{
     StartError, Status, Terminal, Worker,
 };
 use pefleet::engine::{Engine, Failure, Fault};
-use pefleet::settings::Settings;
+use pefleet::settings::{Given, Settings};
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
 
@@ -1246,6 +1246,51 @@ fn a_crash_while_an_errand_is_sent() {
     assert!(log(&stage).contains("ERROR a: watching the goal crashed: the terminal broke\n"));
     let notes = read(&stage.stub.join("notify.log"));
     assert_eq!(notes.matches("errand of a failed").count(), 1, "{notes}");
+    command(&stage, &["approve", "a"]);
+    assert_eq!(goal(&stage, "a")["status"], "done");
+}
+
+#[test]
+fn a_crash_while_the_errand_for_a_card_is_sent() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(
+            &stage,
+            id,
+            &json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate"}]),
+        );
+    }
+    let mut engine = engine(&stage);
+    // Where the cards are
+    engine.settings.given = Some(Given {
+        environment: [("HOME".into(), stage.dir.to_path_buf().into())].into(),
+        executable: "pefleet".into(),
+        arguments: Vec::new(),
+        dir: stage.dir.to_path_buf(),
+    });
+    engine.tick();
+    engine.tick();
+    assert_eq!(goal(&stage, "b")["status"], "gate", "{}", log(&stage));
+    for goal in ["a", "b"] {
+        let seen = engine.store.read().unwrap().goal(goal).unwrap().stamp();
+        let (goal, seen) = (goal.into(), Some(seen));
+        let again = false;
+        let ask = Event::AskCard { goal, seen, again };
+        engine.settle(&ask, &mut |_| Ok(())).unwrap();
+    }
+    engine.settings.terminals = that_panics;
+    engine.tick();
+    let a = goal(&stage, "a");
+    assert_eq!((&a["errand"], &a["status"]), (&Value::Null, &json!("gate")));
+    assert_eq!(a["errands"][0]["result"], "failed", "{a}");
+    let log = log(&stage);
+    let line = "ERROR a: asking for its card crashed: the terminal broke\n";
+    assert!(log.contains(line), "{log}");
+    // The trap springs once, and the other goal still gets its turn.
+    assert_eq!(goal(&stage, "b")["errand"]["kind"], "card", "{log}");
+    // It is not tried again by itself.
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["errand"], Value::Null);
     command(&stage, &["approve", "a"]);
     assert_eq!(goal(&stage, "a")["status"], "done");
 }

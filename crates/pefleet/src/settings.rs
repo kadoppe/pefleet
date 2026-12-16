@@ -30,7 +30,15 @@ use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
+use crate::queues::fingerprint;
+use crate::sandbox::{self, Sandbox};
+use crate::scratch::temp_dir;
+use crate::store::{Refuses, Store};
 use crate::values::Values;
+use serde_json::Value;
+
+/// The check of issues that comes with pefleet
+pub const ISSUE_CHECK: &str = "issue/form";
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
@@ -77,12 +85,15 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_APPROVE_IF", "1"),
     ("PEFLEET_TRACKER", ""),
     ("PEFLEET_TRACKER_PEOPLE", ""),
+    ("PEFLEET_ISSUE_CHECK", ISSUE_CHECK),
     ("PEFLEET_FOLLOW", ""),
     ("PEFLEET_FOLLOW_APPROVES", "0"),
     (PROJECT, "1"),
 ];
 
 const HEAD: &str = "HEAD";
+/// What to do if a goal would leave the sandbox
+const CLONE: &str = "Clone the repository into a directory in there, and use that one";
 /// As those who sell disks count, and macOS
 const GB: u64 = 1_000_000_000;
 const PROJECT: &str = "PEFLEET_PROJECT";
@@ -105,6 +116,11 @@ PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
   printf 'end\0'
 } >&3
 "#;
+
+/// Stands for the agents that these settings start. It gets into the queue, and the arguments can have a secret in them.
+fn agent_of(kind: &str, args: &str) -> String {
+    fingerprint(format!("{kind}\n{args}").as_bytes())
+}
 
 type Environment = BTreeMap<OsString, OsString>;
 
@@ -192,12 +208,18 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
         return Err(Stop::Failure(why.clone()));
     }
     let home = place.home.clone();
+    let sandbox = Sandbox::of(given).map_err(Stop::Failure)?;
     let moved = !is_same(&place.cwd, &given.dir);
     // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from
     // outside does not count: an extension gets the one of the pefleet that started it.
     let dir = files::shipped(&given.executable);
 
     let conf = home.join("pefleet.conf");
+    if let Some(sandbox) = &sandbox {
+        // It can be a link to that of a real queue.
+        let inside = sandbox.need("pefleet.conf", &conf);
+        inside.map_err(Stop::Failure)?;
+    }
     let (mut set, env) = if refused.is_none() && conf.is_file() {
         let printed = run_conf(given, &conf, &place.cwd, &home, &dir)?;
         (printed.set, Some(printed.env))
@@ -212,6 +234,18 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
         if env.is_none() || set.get(name).is_none_or(|value| value.is_empty()) {
             set.insert(name.into(), path.into());
         }
+    }
+    // Nor can the file leave the sandbox or enter one: what this process starts would look elsewhere than it does.
+    match &sandbox {
+        Some(sandbox) => set.insert(sandbox::NAME.into(), sandbox.dir().into()),
+        None => set.remove(sandbox::NAME),
+    };
+    // The usual place has all sessions of the person. Who wants those names it.
+    const TRANSCRIPTS: &str = "PEFLEET_TRANSCRIPT_ROOT";
+    if let Some(sandbox) = &sandbox
+        && set.get(TRANSCRIPTS).is_none_or(|dir| dir.is_empty())
+    {
+        set.insert(TRANSCRIPTS.into(), sandbox.transcripts().into());
     }
     let mut environment = match env {
         Some(env) => differences(&given.environment, &env),
@@ -231,10 +265,19 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     } else {
         let command = given.arguments.first().and_then(|word| word.to_str());
         let kept = files::go_with_daemon(command).then_some(kept);
-        project_files(&set, &place.cwd, kept)
+        // Called from elsewhere, what is there says nothing about the sandbox.
+        let is_inside = |sandbox: &Sandbox| sandbox.holds(&place.cwd);
+        if sandbox.as_ref().is_none_or(is_inside) {
+            project_files(&set, &place.cwd, kept)
+        } else {
+            Default::default()
+        }
     };
     let mut settings =
         Settings::with_project(place.cwd.clone(), set, project, values).map_err(Stop::Failure)?;
+    if let Some(sandbox) = sandbox {
+        settings.stay_in(sandbox).map_err(Stop::Failure)?;
+    }
     settings.executable = lasting(&given.executable, &given.dir);
     // A daemon lives on, and so may what it starts. A person who answers a notification is not the agent that has
     // started the daemon. The settings keep what was given, for this command itself.
@@ -367,7 +410,7 @@ fn run_conf(
 /// A file without a name. With a pipe, a process that `pefleet.conf` leaves in the background could hold
 /// the other end, and pefleet would wait for that process.
 fn scratch_file(home: &Path) -> Result<File, Stop> {
-    let temporary = std::env::temp_dir();
+    let temporary = temp_dir();
     let file = scratch_file_in(&temporary).or_else(|_| scratch_file_in(home));
     file.map_err(|error| Stop::Failure(format!("cannot create a temporary file: {error}")))
 }
@@ -417,7 +460,7 @@ fn parse(bytes: &[u8]) -> Option<Printed> {
 fn differences(before: &Environment, after: &Environment) -> Vec<(OsString, Option<OsString>)> {
     // The shell sets these for itself. And it does not pass on what cannot be the name of a variable.
     let own = |name: &OsStr| {
-        ["_", "_pefleet_", "SHLVL", "PWD", "OLDPWD"]
+        ["_", "_pefleet_", "SHLVL", "PWD", "OLDPWD", sandbox::NAME]
             .iter()
             .any(|own| name == *own)
     };
@@ -472,6 +515,10 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// What nothing of pefleet's may leave, if somebody only tries it
+    sandbox: Option<Sandbox>,
+    /// Has somebody chosen the terminal? Otherwise it is the default.
+    pub is_terminal_named: bool,
     /// Is this process about several queues, and this one not that of its own directory?
     elsewhere: Option<Elsewhere>,
     /// What this process was started with, before `pefleet.conf`. `None` if the settings were not loaded from that
@@ -513,6 +560,8 @@ pub struct Settings {
     pub tracker: String,
     /// The IDs of the people whose issues count, and who can accept those of others
     pub tracker_people: Vec<String>,
+    /// The extension that says what an issue lacks when a goal is made from it. `None` if nobody is to look
+    pub issue_check: Option<String>,
     /// The extension that says who has the next move at the gates. Without one, nobody asks.
     pub follow: String,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
@@ -590,6 +639,8 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            sandbox: None,
+            is_terminal_named: given("PEFLEET_BACKEND").is_some(),
             elsewhere: None,
             given: None,
             place: None,
@@ -603,6 +654,10 @@ impl Settings {
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
             backend,
             kernel: Config {
+                agent: agent_of(
+                    &read.text("PEFLEET_AGENT_KIND"),
+                    &read.text("PEFLEET_AGENT_ARGS"),
+                ),
                 max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
                 places: read.places("PEFLEET_PLACES")?,
                 park_holds: read.on("PEFLEET_PARK_HOLDS"),
@@ -638,6 +693,8 @@ impl Settings {
                 let people = read.text("PEFLEET_TRACKER_PEOPLE");
                 people.split_whitespace().map(String::from).collect()
             },
+            // Empty leads to the default, as for all settings.
+            issue_check: Some(read.text("PEFLEET_ISSUE_CHECK")).filter(|name| name != "0"),
             follow: read.text("PEFLEET_FOLLOW"),
             stop: None,
             terminals: Settings::real_terminal,
@@ -657,14 +714,71 @@ impl Settings {
         Ok(settings)
     }
 
+    /// Keep everything of pefleet's in the sandbox. Fails if a setting leads out of it, also one from `pefleet.conf`.
+    fn stay_in(&mut self, sandbox: Sandbox) -> Result<(), String> {
+        let read = Values(&self.values);
+        for name in [
+            "PEFLEET_HOME",
+            "PEFLEET_QUEUE",
+            "PEFLEET_LOG",
+            "PEFLEET_VERDICT_DIR",
+            "PEFLEET_WORKTREE_ROOT",
+        ] {
+            let path = read.path(name);
+            if !path.as_os_str().is_empty() {
+                sandbox.need(name, &self.cwd.join(path))?;
+            }
+        }
+        Sandbox::need_own_queue(&self.home, &self.queue)?;
+        self.sandbox = Some(sandbox);
+        Ok(())
+    }
+
+    pub fn sandbox(&self) -> Option<&Sandbox> {
+        self.sandbox.as_ref()
+    }
+
+    /// Fails if a goal in this repository would leave the sandbox: pefleet makes branches there, and worktrees beside it.
+    pub fn need_repository_inside(&self, git: &Program, dir: &Path) -> Result<(), String> {
+        let Some(sandbox) = self.sandbox.as_ref().filter(|_| self.kernel.worktree) else {
+            return Ok(());
+        };
+        // Without one, there is nothing to leave, and whoever needs it says so.
+        let Some(main) = (Repo { git, dir }).main_checkout() else {
+            return match git.was_silent() {
+                true => Err(format!("git does not answer in {}", dir.display())),
+                false => Ok(()),
+            };
+        };
+        let root = self.worktrees().root_of(&main);
+        let inside = sandbox.need("the repository of the goal", &main);
+        let inside = inside
+            .and_then(|()| sandbox.need("the directory for its worktrees", &self.cwd.join(&root)));
+        inside.map_err(|why| format!("{why}. {CLONE}"))
+    }
+
     /// A command that a person can copy from a message. Without `PEFLEET_HOME`, it finds the same queue from
     /// everywhere in the repository.
     pub fn command(&self, words: &str) -> String {
         match &self.given_home {
             _ if self.elsewhere.is_some() => format!("{} {words}", self.call()),
-            Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
+            Some(_) => format!("{}pefleet {words}", self.place_in_words()),
             None => format!("pefleet {words}"),
         }
+    }
+
+    /// The variables before a command that say where the queue is, if it needs any
+    fn place_in_words(&self) -> String {
+        let mut words = String::new();
+        let mut home = self.given_home.as_deref();
+        if let Some(sandbox) = &self.sandbox {
+            words = format!("{}={} ", sandbox::NAME, quoted(sandbox.dir()));
+            home = home.filter(|home| *home != sandbox.home());
+        }
+        if let Some(home) = home {
+            words += &format!("PEFLEET_HOME={} ", quoted(home));
+        }
+        words
     }
 
     /// How to call pefleet for this queue where this process was called, with the same environment
@@ -672,13 +786,11 @@ impl Settings {
         let Some(elsewhere) = &self.elsewhere else {
             return "pefleet".into();
         };
-        let home = match &self.given_home {
-            Some(home) => format!("PEFLEET_HOME={} ", quoted(home)),
-            // It would lead to the queue of the caller.
-            None if elsewhere.caller_names_home => "env -u PEFLEET_HOME ".into(),
-            None => String::new(),
-        };
-        format!("cd {} && {home}pefleet", quoted(&self.cwd))
+        let place = self.place_in_words();
+        // It would lead to the queue of the caller.
+        let without = elsewhere.caller_names_home && !place.contains("PEFLEET_HOME=");
+        let env = if without { "env -u PEFLEET_HOME " } else { "" };
+        format!("cd {} && {env}{place}pefleet", quoted(&self.cwd))
     }
 
     /// `PEFLEET_HOME` as it was given, absolute
@@ -726,7 +838,18 @@ impl Settings {
     /// path inside a linked worktree stands for the one in the main checkout. Otherwise the goal would start from
     /// what that worktree has checked out, and lose its directory with it. But if workers get no worktree, they
     /// work in this very directory.
+    ///
+    /// In a sandbox, it has to be in there.
     pub fn goal_dir(&self, typed: &str) -> Result<PathBuf, String> {
+        let dir = self.goal_dir_anywhere(typed)?;
+        if let Some(sandbox) = &self.sandbox {
+            let inside = sandbox.need("the directory of the goal", &dir);
+            inside.map_err(|why| format!("{why}. {CLONE}"))?;
+        }
+        Ok(dir)
+    }
+
+    fn goal_dir_anywhere(&self, typed: &str) -> Result<PathBuf, String> {
         if typed.is_empty() {
             return Ok(self.cwd.clone());
         }
@@ -873,7 +996,24 @@ impl Settings {
     }
 
     pub fn git(&self) -> Program {
-        Program::new("git")
+        let mut git = Program::new("git");
+        if let Some(sandbox) = &self.sandbox {
+            let before = std::env::var_os("GIT_CEILING_DIRECTORIES");
+            let (name, value) = sandbox.for_git(before.as_deref());
+            git.env.push((name, Some(value)));
+        }
+        git
+    }
+
+    pub fn store(&self) -> Store {
+        let refuses = self.sandbox.clone().map(|sandbox| {
+            let cwd = self.cwd.clone();
+            Box::new(move |queue: &Value| sandbox.need_goals(queue, &cwd)) as Refuses
+        });
+        Store {
+            path: self.queue.clone(),
+            refuses,
+        }
     }
 
     /// For questions that a round waits for
