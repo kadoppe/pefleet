@@ -216,13 +216,32 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }
     for (i, step) in steps.iter().enumerate() {
+        let after_work = i > 0 && work(&steps[i - 1]);
+        let wrong = match get(step, "only_if_asked") {
+            Value::Null | Value::Bool(false) => continue,
+            // Only a worker can say whether it asks something.
+            Value::Bool(true) if work(step) || !after_work => {
+                "only_if_asked is only for a gate right after a work step"
+            }
+            Value::Bool(true) if !get(step, "approve_if").is_null() => {
+                "only_if_asked and approve_if cannot be together, because no program can answer a question"
+            }
+            Value::Bool(true) => continue,
+            _ => "only_if_asked must be true or false",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
+    for (i, step) in steps.iter().enumerate() {
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
+        let for_questions = i > 0 && truthy(get(&steps[i - 1], "only_if_asked"));
         let wrong = match value {
             Value::Null => continue,
             _ if !work(step) || !after_gate => {
                 "gate_again_min is only for a work step right after a gate"
             }
+            // The goal may never have been there, and a person there answers questions.
+            _ if for_questions => "gate_again_min cannot come after a gate with only_if_asked",
             _ if items(get(step, "resources")).is_empty() => {
                 "gate_again_min needs resources of the step, which the goal gives up at the gate"
             }
@@ -343,6 +362,7 @@ pub(crate) const KNOWN_KEYS: &[&str] = &[
     "hold",
     "note",
     "quick_decision",
+    "only_if_asked",
     "approve_if",
     "watch",
     "watch_checks",

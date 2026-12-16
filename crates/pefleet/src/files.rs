@@ -149,10 +149,17 @@ fn places(settings: &Settings) -> Result<Vec<&Path>, String> {
 
 /// Find a file by its name. An absolute path stands for itself.
 pub fn find(settings: &Settings, kind: &str, name: &str) -> Option<PathBuf> {
+    places_of(settings, kind, name).into_iter().next()
+}
+
+/// Every file with this name. The first one counts, in place of the others.
+pub fn places_of(settings: &Settings, kind: &str, name: &str) -> Vec<PathBuf> {
     // `join` puts an absolute path in the place of everything before it.
-    let paths = places(settings).ok()?;
-    let mut paths = paths.iter().map(|place| place.join(kind).join(name));
-    paths.find(|path| path.is_file())
+    let places = places(settings).unwrap_or_default();
+    let paths = places.iter().map(|place| place.join(kind).join(name));
+    let mut paths: Vec<PathBuf> = paths.filter(|path| path.is_file()).collect();
+    paths.dedup();
+    paths
 }
 
 /// The files with rules for a step, those of the project and those of the user. All of them count.
@@ -397,6 +404,28 @@ pub fn called(settings: &Settings, path: &Path) -> String {
         Origin::Shipped => " of pefleet",
     };
     format!("extensions/{}{whose}", name.display())
+}
+
+/// A file of any kind as a person knows it, with whose it is, such as `rules/all.md of the project`
+pub fn described(settings: &Settings, kind: &str, path: &Path) -> String {
+    let Some((origin, name)) = origin(settings, kind, path) else {
+        return path.display().to_string();
+    };
+    let whose = match origin {
+        Origin::Own => ", yours",
+        Origin::Project => " of the project",
+        Origin::Shipped => " of pefleet",
+    };
+    format!("{kind}/{}{whose}", name.display())
+}
+
+/// Whose file that is, as in "in place of pefleet's"
+pub fn whose(settings: &Settings, kind: &str, path: &Path) -> &'static str {
+    match origin(settings, kind, path) {
+        Some((Origin::Project, _)) => "the project's",
+        Some((Origin::Shipped, _)) => "pefleet's",
+        Some((Origin::Own, _)) | None => "yours",
+    }
 }
 
 /// Where a person can correct a pipeline

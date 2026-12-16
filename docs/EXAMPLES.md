@@ -92,14 +92,14 @@ c37b4e0 Keep bookmarks in a file
 
 **The situation:** there are several ways to build something, and you want to agree on one before any code is written.
 
-`full-trunk` begins with a design, but goes on to the code without asking you. So this needs a pipeline of your own. It is `full-trunk` with one more line, the gate `design-review`:
+`full-trunk` begins with a design, but goes on to the code without asking you, unless its worker has a question. So this needs a pipeline of your own. It is `full-trunk` with another gate after the design: `design-review`, which always stops, in place of `decisions`. If the worker has questions, they are in the card of that gate:
 
 ```bash
 mkdir -p .pefleet/pipelines
 cat > .pefleet/pipelines/design-first.json <<'END'
 [
   { "name": "requirements", "prompt_file": "requirements.md", "done_when": { "artifacts": ["{{state}}/design.md"] } },
-  { "name": "design", "prompt_file": "design.md" },
+  { "name": "design", "prompt_file": "design.md", "done_when": { "artifacts": ["{{state}}/design.md"] } },
   { "name": "design-review", "type": "gate", "note": "read the design" },
   { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
   { "name": "verify", "prompt_file": "verify.md", "timeout_min": 180 },

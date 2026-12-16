@@ -21,7 +21,7 @@ use crate::engine::{Engine, Failure, complain, local_time, now, say};
 use crate::files;
 use crate::project::{self, Allowed, File, Found, Look, Standing};
 use crate::settings::Settings;
-use crate::shown::{changes, folded, has_hidden, visible};
+use crate::shown::{changes, folded, has_hidden, visible, width};
 
 mod copy;
 
@@ -350,16 +350,6 @@ fn repo<'a>(settings: &'a Settings, git: &'a Program) -> Repo<'a> {
 fn prints(files: &[File]) -> BTreeMap<String, String> {
     let prints = files.iter().map(|file| (file.path.clone(), file.print()));
     prints.collect()
-}
-
-/// The columns of the terminal, or 80 if the text goes elsewhere
-fn width() -> usize {
-    // SAFETY: winsize is a plain C structure, for which all zeros is a valid value.
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    // SAFETY: the pointer is valid for the time of the call, and TIOCGWINSZ writes such a structure.
-    let known = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) } == 0;
-    let columns = usize::from(size.ws_col);
-    if known && columns >= 20 { columns } else { 80 }
 }
 
 fn short(commit: &str) -> &str {

@@ -90,6 +90,11 @@ impl Entry<'_> {
         self.value["verdict"].is_object()
     }
 
+    /// Is it at a gate that is only there for the questions of its worker?
+    pub fn asks(&self) -> bool {
+        self.value["verdict"]["asks"] == true
+    }
+
     /// What the person says yes or no to, if it is a goal. It is another question once the goal has moved on.
     pub fn stop(&self) -> (&Value, &Value) {
         let needs = &self.value["needs_person"];

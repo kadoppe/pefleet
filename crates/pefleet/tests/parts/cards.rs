@@ -523,6 +523,173 @@ fn a_card_says_if_a_worker_has_written_it() {
     );
 }
 
+const TAKE_OF_GOAL: [&str; 4] = ["card", "--take", "--goal", "a"];
+const NOTHING: [&str; 4] = ["card", "--goal", "a", "--nothing-open"];
+
+/// The goal of this place is at the step before a gate for questions, since this time.
+fn before_questions(scene: &Scene, name: &str, more: Value) {
+    let mut goal = json!({"id": "a", "prompt": "Do it", "status": "running", "step": 0, "step_started_at": 900,
+        "steps": [{"name": "design", "prompt": "D"}, {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "I"}, {"name": "look", "type": "gate"}], "cwd": scene.dir(name)});
+    let keys = goal.as_object_mut().unwrap();
+    keys.extend(more.as_object().unwrap().clone());
+    let queue = json!({"version": 1, "goals": [goal]});
+    let file = scene.dir(name).join(".pefleet/queue.json");
+    write(&file, &queue.to_string());
+}
+
+#[test]
+fn a_card_and_the_statement_that_nothing_is_open_replace_each_other() {
+    let scene = Scene::new();
+    before_questions(&scene, "web", json!({}));
+    scene.says("web", &ABOUT_GOAL);
+    let said = scene.says("web", &NOTHING);
+    assert_eq!(
+        said,
+        "nothing is open, so a will go past the gate decisions without a stop\n"
+    );
+    let kept = scene.the_card();
+    let stop = json!({"why": "gate", "gate": "decisions", "since": null, "after": 900});
+    assert_eq!(
+        (&kept["nothing_open"], &kept["goal"], &kept["stop"]),
+        (&json!(true), &json!("a"), &stop)
+    );
+    assert_eq!(scene.closed().len(), 1);
+    // It is no card, and no damaged one.
+    let none = scene.run("web", &TAKE_OF_GOAL);
+    assert!(none.err.contains("no open card"), "{}", none.err);
+
+    scene.says("web", &ABOUT_GOAL);
+    assert_eq!(scene.the_card()["title"], "Old or new?");
+    // Another project has a goal with the same name.
+    before_questions(&scene, "infra", json!({}));
+    scene.says("infra", &NOTHING);
+    assert_eq!(scene.open().len(), 2);
+}
+
+#[test]
+fn nothing_open_is_only_for_the_step_before_a_gate_for_questions() {
+    let scene = Scene::new();
+    let refused = scene.run("web", &NOTHING).err;
+    assert!(refused.contains("at the gate look already"), "{refused}");
+    for (more, why) in [
+        (json!({"step": 2}), "no gate with only_if_asked comes after"),
+        (
+            json!({"status": "queued", "step_started_at": null}),
+            "a is queued, and no worker has begun",
+        ),
+        (
+            json!({"status": "done", "step": 4}),
+            "no gate with only_if_asked comes after",
+        ),
+    ] {
+        before_questions(&scene, "web", more);
+        let refused = scene.run("web", &NOTHING);
+        assert_eq!(refused.code, Some(1));
+        assert!(refused.err.contains(why), "{}", refused.err);
+    }
+    before_questions(&scene, "web", json!({}));
+    for words in [
+        &["card", "--nothing-open"][..],
+        &["card", "a", "--nothing-open"],
+        &["card", "--goal", "a", "--nothing-open", "../card.json"],
+    ] {
+        let refused = scene.run("web", words);
+        assert!(refused.err.contains("usage: "), "{}", refused.err);
+    }
+    let refused = scene.run("web", &["card", "--goal", "b", "--nothing-open"]);
+    assert!(refused.err.contains("no such goal: b"), "{}", refused.err);
+    assert!(scene.open().is_empty());
+
+    // A person can make up for it, and hears how it goes on.
+    before_questions(&scene, "web", json!({"status": "park"}));
+    let said = scene.says("web", &NOTHING);
+    assert!(said.contains("pefleet accept a"), "{said}");
+    before_questions(&scene, "web", json!({"ask_person": true}));
+    let said = scene.says("web", &NOTHING);
+    assert!(
+        said.contains("stops at the gate decisions all the same"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_questions_of_a_parked_goal_do_not_go_away() {
+    let scene = Scene::new();
+    before_questions(&scene, "web", json!({}));
+    scene.says("web", &ABOUT_GOAL);
+    before_questions(&scene, "web", json!({"status": "park"}));
+    let refused = scene.run("web", &NOTHING).err;
+    for what in [
+        "\"Old or new?\"",
+        "pefleet accept a",
+        "card --close --goal a",
+    ] {
+        assert!(refused.contains(what), "no {what:?} in {refused}");
+    }
+    // Another card tidies, and leaves it alone.
+    let own = ["card", "own", "../card.json"];
+    scene.says("web", &own);
+    assert!(scene.closed().is_empty());
+    scene.says("web", &["card", "--close", "--goal", "a"]);
+    scene.says("web", &NOTHING);
+}
+
+#[test]
+fn nothing_open_does_not_use_up_an_answer() {
+    let scene = Scene::new();
+    before_questions(&scene, "web", json!({}));
+    scene.says("web", &ABOUT_GOAL);
+    scene.answer("text", "Take the new one", 950);
+    for words in [&NOTHING, &ABOUT_GOAL] {
+        let refused = scene.run("web", words).err;
+        // Without a card, the goal would be parked. So this must not send the worker on.
+        assert!(refused.contains("ask for a human decision"), "{refused}");
+    }
+    scene.says("web", &TAKE_OF_GOAL);
+    scene.says("web", &NOTHING);
+    assert_eq!(scene.the_card()["nothing_open"], true);
+}
+
+#[test]
+fn a_statement_goes_when_its_goal_has_moved_on() {
+    let scene = Scene::new();
+    let own = ["card", "own", "../card.json"];
+    let kept = |scene: &Scene| {
+        let open = scene.open();
+        open.iter().any(|file| read(file).contains("nothing_open"))
+    };
+    before_questions(&scene, "web", json!({}));
+    scene.says("web", &NOTHING);
+    // On its way back to its worker, the same turn can go on.
+    for status in ["running", "park", "resuming"] {
+        before_questions(&scene, "web", json!({"status": status}));
+        scene.says("web", &own);
+        assert!(kept(&scene), "{status}");
+    }
+    // Another queue says nothing about it.
+    scene.says("infra", &own);
+    assert!(kept(&scene));
+    before_questions(&scene, "web", json!({"step_started_at": 901}));
+    scene.says("web", &own);
+    assert!(!kept(&scene));
+
+    scene.says("web", &NOTHING);
+    fs::remove_dir_all(scene.dir("web")).unwrap();
+    scene.says("infra", &own);
+    assert!(kept(&scene));
+    let file = scene
+        .open()
+        .into_iter()
+        .find(|file| read(file).contains("nothing_open"))
+        .unwrap();
+    let mut said: Value = serde_json::from_str(&read(&file)).unwrap();
+    said["said_at"] = json!(said["said_at"].as_i64().unwrap() - MONTH);
+    write(&file, &said.to_string());
+    scene.says("infra", &own);
+    assert!(!kept(&scene));
+}
+
 #[test]
 fn options_are_not_for_a_gate() {
     let scene = Scene::new();

@@ -88,6 +88,8 @@ A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}
 A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
 if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
 
+A gate with `only_if_asked` is there for the questions of the worker before it. Only in front of such a gate, `observed` and `accept` need the fact `asks`: `card` if there is a card with questions, `nothing` if the worker has said that nothing is open, and `unsaid` if it has said neither. Only with `nothing`, the goal goes past the gate, unless it has `ask_person`. The gate then counts as reached, and nobody has approved anything. If the step has checks, `nothing_open` in `check_run` has the name of the gate until the last one has answered. `check_answered` then needs `asks` again, because the worker can have asked something meanwhile. A card and a statement also count while the goal is parked at the step. `gates.json`, `checks.json` and `park.json` have the cases about it.
+
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
 
@@ -146,7 +148,7 @@ A wish that waits for room, or for another errand, loses its `tried_at`.
 | `damaged` | A key of a goal has a value of the wrong type, or two goals have the same ID. An answer about something that has happened has to be kept until that is repaired | `text` |
 | `wait` | Not now. The verdict has to be tried again later | `text` |
 | `stale` | The goal has moved on | `text` in some cases |
-| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `arrival`, or `{"check": 1}` for the second check |
+| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `asks`, `arrival`, or `{"check": 1}` for the second check |
 
 ## `states.json`
 
@@ -174,7 +176,7 @@ and at least one of these:
 | `claimable` | The goals that can start or resume as far as resources go, in the order of the line. This does not count slots |
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
-| `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
+| `for_person` | For each goal named: what only a person can do. `why` is `dialog`, `gate`, `park`, `ready` (parked, but it meets its conditions by now), `watch` (a watcher has a note at a done goal) or `check` (a check does not end). `since` is a time, or `null` if nobody knows it. `gate` has the `name`, `since` and `quick` (does it need only a quick decision?) of the gate at which the goal waits, also while its worker is at a dialog during an errand. `errand` is `card` or `repair` if the worker is on one, and then the person can do nothing before its end, except for a dialog. These two are `null` if there is none, and the whole is `null` if the goal needs nobody |
 | `turn` | For each goal named that is at a gate: who has the next move, if `follows` of `config` is set: `person`, `merge`, `others`, `worker`, or `unknown` before the first answer of the follower. Otherwise `null` |
 | `waits_elsewhere` | For each goal named: `others` or `worker` if `turn` says so and nothing else needs a person, such as the note of a watcher. `worker` also needs an errand, or a chance of one: not more than three times `watch_secs` have passed since the move, the last errand, or the last look at an errand that waits. Otherwise `null` |
 | `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step with its placeholders replaced |
@@ -249,6 +251,7 @@ This file is about the cards that say what a person has to decide. `text` is wha
 | `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over`. A stop with `after` is one that the goal had not reached when its worker wrote the card: `after` is the `step_started_at` of the step before the gate. If the card is a question `with` a goal, `goal` is that one, and only says whether the question is over |
 | `answers` | Whether a person can give this `answer` to a `card`. `refuse` is how the refusal begins, and is missing if there is none |
 | `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
+| `asks` | What follows for a gate with `only_if_asked` from the file where the card would be. `card` says what differs from the card at the top, and `kept` has what is there instead of one |
 
 ## Do the cases notice a broken rule?
 

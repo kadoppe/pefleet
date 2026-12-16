@@ -409,27 +409,26 @@ impl Work<'_> {
             }
         }
         let commit = look.commit()?;
+        let next = self.way_on(&goal, look.nothing_open()?.as_deref());
 
         // If a work step follows, let the normal selection give it resources and a slot (as approve does).
         let kept = goal.holds(self.config.park_holds);
-        let next = goal.step_idx() + 1;
         let taken = self.queue.taken_at(&goal, next, self.config);
         self.update(id, |g| {
             g.drop_instructions(Some(&goal.step_name()));
             facts.branch.iter().for_each(|on| g.ended_on(on));
         });
-        self.queue.advance(id, self.config, now);
+        self.log(format!(
+            "ACCEPT {id}: a person accepted the completion reached while parked"
+        ));
+        self.go_on(id, next, commit);
         self.update(id, |g| {
-            g.mark_reached(commit, now);
             g.set("accepted_by_human_at", now);
             g.del(&["done_ready_at", "parked_at", "look"]);
             if g.status() == Status::Launching {
                 g.wait_turn(&kept, &taken);
             }
         });
-        self.log(format!(
-            "ACCEPT {id}: a person accepted the completion reached while parked"
-        ));
         match self.goal(id).status() {
             Status::Waiting { .. } => self.reply_next_round(id),
             _ => {

@@ -184,10 +184,30 @@ impl Requests<'_> {
             }
         }
         parts.extend(self.rules(goal, of_step("name"))?);
-        let feedback = goal.pending_feedback();
-        if !feedback.is_empty() {
-            parts.push(Part::frame("\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n"));
-            for entry in feedback {
+        let question = goal.next_question();
+        let question = question.filter(|gate| goal.stops_for_questions(gate));
+        let asked_at = question.map(|gate| gate.name());
+        let is_answer = |entry: &&Value| {
+            let from = get(entry, "from").as_str();
+            from.is_some() && from == asked_at.as_deref()
+        };
+        let feedback = goal.pending_feedback().into_iter();
+        let (answers, rejections): (Vec<_>, Vec<_>) = feedback.partition(is_answer);
+        for (what, entries) in [
+            (
+                "This step was rejected. Continue from your earlier work and address the following.",
+                rejections,
+            ),
+            (
+                "A person has answered what you asked. Put the answers into your result as decided. What they do not mention is as you recommended. If nothing is open now, say so as the rules describe.",
+                answers,
+            ),
+        ] {
+            if entries.is_empty() {
+                continue;
+            }
+            parts.push(Part::frame(format!("\n--- Feedback ---\n{what}\n")));
+            for entry in entries {
                 let (from, text) = (
                     or_nothing(get(entry, "from")),
                     or_nothing(get(entry, "text")),
@@ -486,8 +506,11 @@ impl Requests<'_> {
                     git: self.git,
                     dir: Path::new(worktree),
                 };
-                match repo.hear_current_branch() {
-                    Ok(Some(current)) if current == branch => {
+                // In a preview, the worktree may not be there yet. It will be on its branch.
+                let current = repo.dir.is_dir().then(|| repo.hear_current_branch());
+                match current {
+                    None => {}
+                    Some(Ok(Some(current))) if current == branch => {
                         let others = goal.other_branches();
                         let others: Vec<_> = others
                             .filter(|other| other != branch && repo.has_branch(other))
@@ -499,14 +522,14 @@ impl Requests<'_> {
                             );
                         }
                     }
-                    Ok(current) => {
+                    Some(Ok(current)) => {
                         let current = current.as_deref().unwrap_or("a detached HEAD");
                         rule += &format!(
                             " The worktree is on {current} now, so switch back to {branch} first."
                         );
                     }
                     // The worker can look for itself. Without a request, the goal would be parked.
-                    Err(_) => {
+                    Some(Err(_)) => {
                         rule += &format!(
                             " If the worktree is on another branch, switch back to {branch} first."
                         );
@@ -589,8 +612,10 @@ impl Requests<'_> {
     /// queue, also if git does not say which one this is.
     fn card_command(&self, goal: &Goal) -> String {
         let settings = self.settings;
-        let dir = alt(goal.get("worktree"), goal.get("cwd"));
-        let dir = Path::new(dir.as_str().unwrap_or("."));
+        // In a preview, the worktree may not be there. It will belong to the repository of the goal.
+        let worktree = goal.text("worktree").map(Path::new);
+        let dir = worktree.filter(|worktree| worktree.is_dir());
+        let dir = dir.unwrap_or_else(|| Path::new(goal.text("cwd").unwrap_or(".")));
         let common = |dir| Repo { git: self.git, dir }.common();
         let finds_queue = || match (common(dir), common(&settings.cwd)) {
             (None, None) => dir == settings.cwd,
@@ -603,14 +628,42 @@ impl Requests<'_> {
         }
     }
 
+    /// How the worker says that it asks nothing at the gate after its step
+    pub fn nothing_open(&self, goal: &Goal) -> String {
+        format!(
+            "{} --goal {} --nothing-open",
+            self.card_command(goal),
+            goal.id()
+        )
+    }
+
     /// What a worker has to know about the gate after its step, and the card that it has to write for it
     fn gate_rule(&self, goal: &Goal, gate: &Step) -> String {
         let then = after_yes(goal, goal.step_idx() + 1);
         let note = gate_note(goal, gate, self.settings);
+        if goal.stops_for_questions(gate) {
+            return self.question_rule(goal, &gate.name(), &then, &note);
+        }
         format!(
             "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. {} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
             gate.name(),
             self.card_form(goal)
+        )
+    }
+
+    /// The same for a gate that is only there for questions. There, a goal without a card would look like one whose worker
+    /// has forgotten it.
+    fn question_rule(&self, goal: &Goal, gate: &str, then: &str, note: &str) -> String {
+        format!(
+            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
+
+  If something is open, write the card. {} In `decide`, number the questions, with the options of each. In `recommend`, use the same numbers, with the reason and what it costs to change later. In your result, say what you recommend as if it were decided, and mark it \"asked the person\" with the same number. Write the card after your last change, because a yes counts only for the files as they were then.
+
+  If nothing is open, run this, also without being asked: {}
+
+  Do one of the two before you declare completion, then declare as usual. If the command fails, ask for a human decision, and name the reason.",
+            self.card_form(goal),
+            self.nothing_open(goal)
         )
     }
 

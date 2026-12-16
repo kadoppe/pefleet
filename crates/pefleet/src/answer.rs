@@ -18,7 +18,7 @@ use crate::engine::now;
 use crate::inbox::{given, given_at_gate};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::verdicts::{self, At, Seen};
+use crate::verdicts::{self, At, Back, Seen};
 use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
@@ -32,7 +32,7 @@ const END: &str = "------ >8 ------";
 pub enum Say<'a> {
     Yes,
     No,
-    /// No at a gate, and what has to change
+    /// Back to the worker from a gate, with what has to change or with the answer to its questions
     Reject(&'a str),
     /// From 1 on
     Option(usize),
@@ -169,12 +169,23 @@ impl<'a> AtGate<'a> {
         if feedback.is_empty() {
             return Err("Nothing is written yet. Its worker has to know what to change.".into());
         }
+        let asked;
+        let back = match self.entry["verdict"]["asks"] == true {
+            true => {
+                asked = asked_in(&self.entry["card"]);
+                Back::Answer {
+                    typed: feedback,
+                    asked: &asked,
+                }
+            }
+            false => Back::Change(feedback),
+        };
         let _locked = lock(self.cards)?;
         self.goal()?;
-        self.put(Err(feedback))
+        self.put(Err(back))
     }
 
-    fn put(&self, answer: Result<Seen, &str>) -> Result<Value, String> {
+    fn put(&self, answer: Result<Seen, Back>) -> Result<Value, String> {
         let own = verdicts::put(&self.settings.verdicts, self.at, answer)?;
         Ok(given_at_gate(&own))
     }
@@ -227,6 +238,22 @@ impl<'a> AtGate<'a> {
             Some(_) => Err("The card is about other work. Nothing was approved.".into()),
         }
     }
+}
+
+/// The questions that the person has read and the recommendations for them, quoted below their answer. Nothing without a card
+fn asked_in(card: &Value) -> String {
+    let mut asked = String::new();
+    for (title, key) in [
+        ("This is what was asked", "decide"),
+        ("This was recommended", "recommend"),
+    ] {
+        let text = card[key].as_str().unwrap_or_default().trim();
+        if !text.is_empty() {
+            let lines = text.lines().map(|line| format!("\n> {line}"));
+            asked += &format!("\n\n{title}:\n{}", lines.collect::<String>());
+        }
+    }
+    asked
 }
 
 /// Put an answer into the card of this entry, for an agent.

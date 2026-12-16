@@ -19,7 +19,7 @@ pub struct Held {
     pub value: Value,
     /// Is it not in the list any more?
     pub is_gone: bool,
-    /// Does the person write what has to change, and no text to an agent?
+    /// Does the person write to the worker, and no text to an agent?
     pub rejects: bool,
 }
 
@@ -35,7 +35,7 @@ impl Held {
         }
     }
 
-    /// The same, for a no at a gate
+    /// The same, for what goes back to the worker from a gate
     fn to_reject(entry: &Entry) -> Held {
         Held {
             rejects: true,
@@ -385,6 +385,9 @@ impl Reader {
             // As that number, so that the person sees what it means before it is sent.
             'y' if entry.yes_is().is_some() => Say::Option(entry.yes_is().unwrap_or_default()),
             'u' if entry.offers("back") => return Act::Give(true),
+            'a' if entry.offers("text") && entry.asks() => {
+                return self.write(Held::to_reject(entry));
+            }
             'a' if entry.offers("text") => return self.write(Held::of(entry)),
             '1'..='9' => {
                 let number = key as usize - '0' as usize;
@@ -459,6 +462,7 @@ impl Reader {
                 if let Some(entry) = entries.get(self.at) {
                     let given = &entry.value["answered"]["given"];
                     let held = match text_of(given, "answer") {
+                        "text" if entry.asks() => Some(Held::to_reject(entry)),
                         "text" => Some(Held::of(entry)),
                         "no" if entry.is_for_pefleet() => Some(Held::to_reject(entry)),
                         _ => None,
@@ -471,6 +475,9 @@ impl Reader {
             }
             Ok(given) => {
                 let text = match &self.mode {
+                    Mode::Write(held, _) if held.entry().asks() => {
+                        "Its worker gets this with the next round. Until then, u takes it back."
+                    }
                     Mode::Write(held, _) if held.rejects => {
                         "Sent back with the next round. Until then, u takes it back."
                     }

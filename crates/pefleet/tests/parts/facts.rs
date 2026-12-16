@@ -2,12 +2,15 @@
 
 use crate::common;
 
+use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{DAY, Session, Silence, Stage, commit, repository, run_git, script, write};
+use pefleet::cards::{Cards, Place};
 use pefleet::facts::{arrived, branch_tip, changes, head, supply, uncommitted};
-use pefleet::settings::Settings;
+use pefleet::settings::{Given, Settings};
+use pefleet_kernel::cards::{Asks, Card, Nothing, Stop};
 use pefleet_kernel::{Facts, Need, Queue, Record, Said, Screen, Transcript};
 use serde_json::{Value, json};
 
@@ -27,7 +30,7 @@ impl Scene {
         let dir = stage.dir.join("repo");
         repository(&dir);
         // For the answers of the terminal
-        std::fs::create_dir(stage.home()).unwrap();
+        fs::create_dir(stage.home()).unwrap();
         stage.agent("pf-a", "idle 1");
         let goal = json!({
             "id": "a", "prompt": "x", "status": "running", "token": TOKEN, "started_at": DAY + 1000,
@@ -122,6 +125,64 @@ fn conditions_that_are_not_met() {
         .settings_for_rounds(&[("PEFLEET_REQUIRE_COMMIT", "0")]);
     write(&absolute, "");
     assert!(s.unmet().is_empty());
+}
+
+#[test]
+fn a_worker_has_to_say_whether_it_asks_something() {
+    let mut s = Scene::new();
+    // Where the cards are
+    s.settings.given = Some(Given {
+        environment: [("HOME".into(), s.stage.dir.to_path_buf().into())].into(),
+        executable: "pefleet".into(),
+        arguments: Vec::new(),
+        dir: s.stage.dir.to_path_buf(),
+    });
+    s.goal["step"] = json!(0);
+    s.goal["step_started_at"] = json!(900);
+    s.goal["steps"] = json!([{"name": "design", "prompt": "D"},
+        {"name": "decisions", "type": "gate", "only_if_asked": true}, {"name": "impl", "prompt": "I"}]);
+    let queue = json!({"version": 1, "goals": [s.goal]});
+    write(&s.stage.home().join("queue.json"), &queue.to_string());
+    let asks = |s: &Scene| s.facts(Need::Asks).asks.unwrap();
+    assert_eq!(asks(&s), Asks::Unsaid);
+    let unmet = s.unmet();
+    assert!(
+        matches!(&unmet[..], [one] if one.ends_with(" card --goal a --nothing-open")),
+        "{unmet:?}"
+    );
+
+    // With this, the goal stops there anyway.
+    s.goal["ask_person"] = json!(true);
+    assert!(s.unmet().is_empty());
+    s.goal["ask_person"] = Value::Null;
+
+    let cards = Cards::of(s.settings.given.as_ref()).unwrap();
+    let place = Place::of(&s.settings).unwrap();
+    let home = place.home.clone().unwrap();
+    let said = Nothing::of(&s.queue().goals()[0], home, None, 950).unwrap();
+    cards.lock(|| false).unwrap().write_nothing(&said).unwrap();
+    assert_eq!(asks(&s), Asks::Nothing);
+    assert!(s.unmet().is_empty());
+    // It was about the turn before.
+    s.goal["step_started_at"] = json!(960);
+    assert_eq!(asks(&s), Asks::Unsaid);
+    assert_eq!(s.unmet().len(), 1);
+
+    let card = Card {
+        stop: Stop::ahead(&s.queue().goals()[0]),
+        ..place.card("a", true, 970)
+    };
+    cards.lock(|| false).unwrap().write(&card).unwrap();
+    assert_eq!(asks(&s), Asks::Card);
+    assert!(s.unmet().is_empty());
+    // What nobody can read says nothing.
+    for file in fs::read_dir(s.stage.dir.join(".local/state/pefleet/cards")).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_some_and(|end| end == "json") {
+            write(&file, "{\"nothing_open\": tr");
+        }
+    }
+    assert_eq!(asks(&s), Asks::Unsaid);
 }
 
 #[test]

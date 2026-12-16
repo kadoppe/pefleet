@@ -129,6 +129,8 @@ pub enum Need {
     Head,
     /// [`crate::Facts::uncommitted`]
     Uncommitted,
+    /// [`crate::Facts::asks`]
+    Asks,
     /// The answer of the check at this position
     Check(usize),
     /// `arrived` of [`crate::Event::Recovered`]

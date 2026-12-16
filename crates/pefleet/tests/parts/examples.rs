@@ -111,7 +111,7 @@ fn every_example_makes_a_queue_that_is_valid() {
 
 /// The page says so, and people copy it. If the shipped pipeline changes, the copy has to follow.
 #[test]
-fn the_pipeline_on_the_page_is_full_trunk_with_one_more_gate() {
+fn the_pipeline_on_the_page_is_full_trunk_with_another_gate() {
     let all = examples();
     let mut blocks = all.iter().flat_map(|(_, blocks)| blocks);
     let file = blocks.find_map(|block| {
@@ -125,6 +125,11 @@ fn the_pipeline_on_the_page_is_full_trunk_with_one_more_gate() {
         (&"design-review".into(), &"gate".into())
     );
     let shipped = read(&root().join("pipelines/full-trunk.json"));
-    let shipped: Vec<Value> = serde_json::from_str(&shipped).unwrap();
+    let mut shipped: Vec<Value> = serde_json::from_str(&shipped).unwrap();
+    let gate = shipped.remove(2);
+    assert_eq!(
+        (&gate["name"], &gate["only_if_asked"]),
+        (&"decisions".into(), &true.into())
+    );
     assert_eq!(steps, shipped);
 }

@@ -95,6 +95,8 @@ pub struct CheckRun {
     pub lost: i64,
     /// A person knows that it runs on without its pefleet, long after its time.
     pub stuck: bool,
+    /// The gate after the step, if the worker had said when the checks began that nothing is open there
+    pub nothing_open: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

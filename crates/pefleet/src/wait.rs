@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Card;
 use pefleet_kernel::text::{AT_DIALOG, QUICK_DECISION, fmt_secs, one_line};
-use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
+use pefleet_kernel::{ForWhat, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::cards::{self, Cards, Place};
@@ -561,31 +561,33 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
 /// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first.
 fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     let event = |goal: &Goal| {
-        let (what, since) = goal.for_person()?;
-        let (event, text) = match what {
+        let needs = goal.for_person()?;
+        let (event, text) = match needs.why {
             // No event tells the end of an errand, so this has to say what comes after it.
-            ForPerson::Dialog if matches!(goal.status(), Status::Gate { .. }) => {
+            ForWhat::Dialog if needs.gate.is_some() => {
                 let gate = goal.step_label();
                 let text = format!(
                     "{AT_DIALOG}. After its errand, the goal still waits for a person at {gate}"
                 );
                 ("dialog", text)
             }
-            ForPerson::Dialog => ("dialog", AT_DIALOG.into()),
+            ForWhat::Dialog => ("dialog", AT_DIALOG.into()),
             // Also during an errand, for the same reason
-            ForPerson::Gate => {
+            ForWhat::Gate => {
                 let what = goal.gate_waits_for();
                 let text = format!("waiting for {what} at {}", goal.step_label());
                 ("gate", text)
             }
-            ForPerson::Park | ForPerson::Ready => {
+            ForWhat::Park | ForWhat::Ready => {
                 let reason = one_line(goal.text("park_reason").unwrap_or_default());
                 ("park", reason.trim_end().into())
             }
+            // The first call is about goals at a gate, parked or at a dialog. The log has told of these when they began.
+            ForWhat::Watch | ForWhat::Check => return None,
         };
-        let at = since.filter(|at| *at > 0).unwrap_or(now);
+        let at = needs.since.filter(|at| *at > 0).unwrap_or(now);
         Some(Event {
-            quick: what == ForPerson::Gate && goal.needs_quick_decision(),
+            quick: needs.why == ForWhat::Gate && needs.gate.is_some_and(|gate| gate.quick),
             ..Event::new(event, Some(goal.id()), at, text)
         })
     };

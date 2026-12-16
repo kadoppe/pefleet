@@ -87,6 +87,7 @@ Write what the yes covers. "Yes, but without the rule" is a yes to the rest.
 2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script, so **put every value into single quotes**, as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the second word as a command each time pefleet is called. `check` gives a hint for simple lines of this kind after its `OK`, and does not find all. If the value has a single quote itself, put the commands into a script. `settings.conf` in `.pefleet-project/` is the opposite: no quotes there.
 3. Commit only if the person wants that, and only these files, by name. Files for everybody count once they are committed on the base branch. Then the person allows them as in section 1.
 4. Run `pefleet check` and `pefleet doctor`. Repair what comes from you, and report the rest.
+5. If you have written rules or requests, and `pefleet help` lists `preview`, look at what a worker gets: `pefleet preview --pipeline NAME --step STEP`. It names the file of each part, and says if one takes the place of another. Files in `.pefleet-project/` are in it only once they are committed and allowed. Look for texts that contradict each other, because pefleet does not. If a file of yours replaces a shipped request, "What a worker reads" in the documentation says what it has to keep.
 
 ## 6. At the end
 
