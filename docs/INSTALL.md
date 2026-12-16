@@ -73,7 +73,7 @@ On Ubuntu and Debian, `~/.local/bin` gets into the `PATH` when you log in, if it
 
 With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one. With the archive on Linux, run its commands again.
 
-There can be a new version every day, made at night in Japan if something has changed that users notice. You need not take each one: skipping versions is fine, and [what is promised](STABILITY.md) holds across all of them. [CHANGELOG.md](../CHANGELOG.md) says at the beginning of a version if you have to do something, so look at the ones that you have skipped too.
+There can be a new version every day, usually only one, if something has changed that users notice. You need not take each one: skipping versions is fine, and [what is promised](STABILITY.md) holds across all of them. [CHANGELOG.md](../CHANGELOG.md) says at the beginning of a version if you have to do something, so look at the ones that you have skipped too.
 
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](OPERATING.md#when-a-goal-waits-for-a-person) at the next start.
 

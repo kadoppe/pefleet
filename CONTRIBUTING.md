@@ -266,14 +266,14 @@ There is no version if nothing is in `changelog.d/`, or if there was one on the 
 
 - `RELEASE_HOLD` is set.
 - People have to do something after the update. Read that section, and [start the workflow by hand](#starting-it-by-hand) with `read`. No night releases it before that.
-- The newest [real run](#real-runs-at-night) of this commit said no.
+- The newest [real run](#real-runs-at-night) of this commit said no. It asks only at the beginning, so a no that comes later stops nothing.
 - CI is not green, also after one repetition.
 - A release is unfinished.
 
 ### Before and after
 
 - **Before you push,** read the new files in `changelog.d/`, because they are the text of the release. `packaging/next-version.sh` prints the number that comes next, and with `--why`, what people have to do after the update. The headings decide [which number goes up](docs/STABILITY.md#which-number-goes-up), but never the first one. No release can do that yet, so 1.0 needs a change of `packaging/next-version.sh`.
-- **If you have changed a driver,** run `tests/real-run.sh` with that terminal before you push. At night, only tmux is tried. Commit the row that it prints to the table in `docs/TERMINALS.md`.
+- **If you have changed a driver,** run `cargo build --release` and then `tests/real-run.sh` with that terminal before you push, because at night only tmux is tried. Do not commit the row that it prints: it has the number of the last version. If you want it in the table, run `tests/nightly-real-run.sh` with the terminal after the push, and the release puts it there with the right number.
 - **In the morning,** run `git pull --no-rebase` before you push, because GitHub has commits that you do not have. If a file in `changelog.d/` has a conflict, it was released and then edited here: put only what is new into a new file. After the merge, `git diff origin/main -- CHANGELOG.md` has to be empty.
 - **To hear of new versions,** watch the releases of the repository on GitHub (*Watch → Custom → Releases*).
 
@@ -298,13 +298,15 @@ gh variable set RELEASE_HOLD --body "wait for the new driver"
 gh variable delete RELEASE_HOLD
 ```
 
-The workflow reads it at the beginning and once more before the landing. While it is set, each night ends with a mail that has your reason.
+The workflow reads it at the beginning and once more before the landing. While it is set, each run that has something to release fails, and its summary has your reason.
 
 ### If it stops
 
 The first line of the summary says why. Usually there is nothing to repair but the reason itself, and the next night begins anew. If a build or a test has failed, see the log of that job. Change nothing in `.github/workflows/` on GitHub while it runs: the release stops then, because GitHub lets no workflow release a commit whose workflows differ from those in `main`.
 
-**Only one state needs you:** `main` has the version, and it is not published. Open the run that the message names and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, publish the draft yourself, which is complete by then: `gh release edit v1.2.3 --draft=false --latest`.
+**If `main` has the version and it is not published,** no later night repairs that. Open the run that the summary names and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, publish the draft yourself, which is complete by then: `gh release edit v1.2.3 --draft=false --latest`. If the summary says that the version is published and something is wrong with `main` or the tag, do what it says there.
+
+The workflow pushes to `main` itself. If you protect that branch, allow it to. The commit of the version has no run of CI, because the workflow has tested it.
 
 ### The tap
 
@@ -339,7 +341,7 @@ Whoever has the version keeps it until there is a newer one: Homebrew does not g
 
    The commands for Linux in `docs/INSTALL.md` take the latest release, so they get the old one again.
 2. Start the workflow of [the tap](#the-tap) by hand, so that new installations with Homebrew get the old one too.
-3. Repair it or revert it on `main`, with a file in `changelog.d/`, and push. Then release that:
+3. Repair it or revert it on `main`, with a file in `changelog.d/`, and push. If you revert, keep the files in `crates/pefleet/tests/promised/` that the bad version brought, and what they promise: they are out, and CI fails without them. Then release that:
 
    ```bash
    gh variable delete RELEASE_HOLD
@@ -355,7 +357,7 @@ Whoever has the version keeps it until there is a newer one: Homebrew does not g
 | Answer | Status | What it means for a release |
 |---|---|---|
 | YES | `success`, with the row for `docs/TERMINALS.md` as its text | The release puts the row into the table, with its own number |
-| NO, and NO again five minutes later | `failure` | This commit is not released |
+| NO, and NO again five minutes later | `failure` | No release of this commit begins after that |
 | None, for example because something is missing, GitHub or the build failed, or the Mac slept meanwhile | None | Nothing. The table goes on showing an older version |
 
 A NO can also come from the trial itself, for example if the agent typed something that opened a dialog, if Claude Code has reached a limit of your plan, or if its service is down. The second try helps only if that is over soon. Otherwise, start the script again later: the newest status counts. A terminal with a YES for the same commit, the same version of the terminal and the same one of Claude Code is left out.
