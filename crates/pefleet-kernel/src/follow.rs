@@ -4,7 +4,7 @@
 
 use crate::config::Config;
 use crate::json::{self, get, int, items};
-use crate::queue::{Goal, Queue, only_reads};
+use crate::queue::{Goal, Queue, Reading};
 use crate::rules::strings;
 use crate::status::{Status, Time};
 use serde::{Deserialize, Serialize};
@@ -203,7 +203,7 @@ impl Goal {
     fn may_get_errand(&self, config: &Config, now: Time) -> bool {
         let moved = self.next_move(config).map(|known| known.since);
         let errands = items(self.get("errands")).iter();
-        let errands = errands.filter(|errand| !only_reads(errand));
+        let errands = errands.filter(|errand| Reading::of(errand).is_none());
         let ended = errands.filter_map(|errand| get(errand, "ended_at").as_i64());
         // It is set with each look, and an errand that waits for a resource stays there only as long as somebody looks.
         let waited = *self.get("errand_wait") == true;

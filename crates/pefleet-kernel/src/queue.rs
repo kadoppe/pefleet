@@ -248,6 +248,17 @@ const CARD_FAILED_KEYS: &[(&str, Type)] = &[
     ("why", Type::Text),
     ("commit", Type::Text),
 ];
+const QUESTION_WISH_KEYS: &[(&str, Type)] = &[
+    ("text", Type::Text),
+    ("at", Type::Number),
+    ("tried_at", Type::Number),
+];
+const QUESTION_FAILED_KEYS: &[(&str, Type)] = &[
+    ("at", Type::Number),
+    ("why", Type::Text),
+    ("text", Type::Text),
+    ("commit", Type::Text),
+];
 const FAILED_START_KEYS: &[(&str, Type)] = &[
     ("token", Type::Text),
     ("again_at", Type::Number),
@@ -347,6 +358,8 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("errands", Type::List(&[("key", Type::Text)])),
     ("card_wish", Type::Keys(CARD_WISH_KEYS)),
     ("card_failed", Type::Keys(CARD_FAILED_KEYS)),
+    ("question_wish", Type::Keys(QUESTION_WISH_KEYS)),
+    ("question_failed", Type::Keys(QUESTION_FAILED_KEYS)),
     ("feedback", Type::List(&[("step", Type::Text)])),
     (
         "instructions",
@@ -591,35 +604,67 @@ impl Goal {
     pub fn has_errand(&self) -> bool {
         !self.get("errand").is_null()
     }
+    /// What the worker reads the work for, if its errand leaves that as it is
+    pub fn reading(&self) -> Option<Reading> {
+        Reading::of(self.get("errand"))
+    }
     /// Does the worker write the card for the gate at which the goal is?
     pub fn writes_card(&self) -> bool {
-        is_about_card(self.get("errand"))
+        self.reading() == Some(Reading::Card)
+    }
+    /// Does it answer a question about the work?
+    pub fn answers_question(&self) -> bool {
+        self.reading() == Some(Reading::Question)
     }
     /// Is the worker on an errand that only reads the work? For most rules, the goal is at its gate then as without one.
     pub fn only_reads(&self) -> bool {
-        only_reads(self.get("errand"))
+        self.reading().is_some()
     }
     /// Is the worker on an errand that can change the work?
     pub fn has_repair(&self) -> bool {
         self.has_errand() && !self.only_reads()
     }
-    /// Since when somebody wants a card for this gate that no worker has been asked for so far
-    pub fn card_wished(&self) -> Option<Time> {
-        let at = get(self.get("card_wish"), "at").as_i64();
+    /// Since when somebody wants this at the gate, and no worker has been asked for it so far
+    pub fn wished(&self, reading: Reading) -> Option<Time> {
+        let at = get(self.get(reading.wish()), "at").as_i64();
         at.filter(|_| matches!(self.status(), Status::Gate { .. }))
+    }
+    pub fn card_wished(&self) -> Option<Time> {
+        self.wished(Reading::Card)
+    }
+    pub fn question_wished(&self) -> Option<Time> {
+        self.wished(Reading::Question)
     }
     /// Is a card about older work to be replaced too?
     pub fn wants_new_card(&self) -> bool {
         *get(self.get("card_wish"), "again") == true
     }
-    /// Is it still open whether an errand for the card that has failed has changed the work?
-    pub fn card_left_work(&self) -> bool {
-        self.card_failure().is_some() && !get(self.get("card_failed"), "commit").is_null()
+    /// Is it still open whether an errand of this kind that has failed has changed the work?
+    pub fn has_left_work(&self, reading: Reading) -> bool {
+        self.failure(reading).is_some() && !get(self.get(reading.failed()), "commit").is_null()
     }
     /// When and why the worker has written no card although somebody wanted one, unless it is asked for again
     pub fn card_failure(&self) -> Option<(Time, &str)> {
-        let failed = self.get("card_failed");
-        let is_over = self.card_wished().is_some() || self.writes_card();
+        self.failure(Reading::Card)
+    }
+    /// When and why the last question at this gate has got no answer, unless there is another one by now
+    pub fn question_failure(&self) -> Option<(Time, &str)> {
+        self.failure(Reading::Question)
+    }
+    /// The question at this gate that waits for the worker, that it is at, or that has got no answer
+    pub fn question(&self) -> Option<&str> {
+        let key = match self.question_wished() {
+            Some(_) => Reading::Question.wish(),
+            None if self.answers_question() => "errand",
+            None => self
+                .question_failure()
+                .map(|_| Reading::Question.failed())?,
+        };
+        get(self.get(key), "text").as_str()
+    }
+    fn failure(&self, reading: Reading) -> Option<(Time, &str)> {
+        let failed = self.get(reading.failed());
+        let is_over = self.wished(reading).is_some() || self.reading() == Some(reading);
         let here = matches!(self.status(), Status::Gate { .. }) && !is_over;
         let why = get(failed, "why").as_str().filter(|_| here)?;
         Some((int(get(failed, "at")), why))
@@ -874,16 +919,48 @@ impl Goal {
     }
 }
 
-/// Is this errand, or this entry of `errands`, about a card? The name of its watcher does not say so, because a program can
-/// have the same one.
-fn is_about_card(errand: &Value) -> bool {
-    get(errand, "kind") == CARD
+/// What an errand is for that leaves the work as it is. It needs no resources and no checks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reading {
+    /// The card for the gate
+    #[default]
+    Card,
+    /// The answer to a question of whoever decides there
+    Question,
 }
-/// Does this errand, or this entry of `errands`, leave the work as it is? Then it needs no resources and no checks.
-pub(crate) fn only_reads(errand: &Value) -> bool {
-    is_about_card(errand)
+
+impl Reading {
+    /// A question comes first, because somebody waits for the answer.
+    pub const ALL: [Reading; 2] = [Reading::Question, Reading::Card];
+
+    /// Of this errand, or of this entry of `errands`. The name of its watcher does not say so, because a program can have
+    /// the same one.
+    pub(crate) fn of(errand: &Value) -> Option<Reading> {
+        let kind = get(errand, "kind").as_str()?;
+        Reading::ALL.into_iter().find(|it| it.kind() == kind)
+    }
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            Reading::Card => "card",
+            Reading::Question => "question",
+        }
+    }
+    /// The key of a goal with what somebody has asked for
+    pub(crate) fn wish(self) -> &'static str {
+        match self {
+            Reading::Card => "card_wish",
+            Reading::Question => "question_wish",
+        }
+    }
+    /// The key of a goal that says why nothing has come of it
+    pub(crate) fn failed(self) -> &'static str {
+        match self {
+            Reading::Card => "card_failed",
+            Reading::Question => "question_failed",
+        }
+    }
 }
-pub(crate) const CARD: &str = "card";
 
 pub(crate) fn object_at<'a>(map: &'a mut Map, key: &str) -> &'a mut Map {
     let value = map.entry(key).or_insert(Value::Null);

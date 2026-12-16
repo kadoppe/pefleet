@@ -1,0 +1,349 @@
+[
+  {
+    "name": "somebody asks: the goal stays where it is, and the next round sends it. Blanks around it do not count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "\n Why is it\nlike that? \n", "by": {"source": "human", "via": "cli"}},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 10000}}}},
+    "do": [{"log": "INFO a: its worker was asked: Why is it like that?"}],
+    "own": true
+  },
+  {
+    "name": "asked in `inbox`: the same, but nobody who gave a command hears of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "inbox", "via": "verdict:inbox-a-1000.json"}, "stop": {"gate": "look", "since": 1000}},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 10000}}}},
+    "do": [{"log": "INFO a: its worker was asked: Why is it like that?"}],
+    "own": false
+  },
+  {
+    "name": "asked in `inbox` at an earlier stop",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "inbox", "via": "verdict:inbox-a-1000.json"}, "stop": {"gate": "look", "since": 999}},
+    "refuse": {"kind": "no", "text": "outdated verdict (not for the current stop of a)"}
+  },
+  {
+    "name": "a follower asks nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "f", "via": "follower"}},
+    "refuse": {"kind": "no", "text": "only a person asks the worker something"}
+  },
+  {
+    "name": "the goal is not at a gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "step": 0, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "a is not waiting at a gate, and only there its worker can be asked something"}
+  },
+  {
+    "name": "without a question",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": " \n", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "there is no question"}
+  },
+  {
+    "name": "a question that is too long is not cut",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "the question has 4001 characters, at most 4000"}
+  },
+  {
+    "name": "the settings allow no errands",
+    "config": {"max_errands": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "PEFLEET_MAX_ERRANDS is 0, so no worker gets an errand"}
+  },
+  {
+    "name": "a second question before the first is sent",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "And this?", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "the worker of a has another question to answer first, so nothing was asked"}
+  },
+  {
+    "name": "a second question while the first is answered",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "And this?", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "the worker of a has another question to answer first, so nothing was asked"}
+  },
+  {
+    "name": "a question while the card is written: it waits",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "errand": {"kind": "card", "watcher": "pefleet", "key": "card:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card"}], "started_at": 9900, "nudges": 0}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "human", "via": "cli"}},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 10000}}}},
+    "do": [{"log": "INFO a: its worker was asked: Why is it like that?"}]
+  },
+  {
+    "name": "asked again after the last one got no answer: the old reason goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_failed": {"at": 9000, "why": "x", "text": "Old?"}}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "human", "via": "cli"}},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 10000}}, "unset": ["question_failed"]}},
+    "do": [{"log": "INFO a: its worker was asked: Why is it like that?"}]
+  },
+  {
+    "name": "the worker is free: it gets the question. What the gate warns of and when its watchers looked stay as they are",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "question"}]}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (question): Why is it like that?"}, {"send": {"goal": "a", "what": "errand", "text": "Why is it\nlike that?"}}],
+    "own": false
+  },
+  {
+    "name": "a card is wanted too: that wish stays, and waits for the errand now and not for a busy worker",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}, "card_wish": {"at": 8000, "tried_at": 8500}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "question"}], "card_wish": {"at": 8000}}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (question): Why is it like that?"}, {"send": {"goal": "a", "what": "errand", "text": "Why is it\nlike that?"}}]
+  },
+  {
+    "name": "it needs no resources: another goal has those of the last step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "t9", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "question"}]}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (question): Why is it like that?"}, {"send": {"goal": "a", "what": "errand", "text": "Why is it\nlike that?"}}]
+  },
+  {
+    "name": "as many errands as allowed are under way: the question waits",
+    "config": {"max_errands": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000, "tried_at": 9500}},
+        {"id": "b", "prompt": "do b", "status": "gate", "step": 0, "steps": [{"name": "look", "type": "gate"}], "token": "t9", "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990}, "errands": [{"key": "k"}]}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 9000}}}},
+    "do": []
+  },
+  {
+    "name": "the worker is busy: the next round tries again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "working", "record": "none"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"question_wish": {"text": "Why is it\nlike that?", "at": 9000, "tried_at": 10000}}}},
+    "do": []
+  },
+  {
+    "name": "the worker has been busy for longer than a request may take",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 1000, "tried_at": 6000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "working", "record": "none"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"question_failed": {"at": 10000, "why": "its worker is busy, for 1h06m now", "text": "Why is it\nlike that?"}}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no answer: its worker is busy, for 1h06m now"}, {"notify": {"title": "pefleet: no answer about a", "body": "its worker is busy, for 1h06m now"}}]
+  },
+  {
+    "name": "the worker is at a dialog: nobody can type there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "blocked"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"question_failed": {"at": 10000, "why": "the agent is waiting for an approval or an answer", "text": "Why is it\nlike that?"}}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no answer: the agent is waiting for an approval or an answer"}, {"notify": {"title": "pefleet: no answer about a", "body": "the agent is waiting for an approval or an answer"}}]
+  },
+  {
+    "name": "the worker is gone, and the settings allow no new one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "gone"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"question_failed": {"at": 10000, "why": "its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one", "text": "Why is it\nlike that?"}}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no answer: its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one"}, {"notify": {"title": "pefleet: no answer about a", "body": "its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one"}}]
+  },
+  {
+    "name": "the worker is gone, and a new one may start",
+    "config": {"errand_new_worker": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "gone", "uncommitted": 0, "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"token": "t2", "started_at": 10000, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 10000, "sender": 77, "sent_at": null, "launched_at": null}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 10000, "kind": "question", "new_worker": true}], "new_worker": true}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: from pefleet (question): Why is it like that?"}, {"log": "INFO a: its worker is gone, so a new one starts for this errand"}, {"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a new worker would speak about what is not finished",
+    "config": {"errand_new_worker": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "put_question", "goal": "a", "facts": {"worker": "gone", "uncommitted": 2, "commit": "abc"}, "token": "t2", "sender": 77},
+    "change": {"a": {"set": {"question_failed": {"at": 10000, "why": "its worker is gone, and its worktree has uncommitted changes (2). Commit or remove them, and then ask again", "text": "Why is it\nlike that?"}}, "unset": ["question_wish"]}},
+    "do": [{"log": "ERRAND a: failed: no answer: its worker is gone, and its worktree has uncommitted changes (2). Commit or remove them, and then ask again"}, {"notify": {"title": "pefleet: no answer about a", "body": "its worker is gone, and its worktree has uncommitted changes (2). Commit or remove them, and then ask again"}}]
+  },
+  {
+    "name": "the answer is there: no check runs, and the goal is where it was",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}, "token": "t3"},
+    "change": {"a": {"set": {"errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question", "result": "done", "ended_at": 10000}]}, "unset": ["errand", "nudges"]}},
+    "do": [{"log": "ERRAND a: done"}, {"log": "REPLY a: its worker has answered"}, {"notify": {"title": "pefleet: the worker of a has answered", "body": "Why is it like that?"}}]
+  },
+  {
+    "name": "the branch has moved meanwhile: a person hears of it, and the goal has arrived nowhere",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "def"}, "token": "t3"},
+    "change": {"a": {"set": {"errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question", "result": "done", "ended_at": 10000}]}, "unset": ["errand", "nudges"]}},
+    "do": [{"log": "ERRAND a: done"}, {"log": "REPLY a: its worker has answered"}, {"notify": {"title": "pefleet: the worker of a has answered", "body": "Why is it like that?"}}, {"log": "WARN a: its branch has moved from abc to def while its worker was to answer a question, which should change nothing. Look at what is new before you approve"}, {"notify": {"title": "pefleet: the work of a has changed", "body": "its branch has moved from abc to def while its worker was to answer a question, which should change nothing. Look at what is new before you approve"}}]
+  },
+  {
+    "name": "a second declaration without an answer: the errand has failed, and no watcher gets a note",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 1, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": ["there is no answer yet"], "commit": "abc"}, "token": "t3"},
+    "change": {"a": {"set": {"errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question", "result": "failed", "ended_at": 10000, "why": "declared completion without meeting the conditions: there is no answer yet "}], "question_failed": {"at": 10000, "why": "declared completion without meeting the conditions: there is no answer yet ", "text": "Why is it\nlike that?", "commit": "abc"}}, "unset": ["errand", "nudges"]}},
+    "do": [{"log": "ERRAND a: failed: no answer: declared completion without meeting the conditions: there is no answer yet "}, {"notify": {"title": "pefleet: no answer about a", "body": "declared completion without meeting the conditions: there is no answer yet "}}]
+  },
+  {
+    "name": "a person cannot approve before the answer is there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "the worker of a is answering a question about the work. Approve when it has ended (see list), or reject to cancel it"}
+  },
+  {
+    "name": "a yes from outside waits for the answer",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "tool", "via": "verdict:x.json"}, "stop": {"gate": "look", "since": 1000}},
+    "refuse": {"kind": "wait", "text": "the worker of a is answering a question about the work. Approve when it has ended (see list), or reject to cancel it"}
+  },
+  {
+    "name": "approved before the question was sent: it goes with the stop",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "change": {"a": {"set": {"status": "waiting", "step": 2, "reserved": false, "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}], "reached": {"look": {"at": 1000, "commit": "abc"}, "two": {"at": 10000, "commit": "abc"}}}, "unset": ["gate_since", "question_wish", "watched_at"]}},
+    "do": [{"log": "APPROVE a: approved 2/3 look"}, {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}]
+  },
+  {
+    "name": "an errand has failed, and the branch has moved: a person hears of it once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_failed": {"at": 9000, "why": "x", "text": "Why is it\nlike that?", "commit": "abc"}}
+      ]
+    },
+    "event": {"type": "card_left", "goal": "a", "kind": "question", "commit": "def"},
+    "change": {"a": {"set": {"question_failed": {"at": 9000, "why": "x", "text": "Why is it\nlike that?"}}}},
+    "do": [{"log": "WARN a: its branch has moved from abc to def while its worker was to answer a question, which should change nothing. Look at what is new before you approve"}, {"notify": {"title": "pefleet: the work of a has changed", "body": "its branch has moved from abc to def while its worker was to answer a question, which should change nothing. Look at what is new before you approve"}}]
+  }
+]

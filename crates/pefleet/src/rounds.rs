@@ -350,7 +350,10 @@ impl Engine {
     /// Has an errand for a card that has failed changed the work? If git does not answer, the next round asks again.
     fn compare_work(&self, id: &str) -> Chain<()> {
         let queue = self.read()?;
-        let Some(goal) = queue.goal(id).filter(|goal| goal.card_left_work()) else {
+        let Some(goal) = queue
+            .goal(id)
+            .filter(|goal| goal.has_left_work(Reading::Card))
+        else {
             return Ok(());
         };
         let Ok(commit) = facts::commit_of_work(&self.settings, goal) else {
