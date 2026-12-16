@@ -17,7 +17,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::review::Look;
+use pefleet_kernel::cards::Stop;
+use pefleet_kernel::review::{Change, Finished, Look, Part, Reviews};
 use pefleet_kernel::{Goal, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Value};
@@ -157,21 +158,41 @@ pub fn subject(
 }
 
 fn change(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Option<Subject>, String> {
+    match compared(settings, goal, base)? {
+        Compared::Change(change) => Ok(Some(change)),
+        Compared::NoBase { branch, .. } if let Some(base) = base => {
+            Err(format!("{base} and {branch} have no commit in common"))
+        }
+        Compared::NoBase { .. } | Compared::Nothing => Ok(None),
+    }
+}
+
+/// What the branch of a goal has that the one it goes to does not have
+enum Compared {
+    Nothing,
+    Change(Subject),
+    /// There is a branch, but nobody knows what to compare it with.
+    NoBase {
+        branch: String,
+        to: String,
+    },
+}
+
+/// Fails if git does not answer.
+fn compared(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Compared, String> {
     let (Some(branch), Some(worktree)) = (goal.text("branch"), goal.text("worktree")) else {
-        return Ok(None);
+        return Ok(Compared::Nothing);
     };
     let own = goal
         .text("target")
         .map(|target| format!("refs/heads/{target}"));
-    let Some(since) = base.map(String::from).or(own) else {
-        return Ok(None);
-    };
-    if since.starts_with('-') {
+    let since = base.map(String::from).or(own);
+    if let Some(since) = since.as_ref().filter(|since| since.starts_with('-')) {
         return Err(format!("{since} is no branch"));
     }
     let to = facts::hear_branch_tip(settings, goal)?;
     if to.is_empty() {
-        return Ok(None);
+        return Ok(Compared::Nothing);
     }
     let git = settings.git_for_questions();
     let dir = goal.text("repo").unwrap_or(worktree);
@@ -179,21 +200,21 @@ fn change(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Option
         git: &git,
         dir: Path::new(dir),
     };
-    let from = repo.merge_base(&since, &to);
+    let from = since.and_then(|since| repo.merge_base(&since, &to));
     if git.was_silent() {
         return Err("git does not answer".into());
     }
-    match from {
-        Some(from) if from == to => Ok(None),
-        Some(from) => Ok(Some(Subject {
-            branch: branch.into(),
+    let branch = branch.into();
+    Ok(match from {
+        Some(from) if from == to => Compared::Nothing,
+        Some(from) => Compared::Change(Subject {
+            branch,
             from,
             to,
             ..Subject::default()
-        })),
-        None if base.is_some() => Err(format!("{since} and {branch} have no commit in common")),
-        None => Ok(None),
-    }
+        }),
+        None => Compared::NoBase { branch, to },
+    })
 }
 
 /// How the work is that reviews of a goal are about
@@ -512,6 +533,118 @@ pub fn to_show(reviews: &[Review]) -> Vec<&Review> {
         wait.contains(&&*review.dir) || is_last && !review.ended(How::Left)
     });
     shown.map(|(_, review)| review).collect()
+}
+
+/// What is known about the reviews at the present stop of a goal, for the kernel, which judges it
+pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
+    let mut known = Reviews {
+        change: Change::Some,
+        has_tool: !settings.review_tool().is_empty(),
+        whole: None,
+        parts: Vec::new(),
+    };
+    let (from, to) = match compared(settings, goal, None) {
+        Ok(Compared::Change(change)) => (Some(change.from), change.to),
+        Ok(Compared::NoBase { to, .. }) => (None, to),
+        Ok(Compared::Nothing) => {
+            known.change = Change::Nothing;
+            return known;
+        }
+        Err(_) => {
+            known.change = Change::Silent;
+            return known;
+        }
+    };
+    if from.is_none() {
+        known.change = Change::NoBase;
+    }
+    let (gate, Some(since)) = (goal.step_name(), Stop::of(goal).and_then(|stop| stop.since)) else {
+        return known;
+    };
+    let at = At {
+        goal: goal.id(),
+        gate: &gate,
+        since,
+    };
+    let all = of_stop(settings, at);
+    let commented = with_comments(&all);
+    let finished = |review: &Review| Finished {
+        tool: review.record.tool.clone(),
+        commit: review.record.subject.to.clone(),
+        comments: commented.iter().any(|other| other.dir == review.dir),
+    };
+    let is_done = |review: &&Review| {
+        let is_finished = review.ended(How::Comments) || review.ended(How::Nothing);
+        is_finished && review.record.subject.is_change()
+    };
+    let done: Vec<&Review> = all.iter().filter(is_done).collect();
+    let (parts, whole): (Vec<&Review>, Vec<&Review>) = done
+        .iter()
+        .partition(|review| review.record.subject.part.is_some());
+    // With another base, it can have shown less. Its comments count all the same.
+    let is_whole = |review: &&&Review| {
+        let shown = &review.record.subject;
+        shown.to != to || from.as_ref().is_none_or(|from| *from == shown.from)
+    };
+    let has_comments =
+        |review: &&&Review| review.record.subject.to == to && finished(review).comments;
+    let last = whole.iter().rev().find(has_comments);
+    let last = last.or_else(|| whole.iter().rev().find(is_whole));
+    known.whole = last.map(|review| finished(review));
+    let is_enough = |it: &Finished| it.commit == to && !it.comments;
+    known.parts = match known.whole.as_ref().is_some_and(is_enough) {
+        _ if parts.is_empty() => Vec::new(),
+        true => commented_parts(settings, goal, &parts, finished),
+        // Without them, the whole can still be reviewed.
+        false => self::parts(settings, goal)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|part| {
+                let same = |review: &&&Review| {
+                    let shown = &review.record.subject;
+                    shown.part == part.part && (shown.to != part.to || shown.from == part.from)
+                };
+                Part {
+                    review: parts.iter().rev().find(same).map(|review| finished(review)),
+                    name: part.part.unwrap_or_default(),
+                    commit: part.to,
+                }
+            })
+            .collect(),
+    };
+    known
+}
+
+/// The parts with comments, with the commit at which each is now. That needs only git.
+fn commented_parts(
+    settings: &Settings,
+    goal: &Goal,
+    parts: &[&Review],
+    finished: impl Fn(&Review) -> Finished,
+) -> Vec<Part> {
+    let git = settings.git_for_questions();
+    let dir = goal
+        .text("repo")
+        .or(goal.text("worktree"))
+        .unwrap_or_default();
+    let repo = Repo {
+        git: &git,
+        dir: Path::new(dir),
+    };
+    let commented = parts.iter().map(|review| (review, finished(review)));
+    let commented = commented.filter(|(_, review)| review.comments);
+    commented
+        .map(|(review, finished)| {
+            let shown = &review.record.subject;
+            // If nobody knows where it is, the comments count.
+            let tip = repo.hear_branch_tip(&shown.branch).ok().flatten();
+            Part {
+                name: shown.part.clone().unwrap_or_default(),
+                commit: tip.unwrap_or_else(|| shown.to.clone()),
+                review: Some(finished),
+            }
+        })
+        .collect()
 }
 
 /// What these reviews say, for the worker

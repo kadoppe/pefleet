@@ -1,0 +1,1193 @@
+[
+  {
+    "name": "without the setting and the key, nobody looks for a review",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the gate says that it needs a review",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "needs_review": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "the setting says it for all gates at which a person looks at a change",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "the gate says that it needs none, whatever the setting says",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "needs_review": false},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the setting leaves a quick decision alone",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "quick_decision": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the setting leaves a gate for questions alone",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "only_if_asked": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the setting leaves a second gate for the same work alone",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "seen", "type": "gate"},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 3,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 3/4 look"},
+      {"reply": "a: the next round starts step 4/4 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "but with the key, a second gate needs a review too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "seen", "type": "gate"},
+            {"name": "look", "type": "gate", "needs_review": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "the caller has to say what it knows about reviews",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "refuse": {"kind": "need", "fact": "reviews"}
+  },
+  {
+    "name": "a finished review without comments of this commit is enough",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true, "whole": {"tool": "crit", "commit": "new4567890"}}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "human",
+              "via": "cli",
+              "reviewed": {"tool": "crit", "commit": "new4567890"}
+            }
+          ],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "one of an older commit is not",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true, "whole": {"tool": "crit", "commit": "old1234567"}}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: the review in crit was of old1234, and the branch is at new4567, so it has to be looked at again. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "one with comments is not",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true, "whole": {"tool": "crit", "commit": "new4567890", "comments": true}}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "every part of a split goal has a finished review",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {
+        "change": "some",
+        "has_tool": true,
+        "parts": [
+          {"name": "api", "commit": "aaa", "review": {"tool": "crit", "commit": "aaa"}},
+          {"name": "ui", "commit": "bbb", "review": {"tool": "crit", "commit": "bbb"}}
+        ]
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "human",
+              "via": "cli",
+              "reviewed": {"tool": "crit", "commit": "new4567890"}
+            }
+          ],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "some parts have none, or one of an older commit",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {
+        "change": "some",
+        "has_tool": true,
+        "parts": [
+          {"name": "api", "commit": "aaa", "review": {"tool": "crit", "commit": "aaa"}},
+          {"name": "ui", "commit": "new4567890"},
+          {"name": "docs", "commit": "ccc", "review": {"tool": "crit", "commit": "bbb"}}
+        ]
+      }
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: these parts have no finished review: ui, docs. Open each with --part NAME, or the whole: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "comments on a part count also if the whole was reviewed without one",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {
+        "change": "some",
+        "has_tool": true,
+        "whole": {"tool": "crit", "commit": "new4567890"},
+        "parts": [{"name": "api", "commit": "aaa", "review": {"tool": "crit", "commit": "aaa", "comments": true}}]
+      }
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "comments on an older part do not",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {
+        "change": "some",
+        "has_tool": true,
+        "whole": {"tool": "crit", "commit": "new4567890"},
+        "parts": [{"name": "api", "commit": "bbb", "review": {"tool": "crit", "commit": "aaa", "comments": true}}]
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "human",
+              "via": "cli",
+              "reviewed": {"tool": "crit", "commit": "new4567890"}
+            }
+          ],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "comments on the whole count also if every part was reviewed",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {
+        "change": "some",
+        "has_tool": true,
+        "whole": {"tool": "crit", "commit": "new4567890", "comments": true},
+        "parts": [{"name": "api", "commit": "aaa", "review": {"tool": "crit", "commit": "aaa"}}]
+      }
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "a goal that has changed nothing needs no review",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "nothing", "has_tool": true}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "without a base, the person has to name one",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "no_base", "has_tool": true}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a --base REF. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "without a tool, it says what is missing",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": false}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a, once PEFLEET_REVIEW_TOOL names a review tool. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "if git is silent, a command is refused",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "silent", "has_tool": true}
+    },
+    "refuse": {"kind": "no", "text": "a needs a finished review, and git does not say what there is to review. Try again"}
+  },
+  {
+    "name": "if git is silent, a verdict is tried again",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "inbox", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "silent", "has_tool": true},
+      "stop": {"gate": "look", "since": 1000, "commit": "new4567890"}
+    },
+    "refuse": {"kind": "wait", "text": "a needs a finished review, and git does not say what there is to review. Try again"}
+  },
+  {
+    "name": "a person can go on without a review, and that is written down",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true},
+      "without_review": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli", "without_review": true}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look without a review at new4567"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "without_review says nothing if the review is there",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true, "whole": {"tool": "crit", "commit": "new4567890"}},
+      "without_review": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "human",
+              "via": "cli",
+              "reviewed": {"tool": "crit", "commit": "new4567890"}
+            }
+          ],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: --without-review was not needed, so nothing is written down about it"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a verdict cannot go on without a review",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "inbox", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true},
+      "stop": {"gate": "look", "since": 1000, "commit": "new4567890"},
+      "without_review": true
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "what a person answers in inbox is no review",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "inbox", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true},
+      "stop": {"gate": "look", "since": 1000, "commit": "new4567890"}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "but it counts after one",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "inbox", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true, "whole": {"tool": "crit", "commit": "new4567890"}},
+      "stop": {"gate": "look", "since": 1000, "commit": "new4567890"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "inbox",
+              "via": "verdict:x.json",
+              "reviewed": {"tool": "crit", "commit": "new4567890"}
+            }
+          ],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [{"log": "VERDICT a: approved gate look (by inbox, x.json)"}]
+  },
+  {
+    "name": "the verdict of another program is the finished review",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "web", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true},
+      "stop": {"gate": "look", "since": 1000, "commit": "new4567890"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "web",
+              "via": "verdict:x.json",
+              "reviewed": {"tool": "web", "commit": "new4567890"}
+            }
+          ],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [{"log": "VERDICT a: approved gate look (by web, x.json)"}]
+  },
+  {
+    "name": "but not if it names no commit",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "web", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true},
+      "stop": {"gate": "look", "since": 1000}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "the gate needs a finished review, and the verdict does not name both its source and the commit that was reviewed. a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "nor if it names no source",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "unknown", "via": "verdict:x.json"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true},
+      "stop": {"gate": "look", "since": 1000, "commit": "new4567890"}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "the gate needs a finished review, and the verdict does not name both its source and the commit that was reviewed. a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "what is merged needs no review any more",
+    "now": 10000,
+    "config": {"needs_review": true, "follows": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "next_move": {"next": "over", "text": "merged", "commit": "new4567890", "since": 1, "at": 1, "gate_since": 1000}
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "new4567890"}}
+        },
+        "unset": ["gate_since", "next_move"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "but what came after the merge does",
+    "now": 10000,
+    "config": {"needs_review": true, "follows": true},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "next_move": {"next": "over", "text": "merged", "commit": "old1234567", "since": 1, "at": 1, "gate_since": 1000}
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "new4567890",
+      "reviews": {"change": "some", "has_tool": true}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+    }
+  },
+  {
+    "name": "a rejection needs no review",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "needs_review": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}, "commit": "new4567890"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 0,
+          "turned_down": "new4567890",
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "reserved": false,
+          "nudges": 0
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "done asks for no review, but says so",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "needs_review": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": []}},
+    "do": [
+      {"reply": "a: its gate look needs a finished review, and done does not ask for one"},
+      {"log": "MARK a: set to done by a person, at look, which needs a finished review"}
+    ]
+  }
+]

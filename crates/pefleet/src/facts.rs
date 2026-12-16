@@ -304,7 +304,9 @@ pub fn supply(
         }
         Need::Dir => facts.dir = Some(has_dir(settings, goal)),
         Need::Asks => facts.asks = Some(asks(settings, goal)),
-        Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
+        Need::Check(_) | Need::Arrival | Need::Reviews => {
+            return Err(format!("{need:?} is no fact"));
+        }
     }
     Ok(())
 }

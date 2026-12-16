@@ -229,11 +229,21 @@ pub fn decide(
             text,
             stop,
             commit,
+            reviews,
+            without_review,
         } => {
             if by.kind() == By::Person {
                 work.unmoved_for_person(goal, seen.as_ref())?;
             }
-            work.approve(goal, text, by, stop.as_ref(), commit)?
+            work.approve(&person::Approval {
+                id: goal,
+                said: text,
+                by,
+                stop: stop.as_ref(),
+                commit,
+                reviews: reviews.as_ref(),
+                without_review: *without_review,
+            })?
         }
         Event::Reject {
             goal,

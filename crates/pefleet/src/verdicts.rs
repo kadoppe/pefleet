@@ -15,8 +15,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use pefleet_kernel::event::Stop;
+use pefleet_kernel::event::{INBOX, Stop, UNKNOWN};
 use pefleet_kernel::json::Map;
+use pefleet_kernel::review::Change;
 use pefleet_kernel::{Event, Kind, Origin, Queue, Refusal, Time, decide};
 use serde_json::{Deserializer, Value, json};
 
@@ -24,6 +25,7 @@ use crate::chain::{Chain, Halt, contain};
 use crate::drivers::git::is_full;
 use crate::engine::{Engine, local_time, now};
 use crate::facts::{self, At};
+use crate::reviews;
 use crate::store::{self, is_alive};
 
 /// Process all verdicts in the directory.
@@ -139,6 +141,18 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
                 }
             }
             _ => {}
+        }
+        if let Event::Approve { goal, reviews, .. } = &mut event
+            && let Some(goal) = queue.goal(goal)
+            && goal.needs_review(&engine.settings.kernel)
+        {
+            let known = reviews::known(&engine.settings, goal);
+            if known.change == Change::Silent {
+                engine.log(&format!(
+                    "WARN the verdict {name} has to wait: git does not answer"
+                ));
+            }
+            *reviews = Some(known);
         }
         // Whatever else is against it goes first.
         if has_other_files(engine, &queue, &event, &claimed)
@@ -270,7 +284,7 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
         return Err("commit is not the full name of a commit, in lower case");
     }
     let by = Origin {
-        source: source.unwrap_or_else(|| "unknown".into()),
+        source: source.unwrap_or_else(|| UNKNOWN.into()),
         via: format!("verdict:{name}"),
     };
     let since = at("since").clone();
@@ -287,6 +301,8 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             text: String::new(),
             stop,
             commit: String::new(),
+            reviews: None,
+            without_review: false,
         },
         Verdict::Ask => Event::AskWorker {
             goal,
@@ -454,9 +470,6 @@ fn own(file: &Path) -> Option<Own> {
         at,
     })
 }
-
-/// The `source` of what the person has answered in the view
-const INBOX: &str = "inbox";
 
 /// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err`
 /// the text goes to its worker. The caller has made sure that nobody else answers in `inbox` at this moment.

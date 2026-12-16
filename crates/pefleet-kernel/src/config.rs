@@ -41,6 +41,8 @@ pub struct Config {
     pub follows: bool,
     /// Does a gate open by itself once the follower says that nothing more will happen there?
     pub follow_approves: bool,
+    /// Does only a finished review open the gates at which a person looks at a change? A gate can say otherwise for itself.
+    pub needs_review: bool,
 }
 
 impl Default for Config {
@@ -68,6 +70,7 @@ impl Default for Config {
             goal_state: String::new(),
             follows: false,
             follow_approves: false,
+            needs_review: false,
         }
     }
 }

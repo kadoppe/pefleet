@@ -43,7 +43,8 @@ pub fn usage() -> String {
 }
 
 const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
-const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
+const APPROVE_USAGE: &str =
+    "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const CLEAN_USAGE: &str = "usage: clean [id...]";
@@ -1126,15 +1127,22 @@ fn by_cli() -> Origin {
 /// a second goal.
 const TELL: &str = "--tell";
 
+/// The way around a gate that needs a finished review. The approval says that it was used.
+const WITHOUT_REVIEW: &str = "--without-review";
+
+/// What comes with an approval
+struct Told<'a> {
+    here: Option<&'a str>,
+    from_file: Option<&'a str>,
+    without_review: bool,
+}
+
 /// The text for the next step of a goal whose gate is approved, and the file to read one from, as far as they are given.
 /// `words` are all of the command, from the ID on.
-fn more_to_tell<'a>(
-    settings: &Settings,
-    words: &[&'a str],
-) -> Result<(Option<&'a str>, Option<&'a str>), Failure> {
+fn more_to_tell<'a>(settings: &Settings, words: &[&'a str]) -> Result<Told<'a>, Failure> {
     let (_, options) = until_option(&words[1..]);
     let mut options = Options::of(options, APPROVE_USAGE);
-    let (mut told_here, mut from_file) = (None, None);
+    let (mut told_here, mut from_file, mut without_review) = (None, None, false);
     while let Some(option) = options.pop() {
         match option {
             TELL => {
@@ -1150,10 +1158,15 @@ fn more_to_tell<'a>(
                 need_one_text(settings, &before, text, rest, "text")?;
             }
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
+            WITHOUT_REVIEW => without_review = options.flag(option)?,
             _ => return options.unknown(option),
         }
     }
-    Ok((told_here, from_file))
+    Ok(Told {
+        here: told_here,
+        from_file,
+        without_review,
+    })
 }
 
 fn approve(engine: &Engine, words: &[&str]) -> Done {
@@ -1165,7 +1178,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
         false => words,
     };
     let id = only_id(engine, "approve", alone, APPROVE_USAGE)?;
-    let (told_here, from_file) = more_to_tell(&engine.settings, words)?;
+    let told = more_to_tell(&engine.settings, words)?;
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
@@ -1174,7 +1187,11 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
         _ => String::new(),
     };
     // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
-    let text = text_from(&engine.settings, told_here, from_file, "text")?.unwrap_or_default();
+    let text = text_from(&engine.settings, told.here, told.from_file, "text")?.unwrap_or_default();
+    let reviews = queue.goal(&id).and_then(|goal| {
+        let is_needed = goal.needs_review(&engine.settings.kernel);
+        is_needed.then(|| reviews::known(&engine.settings, goal))
+    });
     let left = comments_left(engine, &id);
     change(
         engine,
@@ -1185,6 +1202,8 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
             text,
             stop: None,
             commit,
+            reviews,
+            without_review: told.without_review,
         },
     )?;
     say_left(left);
