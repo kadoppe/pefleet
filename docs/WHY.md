@@ -20,7 +20,7 @@ pefleet is for work that goes on while you are away: you queue pieces of work, c
 
 ## There is no sandbox
 
-**Workers run on your machine, with your account and the permissions that you give the agent.** A worktree keeps goals out of each other's files, and protects nothing else. A worker without permission checks could even approve its own work. pefleet never answers a permission dialog, so what should run while you are away, you have to allow beforehand.
+**Workers run on your machine, with your account and the permissions that you give the agent.** A worktree keeps goals out of each other's files, and protects nothing else. A worker without permission checks could even approve its own work. pefleet never answers a permission dialog, so what should run while you are away, you have to allow beforehand. [`PEFLEET_SANDBOX`](REFERENCE.md#trying-things-in-a-sandbox) is something else: it keeps the files of a trial apart from your queues, and confines no worker.
 
 ## What it costs
 

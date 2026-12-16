@@ -30,6 +30,18 @@ enum Trouble {
     Uncommitted,
 }
 
+/// How the worker of a goal is, for whoever wants to send it an errand
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    Free,
+    Gone,
+    Dialog,
+    /// It works, or an agent of it does.
+    Busy,
+    /// The terminal does not say.
+    Silent,
+}
+
 /// Who would take an errand now
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Taker {
@@ -40,8 +52,8 @@ enum Taker {
 }
 
 impl Work<'_> {
-    /// Who can take a request now? A worker that only looks busy can.
-    fn taker(&self, id: &str, facts: &Facts) -> Result<Taker, Refusal> {
+    /// Can the worker take a request now? One that only looks busy can.
+    pub(super) fn reach(&self, id: &str, facts: &Facts) -> Result<Reach, Refusal> {
         let look = Look {
             goal: self.goal(id),
             facts,
@@ -50,16 +62,23 @@ impl Work<'_> {
             now: self.now,
         };
         match look.worker()? {
-            Worker::Gone if look.goal.may_get_new_worker(self.config) => {
-                return Ok(Taker::NewWorker);
-            }
-            Worker::Gone | Worker::NoAnswer | Worker::Blocked => return Ok(Taker::Nobody),
-            Worker::Working if !look.settled()? => return Ok(Taker::Nobody),
+            Worker::Gone => return Ok(Reach::Gone),
+            Worker::NoAnswer => return Ok(Reach::Silent),
+            Worker::Blocked => return Ok(Reach::Dialog),
+            Worker::Working if !look.settled()? => return Ok(Reach::Busy),
             _ => {}
         }
         Ok(match look.agent_running()? {
-            true => Taker::Nobody,
-            false => Taker::Worker,
+            true => Reach::Busy,
+            false => Reach::Free,
+        })
+    }
+
+    fn taker(&self, id: &str, facts: &Facts) -> Result<Taker, Refusal> {
+        Ok(match self.reach(id, facts)? {
+            Reach::Free => Taker::Worker,
+            Reach::Gone if self.goal(id).may_get_new_worker(self.config) => Taker::NewWorker,
+            Reach::Gone | Reach::Dialog | Reach::Busy | Reach::Silent => Taker::Nobody,
         })
     }
 

@@ -44,6 +44,17 @@ Each takes the ID of one goal, where it is about a goal.
 - **A repair** of something that did not do what its page says.
 - **A change that another program or a security hole leaves no choice about.** Then the section of that version in the [changelog](../CHANGELOG.md) begins with what you have to do.
 
+## Which number goes up
+
+The headings in the [changelog](../CHANGELOG.md) decide it:
+
+| What the version brings | Example |
+|---|---|
+| Only something under "Fixed" | 0.14.0 → 0.14.1 |
+| Anything under "What you have to do", "Added" or "Changed" | 0.14.1 → 0.15.0 |
+
+So the number in the middle goes up often, and that alone does not mean that you have to do something. If you do, the section of the version begins with "What you have to do". A person decides when the first number goes up, and 1.0 [removes nothing](#what-you-can-rely-on) of what is promised here.
+
 ## Not yet
 
 These can still change. They get the promise once they have proved themselves.
@@ -51,6 +62,7 @@ These can still change. They get the promise once they have proved themselves.
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, and the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`
 - [Quick decisions](PIPELINES.md#quick-decisions): the key `quick_decision` of a gate in a pipeline
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
+- The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker)
 - `card` and `inbox`, the [form of a card](OPERATING.md#writing-a-card), what `card --take` [prints](OPERATING.md#reading-an-answer), and `wait --card`
 - [A checker for the text of cards](OPERATING.md#a-checker-for-the-text-of-cards): what it gets and answers, and what pefleet makes of it. Only the name of the setting `PEFLEET_CARD_CHECK` stays
@@ -83,6 +95,9 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `from` of a goal
   - the key `next_move` of a goal
   - the key `quick_decision` in `needs_person` of a goal
+  - the key `usage_limit`
+  - the key `usage_limit` of a goal
+  - the kind `usage_limit` in `waits_for` of a goal
 - `times --tokens`
   - all of its JSON
 - `wait --json`
@@ -90,6 +105,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the event `closed`
   - the event `next`
   - the event `opened`
+  - the event `updated`
   - the key `quick_decision`
 
 ## Never

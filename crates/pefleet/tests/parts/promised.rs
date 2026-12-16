@@ -258,8 +258,11 @@ fn keys_that_can_change(command: &str) -> BTreeSet<String> {
 /// Each key that a command has printed is either in a file with names or in the list on the page.
 #[track_caller]
 fn promised_or_listed(command: &str, seen: &Types) {
-    // The page promises `disk`, but no file has it yet.
-    let only_on_the_page = (command == "state").then_some("disk");
+    // The pages promise these, but no file has them yet.
+    let only_on_the_page: &[&str] = match command {
+        "state" => &["disk", "queue.sandbox"],
+        _ => &[],
+    };
     let listed = keys_that_can_change(command);
     let mut promised = BTreeSet::new();
     for file in all_names() {
@@ -275,7 +278,8 @@ fn promised_or_listed(command: &str, seen: &Types) {
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
     };
     let open = seen.keys().filter(|path| {
-        let mut known = listed.iter().map(String::as_str).chain(only_on_the_page);
+        let listed = listed.iter().map(String::as_str);
+        let mut known = listed.chain(only_on_the_page.iter().copied());
         let is_key = !path.is_empty() && !path.ends_with("[]");
         is_key && !promised.contains(*path) && !known.any(|key| inside(path, key))
     });
@@ -344,7 +348,7 @@ fn lines(stage: &Stage, words: &[&str]) -> Vec<Value> {
 
 #[test]
 fn gates_keeps_its_keys() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let steps = json!([{"name": "impl", "prompt": "x"},
         {"name": "look", "type": "gate", "note": "read it", "hold": true}]);
     let bare = json!([{"name": "impl", "prompt": "x"}, {"name": "look", "type": "gate"}]);
