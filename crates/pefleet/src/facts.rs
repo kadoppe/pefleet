@@ -6,11 +6,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pefleet_kernel::cards::{Asks, Card, Fit};
+use pefleet_kernel::cards::{Asks, Card, Fit, Stop};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{
-    Facts, Goal, Need, Queue, Reading, Record, Said, Screen, Time, Transcript, Worker as State,
+    Facts, Goal, Need, Queue, Reading, Record, Said, Screen, Status as GoalStatus, Time,
+    Transcript, Worker as State,
 };
 use serde_json::Value;
 
@@ -24,6 +25,21 @@ use crate::files;
 use crate::queues::fingerprint;
 use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
 use crate::settings::Settings;
+
+/// The stop of a goal at a gate that an answer or a review is for
+#[derive(Clone, Copy)]
+pub struct At<'a> {
+    pub goal: &'a str,
+    pub gate: &'a str,
+    pub since: Time,
+}
+
+/// Is the goal still at the gate, and for the same time?
+pub fn is_at(goal: &Goal, at: At) -> bool {
+    matches!(goal.status(), GoalStatus::Gate { .. })
+        && goal.step_name() == at.gate
+        && Stop::of(goal).and_then(|stop| stop.since) == Some(at.since)
+}
 
 /// The worker of a goal, as the queue describes it
 pub struct Handle {

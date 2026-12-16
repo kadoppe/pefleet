@@ -15,12 +15,13 @@ use serde_json::Value;
 use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
+use crate::facts::{At, is_at};
 use crate::inbox::{given, given_at_gate};
 use crate::options::LONGEST;
 use crate::reviews::{self, How, Review};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::verdicts::{self, At, Back, Reviewed, Seen};
+use crate::verdicts::{self, Back, Reviewed, Seen};
 use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
@@ -77,7 +78,7 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     if shown.part.is_some() {
         return Err("They are about one part, and there can be more.".into());
     }
-    let is_there = |goal: &Goal| match reviews::is_at(goal, at) {
+    let is_there = |goal: &Goal| match is_at(goal, at) {
         false => Err("The goal is not at this gate any more."),
         true if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) => {
             Err("This gate is for questions, so they are for your answer.")
@@ -203,7 +204,7 @@ impl<'a> AtGate<'a> {
         }
         let queue = self.settings.store().read()?;
         let goal = queue.goal(self.at.goal);
-        let goal = goal.filter(|goal| reviews::is_at(goal, self.at));
+        let goal = goal.filter(|goal| is_at(goal, self.at));
         goal.cloned()
             .ok_or_else(|| "It is not at this gate any more. Nothing was answered.".into())
     }

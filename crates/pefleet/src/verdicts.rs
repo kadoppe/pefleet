@@ -21,8 +21,9 @@ use pefleet_kernel::{Event, Kind, Origin, Queue, Refusal, Time, decide};
 use serde_json::{Deserializer, Value, json};
 
 use crate::chain::{Chain, Halt, contain};
+use crate::drivers::git::is_full;
 use crate::engine::{Engine, local_time, now};
-use crate::facts;
+use crate::facts::{self, At};
 use crate::store::{self, is_alive};
 
 /// Process all verdicts in the directory.
@@ -309,12 +310,6 @@ fn names_commit(stop: Option<&Stop>) -> bool {
     stop.is_some_and(|stop| stop.commit.is_some())
 }
 
-/// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
-pub fn is_full(commit: &str) -> bool {
-    let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
-    matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
-}
-
 // --- What the person answers in `inbox` ---------------------------------------------
 
 /// The key with the fingerprint of the files that the person has seen. Only `inbox` writes it, and it is not promised.
@@ -351,19 +346,10 @@ pub struct Reviewed<'a> {
     pub how_much: &'a str,
 }
 
-/// The stop of a goal at a gate that an answer in `inbox` is for
-#[derive(Clone, Copy)]
-pub struct At<'a> {
-    pub goal: &'a str,
-    pub gate: &'a str,
-    pub since: Time,
-}
-
-impl At<'_> {
-    /// There is one file for each stop, so nobody can say yes and no to the same one. An ID has no dot or slash in it.
-    fn file(&self) -> String {
-        format!("inbox-{}-{}.json", self.goal, self.since)
-    }
+/// The file with the answer for this stop. There is one for each, so nobody can say yes and no to the same one. An ID has no
+/// dot or slash in it.
+fn file_of(at: At) -> String {
+    format!("inbox-{}-{}.json", at.goal, at.since)
 }
 
 /// What an answer from `inbox` does
@@ -420,7 +406,7 @@ impl Files<'_> {
 
     /// The answer for this stop that has still to be applied
     pub fn waiting(&self, at: At) -> Option<(Own, Fate)> {
-        let name = at.file();
+        let name = file_of(at);
         if self.waiting.contains(&name)
             && let Some(own) = own(&self.dir.join(&name))
         {
@@ -433,7 +419,7 @@ impl Files<'_> {
 
     /// The latest answer for this stop that did not count
     pub fn ignored(&self, at: At) -> Option<(Own, Fate)> {
-        let name = at.file();
+        let name = file_of(at);
         // Before the name is the time, such as 20261215-140210, as `place_for` writes it.
         let is_it = |file: &&String| {
             let (time, of) = file.split_at_checked(16).unwrap_or_default();
@@ -542,9 +528,9 @@ fn write(dir: &Path, at: At, mut verdict: Value) -> Result<Own, String> {
     verdict["goal"] = at.goal.into();
     verdict["gate"] = at.gate.into();
     verdict["since"] = at.since.into();
-    let file = dir.join(at.file());
+    let file = dir.join(file_of(at));
     // No round looks at a name like this.
-    let new = dir.join(format!(".new.{}.{}", process::id(), at.file()));
+    let new = dir.join(format!(".new.{}.{}", process::id(), file_of(at)));
     let write = || {
         fs::create_dir_all(dir)?;
         let mut options = OpenOptions::new();
@@ -574,7 +560,7 @@ pub fn take_back(dir: &Path, at: At, given_at: Time) -> Result<(), String> {
         }
         _ => return Err(LATE.into()),
     }
-    let file = dir.join(at.file());
+    let file = dir.join(file_of(at));
     fs::remove_file(&file).map_err(|error| match error.kind() {
         ErrorKind::NotFound => LATE.into(),
         _ => format!("cannot remove {}: {error}", file.display()),

@@ -24,10 +24,11 @@ use serde_json::{Value, json};
 
 use crate::cards::{Cards, counts, id};
 use crate::engine::now;
+use crate::facts::At;
 use crate::reviews::{self, How, Outlook, Review};
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, in_words, next_move};
-use crate::verdicts::{At, Does, Fate, Files, Own};
+use crate::verdicts::{Does, Fate, Files, Own};
 use crate::{daemon, facts, files, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.

@@ -726,6 +726,12 @@ impl Repo<'_> {
     }
 }
 
+/// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
+pub fn is_full(commit: &str) -> bool {
+    let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
+}
+
 /// Does git say that there is no repository? A bare one has no files of its own to look at. Needs `LC_ALL=C`.
 pub fn is_outside(why: &str) -> bool {
     let mut outside = ["not a git repository", "cannot use bare repository"].iter();

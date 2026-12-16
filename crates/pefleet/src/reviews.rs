@@ -17,20 +17,19 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::cards::Stop;
-use pefleet_kernel::json::items;
-use pefleet_kernel::{Goal, Status, Time};
+use pefleet_kernel::review::Look;
+use pefleet_kernel::{Goal, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Value};
 
-use crate::drivers::git::Repo;
+use crate::drivers::git::{Repo, is_full};
 use crate::drivers::program::End;
 use crate::engine::now;
 use crate::extension::{self, Places};
+use crate::facts::{At, is_at};
 use crate::flock::{flock, hold, is_held};
 use crate::scratch::Scratch;
 use crate::settings::{REVIEW_PARTS, Settings};
-use crate::verdicts::{At, is_full};
 use crate::{daemon, facts, files, stop};
 
 /// How often the process that waits looks whether somebody has told it to end, and whether the goal is still at its gate
@@ -86,33 +85,6 @@ pub fn tool(settings: &Settings) -> Result<Tool, String> {
 fn is_for_terminal(tool: &Path) -> bool {
     let words = files::declared(tool, "review").unwrap_or_default();
     words.iter().any(|word| word.trim() == "terminal")
-}
-
-/// What a person has to look at before they open a gate
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Look {
-    /// The files that the last work step had to write, such as a design
-    Files,
-    Change,
-}
-
-/// `None` if the gate needs no look at the work
-pub fn wanted(goal: &Goal) -> Option<Look> {
-    // Whoever wrote the gate has said that a minute is enough.
-    if !matches!(goal.status(), Status::Gate { .. }) || goal.needs_quick_decision() {
-        return None;
-    }
-    if goal.cur_step()?.is_only_if_asked() {
-        return Some(Look::Files);
-    }
-    let before = (0..goal.step_idx()).rev().map_while(|at| goal.step(at));
-    let gates = before.take_while(|step| !step.is_work());
-    // There, a person has seen this work already. This one asks something else, such as whether it is released.
-    let has_seen = |gate: pefleet_kernel::Step| {
-        let by_itself = !items(gate.get("approve_if")).is_empty();
-        !gate.is_only_if_asked() && !gate.flag("quick_decision") && !by_itself
-    };
-    (!gates.into_iter().any(has_seen)).then_some(Look::Change)
 }
 
 /// What one review shows: what is between two commits, or else some files
@@ -241,7 +213,9 @@ impl Outlook {
         if settings.review_tool().is_empty() {
             return Outlook::default();
         }
-        let shown = wanted(goal).map(|look| subject(settings, goal, look, None));
+        let shown = goal
+            .wants_look()
+            .map(|look| subject(settings, goal, look, None));
         let mut outlook = Outlook {
             offers: matches!(shown, Some(Ok(Some(_)))),
             tips: BTreeMap::new(),
@@ -571,13 +545,6 @@ pub fn how_much(reviews: &[&Review]) -> String {
     format!("{lines} from your review in {tool}")
 }
 
-/// Is the goal still at the gate, and for the same time?
-pub fn is_at(goal: &Goal, at: At) -> bool {
-    matches!(goal.status(), Status::Gate { .. })
-        && goal.step_name() == at.gate
-        && Stop::of(goal).and_then(|stop| stop.since) == Some(at.since)
-}
-
 // --- Opening one --------------------------------------------------------------------
 
 pub enum Begun {
@@ -816,49 +783,4 @@ fn watch(
     };
     over.store(true, Ordering::Relaxed);
     Some(reason)
-}
-
-#[cfg(test)]
-mod tests {
-    use pefleet_kernel::Queue;
-    use serde_json::{Value, json};
-
-    use super::{Look, wanted};
-
-    /// What the last of these steps offers while the goal waits there
-    fn at_last(steps: &[Value]) -> Option<Look> {
-        let queue = json!({"goals": [{"id": "a", "status": "gate", "step": steps.len() - 1, "steps": steps}]});
-        let queue = Queue::from_json(queue).unwrap();
-        wanted(queue.goal("a").unwrap())
-    }
-
-    #[test]
-    fn only_a_gate_with_new_work_offers_a_look() {
-        let work = || json!({"name": "impl", "prompt": "I"});
-        let gate = |more: &str| {
-            let mut gate = json!({"name": "look", "type": "gate"});
-            match more {
-                "" => {}
-                "approve_if" => gate[more] = json!(["gate/docs"]),
-                _ => gate[more] = true.into(),
-            }
-            gate
-        };
-        assert_eq!(at_last(&[work(), gate("")]), Some(Look::Change));
-        assert_eq!(at_last(&[work(), gate("quick_decision")]), None);
-        assert_eq!(at_last(&[work(), gate("only_if_asked")]), Some(Look::Files));
-        // The person has seen this work at the first gate, if somebody had to look there.
-        assert_eq!(at_last(&[work(), gate(""), gate("")]), None);
-        assert_eq!(
-            at_last(&[work(), gate(""), work(), gate("")]),
-            Some(Look::Change)
-        );
-        for other in ["quick_decision", "only_if_asked", "approve_if"] {
-            assert_eq!(
-                at_last(&[work(), gate(other), gate("")]),
-                Some(Look::Change),
-                "{other}"
-            );
-        }
-    }
 }
