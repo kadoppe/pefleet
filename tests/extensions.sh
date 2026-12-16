@@ -1615,6 +1615,41 @@ fixes() { ( cd "$WT/a" && git commit -q --allow-empty -m "${1:-fix}" ); tip pefl
 # alice wants something in the thread T1, and there is a proposal. $1: what is different in it
 proposed() { commented; reviewed R1 alice; threads "$(thread T1 "$(says_on C1 alice "EVIL wish")")"; proposes "$(proposal_for T1 "${1:-.}")"; }
 
+# The watcher github/comments is at the gate of the goal a, alice is left behind at pull request 12, and the comments are $1...
+left_behind_with_comments() { left_behind CHANGES_REQUESTED; push_to_12 more; change_pull 12 '.talk = {threads: [], reviews: [], comments: []}'; run_ext github/comments; answers 0; [ $# -eq 0 ] || threads "$@"; }
+test_github_ask_again_leaves_out_whose_comments_are_dealt_with() {
+  left_behind_with_comments "$(thread T1 "$(says_on C1 alice "EVIL wish")")"; twice; answers 0; eq "" "$OUT"; ng grep -q -- '--from' "$STUB/cards.log"
+  # The others are still asked about.
+  reviewed_by 12 "$(said_by alice CHANGES_REQUESTED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")"; again; answers 20; eq "Ask bob again to review #12?" "$(shown title)"
+  reviewed_by 12 "$(said_by alice CHANGES_REQUESTED "$OLD")"; again; answers 0; closed ""
+  # Dealt with, so that the question comes back without another commit
+  change_pull 12 ".talk.threads[0].comments[0] |= ($EYES)"; again; answers 20; eq "Ask alice again to review #12?" "$(shown title)"
+}
+test_github_ask_again_closes_the_card_if_there_are_comments_now() {
+  left_behind_with_comments; twice; answers 20; change_pull 12 ".talk.comments = [$(says_on K1 alice wish)]"; again; answers 0; closed ""; requests ""
+  change_pull 12 '.talk.comments = []'; again; answers 20
+  # A yes that was given before the next look stands.
+  change_pull 12 ".talk.comments = [$(says_on K2 alice wish)]"; card_says yes; again; answers 0; requests alice; closed "Asked alice for another review of #12."
+}
+test_github_ask_again_without_a_card_leaves_out_the_same_people() {
+  left_behind_with_comments "$(thread T1 "$(says_on C1 alice wish)")"; export PEFLEET_GITHUB_ASK_AGAIN=1
+  reviewed_by 12 "$(said_by alice CHANGES_REQUESTED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")"; twice; answers 0; requests bob
+  change_pull 12 '.talk.threads[0].isResolved = true'; again; answers 0; requests "bob alice"
+}
+test_github_ask_again_if_nobody_deals_with_the_comments() {
+  left_behind_with_comments "$(thread T1 "$(says_on C1 eve wish)" "$(says_on C2 alice wish "$EYES")")"; twice; answers 20; change_pull 12 '.talk.threads[0].comments[1].reactionGroups = []'; again; answers 0
+  # Nobody is listed, the watcher has not looked at this goal, or only at an earlier one with its ID
+  PEOPLE=""; again; answers 20; unset PEOPLE; again; answers 0
+  local note="$T/.pefleet/proposals/goals/a.json"; mv "$note" "$T/note"; again; answers 20
+  jq '.base = "x"' "$T/note" > "$note"; again; answers 20; mv "$T/note" "$note"; again; answers 0
+}
+test_github_ask_again_if_the_comments_cannot_be_read() {
+  left_behind_with_comments; twice; answers 20; change_pull 12 ".talk.comments = [range(0; 3) as \$i | $(says_on K1 alice wish) | .id = \"K\(\$i)\"] | .talk.pushed = true"
+  again; answers 30 "somebody pushed"; eq false "$(jq .closed "$(the_card)")"
+  change_pull 12 '.talk.pushed = false | .talk.comments |= [range(0; 21) as $i | .[0] | .id = "K\($i)"]'; again; answers 20 "waits in pefleet inbox"
+  PEOPLE=alice; again; answers 1 "has to be IDs"
+}
+
 test_open_comments_knows_whose_comments_count() {
   commented
   threads "$(thread T1 "$(says_on C1 alice "Please")")" "$(thread T2 "$(says_on C2 eve "SECRET")")" \
