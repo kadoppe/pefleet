@@ -1579,23 +1579,23 @@ feedback.
 
 With several agents side by side, the work soon waits for the person more than for the agents. A list of what waits
 says where to look, but not what to decide. If the person has to find that out from a terminal or a diff each time,
-the list only makes the queue in front of them visible. So the agent does that part: it writes a card with a fixed
-set of texts, and the person reads the same things in the same order for every project.
+the list only makes the queue in front of them visible. So the agent is asked to do that part: it writes a card with a
+fixed set of texts, and the person reads the same things in the same order for every project.
 
-The answer has a fixed form too: yes, no, one of the options, or a text. It belongs to one card, so whoever reads it
-need not guess which question it was for. A yes or no at a gate is a verdict that the orchestrator applies itself.
-Every other answer is for an agent, because a program cannot know what follows from it.
+The person answers in the same view, `pefleet inbox`, and the answer has a fixed form too: yes, no, one of the options,
+or a text. It belongs to one question, which is a card or one stop of a goal at a gate, so whoever reads it need not
+guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies itself. Every other answer is
+for an agent, because a program cannot know what follows from it.
 
-Work can change between reading and answering. A yes given in the view therefore counts only for the commit that was
-shown, and for the files that the last step had to write. For an answer that an agent reads, pefleet cannot refuse
-anything, but it says whether the work is still the same, if it can tell. The command `approve` compares nothing: it
-approves the goal as it is.
+Work can change between reading and answering. A yes at a gate therefore counts only for the commit that the view has
+shown, if the goal has a branch, and for the files that the last step had to write. An answer for an agent is not
+refused because the work has changed. When the agent reads one about a goal, pefleet says whether the work is still
+what the card is about, if it can tell. The command `approve` does not know what the person has read, so it takes
+the commit that the branch is at when it is called.
 
 An answer does not prove that the work is right. The person may have read only the card, and the first card is
-from the worker, about its own work. It does not prove who gave it either, because workers run as the same user. The
-checks and the diff are still needed, and a lock has to be where the worker has no login.
-
-The next section has the details. "Receiving verdicts from outside" describes the verdicts.
+from the worker, about its own work. So the checks and the diff are still needed. An answer does not prove who gave
+it either. The next section says why, and has the other details.
 
 ### Saying what a person has to decide
 
