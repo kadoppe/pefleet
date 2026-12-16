@@ -45,7 +45,7 @@ if [ "$PEFLEET_GOAL_STATUS" != "done" ]; then
 fi
 
 # --- The cards ------------------------------------------------------------------
-trouble=""; waits=""; broken=0; n_open=0; : >"$dir/open"; : >"$dir/files"; : >"$dir/do"
+trouble=""; waits=""; broken=0; n_open=0; : >"$dir/open"; : >"$dir/files"; : >"$dir/was_over"; : >"$dir/do"
 tell() { trouble="${trouble:+$trouble. }$1"; }
 # Run a step of github/proposal, and remember what came of it
 step() {
@@ -69,7 +69,7 @@ for file in "$proposals"/*.json; do
   if [ "$about" = over ] || [ "$about" = other ]; then
     # The goal of an old file may be gone, so every goal cleans up.
     if [ -n "$(find "$file" -mtime +90)" ]; then case "$(state "$name")" in closed|none) rm -f "$file" ;; esac; fi
-    [ "$about" != over ] || echo "$file" >>"$dir/files"
+    [ "$about" != over ] || { echo "$file" >>"$dir/files"; echo "$name" >>"$dir/was_over"; }
     continue
   fi
   echo "$file" >>"$dir/files"
@@ -83,11 +83,11 @@ for file in "$proposals"/*.json; do
   read -r open newer asked draft < <(jq -r --slurpfile file "$file" '$file[0] as $f | first((.threads[] | select(.id == $f.thread.id)), {open: false, version: []}) as $thread
     | "\($thread.open) \($thread.version - $f.version != []) \($f.asked == true) \(.draft_review)"' "$dir/pr")
   [ -n "$draft" ] || { broken=1; continue; }
-  if [ "$open" = false ] && [ "$newer" = true ]; then close "$name" "You or somebody else dealt with this on GitHub." closed; continue; fi
+  if [ "$open" = false ] && [ "$newer" = true ]; then close "$name" "You or somebody else dealt with this on GitHub." settled; continue; fi
   if [ "$asked" = false ]; then
     # github/answers was killed, or could not ask.
-    if [ "$newer" = true ]; then over "$file" closed; continue; fi
-    if [ "$open" = false ]; then close "$name" "You or somebody else dealt with this on GitHub." closed; continue; fi
+    if [ "$newer" = true ]; then close "$name" "There is a newer comment." closed; continue; fi
+    if [ "$open" = false ]; then close "$name" "You or somebody else dealt with this on GitHub." settled; continue; fi
     step ask "$name" || continue
     now=$(state "$name") || { broken=1; continue; }
   fi
@@ -102,7 +102,7 @@ for file in "$proposals"/*.json; do
         [ "$newer" = true ] || echo "$file" >>"$dir/do"
       else step settle "$name" "$dir/pr" || continue; fi ;;
     open)
-      if [ "$open" = false ]; then close "$name" "You or somebody else dealt with this on GitHub." closed
+      if [ "$open" = false ]; then close "$name" "You or somebody else dealt with this on GitHub." settled
       else n_open=$((n_open + 1)); echo "$about" >>"$dir/open"; fi ;;
     *) over "$file" closed ;;   # Somebody has closed it.
   esac
@@ -123,7 +123,7 @@ if [ -s "$dir/do" ]; then
   while IFS= read -r file; do cat "$file"; done <"$dir/do" | jq -s -c '{cards: (map({name, at: .decided.at, id: .thread.id, pr: .pr.number, url: .thread.url, path: .thread.path, line: .thread.line,
     action: .decided.action, text: .decided.text, proposal, reply, made_at: .commit, made, earlier: .decided.earlier}) | sort_by(.name))}' >"$dir/decided" || exit 1
   if [ "$n_open" -eq 0 ] || jq -e --argjson more "$MORE_ANSWERS" '(.cards | map(.at) | max) <= (now - $more)' "$dir/decided" >/dev/null; then
-    do_key="do:$(jq -r '.cards[] | "\(.name)@\(.at)"' "$dir/decided" | hash)" || exit 1
+    do_key="comments-do:$(jq -r '.cards[] | "\(.name)@\(.at)"' "$dir/decided" | hash)" || exit 1
     wanted="do"
     text_do=$(jq -n -r --arg state "$PEFLEET_GOAL_STATE" --arg goal "$PEFLEET_GOAL_BRANCH" --arg segments "$segments" --argjson single "$single" --arg key "$do_key" --slurpfile decided "$dir/decided" '
       $key, "A person has decided about comments on \($decided[0].cards | map("#\(.pr)") | unique | join(" and ")). Do what \($state)/pr-decided.json says for each entry of \"cards\", and nothing else.", "",
@@ -137,12 +137,14 @@ if [ -s "$dir/do" ]; then
   else waits="other proposals for comments still wait for an answer"; fi
 fi
 
-# The threads without a proposal, or with something new since. One that the person has closed counts as new, but its key is
-# an old one until something changes.
-while IFS= read -r file; do cat "$file"; done <"$dir/files" | jq -s -c 'map({thread: .thread.id, version, how: .done.how})' >"$dir/known" || exit 1
-jq -c --slurpfile known "$dir/known" '[.[] | .number as $pr | .threads[] | select(.open) | . as $thread
+# The threads without a proposal, or with something new since. One whose card the person has closed counts as new, but its
+# key is an old one until something changes. The others that are open again need a new key, so `again` says since when. What was answered
+# a moment ago still looks open in what GitHub said before that.
+while IFS= read -r file; do cat "$file"; done <"$dir/files" | jq -s -c 'map({thread: .thread.id, name, version, how: .done.how, seen: .done.seen, at: .done.at})' >"$dir/known" || exit 1
+jq -c --slurpfile known "$dir/known" --rawfile was_over "$dir/was_over" '[.[] | .number as $pr | .threads[] | select(.open) | . as $thread
   | ([$known[0][] | select(.thread == $thread.id)] | last) as $known
-  | select($known == null or ($thread.version - $known.version != []) or ($known.how | IN("closed", "differs", "over"))) | . + {pr: $pr}]' "$dir/live" >"$dir/new" || exit 1
+  | select($known == null or ($thread.version - $known.version != []) or ($known.how | IN("closed", "settled", "differs", "over")) or ($known.how == "answered" and $known.seen == true and ($known.name | IN($was_over | split("\n")[]))))
+  | . + {pr: $pr, again: (if $known.how == null or $known.how == "closed" then null else $known.at end)}]' "$dir/live" >"$dir/new" || exit 1
 if [ "$(jq length "$dir/new")" -gt 0 ]; then
   numbers=$(jq -r 'map("#\(.pr)") | unique | join(" and ")' "$dir/new")
   rounds=$(jq '.rounds | length' "$goal")
@@ -155,12 +157,18 @@ if [ "$(jq length "$dir/new")" -gt 0 ]; then
     fi
   done < <(jq -r --slurpfile new "$dir/new" '.[] | select(.number | IN($new[0][].pr)) | [.number, .branch, .head] | @tsv' "$dir/live")
   if jq -e --argjson quiet "$QUIET" '(map(.newest) | max) > (now - $quiet)' "$dir/new" >/dev/null; then waits="somebody is still writing on $numbers"
-  elif [ "$rounds" -ge "$PEFLEET_GITHUB_COMMENT_ROUNDS" ]; then tell "$rounds rounds of comments on $numbers. Look yourself"
+  elif [ "$rounds" -ge "$PEFLEET_GITHUB_COMMENT_ROUNDS" ]; then
+    tell "$rounds rounds of comments on $numbers. Look yourself"
+    # No other card will come, so the old one has to say that nothing came of it.
+    while IFS= read -r name; do
+      [ "$(state "$name")" != open ] || n_open=$((n_open - 1))
+      close "$name" "Nothing was posted: there is a newer comment, and no round is left. Answer on GitHub yourself." closed
+    done < <(jq -r --slurpfile new "$dir/new" '.[] | select(.how == null and (.thread | IN($new[0][].id))) | .name' "$dir/known")
   elif [ -n "$ahead" ]; then tell "$ahead"
   else
     store "$dir/new" jq -c --argjson most "$THREADS" 'sort_by(.newest, .id)[:$most]' "$dir/new"
-    jq -S -c --slurpfile new "$dir/new" '{heads: map(select(.number | IN($new[0][].pr)) | {url, branch, head}), threads: ($new[0] | map({id, pr, version}))}' "$dir/live" >"$dir/ids" || exit 1
-    propose_key="propose:$(jq -r --slurpfile new "$dir/new" 'map(select(.number | IN($new[0][].pr)) | "\(.number)@\(.head[:12])") | join(",")' "$dir/live"):$(hash <"$dir/ids")" || exit 1
+    jq -S -c --slurpfile new "$dir/new" '{heads: map(select(.number | IN($new[0][].pr)) | {url, branch, head}), threads: ($new[0] | map({id, pr, version, again}))}' "$dir/live" >"$dir/ids" || exit 1
+    propose_key="comments-propose:$(jq -r --slurpfile new "$dir/new" 'map(select(.number | IN($new[0][].pr)) | "\(.number)@\(.head[:12])") | join(",")' "$dir/live"):$(hash <"$dir/ids")" || exit 1
     wanted="${wanted:+$wanted }propose"
     text_propose=$(jq -r --arg state "$PEFLEET_GOAL_STATE" --arg language "$PEFLEET_CARD_LANGUAGE" --arg key "$propose_key" --arg numbers "$numbers" '
       $key, "Propose what to do about \(length) \(if length == 1 then "thread" else "threads" end) of comments on \($numbers).", "",

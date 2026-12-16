@@ -10,7 +10,7 @@
 set -uo pipefail
 : "${PEFLEET_ERRAND_KEY:=}"
 LIMIT=40   # seconds after which the rest is left to github/comments
-case "$PEFLEET_ERRAND_KEY" in propose:*|do:*) ;; *) exit 0 ;; esac
+case "$PEFLEET_ERRAND_KEY" in comments-propose:*|comments-do:*) ;; *) exit 0 ;; esac
 prs="$PEFLEET_GOAL_STATE/prs.json"; proposals="$PEFLEET_HOME/proposals"; goal="$proposals/goals/$PEFLEET_GOAL_ID.json"
 dir=$(mktemp -d) || exit 1; trap 'rm -rf "${dir:?}"' EXIT
 broken() { echo "$*" >&2; exit 1; }
@@ -38,7 +38,7 @@ look() {
 forms='
 def wrong($most): if type != "string" then "has to be a text" elif test("\\S") | not then "is blank" elif length > $most then "has \(length) characters, and \($most) are the most"
   elif test("<!-- pefleet:") then "has a marker of pefleet" elif gsub("[\n\t]"; "") | test("\\p{Cc}") then "has control characters" else empty end;
-def wrong_reply: wrong(500), (strings | select((split("\n") | length) > 20) | "has more than 20 lines");
+def wrong_reply: wrong(500), (strings | select((split("\n") | length) > 20) | "has more than 20 lines"), (strings | select(test("(?![\\x{200c}\\x{200d}])\\p{Cf}")) | "has characters that nobody can see");
 def problems: if type != "object" then "a proposal has to be an object" else . as $p
   | (if .do | IN("change", "answer", "leave") | not then "\"do\" has to be change, answer or leave" else empty end),
     (.why | wrong(300) | "\"why\" \(.)"), (.unsure | wrong(250) | "\"unsure\" \(.)"),
@@ -67,9 +67,14 @@ def with_about($thread; $said): . as $card
   | (3900 - ([$head, .title, .decide, .recommend, .unsure, .options[]] | map(length) | add)) as $room
   | .about = $head + ($thread.comments | told([1200, $room] | min));
 def for_whom: ([.comments[] | select(.counts)] | last | .login // "somebody" | line | .[:45]);
+# A commit that was pushed for a decision whose reply nobody has got
+def pushed: if . != null and .done.reply == null and (.done.how == null or .done.how == "differs") then .made else null end;
+def unused: if . == null or .decided == null or .done.how != null or .done.reply != null then []
+  elif .made then ["The change that you had decided is pushed already, in \(.made[:8]). Its reply was not posted, because there is a newer comment."]
+  else ["You had answered the card before this one. That answer was not used, because there is a newer comment."] end;
 def file($pr; $thread; $old; $key; $goal; $name; $heads): {name: $name, goal: $goal, pr: ($pr | {url, number, id}), thread: ($thread | {id, kind, url, path, line}),
     people: ([$thread.comments[] | select(.counts) | {id: .node, login}] | unique_by(.id)), version: $thread.version, commit: $pr.head, heads: $heads,
-    key: $key, at: (now | floor), asked: false, carried: null, made: $old.made, made_in: $old.made_in, decided: null, done: null,
+    key: $key, at: (now | floor), asked: false, carried: null, made: ($old | pushed), made_in: (if $old | pushed then $old.made_in else null end), decided: null, done: null,
     before: (if $old == null then [] else $old.before + [$old | del(.before)] end)};
 def propose($proposal; $pr; $thread; $old; $said): $proposal as $p | ($thread | for_whom) as $who
   | ([$pr.reviewers[] | .id as $id | select((.is_bot or $id == $pr.author or $id == $pr.me) | not) | select(any($thread.comments[]; .counts and .node == $id)) | .login | line] | names | if length > 40 then "them" else . end) as $again
@@ -105,12 +110,15 @@ write() {
   store "$file" jq -n --arg key "$PEFLEET_ERRAND_KEY" --arg goal "$PEFLEET_GOAL_ID" --argjson heads "$(heads)" --slurpfile old "$dir/old" \
     --slurpfile pr "$dir/pr" --slurpfile thread "$dir/thread" "$@" "$forms$cards"' $old[0] as $old | $pr[0] as $pr | $thread[0] as $thread | '"$says"
 }
+# The worker could still write to its file, so what is checked here is a copy. $1: its name
+copy() { written="$PEFLEET_GOAL_STATE/$1"; cat "$written" >"$dir/written" 2>/dev/null || : >"$dir/written"; }
 asks() { if [ "$SECONDS" -lt "$LIMIT" ]; then proposal ask "$1"; fi; }   # What is not asked here, github/comments asks at its next look.
 
 # --- After an errand that proposes --------------------------------------------------
 proposed() {
-  local ids="$PEFLEET_GOAL_STATE/pr-comments.json" file="$PEFLEET_GOAL_STATE/pr-proposals.json" number branch head now problems id pr
+  local ids="$PEFLEET_GOAL_STATE/pr-comments.json" file="$dir/written" number branch head now problems id pr
   { jq -S -c . "$ids" 2>/dev/null | hash; } >"$dir/hash" && [ "$(cat "$dir/hash")" = "${PEFLEET_ERRAND_KEY##*:}" ] || broken "pr-comments.json was changed"
+  copy pr-proposals.json
   look "$(jq -r '.heads[] | [.url, .branch] | @tsv' "$ids")"
   problems=""
   while IFS=$'\t' read -r number branch head now; do
@@ -126,7 +134,7 @@ proposed() {
     [ ! -s "$dir/problems" ] || problems="$problems
 $(sed 's/^/- /' "$dir/problems")"
   else problems="$problems
-- $file has to be a JSON object with an array \"threads\" of objects."; fi
+- $written has to be a JSON object with an array \"threads\" of objects."; fi
   [ -z "$problems" ] || { printf 'The proposals are not complete:%s\n' "$problems"; exit 10; }
 
   mkdir -p "$proposals/goals" || exit 1
@@ -139,8 +147,7 @@ $(sed 's/^/- /' "$dir/problems")"
     # This check can run twice for the same errand, if it was killed or had to wait.
     if ! jq -e --arg key "$PEFLEET_ERRAND_KEY" '.key == $key' "$file_of" >/dev/null 2>&1; then
       write "$name" '($got[0].threads[] | select(.id == $thread.id) | clean) as $proposal
-        | (if $old.decided and $old.done.how == null and $old.done.reply == null then ["You had answered the card before this one. That answer was not used, because there is a newer comment."] else [] end) as $said
-        | file($pr; $thread; $old; $key; $goal; $name; $heads) + propose($proposal; $pr; $thread; $old; $said)' --arg name "$name" --slurpfile got "$file"
+        | file($pr; $thread; $old; $key; $goal; $name; $heads) + propose($proposal; $pr; $thread; $old; $old | unused)' --arg name "$name" --slurpfile got "$file"
     elif jq -e .asked "$file_of" >/dev/null; then continue; fi
     asks "$name"
   done < <(jq -r '.threads[] | [.id, .pr] | @tsv' "$ids")
@@ -150,9 +157,9 @@ $(sed 's/^/- /' "$dir/problems")"
 
 # --- After an errand that carries out -------------------------------------------------
 carried() {
-  local ids="$PEFLEET_GOAL_STATE/pr-decided.json" file="$PEFLEET_GOAL_STATE/pr-done.json" name at id problems number branch head commit in heads kind
+  local ids="$PEFLEET_GOAL_STATE/pr-decided.json" file="$dir/written" name at id problems number branch head commit in heads kind
   jq -r '.cards[] | "\(.name)@\(.at)"' "$ids" 2>/dev/null | hash >"$dir/hash"
-  [ "$(cat "$dir/hash")" = "${PEFLEET_ERRAND_KEY#do:}" ] || broken "pr-decided.json was changed"
+  [ "$(cat "$dir/hash")" = "${PEFLEET_ERRAND_KEY#comments-do:}" ] || broken "pr-decided.json was changed"
   # What the person has decided is in the files that no worker gets. Here are the cards that nothing has come of yet.
   : >"$dir/cards"
   while IFS=$'\t' read -r name at; do
@@ -160,6 +167,7 @@ carried() {
       elif .decided.at == $at then {name, id: .thread.id, pr: .pr.number, action: .decided.action, heads} else error("not decided") end' "$proposals/$name.json" >>"$dir/cards" 2>/dev/null \
       || broken "pr-decided.json is not about the cards in $proposals"
   done < <(jq -r '.cards[] | [.name, .at] | @tsv' "$ids")
+  copy pr-done.json
   look "$(jq -r '.[] | select(.state != "MERGED") | [.url, .branch] | @tsv' "$prs")"
 
   if [ -s "$dir/cards" ]; then
@@ -200,7 +208,7 @@ $(sed 's/^/- /' "$dir/problems")"
       done < <(jq -r --slurpfile cards "$dir/cards" '.threads[] | (.commit | strings | select(test("^[0-9a-f]+$"))) as $commit | .id as $id | $cards[] | select(.id == $id)
         | [.id, .pr, $commit, (.heads // {} | map(.) | join(" "))] | @tsv' "$file")
     else problems="$problems
-- $file has to be a JSON object with an array \"threads\" of objects."; fi
+- $written has to be a JSON object with an array \"threads\" of objects."; fi
     [ -z "$problems" ] || { printf 'Not everything that was decided is done:%s\n' "$problems"; exit 10; }
   fi
 
@@ -211,7 +219,9 @@ $(sed 's/^/- /' "$dir/problems")"
     store "$kept" jq --slurpfile made <(cat "$dir/made") '.thread.id as $id | ([$made[] | select(.id == $id)][0]) as $made | if $made then .made = $made.commit | .made_in = $made.in else . end' "$kept"
     if [ "$("$PEFLEET_PROGRAM" card --state "$name" | jq -r .state)" = answered ]; then
       # The person has written something new, such as "stop". That goes before what the worker says now.
-      proposal take "$name" >/dev/null; continue
+      # If it was taken back just now, the old decision holds.
+      at=$(jq .decided.at "$kept"); proposal take "$name" >/dev/null
+      if ! jq -e --argjson at "$at" '.decided.at == $at and .done.how == null' "$kept" >/dev/null; then continue; fi
     fi
     jq -s -c --argjson pr "$number" 'first(.[] | select(.number == $pr and .state == "OPEN"))' "$dir/live" >"$dir/pr"
     # With a newer comment, there will be another proposal, and this reply would not fit.
@@ -237,5 +247,5 @@ $(sed 's/^/- /' "$dir/problems")"
   done < <(jq -r '.cards[].name' "$ids")
 }
 
-case "$PEFLEET_ERRAND_KEY" in propose:*) proposed ;; *) carried ;; esac
+case "$PEFLEET_ERRAND_KEY" in comments-propose:*) proposed ;; *) carried ;; esac
 exit 0

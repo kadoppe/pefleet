@@ -598,11 +598,11 @@ PEFLEET_ERRAND_NEW_WORKER=1   # otherwise nothing happens once the worker is gon
 
 You have read all that is posted, except for these fixed parts: `Answered by an agent` before the words of the worker, the address of a comment that is in no thread, `Changed in` with the commit, and a line that GitHub does not show, by which pefleet finds its reply again.
 
-**👀 from you is the sign that a comment is dealt with.** React yourself, or resolve the thread, and pefleet leaves it alone and closes its card. Take the 👀 away, and the comment counts again.
+**👀 from you is the sign that a comment is dealt with.** React yourself, or resolve the thread, before you answer its card, and pefleet leaves it alone and closes the card. After your answer, the decision stands: a change is still made. The reply is posted too, unless the comments have your 👀 by then. If you take the 👀 away later, the comment counts again.
 
 **What can happen in between:**
 
-- **Somebody writes again or edits a comment before your answer has been carried out.** The answer is not used. There will be a new card, and it says so.
+- **Somebody writes again or edits a comment before your answer has been carried out.** The answer is not used. There will be a new card, and it says so, also if the change is pushed already. If no round is left, the card is closed instead and says that.
 - **You have a review on that pull request that is not submitted.** Nothing is posted until you submit or delete it, and you are told.
 - **GitHub does not answer.** What is missing is done at a later look, and a reply is not posted twice. If GitHub refuses a reply, the card is closed with `Nothing was posted`.
 - **An errand fails.** You are told, and the same errand is never sent again. After one that should propose, deal with the comments on GitHub, or wait for a new one. After one that should change something, press `a` on the card and write `try again`.

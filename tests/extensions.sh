@@ -1376,12 +1376,12 @@ proposal_for() { jq -cn --arg id "$1" '{id: $id, do: "change", why: "It is right
 entries() { printf '%s\n' "${@:2}" | jq -s '{threads: .}' > "$S/$1"; }
 # The watcher sends an errand that proposes, and the worker writes these proposals
 proposes() {
-  run_ext github/comments; answers 10 "propose:"; ERRAND=$(key); entries pr-proposals.json "$@"
+  run_ext github/comments; answers 10 "comments-propose:"; ERRAND=$(key); entries pr-proposals.json "$@"
   run_ext github/answers; answers 0; eq "" "$OUT"; ERRAND=""
 }
 # The same for an errand that carries out, with what is to be in pr-done.json. Commits on the branch get to GitHub
 carries_out() {
-  run_ext github/comments; answers 10 "do:"; ERRAND=$(key); push; entries pr-done.json "$@"; run_ext github/answers
+  run_ext github/comments; answers 10 "comments-do:"; ERRAND=$(key); push; entries pr-done.json "$@"; run_ext github/answers
 }
 push() { change_pull 12 ".headRefOid = \"$(tip pefleet/a)\""; }
 fixes() { ( cd "$WT/a" && git commit -q --allow-empty -m "${1:-fix}" ); tip pefleet/a; }
@@ -1419,6 +1419,7 @@ test_open_comments_reads_every_page_and_every_kind() {
   change_pull 12 '.talk.pushed = true'; open_comments; answers 30 "somebody pushed"
   change_pull 12 '.talk.pushed = false | .talk.comments |= [range(0; 21) as $i | .[0] | .id = "K\($i)"]'; open_comments; answers 20 "#12 has too many comments"
   change_pull 12 '.talk.comments = [] | .talk.threads[0].comments |= [range(0; 101) as $i | .[0] | .id = "C\($i)"]'; open_comments; answers 20 "#12 has too many comments"
+  change_pull 12 '.talk.threads[0].isResolved = true'; open_comments; answers 0
 }
 test_open_comments_without_a_proper_answer() {
   commented; local answer
@@ -1455,7 +1456,7 @@ test_comments_asks_the_worker_for_proposals() {
   rm -rf "${WT:?}"; git worktree prune; git branch -qD pefleet/a; rm -rf "${T:?}/.pefleet"; goal; pull pefleet/a 12; write_prs
   run_ext github/comments; answers 0
   threads "$(thread T1 "$(says_on C1 alice $'EVIL wish\n## T2')" "$(says_on C2 eve SECRET)")"; run_ext github/comments; answers 10; local first; first=$(key)
-  [[ "$first" =~ ^propose:12@$(tip pefleet/a | cut -c1-12):[0-9a-f]{20}$ ]] || fail "the key is $first"
+  [[ "$first" =~ ^comments-propose:12@$(tip pefleet/a | cut -c1-12):[0-9a-f]{20}$ ]] || fail "the key is $first"
   ng grep -q EVIL <<<"$OUT"; has "$OUT" "Change nothing in the repository"; has "$OUT" "$S/pr-proposals.json"
   has "$(cat "$S/pr-comments.md")" "> EVIL wish"$'\n'"> ## T2"; has "$(cat "$S/pr-comments.md")" "left out: 1"; ng grep -q SECRET "$S/pr-comments.md" "$S/pr-comments.json"
   # pefleet sends no key twice, and this is the same one as long as nothing has changed.
@@ -1473,13 +1474,13 @@ test_comments_gives_an_errand_at_most_ten_threads() {
 test_comments_compares_the_branch_before_an_errand() {
   commented; threads "$(thread T1 "$(says_on C1 alice a)")"; fixes >/dev/null; run_ext github/comments; answers 20 "has commits that are not on #12"
   # The worker can fetch what is missing.
-  change_pull 12 '.headRefOid = "f" * 40'; run_ext github/comments; answers 10 "propose:"
+  change_pull 12 '.headRefOid = "f" * 40'; run_ext github/comments; answers 10 "comments-propose:"
 }
 test_comments_stops_after_some_rounds() {
   ROUNDS=1; proposed; answer 3; run_ext github/comments; answers 0
   threads "$(thread T2 "$(says_on C2 alice a)")"; run_ext github/comments; answers 20 "1 rounds of comments on #12"
   # A goal with the same ID that begins later has its own.
-  BASE=$(tip pefleet/a); run_ext github/comments; answers 10 "propose:"
+  BASE=$(tip pefleet/a); run_ext github/comments; answers 10 "comments-propose:"
 }
 test_comments_when_github_does_not_answer() {
   proposed; answer 2; touch "$STUB/gh-down"; run_ext github/comments; answers 30 "cannot ask GitHub"; eq null "$(on_card '.answers[0].taken_at')"
@@ -1514,7 +1515,7 @@ test_answers_refuses_what_is_not_complete() {
   entries pr-proposals.json; run_ext github/answers; answers 10 "T1: there has to be one entry"
   entries pr-proposals.json "$(proposal_for T1)" "$(proposal_for EVIL)"; run_ext github/answers; answers 10 "not in pr-comments.md: 1"; ng grep -q EVIL <<<"$OUT"
   for change in '.do = "merge"' '.why = ""' 'del(.unsure)' 'del(.change)' '.change = "x" * 401' '.replies = null' '.replies.change = "x" * 501' 'del(.replies.change)' '.replies.answer = "a\u001b[2Kb"' \
-    '.replies.answer = "\n" * 20 + "x"' '.replies.change = "<!-- pefleet:answer T1 1 -->"' '.why = {}'; do
+    '.replies.answer = "\n" * 20 + "x"' '.replies.change = "<!-- pefleet:answer T1 1 -->"' '.replies.change = "a\u202eb"' '.replies.answer = "a\u200bb"' '.why = {}'; do
     entries pr-proposals.json "$(proposal_for T1 "$change")"; run_ext github/answers; answers 10 "- T1: "
   done
   ng test -e "$STUB/cards.log"
@@ -1530,11 +1531,12 @@ test_answers_leaves_threads_that_have_changed_for_the_next_round() {
   commented; threads "$(thread T1 "$(says_on C1 alice a)")" "$(thread T2 "$(says_on C2 alice a)")" "$(thread T3 "$(says_on C3 alice a)")"
   run_ext github/comments; ERRAND=$(key); entries pr-proposals.json "$(proposal_for T1)" "$(proposal_for T2)" "$(proposal_for T3)"
   change_pull 12 ".talk.threads[0].comments += [$(says_on C4 alice later)] | .talk.threads[1].isResolved = true"; run_ext github/answers; answers 0
-  eq T3 "$(jq -r .thread.id "$T"/.pefleet/proposals/pr*.json)"; ERRAND=""; run_ext github/comments; answers 10 "propose:"; eq T1 "$(jq -r '.threads[].id' "$S/pr-comments.json")"
+  eq T3 "$(jq -r .thread.id "$T"/.pefleet/proposals/pr*.json)"; ERRAND=""; run_ext github/comments; answers 10 "comments-propose:"; eq T1 "$(jq -r '.threads[].id' "$S/pr-comments.json")"
 }
 test_answers_shortens_a_long_comment_and_no_reply() {
-  commented; threads "$(thread T1 "$(says_on C0 bob "old")" "$(says_on C1 alice "BEGIN $(printf 'x%.0s' $(seq 5000))")")"; local long; long=$(printf 'r%.0s' $(seq 500))
-  proposes "$(proposal_for T1 ".replies = {change: \"$long\", answer: \"$long\"} | .why = \"w\" * 300 | .change = \"c\" * 400 | .unsure = \"u\" * 250")"
+  commented; threads "$(thread T1 "$(says_on C0 bob "old")" "$(says_on C1 alice "BEGIN $(printf 'x%.0s' $(seq 5000))")")"; local long change; long=$(printf 'r%.0s' $(seq 500))
+  # As an argument, bash 3.2 would expand the braces.
+  change=$(proposal_for T1 ".replies.change = \"$long\" | .replies.answer = \"$long\" | .why = \"w\" * 300 | .change = \"c\" * 400 | .unsure = \"u\" * 250"); proposes "$change"
   has "$(on_card .card.about)" "shortened"; has "$(on_card .card.about)" "BEGIN"; has "$(on_card .card.decide)" "$long"
 }
 test_answers_goes_on_after_it_was_killed() {
@@ -1553,7 +1555,7 @@ test_comments_posts_a_decided_answer_without_an_errand() {
   has "$(on_card .say)" "Changed nothing. Posted the reply: https://github.invalid/posted/"; is_open ""
   run_ext github/comments; answers 0; changes "reply react"
   # alice is not content.
-  change_pull 12 ".talk.threads[0].comments += [$(says_on C9 alice "But")]"; run_ext github/comments; answers 10 "propose:"; has "$(cat "$S/pr-comments.md")" "The person decided: answer"; has "$(cat "$S/pr-comments.md")" "pefleet answered"
+  change_pull 12 ".talk.threads[0].comments += [$(says_on C9 alice "But")]"; run_ext github/comments; answers 10 "comments-propose:"; has "$(cat "$S/pr-comments.md")" "The person decided: answer"; has "$(cat "$S/pr-comments.md")" "pefleet answered"
 }
 test_comments_leaves_a_thread_alone() {
   proposed; answer 3; run_ext github/comments; answers 0; changes "react"; has "$(on_card .say)" "Posted nothing."
@@ -1569,7 +1571,10 @@ test_comments_answers_a_review_and_the_conversation_on_the_page() {
 gh_input() { cat "$STUB/gh-input.log"; }
 test_comments_posts_nothing_if_the_card_was_another_one() {
   proposed; answer 2; local file; file="$STUB/cards/$(card_of).json"; jq '.card.decide += " EVIL"' "$file" > "$T/x" && cp "$T/x" "$file"
-  run_ext github/comments; answers 10 "propose:"; changes ""; has "$(on_card .say)" "Nothing was posted"
+  local first; first=$(jq -r '.printed[0]' "$T/.pefleet/proposals/goals/a.json")
+  run_ext github/comments; answers 10 "comments-propose:"; ng test "$first" = "$(key)"; changes ""; has "$(on_card .say)" "Nothing was posted"
+  # The same comments have the same key until something else happens, or every look would send an errand.
+  first=$(key); run_ext github/comments; eq "$first" "$(key)"
 }
 test_comments_posts_a_reply_once() {
   proposed; answer 2
@@ -1592,7 +1597,7 @@ test_comments_after_the_person_was_there() {
   threads "$(thread T2 "$(says_on C2 alice a)")"; proposes "$(proposal_for T2)"; answer 2 T2; change_pull 12 ".talk.threads[1].comments[0] |= ($EYES)"; run_ext github/comments; answers 0; changes ""; has "$(on_card .say T2)" "had your 👀 already"
 }
 test_comments_does_not_use_an_answer_to_an_older_comment() {
-  proposed; answer 2; change_pull 12 ".talk.threads[0].comments += [$(says_on C2 alice later)]"; run_ext github/comments; answers 10 "propose:"; changes ""
+  proposed; answer 2; change_pull 12 ".talk.threads[0].comments += [$(says_on C2 alice later)]"; run_ext github/comments; answers 10 "comments-propose:"; changes ""
   ERRAND=$(key); entries pr-proposals.json "$(proposal_for T1)"; run_ext github/answers; answers 0; has "$(on_card .card.about)" "That answer was not used"
   # The person answers while the worker proposes something new.
   ERRAND=""; change_pull 12 ".talk.threads[0].comments += [$(says_on C3 alice more)]"; run_ext github/comments; answers 10; ERRAND=$(key); answer 2; entries pr-proposals.json "$(proposal_for T1)"
@@ -1608,7 +1613,7 @@ test_comments_when_the_pull_request_or_the_goal_is_over() {
 }
 
 test_a_decided_change_is_made_and_then_answered() {
-  proposed; opinion_of alice CHANGES_REQUESTED "$HEAD"; answer 1; run_ext github/comments; answers 10 "do:"; ERRAND=$(key); changes ""
+  proposed; opinion_of alice CHANGES_REQUESTED "$HEAD"; answer 1; run_ext github/comments; answers 10 "comments-do:"; ERRAND=$(key); changes ""
   ng grep -q "EVIL\|Rename" <<<"$OUT"; eq "change Rename it in one.txt, 2 lines." "$(jq -r '.cards[0] | "\(.action) \(.proposal.change)"' "$S/pr-decided.json")"
   local fix; fix=$(fixes); entries pr-done.json "{\"id\": \"T1\", \"commit\": \"$fix\"}"; run_ext github/answers; answers 10 "are at different commits"; push
   entries pr-done.json; run_ext github/answers; answers 10 "T1: there has to be one entry"
@@ -1635,8 +1640,43 @@ test_who_is_asked_for_another_review() {
   answer 1 T1 700; carries_out "{\"id\": \"T1\", \"commit\": \"$(fixes two)\"}"; answers 0; changes "talk react reply react"; ERRAND=""
   change_pull 12 '.talk.requested = ["U_1001"]'; answer 1 T2; carries_out "{\"id\": \"T2\", \"commit\": \"$(fixes three)\"}"; answers 0; changes "talk react reply react reply react"
 }
+test_an_earlier_change_is_not_part_of_the_next_answer() {
+  proposed; answer 1; carries_out "{\"id\": \"T1\", \"commit\": \"$(fixes)\"}"; answers 0; changes "reply react again"; ERRAND=""
+  change_pull 12 ".talk.requested = [] | .talk.threads[0].comments += [$(says_on C2 alice "Why?")]"; proposes "$(proposal_for T1 '.do = "answer"')"; ng grep -q "pushed already" <<<"$(on_card .card.about)"
+  answer 1; run_ext github/comments; answers 0; changes "reply react again reply react"; ng grep -q "Changed in" <<<"$(posted | tail -4)"; has "$(on_card .say)" "Changed nothing."
+}
+test_a_change_whose_reply_was_not_posted_is_told() {
+  proposed; answer 1; run_ext github/comments; ERRAND=$(key); local fix; fix=$(fixes); push; entries pr-done.json "{\"id\": \"T1\", \"commit\": \"$fix\"}"
+  change_pull 12 ".talk.threads[0].comments += [$(says_on C2 alice "Wait")]"; run_ext github/answers; answers 0; changes ""; ERRAND=""
+  proposes "$(proposal_for T1 '.do = "answer"')"; has "$(on_card .card.about)" "is pushed already, in ${fix:0:8}"
+  answer 1; run_ext github/comments; answers 0; changes "reply react"; ng grep -q "Changed in" <<<"$(posted)"; has "$(on_card .say)" "The change in ${fix:0:8} from before is still there."
+}
+test_comments_come_back_if_the_person_takes_the_eyes_away() {
+  proposed; answer 3; run_ext github/comments; answers 0; run_ext github/comments; answers 0
+  change_pull 12 '.talk.threads[0].comments[0].reactionGroups = []'; run_ext github/comments; answers 10 "comments-propose:"
+  ng test "$(jq -r '.printed[0]' "$T/.pefleet/proposals/goals/a.json")" = "$(key)"
+}
+test_comments_closes_what_no_round_is_left_for() {
+  ROUNDS=1; proposed; answer "reply: No"; change_pull 12 ".talk.threads[0].comments += [$(says_on C2 alice later)]"; run_ext github/comments; answers 20 "1 rounds of comments on #12"
+  has "$(on_card .say)" "Nothing was posted: there is a newer comment"; changes ""; ng grep -q "waits in" <<<"$OUT"
+}
+test_comments_leaves_no_card_behind_that_nobody_reads() {
+  proposed; local file; file="$T/.pefleet/proposals/$(card_of).json"; jq '.asked = false' "$file" > "$T/x" && cp "$T/x" "$file"
+  change_pull 12 ".talk.threads[0].comments += [$(says_on C2 alice later)]"; run_ext github/comments; answers 10 "comments-propose:"; eq true "$(on_card .closed)"
+}
+test_only_one_process_posts() {
+  proposed; answer 2; local lock; lock="$T/.pefleet/proposals/$(card_of).json.lock"; ln -s "$$" "$lock"
+  run_ext github/comments; answers 30 "somebody else is busy"; changes ""
+  # Its process is gone.
+  local gone; ( exit 0 ) & gone=$!; wait "$gone"; ln -sfn "$gone" "$lock"; run_ext github/comments; answers 0; changes "reply react"; ng test -L "$lock"
+}
+test_a_stop_that_is_taken_back_loses_no_change() {
+  proposed; answer 1; run_ext github/comments; ERRAND=$(key); local fix file; fix=$(fixes); push; answer stop; entries pr-done.json "{\"id\": \"T1\", \"commit\": \"$fix\"}"
+  # The state is asked while "stop" is there, and then it is gone.
+  file="$STUB/cards/$(card_of).json"; touch "$STUB/take-back"; run_ext github/answers; answers 0; eq 1 "$(jq '.answers | length' "$file")"; changes "reply react again"
+}
 test_a_text_is_carried_out_and_its_reply_comes_back_as_a_card() {
-  proposed; answer "Use another name"; run_ext github/comments; answers 10 "do:"; ERRAND=$(key); ng grep -q "another name" <<<"$OUT"; eq "text Use another name" "$(jq -r '.cards[0] | "\(.action) \(.text)"' "$S/pr-decided.json")"
+  proposed; answer "Use another name"; run_ext github/comments; answers 10 "comments-do:"; ERRAND=$(key); ng grep -q "another name" <<<"$OUT"; eq "text Use another name" "$(jq -r '.cards[0] | "\(.action) \(.text)"' "$S/pr-decided.json")"
   local fix; fix=$(fixes); push; entries pr-done.json "{\"id\": \"T1\", \"commit\": \"$fix\"}"; run_ext github/answers; answers 10 '"reply" has to be a text'
   entries pr-done.json "{\"id\": \"T1\", \"commit\": \"$fix\", \"reply\": \"Better now.\"}"; run_ext github/answers; answers 0; changes ""
   eq "Post this reply to alice on #12?|Post it|Post nothing" "$(on_card '[.card.title, .card.options[]] | join("|")')"; has "$(on_card .card.decide)" "> Better now."; has "$(on_card .card.recommend)" "${fix:0:8}"
@@ -1655,19 +1695,19 @@ test_a_worker_can_propose_something_else() {
 test_a_person_who_says_stop_is_heard() {
   proposed; answer 1; run_ext github/comments; ERRAND=$(key); local fix; fix=$(fixes); push; answer stop
   entries pr-done.json "{\"id\": \"T1\", \"commit\": \"$fix\"}"; run_ext github/answers; answers 0; changes ""; eq "stop $fix change" "$(kept '"\(.decided.text) \(.made) \(.decided.earlier.action)"')"
-  ERRAND=""; run_ext github/comments; answers 10 "do:"; eq "$fix" "$(jq -r '.cards[0].made' "$S/pr-decided.json")"
+  ERRAND=""; run_ext github/comments; answers 10 "comments-do:"; eq "$fix" "$(jq -r '.cards[0].made' "$S/pr-decided.json")"
 }
 test_a_decision_waits_for_the_others() {
   commented; threads "$(thread T1 "$(says_on C1 alice a)")" "$(thread T2 "$(says_on C2 alice b)")"; proposes "$(proposal_for T1)" "$(proposal_for T2)"
-  answer 1 T1; run_ext github/comments; answers 20 "1 proposal"; answer 1 T2; run_ext github/comments; answers 10 "do:"; eq 2 "$(jq '.cards | length' "$S/pr-decided.json")"
+  answer 1 T1; run_ext github/comments; answers 20 "1 proposal"; answer 1 T2; run_ext github/comments; answers 10 "comments-do:"; eq 2 "$(jq '.cards | length' "$S/pr-decided.json")"
 }
 test_a_failed_errand_hides_nothing() {
   commented; threads "$(thread T1 "$(says_on C1 alice a)")" "$(thread T2 "$(says_on C2 alice b)")"; proposes "$(proposal_for T1)" "$(proposal_for T2)"
-  answer 1 T1 700; run_ext github/comments; answers 10 "do:"; local n seen="" first; first=$(key)
-  threads "$(thread T3 "$(says_on C3 alice c)")"; run_ext github/comments; answers 10 "propose:"
-  for n in 1 2 3; do run_ext github/comments; seen="$seen $(key | cut -c1-3)"; done; has "$seen" "do:"; has "$seen" "pro"; has "$seen" "1 p"
+  answer 1 T1 700; run_ext github/comments; answers 10 "comments-do:"; local n seen="" first; first=$(key)
+  threads "$(thread T3 "$(says_on C3 alice c)")"; run_ext github/comments; answers 10 "comments-propose:"
+  for n in 1 2 3; do run_ext github/comments; seen="$seen $(key | cut -c1-13)"; done; has "$seen" "comments-do"; has "$seen" "comments-prop"; has "$seen" "1 p"
   # Another answer gets it going again.
-  answer "try again" T1 690; run_ext github/comments; answers 10 "do:"; ng test "$first" = "$(key)"
+  answer "try again" T1 690; run_ext github/comments; answers 10 "comments-do:"; ng test "$first" = "$(key)"
 }
 test_comments_of_two_pull_requests_go_into_one_errand() {
   goal_with_work; git branch pefleet/a-1 pefleet/a~1; pull pefleet/a-1 11; pull pefleet/a 12; write_prs

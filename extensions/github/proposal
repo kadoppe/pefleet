@@ -29,8 +29,19 @@ note() {
   echo "cannot write $file" >&2; exit 1
 }
 card() { "$PEFLEET_PROGRAM" card "$@"; }
+# A person can run the watcher by hand beside the daemon, and only one of the two may post. The lock names its process, so
+# that of a program that was killed does not hold for long.
+lock() {
+  local owner; trap 'rm -rf "${dir:?}"; [ "$(readlink "$file.lock")" != "$$" ] || rm -f "$file.lock"' EXIT
+  ln -s "$$" "$file.lock" 2>/dev/null && return
+  owner=$(readlink "$file.lock")
+  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -f "$file.lock"; ln -s "$$" "$file.lock" 2>/dev/null && return; fi
+  echo "somebody else is busy with the card $name"; exit 30
+}
 state() { card --state "$name" 2>"$dir/err" | jq -er .state || { cat "$dir/err" >&2; exit 1; }; }
 number=$(get .pr.number)
+# Is the commit in the file what this decision was about? One can be left from a decision whose reply was never posted.
+did='def did: .made != null and (.kind == "reply" or (.decided.action | IN("change", "text")));'
 
 # Is the text that the person has answered, in the file answer, the one in the file of the proposal?
 is_same() {
@@ -101,7 +112,7 @@ reply() {
   # What the person was there for themselves needs no reply any more.
   [ "$waiting" != "[]" ] || return 0
   kind=$(get .thread.kind)
-  jq '.decided.action as $action | .made as $made
+  jq "$did"' .decided.action as $action | (if did then .made else null end) as $made
     | (if $action == "change" then (if $made then .proposal.replies.change else null end)
        elif $action == "answer" then .proposal.replies.answer elif $action == "post" then .reply
        elif $action == "own" then .decided.text | sub("^\\s*reply:\\s*"; ""; "i") | sub("\\s+$"; "") else null end) as $text
@@ -130,17 +141,19 @@ reply() {
 
 # React to each comment that the person has decided about, and to no other
 see() {
-  [ "$waiting" != "[]" ] || return 0
+  local query
+  if [ "$waiting" = "[]" ]; then note '.done.seen = true'; return; fi
   jq -n --argjson ids "$waiting" '[$ids | to_entries[] | {key: "c\(.key)", value}] | from_entries' >"$dir/variables" || exit 1
-  if change "$(jq -r 'keys_unsorted | "mutation react(" + (map("$\(.): ID!") | join(", ")) + ") { "
-      + (map("\(.): addReaction(input: {subjectId: $\(.), content: EYES}) { clientMutationId }") | join(" ")) + " }"' "$dir/variables")" "$dir/variables"
-  then note '.done.seen = true'; else note '.done.seen = false'; fi
+  # As an argument, bash 3.2 would expand the braces.
+  query=$(jq -r 'keys_unsorted | "mutation react(" + (map("$\(.): ID!") | join(", ")) + ") { "
+      + (map("\(.): addReaction(input: {subjectId: $\(.), content: EYES}) { clientMutationId }") | join(" ")) + " }"' "$dir/variables") || exit 1
+  if change "$query" "$dir/variables"; then note '.done.seen = true'; else note '.done.seen = false'; fi
 }
 
 # Ask those for another review whose comments have led to a change, and who have nothing open any more
 again() {
   local out rc ids id commit
-  [ -n "$(get .made)" ] && [ -z "$(get .done.asked)" ] || return 0
+  jq -e "$did"' did' "$file" >/dev/null && [ -z "$(get .done.asked)" ] || return 0
   out=$("$PEFLEET_DIR/extensions/github/open-comments" "$(get .pr.url)"); rc=$?
   [ "$rc" -eq 0 ] || { echo "$out"; exit 30; }
   ids="[]"
@@ -160,7 +173,7 @@ again() {
 }
 
 settle() {
-  local before newer gone marker
+  local before newer gone marker said
   jq -s -e 'length == 1 and (.[0].threads | type) == "array"' "$live" >/dev/null 2>&1 || { echo "usage: proposal settle NAME FILE" >&2; exit 1; }
   [ -z "$(get .done.how)" ] || exit 0
   before=$(get .decided.at); take
@@ -183,14 +196,15 @@ settle() {
   [ -n "$(get .done.reply)" ] || reply
   [ -n "$(get .done.seen)" ] || see
   again
-  finish answered "$(jq -r --argjson gone "$gone" --argjson waited "$([ "$waiting" = "[]" ] && echo false || echo true)" '
-    [(if .made then "Changed in \(.made[:8])\(if .made_in then ", in #\(.made_in)" else "" end)." else "Changed nothing." end),
+  said=$(jq -r --argjson gone "$gone" --argjson waited "$([ "$waiting" = "[]" ] && echo false || echo true)" "$did"'
+    [(if did | not then (if .made then "The change in \(.made[:8]) from before is still there." else "Changed nothing." end) elif .made then "Changed in \(.made[:8])\(if .made_in then ", in #\(.made_in)" else "" end)." else "Changed nothing." end),
      (if .done.reply then "Posted the reply: \(.done.reply)\(if .done.hidden then " It is in a review of yours that you have not submitted." else "" end)"
       elif $gone then "Posted nothing, because the comment is gone."
       elif $waited then "Posted nothing." else "Posted nothing, because the comments had your 👀 already." end),
      (if .done.seen == false then "GitHub did not take the 👀." else empty end),
      (.done.asked // "nobody" | if . == "nobody" then empty elif . == "refused" then "GitHub did not let me ask for another review." else "Asked \(.) for another review." end)]
-    | join(" ") | .[:500]' "$file")"
+    | join(" ") | .[:500]' "$file") || exit 1
+  finish answered "$said"
 }
 
-case "$what" in ask|take|settle) "$what" ;; *) echo "usage: proposal ask|take NAME | settle NAME FILE" >&2; exit 1 ;; esac
+case "$what" in ask|take|settle) lock; "$what" ;; *) echo "usage: proposal ask|take NAME | settle NAME FILE" >&2; exit 1 ;; esac

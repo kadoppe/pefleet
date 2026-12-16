@@ -56,7 +56,7 @@ for call in 1 2 3 4 5 6 7 8 9 10 over; do
       else empty end' "$dir/pages") || exit 1
   [ -n "$next" ] || break
 done
-if jq -s -e 'any(.[].reviewThreads.nodes[].comments; .totalCount > (.nodes | length))' "$dir/pages" >/dev/null; then
+if jq -s -e 'any(.[].reviewThreads.nodes[] | select(.isResolved | not) | .comments; .totalCount > (.nodes | length))' "$dir/pages" >/dev/null; then
   echo "#$(jq -s '.[0].number' "$dir/pages") has too many comments to read. Look yourself"; exit 20
 fi
 
@@ -72,7 +72,7 @@ jq -s -c --arg url "$url" --arg people "$people" '
   .[0] as $pr | $pr.me as $me
   # Anybody can write a marker, and a maintainer of the repository can edit what I have written.
   | def answer: if .viewerDidAuthor == true and (.lastEditedAt == null or .editor.id == $me) then marker else null end;
-    def said: (answer) as $answer | (.author | listed) and (.lastEditedAt == null or (.editor | listed)) and (.isMinimized | not) as $heard
+    def said: (answer) as $answer | ((.author | listed) and (.lastEditedAt == null or (.editor | listed)) and (.isMinimized | not)) as $heard
       | {id, url, person: (.author | person), node: .author.id, login: (.author.login // "ghost"), is_user: (.author.__typename == "User"),
          text: .body, at: time, is_answer: ($answer != null), counts: ($heard and $answer == null and (seen | not)), shown: ($heard or $answer != null)};
     def thread($kind; $path; $line; $resolved): map(said) as $all | ($all | map(select(.counts))) as $open
