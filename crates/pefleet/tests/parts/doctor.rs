@@ -143,6 +143,21 @@ fn another_pefleet_or_none_in_the_path() {
     assert!(line.starts_with(&start), "{line}");
     assert!(line.ends_with("/pefleet"), "{line}");
 
+    // However it is called, the path is the one that workers have the permission for.
+    let clean = executable();
+    let dir = clean.parent().unwrap();
+    let detour = dir.join("..").join(dir.file_name().unwrap());
+    let mut command = stage.command(detour.join("pefleet"), "herdr");
+    let path_of = format!(
+        "{}:{}",
+        stage.agents().display(),
+        stage.path_without_pefleet()
+    );
+    command.env("PATH", path_of).arg("doctor");
+    let said = outcome(&stage, command, "").out;
+    let end = format!("by its path: {}\n", clean.display());
+    assert!(said.contains(&end), "{said}");
+
     script(&installed, "#!/bin/sh\necho pefleet 0.13.0");
     let line = path(&bin).unwrap();
     let start = format!(

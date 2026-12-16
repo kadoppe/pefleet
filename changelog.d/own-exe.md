@@ -1,6 +1,7 @@
 ### What you have to do
 
-- Only if you update while workers run, and the `PATH` has another pefleet than the one that you use, or none: these workers do not have the permission for the path of pefleet yet. Answer their dialog once when they write the card for a gate, and use `pefleet continue` if the goal is parked. The same goes for workers that you have taken over with `adopt`, and for another agent than Claude Code.
+- Only if the `PATH` of pefleet has another pefleet than the one that you use, or none: requests now call pefleet by its path. Workers that run during the update lack the permission for that. Answer their dialog when they write a card, and use `pefleet continue` if the goal is parked.
+- In the same case, if you use another agent than Claude Code, or take workers over with `adopt`: allow them `card` with the path too. `pefleet doctor` prints the path.
 
 ### Fixed
 

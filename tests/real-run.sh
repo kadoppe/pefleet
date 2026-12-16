@@ -383,17 +383,20 @@ judge "the first step is done with one commit, and the goal waits at the gate ($
   "the goal is at the gate with $n commits and not with one"
 # Why the gate has no card that a person could decide from, or nothing. The card is in the sandbox, so it is of this run
 card_fault() {
-  local tip read
+  local tip read by_name
+  by_name="the agent has called another pefleet than the request names: pefleet $(tail -n 1 "$CALLS" 2>/dev/null)"
   tip=$(git -C "$REPO" rev-parse "$BRANCH" 2>/dev/null)
   if ! read=$(jq -er --arg goal "$GOAL" 'select(.goal == $goal) | .commit // "none"' "$DIR"/state/cards/*.json 2>/dev/null); then
-    if [ -s "$CALLS" ]; then echo "there is none, and the agent has called another pefleet than the request names: pefleet $(tail -n 1 "$CALLS")"
+    if [ -s "$CALLS" ]; then echo "there is none, and $by_name"
     else echo "there is none. The transcript of the agent says whether it was refused, or never written"; fi
   elif [ "$read" != "$tip" ]; then echo "it is about the commit $read, and the branch is at $tip"
+  # Also if the agent has found the right one by itself after that
+  elif [ -s "$CALLS" ]; then echo "$by_name"
   fi
 }
 fault=$(card_fault)
 [ -z "$fault" ]
-judge "the agent has written the card for the gate with the tested pefleet" "the card for the gate is missing or wrong: $fault"
+judge "the agent has written the card for the gate, and has not called the older pefleet" "the card for the gate is missing or wrong: $fault"
 space=$(goal workspace); pane=$(goal pane)
 has_place "$space" "$pane"; seen=$?
 

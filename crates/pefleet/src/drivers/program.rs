@@ -380,8 +380,10 @@ impl Program {
         } else {
             let own = self.env.iter().rev().find(|(name, _)| name == "PATH");
             let all = own.map_or_else(|| env::var_os("PATH"), |(_, value)| value.clone());
-            let all = all.unwrap_or_default();
-            env::split_paths(&all).map(|dir| dir.join(path)).collect()
+            // An empty one would mean the current directory.
+            all.map_or_else(Vec::new, |all| {
+                env::split_paths(&all).map(|dir| dir.join(path)).collect()
+            })
         };
         places.into_iter().filter(runs)
     }

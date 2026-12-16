@@ -743,6 +743,14 @@ fn a_worker_may_still_write_its_card_if_the_home_is_named_in_another_way() {
     for named_first in [true, false] {
         play_outside_of_a_sandbox(|s| {
             s.repository();
+            s.set(
+                "PATH",
+                &format!(
+                    "{}:{}",
+                    s.stage.agents().display(),
+                    s.stage.path_without_pefleet()
+                ),
+            );
             let home = s.dir().join(".pefleet");
             let name = |named: bool| if named { home.to_str().unwrap() } else { "" };
             s.set("PEFLEET_HOME", name(named_first));

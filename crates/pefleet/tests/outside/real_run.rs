@@ -157,7 +157,7 @@ fn a_run_in_which_all_goes_well_says_yes_and_cleans_up() {
         assert!(!said.contains("FAIL"), "{said}");
         assert!(said.contains("YES: pefleet "), "{said}");
         assert!(
-            said.contains("has written the card for the gate with the tested"),
+            said.contains("has written the card for the gate, and has not called the older"),
             "{said}"
         );
         assert!(!s.stage.stub.join("installed-calls").exists(), "{said}");
@@ -366,6 +366,9 @@ fn a_gate_without_a_card_is_a_no_with_the_reason() {
                 under_test().display()
             ),
         );
+        // Also if it finds the right one after that
+        works(s, &[SHELL_OF_AGENT, WORKS, &by_name, WRITES_CARD]);
+        no_for("called another pefleet than the request names: pefleet card --goal two-step-trial");
         works(s, &[SHELL_OF_AGENT, WORKS, &by_name]);
         no_for("called another pefleet than the request names: pefleet card --goal two-step-trial");
     });
