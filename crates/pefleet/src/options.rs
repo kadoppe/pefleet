@@ -311,7 +311,7 @@ pub fn text_from(
 /// The most bytes of a text. A terminal can get the request as an argument, and Linux allows less than 128 KiB for one.
 /// A longer text would park the goal later, when it is sent. The request also has the texts of the step and the rules,
 /// so a shorter one can still be too long then.
-const LONGEST: usize = 100_000;
+pub const LONGEST: usize = 100_000;
 
 /// `place` says where the text is, if it is not in the command.
 fn too_long(text: &str, what: &str, place: &str) -> String {

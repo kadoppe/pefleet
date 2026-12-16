@@ -1,5 +1,5 @@
 //! What an answer of the person in `inbox` does. It goes into the card, where an agent finds it. Only a yes or no at a gate
-//! goes to pefleet, as a verdict that the next round applies. The view only says which key was pressed, and everything that
+//! goes to pefleet, as a verdict that the next round applies, and so does a question for the worker. The view only says which key was pressed, and everything that
 //! can be in the way is looked at here, at that moment.
 
 use std::fs;
@@ -8,23 +8,27 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::cards::{Answer, Card, Fit, Kind, Stop};
-use pefleet_kernel::{Goal, Status};
+use pefleet_kernel::Goal;
+use pefleet_kernel::cards::{ANSWER, Answer, Card, Fit, Kind};
 use serde_json::Value;
 
 use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
 use crate::inbox::{given, given_at_gate};
+use crate::options::LONGEST;
+use crate::reviews::{self, How, Review};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::verdicts::{self, At, Back, Seen};
+use crate::verdicts::{self, At, Back, Reviewed, Seen};
 use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The same for git, which has to say where the work is before a yes counts
 const GIT_PATIENCE: Duration = Duration::from_secs(5);
+/// The same for the comments of a review. No view waits for that.
+const PATIENCE_OF_REVIEW: Duration = Duration::from_secs(20);
 /// What is below this line in the file for the editor is only for reading.
 const END: &str = "------ >8 ------";
 
@@ -37,6 +41,8 @@ pub enum Say<'a> {
     /// From 1 on
     Option(usize),
     Text(&'a str),
+    /// For the worker of a goal at a gate, which answers and changes nothing
+    Ask(&'a str),
     /// Take the last answer back.
     Back,
 }
@@ -57,9 +63,92 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
     match say {
         Say::Yes => gate()?.approve(),
         Say::Reject(feedback) => gate()?.reject(feedback),
+        Say::Ask(question) => gate()?.ask(question),
         // It stands above what an agent has still to read.
         Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
         say => into_card(&places.cards, entry, say, via),
+    }
+}
+
+/// Send a goal back because the person has just finished a review with comments. If something is against that, nothing is
+/// lost: the comments go along with the next no, and this says why they wait.
+pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
+    let (at, shown) = (review.record.at(), &review.record.subject);
+    if shown.part.is_some() {
+        return Err("They are about one part, and there can be more.".into());
+    }
+    let is_there = |goal: &Goal| match reviews::is_at(goal, at) {
+        false => Err("The goal is not at this gate any more."),
+        true if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) => {
+            Err("This gate is for questions, so they are for your answer.")
+        }
+        true => Ok(()),
+    };
+    let goal = || {
+        let queue = settings.store().read()?;
+        let goal = queue.goal(at.goal);
+        let goal = goal.ok_or("The goal is not in the queue any more.")?;
+        is_there(goal)?;
+        Ok::<Goal, String>(goal.clone())
+    };
+    // Not under the lock, because git can take long. The verdict names the commit, so a later one is noticed too.
+    let now = goal()?;
+    let has_moved = match shown.is_change() {
+        true => facts::hear_branch_tip(settings, &now)? != shown.to,
+        false => facts::artifacts(settings, &now) != shown.files,
+    };
+    if has_moved {
+        return Err("The work has changed during the review.".into());
+    }
+    let cards = Cards::of(settings.given.as_ref())?;
+    let begun = Instant::now();
+    let _locked = cards.lock(|| begun.elapsed() > PATIENCE_OF_REVIEW)?;
+    goal()?;
+    if daemon::running(&settings.home).is_none() {
+        return Err("No daemon is running.".into());
+    }
+    let all = reviews::of_stop(settings, at);
+    if all.iter().any(|other| other.is_open) {
+        return Err("Another review of this goal is open.".into());
+    }
+    // Also those that have waited until now. Nobody sees them any more once the goal is back.
+    let commented = reviews::with_comments(&all);
+    if commented.is_empty() {
+        return Err("You have finished another review of the same without comments.".into());
+    }
+    let reviewed = Reviewed {
+        comments: &all_comments(&commented)?,
+        how_much: &reviews::how_much(&commented),
+    };
+    let commit = shown.is_change().then_some(&*shown.to);
+    let tool = &review.record.tool;
+    verdicts::put_review(&settings.verdicts, at, tool, commit, &reviewed)?;
+    Ok(())
+}
+
+/// What these reviews say, for the worker. Fails if a request cannot be so long.
+fn all_comments(reviews: &[&Review]) -> Result<String, String> {
+    let text = reviews::feedback(reviews);
+    if text.len() <= LONGEST {
+        return Ok(text);
+    }
+    let files = reviews.iter().map(|it| it.said().display().to_string());
+    let files: Vec<String> = files.collect();
+    Err(format!(
+        "They are too long for a request ({} bytes, at most {LONGEST}). Shorten them, and use pefleet reject with --prompt-file. They are in {}.",
+        text.len(),
+        files.join(" and ")
+    ))
+}
+
+/// The same for a review that has just ended, whatever came of it. What is in the way is written down.
+pub fn after_review(settings: &Settings, review: Review) -> Review {
+    match review.ended(How::Comments) {
+        true => match pass_on(settings, &review) {
+            Ok(()) => review,
+            Err(why) => reviews::finish(&review, How::Comments, &why),
+        },
+        false => review,
     }
 }
 
@@ -114,12 +203,7 @@ impl<'a> AtGate<'a> {
         }
         let queue = self.settings.store().read()?;
         let goal = queue.goal(self.at.goal);
-        let is_there = |goal: &&Goal| {
-            matches!(goal.status(), Status::Gate { .. })
-                && goal.step_name() == self.at.gate
-                && Stop::of(goal).and_then(|stop| stop.since) == Some(self.at.since)
-        };
-        let goal = goal.filter(is_there);
+        let goal = goal.filter(|goal| reviews::is_at(goal, self.at));
         goal.cloned()
             .ok_or_else(|| "It is not at this gate any more. Nothing was answered.".into())
     }
@@ -128,6 +212,9 @@ impl<'a> AtGate<'a> {
         let no_errand = |goal: &Goal| match goal.has_errand() {
             true if goal.writes_card() => Err(
                 "Its worker is on the errand for the card, which has to end first. Nothing was approved.",
+            ),
+            true if goal.answers_question() => Err(
+                "Its worker is answering a question, and that has to end first. Nothing was approved.",
             ),
             true => Err(
                 "Its worker is on an errand, which can still change the work. Nothing was approved.",
@@ -160,13 +247,24 @@ impl<'a> AtGate<'a> {
             return Err("Another step comes next by now. Nothing was approved.".into());
         }
         let files = &files;
-        self.put(Ok(Seen { commit, files }))
+        self.put(Ok(Seen { commit, files }), None)
     }
 
-    /// Sending work back is right also if there is more of it by now. So only the stop has to be the same.
+    /// Sending work back is right also if there is more of it by now. So only the stop has to be the same. The comments of
+    /// finished reviews go along, and are enough.
     fn reject(&self, feedback: &str) -> Result<Value, String> {
         let feedback = feedback.trim();
-        if feedback.is_empty() {
+        // Under the lock, so that no review ends between the look and the answer
+        let _locked = lock(self.cards)?;
+        let all = reviews::of_stop(self.settings, self.at);
+        let commented = reviews::with_comments(&all);
+        let comments = all_comments(&commented)?;
+        let how_much = reviews::how_much(&commented);
+        let reviewed = (!commented.is_empty()).then_some(Reviewed {
+            comments: &comments,
+            how_much: &how_much,
+        });
+        if feedback.is_empty() && reviewed.is_none() {
             return Err("Nothing is written yet. Its worker has to know what to change.".into());
         }
         let asked;
@@ -180,13 +278,35 @@ impl<'a> AtGate<'a> {
             }
             false => Back::Change(feedback),
         };
-        let _locked = lock(self.cards)?;
         self.goal()?;
-        self.put(Err(back))
+        self.put(Err(back), reviewed.as_ref())
     }
 
-    fn put(&self, answer: Result<Seen, Back>) -> Result<Value, String> {
-        let own = verdicts::put(&self.settings.verdicts, self.at, answer)?;
+    /// An answer about other work than that on the screen is still one, so only the stop has to be the same.
+    fn ask(&self, question: &str) -> Result<Value, String> {
+        let question = question.trim();
+        if question.is_empty() {
+            return Err("Nothing is written yet.".into());
+        }
+        if question.chars().count() > ANSWER {
+            return Err(format!("The question has more than {ANSWER} characters."));
+        }
+        let _locked = lock(self.cards)?;
+        let goal = self.goal()?;
+        if goal.answers_question() || goal.question_wished().is_some() {
+            return Err(
+                "Its worker has another question to answer first. Nothing was asked.".into(),
+            );
+        }
+        self.put(Err(Back::Question(question)), None)
+    }
+
+    fn put(
+        &self,
+        answer: Result<Seen, Back>,
+        reviewed: Option<&Reviewed>,
+    ) -> Result<Value, String> {
+        let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
         Ok(given_at_gate(&own))
     }
 
@@ -287,7 +407,7 @@ fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value,
         }
         Say::Yes => (Kind::Yes, None, ""),
         Say::No => (Kind::No, None, ""),
-        Say::Reject(_) => return Err("It is not at a gate.".into()),
+        Say::Reject(_) | Say::Ask(_) => return Err("It is not at a gate.".into()),
         Say::Option(number) => {
             let options = &card.text.options;
             let option = number.checked_sub(1).and_then(|at| options.get(at));

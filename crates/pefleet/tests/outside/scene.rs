@@ -6,8 +6,9 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -254,8 +255,31 @@ impl Scene {
     /// The same with another view
     #[track_caller]
     pub fn view(&self, name: &str) -> (Pty, Daemon) {
-        let pty = Pty::new();
+        self.start_view(name, self.pefleet(name))
+    }
+
+    /// The same, and what the view starts finds its terminal as `/dev/tty`
+    #[track_caller]
+    pub fn view_with_tty(&self, name: &str) -> (Pty, Daemon) {
         let mut command = self.pefleet(name);
+        let take = || {
+            // SAFETY: neither of the two touches memory of ours, and both are allowed between fork and exec.
+            let is_own =
+                unsafe { libc::setsid() != -1 && libc::ioctl(0, libc::TIOCSCTTY as _, 0) != -1 };
+            if is_own {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        };
+        // SAFETY: as above
+        unsafe { command.pre_exec(take) };
+        self.start_view(name, command)
+    }
+
+    #[track_caller]
+    fn start_view(&self, name: &str, mut command: Command) -> (Pty, Daemon) {
+        let pty = Pty::new();
         pty.give_to(&mut command);
         command.stderr(File::create(self.stage.stub.join(format!("{name}.said"))).unwrap());
         let top = Daemon(command.spawn().unwrap());

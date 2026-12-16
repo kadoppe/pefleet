@@ -62,12 +62,14 @@ These can still change. They get the promise once they have proved themselves.
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, and the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`
 - [Quick decisions](PIPELINES.md#quick-decisions): the key `quick_decision` of a gate in a pipeline
 - [Gates for questions](GATES.md#gates-for-questions): the key `only_if_asked` of a gate in a pipeline, and `card --nothing-open`
+- [Asking the worker something](GATES.md#asking-the-worker-something): the command `ask` and what it prints, `?` in `inbox`, and `card --answer`. Also the files with which `inbox` passes on a question
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker)
 - [Themes and the focus](CONCEPTS.md#themes-and-the-focus): the command `focus`, and `--theme`
 - `card` and `inbox`, the [form of a card](OPERATING.md#writing-a-card), what `card --take` [prints](OPERATING.md#reading-an-answer), and `wait --card`
 - [A checker for the text of cards](OPERATING.md#a-checker-for-the-text-of-cards): what it gets and answers, and what pefleet makes of it. Only the name of the setting `PEFLEET_CARD_CHECK` stays
+- [Reviewing in a tool of your own](GATES.md#reviewing-in-a-tool-of-your-own): the command `review`, which gates offer it, what a review tool gets and answers, and what `review/crit` and `split/parts` do. Only the name of the setting `PEFLEET_REVIEW_TOOL` stays
 - [Questions of programs](EXTENSIONS.md#asking-a-person): `card` with `--to`, `--with` and `--state`, what they print, the key `yes` of a card, and the variable `PEFLEET_PROGRAM`, also its name
 - [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, and what pefleet makes of it. Also when a gate [opens after the merge](OPERATING.md#gates-that-open-after-the-merge). Only the names of the settings `PEFLEET_FOLLOW` and `PEFLEET_FOLLOW_APPROVES` stay
 - [Merging what you have allowed](OPERATING.md#merging-what-you-have-allowed): `github/mergeable` and `github/merge`, what they print, when they say yes, `PEFLEET_MERGE_ALLOWED`, the files `before-merge.md` and `after-merge.md`, and the settings that begin with `PEFLEET_GITHUB_MERGE`, also their names
@@ -97,6 +99,7 @@ One point for each command, with a line for each key or event, in alphabetical o
 - `opened`
   - all of its JSON
 - `state`
+  - the key `broken` in `needs_person` of a goal
   - the key `focus`
   - the key `focus_place` of a goal
   - the key `from` of a goal
@@ -111,8 +114,10 @@ One point for each command, with a line for each key or event, in alphabetical o
 - `wait --json`
   - the event `answer`
   - the event `closed`
+  - the event `left_out`
   - the event `next`
   - the event `opened`
+  - the event `reply`
   - the event `updated`
   - the key `quick_decision`
 

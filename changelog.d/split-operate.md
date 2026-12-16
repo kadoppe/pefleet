@@ -1,0 +1,3 @@
+### Changed
+
+- The skill `operate` is less than half as long, so all of it is left after Claude Code has compacted a conversation. Before, an agent that had looked after a queue for hours could lose the rules about merging, cards and parked goals. These are in files next to the skill now, and it says when to read which, and to read it again after a compaction. No rule has changed. Claude Code may ask you before the agent reads one of these files. ["Skills for Claude Code"](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#skills-for-claude-code) has the line that allows it for good.

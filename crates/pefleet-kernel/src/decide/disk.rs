@@ -58,7 +58,7 @@ impl Work<'_> {
 
     fn tell_of(&mut self, room: &Room) {
         let text = self.about(room);
-        self.log(format!("WARN little disk space is left: {text}"));
+        self.log(format!("WARN {}{text}", crate::text::SHORT_OF_SPACE));
         self.notify("pefleet: little disk space is left".into(), text);
     }
 

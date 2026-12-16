@@ -56,6 +56,7 @@ const LAYERS: &[&[&str]] = &[
         "own",
         "preview",
         "queue_check",
+        "reviews",
         "rounds",
         "setup",
         "tidy",
@@ -71,6 +72,7 @@ const LAYERS: &[&[&str]] = &[
         "adopt",
         "allow",
         "answer",
+        "ask",
         "author",
         "card",
         "change",
@@ -81,6 +83,8 @@ const LAYERS: &[&[&str]] = &[
         "sent",
         "top",
     ],
+    // What opens a review sends its comments, as an answer does
+    &["review"],
     &["commands"],
 ];
 

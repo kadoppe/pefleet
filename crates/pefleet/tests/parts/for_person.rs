@@ -36,6 +36,7 @@ fn rows(workdir: &str) -> Vec<Row> {
     };
     let repair = json!({"key": "k", "watcher": "ci", "text": "fix", "at": 4, "sent_at": 5});
     let card = json!({"kind": "card", "key": "k", "watcher": "pefleet", "text": "write", "at": 4, "sent_at": 5});
+    let question = json!({"kind": "question", "key": "k", "watcher": "pefleet", "text": "why?", "at": 4, "sent_at": 5});
     let check = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r1",
         "started_at": 1, "stuck": true, "cancelled": true});
     let running = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r2",
@@ -85,6 +86,15 @@ fn rows(workdir: &str) -> Vec<Row> {
             None,
             Some(("gate", GATE)),
             "; its worker writes the card",
+            no,
+            yes,
+        ),
+        row(
+            "answers",
+            gate(json!({"errand": question})),
+            None,
+            Some(("gate", GATE)),
+            "; its worker answers a question",
             no,
             yes,
         ),
@@ -196,8 +206,9 @@ fn rows(workdir: &str) -> Vec<Row> {
 #[test]
 fn each_view_words_the_answer_of_the_kernel() {
     let stage = Stage::new();
-    let workdir = stage.dir.join("w").display().to_string();
-    let rows = rows(&workdir);
+    let workdir = stage.dir.join("w");
+    std::fs::create_dir(&workdir).unwrap();
+    let rows = rows(&workdir.display().to_string());
     let goals = rows.iter().map(|row| {
         let mut goal = json!({"id": row.id, "prompt": "x", "step": 1, "started_at": 5, "steps": [
             {"name": "impl", "prompt": "x"},

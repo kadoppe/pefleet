@@ -231,7 +231,7 @@ pub fn object(
     // The goals of a damaged queue are there all the same: their workers go on, and somebody may have to look for one.
     let damage = queue.ok().and_then(|queue| queue.check_usable().err());
     let problem = unreadable.or(damage.as_ref());
-    let queue = queue.unwrap_or(&nothing);
+    let queue = &facts::to_show(settings, queue.unwrap_or(&nothing));
     let all = queue.goals();
     let mut before = mem::take(&mut sessions.0);
     for goal in all {
@@ -527,7 +527,8 @@ pub fn in_words(settings: &Settings, queue: &Queue, goal: &Goal, needs: &ForPers
         alt(get(reached, "commit"), &Value::Null)
     });
     json!({"why": why, "since": needs.since, "text": text, "gate": name, "commit": commit,
-        "quick_decision": gate.is_some_and(|gate| gate.quick)})
+        "quick_decision": gate.is_some_and(|gate| gate.quick),
+        "broken": needs.why == ForWhat::Watch && goal.watchers_only_failed()})
 }
 
 /// What to do about a check that does not end

@@ -30,6 +30,7 @@ pub mod queue;
 pub mod rules;
 pub mod sleeps;
 pub mod status;
+pub mod talks;
 pub mod text;
 pub mod themes;
 pub mod tidying;
@@ -44,6 +45,6 @@ pub use event::{
     Answer, By, Event, Fact, Facts, Origin, Over, Record, Said, Screen, Spot, Transcript, Worker,
 };
 pub use for_person::{AtGate, ForPerson, ForWhat, OnErrand};
-pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
+pub use queue::{Check, Duty, Goal, Queue, Reading, Stamp, Step};
 pub use rules::Opening;
 pub use status::{CheckRun, Conditions, Phase, Status, Time};

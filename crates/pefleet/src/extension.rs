@@ -107,7 +107,7 @@ fn work(
     if let Some(needs) = lacks(settings, &path) {
         return Err(needs);
     }
-    let dir = dir(settings, goal);
+    let dir = facts::dir(settings, goal);
     Ok(Work {
         name,
         home: settings.home.clone(),
@@ -209,15 +209,6 @@ pub fn ask_once(
     })
 }
 
-/// Where the extensions of a goal run
-pub fn dir(settings: &Settings, goal: &Goal) -> PathBuf {
-    let here = Value::from(".");
-    let dir = alt(goal.get("worktree"), goal.get("workdir"));
-    settings
-        .cwd
-        .join(text(alt(alt(dir, goal.get("cwd")), &here)))
-}
-
 /// What has become of a run
 pub struct Outcome {
     pub answer: Answer,
@@ -227,6 +218,28 @@ pub struct Outcome {
 }
 
 impl Job {
+    /// With another limit, and with these variables too. Zero means no limit.
+    pub fn with(mut self, limit: Duration, more: Vec<(OsString, OsString)>) -> Job {
+        if let Ok(work) = &mut self.work {
+            work.limit = limit;
+            let more = more.into_iter().map(|(name, value)| (name, Some(value)));
+            work.program.env.extend(more);
+        }
+        self
+    }
+
+    /// Run it, for whoever reads its outputs themselves. Fails if it could not be prepared.
+    pub fn end(&self, stop: &AtomicBool) -> Result<End, String> {
+        self.outcome(stop).map(|outcome| outcome.end)
+    }
+
+    /// The same, and it has the terminal until it ends.
+    pub fn end_on_terminal(&self) -> Result<End, String> {
+        let work = self.work.as_ref().map_err(String::clone)?;
+        let (dir, out, err) = (&work.dir, &work.out, &work.err);
+        Ok(work.program.on_terminal_into(dir, out, err))
+    }
+
     /// Run it and wait for its answer. If `stop` is set, it is cut off, and what this returns is no answer.
     pub fn run(&self, stop: &AtomicBool) -> (Answer, String) {
         match self.outcome(stop) {
@@ -411,7 +424,13 @@ fn not_set(settings: &Settings) -> [(OsString, Option<OsString>); 2] {
 /// All settings, for a program that is about no goal. A worker or another extension can have called pefleet, and what
 /// its environment says about a goal is none of the settings.
 pub fn environment_without_goal(settings: &Settings) -> Vec<(OsString, Option<OsString>)> {
-    let about = ["PEFLEET_GOAL_", "PEFLEET_STEP_", "PEFLEET_ERRAND_"];
+    let about = [
+        "PEFLEET_GOAL_",
+        "PEFLEET_STEP_",
+        "PEFLEET_ERRAND_",
+        // What a review tool has to show
+        "PEFLEET_SHOW_",
+    ];
     let about_goal =
         |name: &str| name == "PEFLEET_STEP" || about.iter().any(|part| name.starts_with(part));
     let all = settings.values().iter();

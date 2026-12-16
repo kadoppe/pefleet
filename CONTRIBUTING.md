@@ -93,7 +93,7 @@ The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is miss
 
 The tests in which the machine sleeps give pefleet another clock with a library, `tests/fake-clock.c`. A static pefleet, like the one for Linux in a release, cannot load it. These tests then pass without testing anything, and only `--nocapture` shows that. CI tests a pefleet that is not static, and sets `FAKE_CLOCK=required`, so that they would fail there instead. On Linux, they need `readelf` from the binutils to tell the two apart.
 
-All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. The agent calls the pefleet that is tested, also if another one is installed, and it is a no if it has not written the card for the gate. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
+All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. The name `pefleet` leads the agent to a stand-in for an older one, so it is a no if the request does not lead it to the pefleet that is tested, or if it has not written the card for the gate. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
 
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list.
 
@@ -417,8 +417,7 @@ CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
-examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
-examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
+examples/crit-story.md       a rule that lets the worker write a story for crit, which extensions/review/crit shows
 examples/review-pr/          the files for reviewing a pull request of somebody else, as docs/EXAMPLES.md describes it
 deny.toml                    what cargo-deny accepts of the dependencies
 packaging/                   the steps of the daily release, the Homebrew formula, and the package for Ubuntu and Debian.
@@ -437,7 +436,7 @@ tests/fake-orca              stand-in for the orca CLI and the shells in its ter
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-cards             stand-in for `pefleet card`, as the scripts in extensions/ call it
-tests/fake-crit              stand-in for crit, the review tool of examples/crit-adapter.sh
+tests/fake-crit              stand-in for crit, the review tool of extensions/review/crit
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty

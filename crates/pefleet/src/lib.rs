@@ -6,6 +6,7 @@
 mod adopt;
 mod allow;
 mod answer;
+mod ask;
 mod asleep;
 mod author;
 mod card;
@@ -44,6 +45,8 @@ mod project;
 mod queue_check;
 mod queues;
 pub mod request;
+mod review;
+mod reviews;
 pub mod rounds;
 pub mod sandbox;
 pub mod scratch;
