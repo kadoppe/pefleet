@@ -11,7 +11,7 @@ $ pefleet tick
 
 === rex-calls.log
 --autostart=false ls --json
-new pefleet:a --cwd DIR/repo.worktrees/a --keep-open --json -- claude --model opus --allowedTools=Bash(PEFLEET_SANDBOX=DIR pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet card:*) --allowedTools=Edit(/DIR/home/goals/a/notes.md)
+new pefleet:a --cwd DIR/repo.worktrees/a --keep-open --json -- claude --model opus --allowedTools=Bash(PEFLEET_SANDBOX=DIR pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet card:*) --allowedTools=Edit(/DIR/home/goals/a/notes.md) --settings={"env":{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"}}
 block call -s block:1 -b block:1 program_status
 block call -s block:1 -b block:1 program_status
 send -s block:1 -b block:1
