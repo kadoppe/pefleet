@@ -75,8 +75,7 @@ pub fn login(
 /// of a project, and it does not see the settings that only the agents get. In a linked worktree, Claude Code also reads
 /// settings of the main checkout.
 fn may_have_key(args: &[String], dir: &Path, main: Option<&Path>) -> bool {
-    let own = |arg: &String| arg == "--settings" || arg.starts_with("--settings=");
-    args.iter().any(own)
+    reports::has_settings(args)
         || dir.ancestors().chain(main).any(|dir| {
             ["settings.json", "settings.local.json"].iter().any(|name| {
                 let text = fs::read(dir.join(".claude").join(name)).unwrap_or_default();

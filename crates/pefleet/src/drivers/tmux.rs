@@ -427,9 +427,7 @@ impl Terminal for Tmux {
             None => None,
         };
         let name = opening.old.name;
-        let (agent, launch) = self
-            .reports
-            .prepare(goal(&opening.old), &opening.launch.kind)?;
+        let (agent, launch) = self.reports.prepare(goal(&opening.old), opening.launch)?;
         if let Some((address, pane)) = old {
             self.clear(address.server, &["kill-pane", "-t", &pane.id]);
             pane.launch.remove();

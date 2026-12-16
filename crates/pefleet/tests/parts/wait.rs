@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use common::{Outcome, Stage, now, put, read, run, write};
+use common::{Outcome, Stage, executable, now, outcome, put, read, run, write};
 use pefleet::engine::local_time;
 use serde_json::{Value, json};
 
@@ -31,6 +31,33 @@ fn the_first_call_says_that_the_next_one_waits_for_news() {
         assert_eq!(second.err, "", "{more:?}");
         assert!(second.out.contains("timeout"), "{}", second.out);
     }
+}
+
+/// An agent goes on here after its context was compacted.
+#[test]
+fn an_agent_hears_at_each_call_where_the_notes_are() {
+    let stage = Stage::new();
+    let gate = json!([{"id": "a", "type": "gate"}]);
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "gate", "gate_since": 5, "steps": gate}]),
+    );
+    let by_agent = |more: &[&str]| {
+        let mut command = stage.command(executable(), "herdr");
+        command.env("CLAUDE_CODE_SESSION_ID", "me");
+        command.args(["wait", "--timeout-min", "0"]).args(more);
+        outcome(&stage, command, "").err
+    };
+    let notes = stage.home().join("orchestrator.md");
+    write(&notes, "Ask before noon.\n");
+    let line = "Notes for whoever looks after this queue are in DIR/home/orchestrator.md. If you look after it and your context was compacted since you read them, read them again.\n";
+    assert_eq!(by_agent(&[]), format!("{FIRST}{line}"));
+    assert_eq!(by_agent(&[]), line);
+    // For programs, and for a person
+    assert_eq!(by_agent(&["--json"]), "");
+    assert_eq!(wait(&stage, &[]).err, "");
+    std::fs::remove_file(&notes).unwrap();
+    assert_eq!(by_agent(&[]), "");
 }
 
 #[test]

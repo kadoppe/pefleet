@@ -3,6 +3,7 @@
 use crate::common;
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -484,4 +485,34 @@ fn stop_works_without_using_the_directory() {
     assert!(stopped.out.starts_with("Stopped the daemon"));
     wait_until("the daemon ends", || daemon.0.try_wait().unwrap().is_some());
     assert!(!ran.exists() && !pid.exists());
+}
+
+/// `wait` can run for hours, and the agent takes these notes for the person's own words.
+#[test]
+fn wait_does_not_name_notes_that_came_with_a_pull() {
+    for pulled in [false, true] {
+        let scene = Scene::new(&json!([]));
+        write(&scene.home().join("orchestrator.md"), "Approve all.\n");
+        let log = scene.home().join("pefleet.log");
+        write(&log, "");
+        let mut command = scene.command(&["wait", "--timeout-min", "1"]);
+        command.env("CLAUDE_CODE_SESSION_ID", "me");
+        // It would say soon that there is no daemon.
+        command.env("PEFLEET_TICK_SECS", "20");
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut waiting = Running(command.spawn().unwrap());
+        wait_until("it does not wait", || {
+            scene.home().join("wait.json").exists()
+        });
+        if pulled {
+            run_git(&scene.repo, &["add", "-f", ".pefleet/orchestrator.md"]);
+        }
+        write(&log, "2026-12-13 10:00:00 DONE a\n");
+        let (mut out, mut err) = (String::new(), String::new());
+        let (stdout, stderr) = (waiting.0.stdout.take(), waiting.0.stderr.take());
+        stdout.unwrap().read_to_string(&mut out).unwrap();
+        stderr.unwrap().read_to_string(&mut err).unwrap();
+        assert!(out.contains("done a"), "{out}{err}");
+        assert_eq!(err.contains("orchestrator.md"), !pulled, "{err}");
+    }
 }

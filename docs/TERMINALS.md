@@ -29,6 +29,11 @@ jq -n --arg text "$1: $2" '{text: $text}' |
   curl -fsS --max-time 4 -H 'Content-Type: application/json' -d @- https://chat.example.com/hooks/your-own
 ```
 
+**Workers propose no next request.** Claude Code can show a suggestion in its empty input line, in gray. In a worker, you could take it for a request that somebody has typed, and Orca for text of yours. So pefleet starts Claude Code with `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` set to `false` in the `env` of its `--settings`, in every terminal. Your own sessions keep their suggestions. These workers may still have them:
+
+- one that you have taken over with `adopt`, and one that was started before the update to this version
+- one in Herdr or Rex with a `--settings` of your own in `PEFLEET_AGENT_ARGS` or `--agent-args`. pefleet adds no second one, so put the variable into yours
+
 ### Workers in tmux
 
 tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog).
@@ -86,7 +91,7 @@ What is different from the other terminals:
 - After a restart of the Mac, Orca can show the terminal of a worker with a new shell in it. pefleet types nothing there, and treats the goal as if the worker were waiting for an answer: you are notified, and the goal is parked if that lasts. Close that terminal in Orca, and use `continue`. A done goal is not cleaned up by itself then, but `clean` works.
 - **Nothing is sent while there is text in the input line of a worker.** The goal is parked, and the reason says so. Send or delete your text, and use `continue`.
 - Nothing is sent either if the agent is not in front in its terminal, for example after `Ctrl-Z`, or if Orca cannot show the screen. The text could be a command for the shell.
-- A worker gets the environment of a login shell that Orca starts. It gets neither that of pefleet nor what `pefleet.conf` exports, except `CLAUDE_CONFIG_DIR`. The suggestions of Claude Code for the next request are off for workers, because Orca can take one for text that you have begun to write.
+- A worker gets the environment of a login shell that Orca starts. It gets neither that of pefleet nor what `pefleet.conf` exports, except `CLAUDE_CONFIG_DIR`.
 - Orca types the command into your login shell, and bash, zsh and fish have to read it in the same way. So the arguments of the agent, and the paths of the worktree, of the agent and of `PEFLEET_HOME`, cannot contain a single quote, a backslash or a control character. With fish, a goal that starts below the top of its worktree needs fish 3.0 or later.
 - When a worker ends, its terminal closes. pefleet keeps what the agent has reported.
 - Leave *Agent hibernation* off in the experimental settings of Orca, as it is by default, and do not put a worktree with a worker to sleep. Both end idle agents, and a worker at a gate is idle.
