@@ -1576,10 +1576,13 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
         // What was answered or waits for others does not push out what needs the person, unless they go down to it.
         let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].rank < 3);
         let end = lines.iter().rposition(needs).map_or(0, |at| at + 1);
-        first = chosen
-            .saturating_sub(room / 2)
-            .min(end.saturating_sub(room))
-            .max((chosen + 1).saturating_sub(room));
+        let least = (chosen + 1).saturating_sub(room);
+        // Further down, where nothing needs the person any more, the chosen one gets back to the middle step by step.
+        first = (least + least.saturating_sub(end))
+            .max(end.saturating_sub(room))
+            .min(chosen.saturating_sub(room / 2))
+            .min(lines.len() - room)
+            .max(least);
         // The first line is for a title. If nothing of its section would be below it, the next section begins there.
         if matches!(lines[first + 1], Line::Blank) {
             first += 1;

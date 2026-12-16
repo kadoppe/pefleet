@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
-use super::{Act, Look, Mode, Reader, Say, draw, entries, in_words, queue_names, title};
+use super::{Act, Look, Mode, Reader, Say, WIDE, draw, entries, in_words, queue_names, title};
 use crate::screen::{Grid, Key};
 
 /// Two queues and a question that belongs to none, all of them made up
@@ -301,7 +301,9 @@ fn of_ranks(size: (usize, usize), ranks: &[(i64, usize)]) -> View {
 /// with the place of the chosen one among them, and the last line if it counts what is missing
 fn listed(view: &mut View) -> (Vec<String>, Option<String>) {
     let text = view.text();
-    let lines = text.lines().skip(1).take(view.size.1 - 2);
+    // Beside the text, there is a line of air above the list.
+    let top = if view.size.0 >= WIDE { 2 } else { 1 };
+    let lines = text.lines().skip(top).take(view.size.1 - top - 1);
     let lines = lines.map(|line| line.split('│').next().unwrap().trim_end().to_string());
     let mut lines: Vec<String> = lines.take_while(|line| !line.starts_with('─')).collect();
     while lines.last().is_some_and(|line| line.is_empty()) {
@@ -349,6 +351,8 @@ fn walk(view: &mut View, ranks: &[(i64, usize)]) {
             }
         }
         let chosen = chosen.unwrap_or_else(|| panic!("nothing is chosen in {shown}"));
+        assert_eq!(lines[0].trim(), title(entries[0]), "{shown}");
+        assert!(lines[1].contains(&format!("r{}-", entries[0])), "{shown}");
         let mut once = titles.clone();
         once.dedup();
         assert_eq!(once, titles, "{shown}");
@@ -412,6 +416,32 @@ fn the_last_one_that_needs_the_person_comes_before_what_is_closed() {
     let (lines, _) = listed(&mut view);
     let many = |rank: &str| lines.iter().filter(|line| line.contains(rank)).count();
     assert_eq!(many("r2-"), 34, "{lines:?}");
+}
+
+#[test]
+fn far_below_what_needs_the_person_the_next_entries_are_in_view_too() {
+    let mut view = of_ranks((50, 24), &[(2, 3), (4, 40)]);
+    view.draw();
+    view.say("Gkkkkkkkkkkkkkkk", None);
+    let (lines, _) = listed(&mut view);
+    let chosen = lines.iter().position(|line| line.starts_with('▌')).unwrap();
+    assert!(chosen + 5 < lines.len(), "{lines:?}");
+}
+
+#[test]
+fn the_list_stays_at_its_end_when_the_last_entry_goes_while_somebody_writes_about_it() {
+    let mut view = of_ranks((140, 24), &[(2, 30)]);
+    view.draw();
+    view.say("Gn", None);
+    assert!(matches!(view.reader.mode, Mode::Write(..)));
+    let chosen = view.reader.chosen.clone().unwrap();
+    let name = chosen.split('\n').nth(2).unwrap().to_string();
+    view.entries(0).retain(|entry| entry["name"] != *name);
+    let text = view.text();
+    assert!(
+        text.contains("more above") && !text.contains(" below"),
+        "{text}"
+    );
 }
 
 #[test]
