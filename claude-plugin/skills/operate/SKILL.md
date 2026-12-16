@@ -32,12 +32,12 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 | Read | When |
 |---|---|
-| [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, before you judge a design, and when reviewers may have to be asked again |
+| [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, when the person remarks on one, asks about it or reviews it, before you judge a design, and when reviewers may have to be asked again |
 | [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
 | [cards.md](cards.md) | Before you ask the person to decide anything, when they have answered, also in the chat, and when you take over or your context was compacted, because an answer may still wait |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before you merge, or say what can be merged |
-| [events.md](events.md) | When `pefleet wait` has printed `next`, `opened` or `warning`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
+| [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
 
@@ -62,7 +62,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 - **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. And read `STATE/orchestrator.md` again, if it exists, and [the files](#for-this-skill) for what you are in the middle of. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
-- `next`, `opened` and `warning`: [events.md](events.md) says what to do about each.
+- `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
 - `updated`: pefleet is another version now. See [update.md](update.md).
@@ -76,7 +76,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 
 1. Run `pefleet list`. It shows every goal that waits for a person, whatever was said in an earlier session.
 2. **One session for each queue.** `pefleet wait` remembers what it has told, once for all callers, so a second session takes news away from the first. If the person only asks how things are, do not call it: `pefleet list` and the files are enough. Before you take over, ask whether another session still looks after this queue, unless what the person said makes that clear.
-3. Run `pefleet wait --timeout-min 0`, again if needed, until it prints the event `timeout`. Before that come the events since the last call. **`timeout` says whether a daemon is running.** `list` does not.
+3. Run `pefleet wait --timeout-min 0`, again if needed, until it prints the event `timeout`. Before that come the events since the last call, or after a long time without one, `left_out` and what still matters. **`timeout` says whether a daemon is running.** `list` does not.
 4. Report: what needs the person, then what is running, then what is wrong. Look at the goals that wait before you report them, as [gate.md](gate.md) and [parked.md](parked.md) describe. If `pefleet help` lists `focus`, `pefleet focus` shows which themes go first. Say what is in focus, and if none of its goals is open, ask what comes next.
 5. If the person wants you to keep looking after the queue, go on with [waiting](#wait-without-polling). Otherwise say that nobody is watching it now.
 

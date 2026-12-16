@@ -58,9 +58,19 @@ const OMITTED: &[Omitted] = &[
         "for programs that ask a person and read the answer themselves. The skill says to leave such a card alone",
     ),
     (
+        Kind::Option,
+        &["card --answer"],
+        "for the worker that was asked something, and its request has the whole command",
+    ),
+    (
         Kind::Setting,
         &["PEFLEET_CARD_CHECK", "PEFLEET_ISSUE_CHECK"],
         "the person decides who looks at the texts. What the check finds is in what the command prints",
+    ),
+    (
+        Kind::Option,
+        &["review --base", "review --wait"],
+        "for a person at their own terminal, and for scripts",
     ),
     (
         Kind::Setting,

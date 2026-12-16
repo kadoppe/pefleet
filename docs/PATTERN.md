@@ -1667,6 +1667,31 @@ not widen any permission. But the feedback of a rejection ends up in the prompt 
 anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
 feedback.
 
+### Why a review tool is started by pefleet and writes no verdict
+
+A card says what to decide, but a change is read in a tool with lines to comment on. An adapter for such a tool had to
+know goals, gates, the time of the stop, the directory for verdicts and when a commit still counts. That was most of its
+code, and a person had to find it, copy it and start it. So pefleet does that part, and the tool gets two commits and
+answers with the comments.
+
+**The tool runs as long as the review.** Two short calls, one to open it and one to ask how it is, would leave each tool to
+find a place for its state. One that runs in a terminal has none, and one with a server cannot always say afterwards how
+a review has ended.
+
+**A process of its own waits for it.** `inbox` can be closed, and the result has to arrive all the same. The daemon does
+not wait either: it would have to start programs in the name of a person, and an update of it would end their review. The
+process that waits looks every few seconds whether the goal is still at the gate, and ends the tool otherwise. A server
+that nobody ends would stay for days.
+
+**A review without comments approves nothing.** A tool can call it an approval if somebody closes it, or if other people
+can press a button there. So `inbox` asks, and the yes goes the same way as every other one.
+
+**Comments go back at once, but only if they are about the work as it is.** If it has changed during the review, if the
+review is about one part of several, or if no daemon runs, they wait, and the person sends them with their own no.
+
+Which gates offer a review follows from facts and from no key in the pipeline. People have copied pipelines, and goals
+keep their steps, so a key would be missing exactly where somebody waits. A wrong guess only shows one word too many.
+
 ### Why decisions are cards with an answer
 
 With several agents side by side, the work soon waits for the person more than for the agents. A list of what waits
@@ -1967,6 +1992,23 @@ and is idle. It is the same record, with the same token, declaration, nudge and 
   the person knows whether they need it.
 - A worker does not replace the card of somebody who has looked at its work.
 
+**A question to the worker is such an errand too.** At a gate, a remark like "do we need this at all?" used to reach the
+worker only through `reject`, whose request says that the step was rejected and what to address. Workers took the question
+for an order and began to rewrite. So whoever sends the text says what it is, with `ask` or `?`, and pefleet does not guess. The
+points above hold for a question as well, with these differences:
+
+- **The answer is no card.** A goal can have none, a new one would delete the answers, and a yes is for what the card said. So the
+  answers are in a file beside it, and neither the card nor the commit of a yes changes with them. They are not in the queue, because
+  nothing is decided by them. No later step gets them: what has to change is said with `reject` or `approve --tell`.
+- **It comes back through `pefleet card`,** because that is the one command that workers may run without asking.
+- **The question is a quotation in the request,** and no instruction. Instructions count over everything else and can allow a push.
+- **The worker does not choose for the person.** If they have to decide, it is told to say so first. Nothing checks that, so the answer
+  stands there as the word of the worker.
+- **The question goes before the card,** because somebody waits for it.
+
+Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
+it is that and no errand of its own. An errand would save one run of that step, but leave a commit at the gate that fewer checks have seen.
+
 ### Who has the next move
 
 At a gate that waits for days, the move is often not that of the person: a reviewer has to look, CI runs, or only
@@ -2116,6 +2158,15 @@ missed. The notification about it is lost in the same way.
 The first call has no position in the log. All of the log would be old news, and only what comes after the
 call would hide a goal that has been waiting for a while. So this one time, the command takes the goals
 that wait for a person from the queue.
+
+An old position has the same problem: most of what came after it is over, and an agent pays for each line. So after a
+long gap, the command begins as if it were the first call, and says that it has left something out. The state of the
+queue decides what still matters, and not the age of a line. The queue does not know of everything, though. An error, a
+warning or a refused verdict is only in the log, and is told once if nothing shows that it is over. A gap is long if there
+are many events and the oldest of them is old. The number alone would take events from a session in a busy hour, and the
+time alone would hide a few that cost nothing to read. Both are fixed, because nobody knows a better value for one queue
+than for another. The age is that of the oldest event that nobody has heard of, so the time of the last call is not
+needed, and the position of an older version will do.
 
 The position is written after the output. If something fails in between, an event is told twice. The other
 order would lose it. Two of these commands at the same time do not exclude each other: one that was
@@ -2277,8 +2328,6 @@ review.
 pefleet implements what is needed to carry goals through their steps and hand them to a person at
 gates. It does not do the following.
 
-- **Adapters for real review tools.** The directory for verdicts exists, but no adapter reads the
-  results of a real tool. There is only an example for a fictional one.
 - **Updating goals that started early.** A goal that started when another one reached a step does
   not take in the later results of that other goal. It is not told when the other goal is rejected
   either. A person has to bring the changes in and tell the worker.

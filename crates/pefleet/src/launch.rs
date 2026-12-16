@@ -213,7 +213,8 @@ impl Engine {
             settings.harness().launch(own_args, allowed)
         };
         // Without a permission, a goal may stop at a dialog. With one that the terminal cannot pass on, it would not start.
-        let mut allowed = Vec::from(requests.card_commands().map(Permit::Command));
+        let commands = requests.card_commands().into_iter();
+        let mut allowed: Vec<Permit> = commands.map(Permit::Command).collect();
         allowed.extend(requests.notes_files(goal).into_iter().map(Permit::File));
         allowed.retain(|permit| {
             let refused = terminal.refuses(&launch(slice::from_ref(permit)));

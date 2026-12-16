@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use crate::queue::Goal;
+use crate::queue::{Goal, Reading};
 use crate::status::{Status, Time};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -50,6 +50,8 @@ pub struct AtGate {
 pub enum OnErrand {
     /// It writes the card for the gate.
     Card,
+    /// It answers a question about the work.
+    Question,
     /// It can change the work.
     Repair,
 }
@@ -88,9 +90,10 @@ impl Goal {
             _ if self.has_stuck_check() => (ForWhat::Check, None),
             _ => return None,
         };
-        let errand = match self.writes_card() {
-            true => Some(OnErrand::Card),
-            false => self.has_repair().then_some(OnErrand::Repair),
+        let errand = match self.reading() {
+            Some(Reading::Card) => Some(OnErrand::Card),
+            Some(Reading::Question) => Some(OnErrand::Question),
+            None => self.has_repair().then_some(OnErrand::Repair),
         };
         Some(ForPerson {
             why,
@@ -102,7 +105,16 @@ impl Goal {
 
     /// Does a watcher that still looks after the goal have something to say?
     fn has_word_of_watchers(&self) -> bool {
+        self.watchers_with_word().next().is_some()
+    }
+
+    /// The names of the watchers with something to say, as long as any looks after the goal
+    pub fn watchers_with_word(&self) -> impl Iterator<Item = &str> {
         let found = self.get("watching").as_object();
-        !self.watchers().is_empty() && found.is_some_and(|found| !found.is_empty())
+        let found = found.filter(|_| !self.watchers().is_empty());
+        found
+            .into_iter()
+            .flat_map(|found| found.keys())
+            .map(String::as_str)
     }
 }

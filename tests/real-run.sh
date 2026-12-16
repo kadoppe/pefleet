@@ -17,8 +17,9 @@
 # Everything is in ~/pefleet-real-run, or in REAL_RUN_DIR. The path is always the same, because Claude Code and Orca
 # remember repositories by their paths, so a person has to prepare it only once. What is in it is new in each run.
 #
-# It tests target/release/pefleet, or the executable in PEFLEET_UNDER_TEST. The agent calls that one too, whichever is
-# installed. Of the other settings in the environment, only those that say where a program is count, such as PEFLEET_TMUX.
+# It tests target/release/pefleet, or the executable in PEFLEET_UNDER_TEST. The agent has to call that one too, although it
+# finds another one by the name. Of the other settings in the environment, only those that say where a program is count,
+# such as PEFLEET_TMUX.
 # It waits for each of the steps for REAL_RUN_LIMIT_SECS at most, which is 300. One run at a time.
 #
 # If the server of Rex does not run, it starts for this, and brings back the old sessions of the person. They stay.
@@ -72,7 +73,7 @@ fi
 DIR=$(cd "$DIR" && pwd -P)
 case "$DIR" in *:*) not_ready "a directory with a colon cannot be in the PATH of the agent: $DIR. Set REAL_RUN_DIR to another path" ;; esac
 REPO="$DIR/repo"; WORKTREE="$DIR/repo.worktrees/$GOAL"; BRANCH="pefleet/$GOAL"
-# What the agent finds as `pefleet`, and one line for each call of it: the exit code, the arguments, what it complained about
+# What the agent finds as `pefleet`, which is not the tested one, and one line with the arguments for each call of it
 BIN="$DIR/bin"; CALLS="$DIR/calls.txt"
 # With these, git is not asked for another place, no other queue is touched, and nobody gets a notification
 export PEFLEET_SANDBOX="$DIR" PEFLEET_HOME="$REPO/.pefleet"
@@ -201,28 +202,26 @@ close_repository() {
   return "$again"
 }
 
-# The request tells the agent to call `pefleet`, and that has to be the one that is tested. A terminal can start the agent
-# with the PATH of its server, and the shell of the agent reads the files of the person, which can put an installed
-# pefleet first. What is the same in all terminals is that Claude Code reads the settings of the repository. Before each
-# command, it runs what a hook has written into CLAUDE_ENV_FILE, and that comes after those files.
+# The request has to lead the agent to the pefleet that is tested, whichever is installed. So the name `pefleet` leads it
+# to a stand-in for an older one, which refuses every card. A terminal can start the agent with the PATH of its server, and
+# the shell of the agent reads the files of the person. What is the same in all terminals is that Claude Code reads the
+# settings of the repository. Before each command, it runs what a hook has written into CLAUDE_ENV_FILE, and that comes
+# after those files.
 settings_for_agent() {
   jq -n --arg bin "$BIN" '("export PATH=" + ($bin | @sh) + ":\"$PATH\"") as $line | {
     permissions: {allow: ["Edit", "Write", "Bash(git add:*)", "Bash(git commit:*)"]},
     hooks: {SessionStart: [{hooks: [{type: "command",
       command: ("printf \u0027%s\\n\u0027 " + ($line | @sh) + " >> \"$CLAUDE_ENV_FILE\"")}]}]}}'
 }
-tested_for_agent() {
+older_for_agent() {
   mkdir -p "$BIN" && cat > "$BIN/pefleet" <<SCRIPT && chmod +x "$BIN/pefleet"
 #!/usr/bin/env bash
-# Made by tests/real-run.sh for the agent in the trial: the pefleet that is tested, and a note of each call
-calls=$(printf %q "$CALLS")
-$(printf %q "$PEFLEET") "\$@" 2> "\$calls.\$\$"
-code=\$?
-cat "\$calls.\$\$" >&2
-line=\$(echo "\$code \$* | \$(cat "\$calls.\$\$")" | tr '\n' ' ')
-echo "\$line" >> "\$calls"
-rm -f "\${calls:?}.\$\$"
-exit "\$code"
+# Made by tests/real-run.sh for the agent in the trial: an older pefleet, and a note of each call that needs a newer one
+[ "\${1:-}" != --version ] || { echo "pefleet 0.0.0"; exit 0; }
+echo "\$*" | tr '\n' ' ' >> $(printf %q "$CALLS")
+echo >> $(printf %q "$CALLS")
+echo "this is not the pefleet that the request names" >&2
+exit 1
 SCRIPT
 }
 
@@ -230,7 +229,7 @@ SCRIPT
 new_repository() {
   rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt" "${DIR:?}/answer.txt" \
     "${DIR:?}/state" "${DIR:?}/tmp" "${DIR:?}/notifications.log" "${CALLS:?}" "${CALLS:?}".*
-  tested_for_agent && mkdir -p "$REPO/.claude" && cd "$REPO" && git init -q . && git symbolic-ref HEAD refs/heads/main &&
+  older_for_agent && mkdir -p "$REPO/.claude" && cd "$REPO" && git init -q . && git symbolic-ref HEAD refs/heads/main &&
     git config user.name "pefleet real run" && git config user.email real-run@example.invalid &&
     git config commit.gpgsign false && git config core.hooksPath /dev/null &&
     settings_for_agent > .claude/settings.json &&
@@ -371,7 +370,8 @@ if [ "$TERMINAL" = herdr ]; then
 fi
 
 starting=1
-"$PEFLEET" run > "$PEFLEET_HOME/run.txt" 2>&1 &
+# With the older one in its PATH too, pefleet can know that the name does not do
+PATH="$BIN:$PATH" "$PEFLEET" run > "$PEFLEET_HOME/run.txt" 2>&1 &
 daemon=$!; starting=""
 
 wait_for "the agent starts and gets its first request" started
@@ -383,22 +383,20 @@ judge "the first step is done with one commit, and the goal waits at the gate ($
   "the goal is at the gate with $n commits and not with one"
 # Why the gate has no card that a person could decide from, or nothing. The card is in the sandbox, so it is of this run
 card_fault() {
-  local tip read last
+  local tip read by_name
+  by_name="the agent has called another pefleet than the request names: pefleet $(tail -n 1 "$CALLS" 2>/dev/null)"
   tip=$(git -C "$REPO" rev-parse "$BRANCH" 2>/dev/null)
-  last=$(grep -E "^[0-9]+ card .*--goal " "$CALLS" 2>/dev/null | tail -n 1)
   if ! read=$(jq -er --arg goal "$GOAL" 'select(.goal == $goal) | .commit // "none"' "$DIR"/state/cards/*.json 2>/dev/null); then
-    case "$last" in
-      "") echo "there is none, and the agent has not called the tested pefleet for it" ;;
-      "0 "*) echo "there is none, although the tested pefleet took one" ;;
-      *) echo "there is none, because the tested pefleet refused it:${last#*|}" ;;
-    esac
+    if [ -s "$CALLS" ]; then echo "there is none, and $by_name"
+    else echo "there is none. The transcript of the agent says whether it was refused, or never written"; fi
   elif [ "$read" != "$tip" ]; then echo "it is about the commit $read, and the branch is at $tip"
-  elif ! grep -qE "^0 card .*--goal " "$CALLS" 2>/dev/null; then echo "another pefleet than the tested one has written it"
+  # Also if the agent has found the right one by itself after that
+  elif [ -s "$CALLS" ]; then echo "$by_name"
   fi
 }
 fault=$(card_fault)
 [ -z "$fault" ]
-judge "the agent has written the card for the gate with the tested pefleet" "the card for the gate is missing or wrong: $fault"
+judge "the agent has written the card for the gate, and has not called the older pefleet" "the card for the gate is missing or wrong: $fault"
 space=$(goal workspace); pane=$(goal pane)
 has_place "$space" "$pane"; seen=$?
 

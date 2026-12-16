@@ -363,20 +363,29 @@ impl Program {
 
     /// The file that would be started. `None` if there is none.
     pub fn find(&self) -> Option<PathBuf> {
+        self.all().next()
+    }
+
+    /// Every file with this name that can be started, with the one from [`Program::find`] first
+    pub fn all(&self) -> impl Iterator<Item = PathBuf> + use<> {
         let runs = |path: &PathBuf| {
             let about = fs::metadata(path);
             about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
         };
         let path = Path::new(&self.path);
-        if self.path.is_empty() {
-            return None;
-        }
-        if path.components().count() > 1 || path.is_absolute() {
-            return Some(path.into()).filter(runs);
-        }
-        let own = self.env.iter().rev().find(|(name, _)| name == "PATH");
-        let all = own.map_or_else(|| env::var_os("PATH"), |(_, value)| value.clone())?;
-        env::split_paths(&all).map(|dir| dir.join(path)).find(runs)
+        let places: Vec<PathBuf> = if self.path.is_empty() {
+            Vec::new()
+        } else if path.components().count() > 1 || path.is_absolute() {
+            vec![path.into()]
+        } else {
+            let own = self.env.iter().rev().find(|(name, _)| name == "PATH");
+            let all = own.map_or_else(|| env::var_os("PATH"), |(_, value)| value.clone());
+            // An empty one would mean the current directory.
+            all.map_or_else(Vec::new, |all| {
+                env::split_paths(&all).map(|dir| dir.join(path)).collect()
+            })
+        };
+        places.into_iter().filter(runs)
     }
 
     /// Become this program, with the terminal as it is: it gets every key, every change of the window and the job
@@ -395,6 +404,25 @@ impl Program {
         let run = |mut command: Command| command.stdin(Stdio::inherit()).status();
         self.start(args, run)
             .map_err(|error| self.cannot_run(&error))
+    }
+
+    /// The same in a directory, with both outputs in files. It finds the terminal at its standard input and at `/dev/tty`.
+    pub(crate) fn on_terminal_into(&self, dir: &Path, out: &Path, err: &Path) -> End {
+        if !dir.is_dir() {
+            return End::NoDirectory;
+        }
+        let run = |mut command: Command| {
+            let open = |path| OpenOptions::new().create(true).append(true).open(path);
+            let command = command.current_dir(dir).stdin(Stdio::inherit());
+            command.stdout(open(out)?).stderr(open(err)?).status()
+        };
+        match self.start::<&OsStr, _>(&[], run) {
+            Err(error) => {
+                let _ = fs::write(err, self.cannot_run(&error));
+                End::Exited(126)
+            }
+            status => End::Exited(code_of(status)),
+        }
     }
 
     fn cannot_run(&self, error: &io::Error) -> String {

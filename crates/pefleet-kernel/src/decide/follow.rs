@@ -48,7 +48,7 @@ impl Work<'_> {
         if let Some(why) = said.broken {
             let why = clean(why);
             if was_broken.is_none() {
-                self.log(format!("WARN the follower is broken: {why}"));
+                self.log(format!("WARN {}{why}", crate::text::FOLLOWER_BROKEN));
                 self.notify("pefleet: the follower is broken".into(), why.clone());
             }
             self.set_broken(Some(why));

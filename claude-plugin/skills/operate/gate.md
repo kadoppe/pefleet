@@ -15,6 +15,16 @@
    If your version has [cards](cards.md), the same points are in the card.
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.
 6. **"Yes, but ..." is one of two things.** If the person wants to see the change before the goal goes on, use `reject`. If the worker can do it in its next step, use `pefleet approve ID --tell "the text"`: the gate opens at once, and the next step that has a worker gets the text. Look at which step that is. If it lands the work, as `land` in the shipped pipelines does, a change of the code belongs into `reject --to impl`: with `--tell`, the check `trunk/land` parks the goal for another look, and no other goal lands meanwhile. If it publishes the work in another way, perhaps nobody looks in between. Say so, and ask which of the two they mean. Pass on what the person said and add no wishes of your own. The command refuses a text if no step with a worker follows, and then approves nothing. If `pefleet help` does not list `--tell`, your version does not have it: ask whether to approve without the text or to `reject` with it.
+7. **A remark is a question or an order.** Find out which, and ask the person if it is not clear. Do not guess.
+
+   | The remark | What fits |
+   |---|---|
+   | A question, such as "do we need this at all?" | `pefleet ask ID "..."`, if `pefleet help` lists `ask`. Never `reject`: the worker would take it for an order and begin to rewrite. The worker answers and changes nothing, and the goal stays at its gate, so you need no yes for it. If your version does not have it, read the work and answer yourself |
+   | Something small in the result has to change, such as a name or a sentence | `pefleet reject ID "..."` without `--to`. It goes back only to the last work step before the gate. Say in the text that nothing else should change |
+   | The work is wrong: the approach, or something that has to be built in another way | `reject` with `--to impl`, or with `--to design` if the design is wrong |
+   | Only the pull requests need a repair, such as a conflict or a failed CI | See [repair.md](repair.md) |
+
+   `pefleet ask` needs the daemon. While the worker answers, `approve` is refused, and `reject` would cancel the question. `pefleet list` says how far it is, and why there is no answer if there is none.
 
 ## A gate for questions
 
@@ -23,6 +33,10 @@ A gate with `only_if_asked` in its step in `queue.json` is there because the wor
 - Answer only what the text of the goal or an earlier decision of the person settles. Ask the person about everything else. **Good recommendations are no yes,** so never approve because of them. If `STATE/orchestrator.md` settles it, tell the person. Approving still needs their yes.
 - If they take all recommendations, `approve`. If they answer anything else, `reject` with the answers under the same numbers: the worker puts them into its result and goes on. Where they say nothing, the recommendation counts.
 - What they answer in `pefleet inbox` goes to the worker without you, also a text.
+
+## A review in a tool of the person
+
+If `pefleet help` lists `review` and `PEFLEET_REVIEW_TOOL` is set, the person opens the work with `r` in `pefleet inbox`. Say so once. If they ask you to open it, use `pefleet review ID`, with `--part NAME` for one part of a split goal, and give them the address that it prints. If it says that the open review is about older work, ask them before you add `--again`: that ends the review, and what they have not finished there does not come along. The same goes for `pefleet review ID --end`. Never start the tool itself, and write no address into a card. If they finish with comments, the goal goes back by itself, or the inbox says why not. If they finish without any, that is no approval yet: they still say yes. Comments that wait go to the worker only with `n` in the inbox, and not with `approve` or `reject`. So before you use one of these, look at REVIEW in `pefleet inbox`: if comments wait or a review is open, tell the person, and let them decide there. If a command says that nobody gets the comments, tell them too, with the file that it names.
 
 ## Reading a design
 
