@@ -15,6 +15,15 @@ use crate::scene::{Daemon, Scene, play_on_one_terminal};
 
 const THREAD: &str = "T1";
 
+/// What people write has tabs, blanks at the ends, blank lines and other scripts, and can be longer than a card. The card has
+/// to come back as it was written, or pefleet takes it for another one and posts nothing.
+fn ugly_comment() -> String {
+    let long = "\u{540d}\u{524d}\u{3092}\u{5909}\u{3048}\u{3066} ".repeat(800);
+    format!(
+        "  Please rename it  \r\n\r\n\n\n\tlet a = 1;\t\n\u{200b}\u{1f469}\u{200d}\u{1f4bb} e\u{301}\n{long}\n\n  \n"
+    )
+}
+
 /// The goal `a` is at its gate with the pull request 12, and alice, who has reviewed it, asks for another name there.
 fn commented(s: &mut Scene) {
     s.repository();
@@ -50,7 +59,7 @@ fn commented(s: &mut Scene) {
     };
     let talk = json!({
         "threads": [{"id": THREAD, "isResolved": false, "path": "one.txt", "line": 1, "originalLine": 1,
-            "comments": [said("C1", "Please rename it")]}],
+            "comments": [said("C1", &ugly_comment())]}],
         "reviews": [said("R1", "")], "comments": [],
     });
     s.change_pull(12, "talk", talk);

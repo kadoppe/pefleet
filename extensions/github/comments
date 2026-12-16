@@ -141,7 +141,7 @@ fi
 # key is an old one until something changes. The others that are open again need a new key, so `again` says since when. What was answered
 # a moment ago still looks open in what GitHub said before that.
 while IFS= read -r file; do cat "$file"; done <"$dir/files" | jq -s -c 'map({thread: .thread.id, name, version, how: .done.how, seen: .done.seen, at: .done.at})' >"$dir/known" || exit 1
-jq -c --slurpfile known "$dir/known" --rawfile was_over "$dir/was_over" '[.[] | .number as $pr | .threads[] | select(.open) | . as $thread
+jq -c --slurpfile known "$dir/known" --arg was_over "$(cat "$dir/was_over")" '[.[] | .number as $pr | .threads[] | select(.open) | . as $thread
   | ([$known[0][] | select(.thread == $thread.id)] | last) as $known
   | select($known == null or ($thread.version - $known.version != []) or ($known.how | IN("closed", "settled", "differs", "over")) or ($known.how == "answered" and $known.seen == true and ($known.name | IN($was_over | split("\n")[]))))
   | . + {pr: $pr, again: (if $known.how == null or $known.how == "closed" then null else $known.at end)}]' "$dir/live" >"$dir/new" || exit 1

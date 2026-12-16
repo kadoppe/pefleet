@@ -164,7 +164,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - If `card` says that the inbox hides the goal, its gate waits for others or for its worker, and the person does not see the card. If they have to decide something now, write it as a question of your own, with a name.
 - If `card` says that no inbox is open, put the whole report into the chat too. Otherwise one line with the title is enough.
 - When you take over, `pefleet inbox` also prints what was answered. If another session has read an answer and not closed the card, find out first whether it has been done. Only then `pefleet card --take NAME --again`.
-- Cards from `github/comments` are about comments on pull requests, and the person decides them. Do not answer those comments on GitHub beside it, and do not carry out the answer yourself. Whoever is in `PEFLEET_GITHUB_COMMENT_PEOPLE` can give work to an agent, so only the person changes that setting and `PEFLEET_GITHUB_COMMENT_ROUNDS`.
+- If `PEFLEET_GITHUB_COMMENT_PEOPLE` is among the settings in the documentation of their version: cards from `github/comments` are about comments on pull requests, and the person decides them. Do not answer those comments on GitHub beside it, and do not carry out the answer yourself. Whoever is in that setting can give work to an agent, so only the person changes it and `PEFLEET_GITHUB_COMMENT_ROUNDS`.
 - A card that says that a program acts on the answer is not yours. The program reads it itself, and `--take` is refused. Do not close it either, unless the person wants that.
 - A session that does not look after the queue waits for the answer to its own question with `pefleet wait --card NAME` in the background.
 
