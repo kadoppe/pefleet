@@ -36,6 +36,7 @@ fn rows(workdir: &str) -> Vec<Row> {
     };
     let repair = json!({"key": "k", "watcher": "ci", "text": "fix", "at": 4, "sent_at": 5});
     let card = json!({"kind": "card", "key": "k", "watcher": "pefleet", "text": "write", "at": 4, "sent_at": 5});
+    let question = json!({"kind": "question", "key": "k", "watcher": "pefleet", "text": "why?", "at": 4, "sent_at": 5});
     let check = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r1",
         "started_at": 1, "stuck": true, "cancelled": true});
     let running = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r2",
@@ -85,6 +86,15 @@ fn rows(workdir: &str) -> Vec<Row> {
             None,
             Some(("gate", GATE)),
             "; its worker writes the card",
+            no,
+            yes,
+        ),
+        row(
+            "answers",
+            gate(json!({"errand": question})),
+            None,
+            Some(("gate", GATE)),
+            "; its worker answers a question",
             no,
             yes,
         ),

@@ -417,6 +417,71 @@ Only for the review
 - Do only what this errand asks for. It is not a step of the goal.
 - Do not push.
 
+=== an errand for a question
+This is a request from pefleet.
+
+This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.
+
+--- The question ---
+> Do we need this?
+> Or that?
+
+--- Your answer ---
+Look at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
+
+PEFLEET_HOME=DIR/home pefleet card --goal a --answer - <<'ANSWER'
+your answer
+ANSWER
+
+You may run this command without being asked, but only as it is here, with nothing before or after it. If it refuses the answer, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.
+
+--- Rules ---
+
+For all: DIR/home/goals/a
+Only for the review
+
+--- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
+- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
+- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do only what this errand asks for. It is not a step of the goal. Write no card.
+- The working directory is a git worktree used only for this goal (branch pefleet/a). Change nothing in it. Do not commit, do not push, do not switch branches, and do not remove the worktree.
+
+=== an errand for a question, for a new worker without a worktree
+This is a request from pefleet.
+
+This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.
+
+You are a new worker, because the one that did the work is gone. For context, this is the goal. Its steps up to here are done, so do not start on it:
+> Do it
+
+Notes about it, such as a design, can be in DIR/home/goals/a. Read what you need of that before you answer.
+
+--- The question ---
+> Do we need this?
+> Or that?
+
+--- Your answer ---
+Look at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
+
+PEFLEET_HOME=DIR/home pefleet card --goal a --answer - <<'ANSWER'
+your answer
+ANSWER
+
+You may run this command without being asked, but only as it is here, with nothing before or after it. If it refuses the answer, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.
+
+--- Rules ---
+
+For all: DIR/home/goals/a
+Only for the review
+
+--- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
+- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
+- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do only what this errand asks for. It is not a step of the goal. Write no card.
+- Do not push.
+
 === a gate for questions comes next
 This is a request from pefleet.
 

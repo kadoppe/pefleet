@@ -1,5 +1,6 @@
 //! Verdicts on gates from outside. A review tool or any other program puts a JSON file into the directory for
-//! verdicts, and the next round applies it like the commands `approve` and `reject`.
+//! verdicts, and the next round applies it like the commands `approve` and `reject`. `inbox` also sends the question that a
+//! person asks the worker in this way, like the command `ask`. That one is not promised to others.
 //!
 //! Each file is claimed with a rename first, so that a daemon and a `tick` running at the same time do not
 //! apply one verdict twice. Applied files move to `applied/`, the others to `ignored/` along with the reason. If a
@@ -226,6 +227,13 @@ fn read(file: &Path, name: &str) -> Result<Event, Refusal> {
     })
 }
 
+enum Verdict {
+    Approve,
+    Reject,
+    /// Only `inbox` writes this one, and it is not promised.
+    Ask,
+}
+
 fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
     let at = |key: &str| verdict.get(key).unwrap_or(&Value::Null);
     let needed = |key: &str, why| at(key).as_str().map(String::from).ok_or(why);
@@ -239,16 +247,19 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
     if !at("since").is_number() {
         return Err("since is missing");
     }
-    let approves = match at("verdict").as_str() {
-        Some("approve") => true,
-        Some("reject") => false,
+    let verdict = match at("verdict").as_str() {
+        Some("approve") => Verdict::Approve,
+        Some("reject") => Verdict::Reject,
+        Some("ask") => Verdict::Ask,
         _ => return Err("verdict is neither approve nor reject"),
     };
     let feedback = at("feedback")
         .as_str()
         .filter(|text| !text.trim().is_empty());
-    if !approves && feedback.is_none() {
-        return Err("reject without feedback");
+    match verdict {
+        Verdict::Reject if feedback.is_none() => return Err("reject without feedback"),
+        Verdict::Ask if feedback.is_none() => return Err("ask without a question"),
+        _ => {}
     }
     let to = optional("to", "to is not a string")?;
     let source = optional("source", "source is not a string")?;
@@ -266,8 +277,8 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
         since,
         commit,
     });
-    Ok(match approves {
-        true => Event::Approve {
+    Ok(match verdict {
+        Verdict::Approve => Event::Approve {
             goal,
             seen: None,
             by,
@@ -275,7 +286,14 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             stop,
             commit: String::new(),
         },
-        false => Event::Reject {
+        Verdict::Ask => Event::AskWorker {
+            goal,
+            seen: None,
+            text: feedback.unwrap_or_default().into(),
+            by,
+            stop,
+        },
+        Verdict::Reject => Event::Reject {
             goal,
             text: feedback.unwrap_or_default().trim_end_matches('\n').into(),
             to,
@@ -310,12 +328,14 @@ pub struct Seen<'a> {
     pub files: &'a str,
 }
 
-/// What goes back to the worker
+/// What goes to the worker. After the first two, the goal leaves its gate.
 pub enum Back<'a> {
     /// What has to change
     Change(&'a str),
     /// The answer to its questions, and those once more, because a new worker does not know them
     Answer { typed: &'a str, asked: &'a str },
+    /// Something to answer, and not to do
+    Question(&'a str),
 }
 
 /// The stop of a goal at a gate that an answer in `inbox` is for
@@ -333,12 +353,21 @@ impl At<'_> {
     }
 }
 
-/// A yes or no from `inbox`, as its file says it
+/// What an answer from `inbox` does
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    Approves,
+    Rejects,
+    /// The worker had questions, so the text is no rejection.
+    Answers,
+    /// It asks the worker something.
+    Asks,
+}
+
+/// An answer from `inbox`, as its file says it
 #[derive(Debug, PartialEq)]
 pub struct Own {
-    pub approves: bool,
-    /// Did the worker have questions, so that a text is no rejection?
-    pub answers: bool,
+    pub does: Does,
     /// What the person has typed
     pub text: String,
     /// When it was written. The file keeps this time wherever it goes.
@@ -408,15 +437,19 @@ fn own(file: &Path) -> Option<Own> {
     let typed = verdict[TYPED].as_str();
     let text = typed.or(verdict["feedback"].as_str());
     Some(Own {
-        approves: verdict["verdict"] == "approve",
-        answers: typed.is_some(),
+        does: match verdict["verdict"].as_str() {
+            Some("approve") => Does::Approves,
+            Some("ask") => Does::Asks,
+            _ if typed.is_some() => Does::Answers,
+            _ => Does::Rejects,
+        },
         text: text.unwrap_or_default().into(),
         at,
     })
 }
 
 /// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err`
-/// the work goes back. The caller has made sure that nobody else answers in `inbox` at this moment.
+/// the text goes to its worker. The caller has made sure that nobody else answers in `inbox` at this moment.
 pub fn put(dir: &Path, at: At, answer: Result<Seen, Back>) -> Result<Own, String> {
     if Files::of(dir).waiting(at).is_some() {
         return Err("It has an answer already.".into());
@@ -432,9 +465,13 @@ pub fn put(dir: &Path, at: At, answer: Result<Seen, Back>) -> Result<Own, String
             }
         }
         Err(back) => {
-            verdict["verdict"] = "reject".into();
+            let word = match back {
+                Back::Question(_) => "ask",
+                Back::Change(_) | Back::Answer { .. } => "reject",
+            };
+            verdict["verdict"] = word.into();
             verdict["feedback"] = match back {
-                Back::Change(text) => text.into(),
+                Back::Change(text) | Back::Question(text) => text.into(),
                 Back::Answer { typed, asked } => {
                     verdict[TYPED] = typed.into();
                     format!("{typed}{asked}").into()

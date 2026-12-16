@@ -19,8 +19,19 @@ pub struct Held {
     pub value: Value,
     /// Is it not in the list any more?
     pub is_gone: bool,
-    /// Does the person write to the worker, and no text to an agent?
-    pub rejects: bool,
+    pub writes: Writes,
+}
+
+/// What a text does that the person writes
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Writes {
+    /// It goes into the card, for an agent.
+    #[default]
+    Answer,
+    /// It sends the goal back to its worker.
+    Reject,
+    /// Its worker answers it, and changes nothing.
+    Ask,
 }
 
 impl Held {
@@ -31,25 +42,31 @@ impl Held {
             queue: entry.queue.map(String::from),
             value: entry.value.clone(),
             is_gone: false,
-            rejects: false,
+            writes: Writes::Answer,
         }
     }
 
-    /// The same, for what goes back to the worker from a gate
-    fn to_reject(entry: &Entry) -> Held {
+    /// The same, for a text that goes to the worker
+    fn to_worker(entry: &Entry, writes: Writes) -> Held {
         Held {
-            rejects: true,
+            writes,
             ..Held::of(entry)
         }
     }
 
-    /// Where the text is kept that was not sent. One to an agent is none for the worker, and what has to change is about
-    /// one stop of the goal.
+    /// Where the text is kept that was not sent. One to an agent is none for the worker, what has to change is no question,
+    /// and both are about one stop of the goal.
     fn draft(&self) -> String {
-        match self.rejects {
-            true => self.entry().visit(),
-            false => self.key.clone(),
+        match self.writes {
+            Writes::Answer => self.key.clone(),
+            Writes::Reject => self.entry().visit(),
+            Writes::Ask => format!("{}\n?", self.entry().visit()),
         }
+    }
+
+    /// Can a text for this still go to that entry? What is for the worker is about one stop.
+    fn may_go_to(&self, entry: &Entry) -> bool {
+        self.writes == Writes::Answer || entry.stop() == self.entry().stop()
     }
 
     pub fn entry(&self) -> Entry<'_> {
@@ -155,9 +172,7 @@ impl Reader {
         let found = self.chosen.as_ref().and_then(here);
         match (&mut self.mode, found) {
             (Mode::Write(held, _), found) => {
-                let is_there =
-                    |at: usize| !held.rejects || entries[at].stop() == held.entry().stop();
-                held.is_gone = !found.is_some_and(is_there);
+                held.is_gone = !found.is_some_and(|at| held.may_go_to(&entries[at]));
             }
             (Mode::Ask(..), None) => {
                 self.mode = Mode::Look;
@@ -371,13 +386,20 @@ impl Reader {
                 return Act::Nothing;
             }
             'y' if entry.offers("yes") => Say::Yes,
+            '?' if entry.offers("ask") => {
+                return self.write(Held::to_worker(entry, Writes::Ask));
+            }
             'n' if entry.offers("no") && is_for_pefleet => {
-                return self.write(Held::to_reject(entry));
+                return self.write(Held::to_worker(entry, Writes::Reject));
             }
             'n' if entry.offers("no") => Say::No,
             // While an answer is there, that one is the reason.
-            'y' | 'n' if is_for_pefleet && !entry.offers("back") => {
-                let why = if key == 'y' { "not_yes" } else { "not_no" };
+            'y' | 'n' | '?' if is_for_pefleet && !entry.offers("back") => {
+                let why = match key {
+                    'y' => "not_yes",
+                    'n' => "not_no",
+                    _ => "not_ask",
+                };
                 let why = text_of(&entry.value["verdict"], why);
                 self.note = (!why.is_empty()).then(|| why.into());
                 return Act::Nothing;
@@ -386,7 +408,7 @@ impl Reader {
             'y' if entry.yes_is().is_some() => Say::Option(entry.yes_is().unwrap_or_default()),
             'u' if entry.offers("back") => return Act::Give(true),
             'a' if entry.offers("text") && entry.asks() => {
-                return self.write(Held::to_reject(entry));
+                return self.write(Held::to_worker(entry, Writes::Reject));
             }
             'a' if entry.offers("text") => return self.write(Held::of(entry)),
             '1'..='9' => {
@@ -422,10 +444,10 @@ impl Reader {
             Mode::Write(held, field) => {
                 let text = field.text();
                 let text = text.trim();
-                let say = if held.rejects {
-                    Say::Reject(text)
-                } else {
-                    Say::Text(text)
+                let say = match held.writes {
+                    Writes::Reject => Say::Reject(text),
+                    Writes::Ask => Say::Ask(text),
+                    Writes::Answer => Say::Text(text),
                 };
                 give(&held.value, say)
             }
@@ -443,14 +465,9 @@ impl Reader {
                 match &mut self.mode {
                     // The text stays, and the next enter is for the card as it is now.
                     Mode::Write(held, _) => {
-                        let same = |entry: &&Entry| {
-                            entry.key == held.key
-                                && (!held.rejects || entry.stop() == held.entry().stop())
-                        };
+                        let same = |entry: &&Entry| entry.key == held.key && held.may_go_to(entry);
                         if let Some(entry) = now.filter(same) {
-                            let rejects = held.rejects;
-                            *held = Held::of(entry);
-                            held.rejects = rejects;
+                            *held = Held::to_worker(entry, held.writes);
                         }
                     }
                     mode => *mode = Mode::Look,
@@ -462,9 +479,12 @@ impl Reader {
                 if let Some(entry) = entries.get(self.at) {
                     let given = &entry.value["answered"]["given"];
                     let held = match text_of(given, "answer") {
-                        "text" if entry.asks() => Some(Held::to_reject(entry)),
+                        "text" if entry.asks() => Some(Held::to_worker(entry, Writes::Reject)),
+                        "ask" => Some(Held::to_worker(entry, Writes::Ask)),
                         "text" => Some(Held::of(entry)),
-                        "no" if entry.is_for_pefleet() => Some(Held::to_reject(entry)),
+                        "no" if entry.is_for_pefleet() => {
+                            Some(Held::to_worker(entry, Writes::Reject))
+                        }
                         _ => None,
                     };
                     if let Some(held) = held {
@@ -475,10 +495,13 @@ impl Reader {
             }
             Ok(given) => {
                 let text = match &self.mode {
+                    Mode::Write(held, _) if held.writes == Writes::Ask => {
+                        "Its worker gets this as soon as it can. Until the next round, u takes it back."
+                    }
                     Mode::Write(held, _) if held.entry().asks() => {
                         "Its worker gets this with the next round. Until then, u takes it back."
                     }
-                    Mode::Write(held, _) if held.rejects => {
+                    Mode::Write(held, _) if held.writes == Writes::Reject => {
                         "Sent back with the next round. Until then, u takes it back."
                     }
                     Mode::Ask(held, _) if held.entry().is_for_pefleet() => {

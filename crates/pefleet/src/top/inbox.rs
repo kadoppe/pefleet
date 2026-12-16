@@ -44,6 +44,8 @@ pub enum Say<'a> {
     /// From 1 on
     Option(usize),
     Text(&'a str),
+    /// For the worker of a goal at a gate, which changes nothing
+    Ask(&'a str),
     Back,
 }
 

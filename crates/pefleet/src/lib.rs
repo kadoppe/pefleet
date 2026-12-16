@@ -6,6 +6,7 @@
 mod adopt;
 mod allow;
 mod answer;
+mod ask;
 mod asleep;
 mod author;
 mod card;

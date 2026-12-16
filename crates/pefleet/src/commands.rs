@@ -32,8 +32,8 @@ use crate::sandbox::Sandbox;
 use crate::screen;
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
-    history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
+    adopt, allow, answer, ask, author, card, cards, change, conf, daemon, doctor, facts, files,
+    focus, history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
     queues, rounds, sent, state, stop, tidy, times, tokens, top, wait,
 };
 
@@ -61,7 +61,7 @@ const ALONE: &[&str] = &[
 ];
 
 /// The commands after which something is going to happen that somebody has to hear of
-const MOVES_GOALS: &[&str] = &["add", "approve", "reject", "continue", "accept"];
+const MOVES_GOALS: &[&str] = &["add", "approve", "ask", "reject", "continue", "accept"];
 
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
 /// is about all of them.
@@ -179,6 +179,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
+        "ask" => ask::run(engine, rest, by_cli()),
         "ask-person" => ask_person(engine, rest),
         "done" => mark(engine, command, rest, "usage: done <id>", |goal| {
             Event::Finish { goal }
@@ -377,6 +378,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 Say::Reject(text) => answer::Say::Reject(text),
                 Say::Option(number) => answer::Say::Option(number),
                 Say::Text(text) => answer::Say::Text(text),
+                Say::Ask(text) => answer::Say::Ask(text),
                 Say::Back => answer::Say::Back,
             };
             answer::give(&places, entry, say, &via)

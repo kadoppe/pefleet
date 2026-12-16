@@ -947,7 +947,7 @@ impl Reading {
         }
     }
     /// The key of a goal with what somebody has asked for
-    pub(crate) fn wish(self) -> &'static str {
+    pub fn wish(self) -> &'static str {
         match self {
             Reading::Card => "card_wish",
             Reading::Question => "question_wish",

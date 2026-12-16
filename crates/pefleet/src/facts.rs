@@ -10,7 +10,7 @@ use pefleet_kernel::cards::{Asks, Card, Fit};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{
-    Facts, Goal, Need, Queue, Record, Said, Screen, Time, Transcript, Worker as State,
+    Facts, Goal, Need, Queue, Reading, Record, Said, Screen, Time, Transcript, Worker as State,
 };
 
 use crate::cards::{Cards, Place as CardPlace};
@@ -407,6 +407,20 @@ fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
     })
 }
 
+/// The same for the answer to a question
+fn unmet_answer(settings: &Settings, goal: &Goal) -> Vec<String> {
+    let found = || {
+        let home = CardPlace::of(settings)?.home.unwrap_or_default();
+        Cards::of(settings.given.as_ref())?.talk(&home, goal)
+    };
+    let errand = text(get(goal.get("errand"), "key"));
+    match found() {
+        Ok(Some(talk)) if talk.answer_to(&errand).is_some() => Vec::new(),
+        Ok(_) => vec!["there is no answer to the question yet".into()],
+        Err(why) => vec![why],
+    }
+}
+
 /// What the worker has said about the gate after its step. If nobody can read it, it has said nothing.
 fn asks(settings: &Settings, goal: &Goal) -> Asks {
     let kept = || {
@@ -419,8 +433,10 @@ fn asks(settings: &Settings, goal: &Goal) -> Asks {
 
 /// The completion conditions that are not met. `None` if git does not answer.
 fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String> {
-    if goal.writes_card() {
-        return Ok(unmet_card(settings, goal));
+    match goal.reading() {
+        Some(Reading::Card) => return Ok(unmet_card(settings, goal)),
+        Some(Reading::Question) => return Ok(Some(unmet_answer(settings, goal))),
+        None => {}
     }
     let git = settings.git_for_questions();
     let requests = Requests {

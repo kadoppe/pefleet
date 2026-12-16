@@ -384,6 +384,7 @@ fn title(settings: &Settings, part: &Part, prompt_file: &str) -> String {
             "additional instructions, from `continue` or `approve --tell`".into()
         }
         (Layer::Found, _) => "what the watcher found".into(),
+        (Layer::Question, _) => "the question, from `ask` or `inbox`".into(),
         (Layer::GroundRules, _) => {
             "ground rules of pefleet, which no project can change. They count above everything else"
                 .into()

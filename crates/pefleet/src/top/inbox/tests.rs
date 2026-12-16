@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
+use super::reader::Writes;
 use super::{Act, Look, Mode, Reader, Say, WIDE, draw, entries, in_words, queue_names, title};
 use crate::screen::{Grid, Key};
 
@@ -1228,7 +1229,7 @@ fn at_a_gate_for_questions_a_text_is_the_answer_and_yes_takes_the_recommendation
     entry["answered"] = Value::Null;
     view.say("a", None);
     assert!(
-        matches!(&view.reader.mode, Mode::Write(held, field) if held.rejects && field.text() == "2: both")
+        matches!(&view.reader.mode, Mode::Write(held, field) if held.writes == Writes::Reject && field.text() == "2: both")
     );
 }
 
@@ -1462,4 +1463,116 @@ fn while_a_program_has_not_read_an_answer_it_says_what_to_expect() {
     let shown = view.text();
     assert!(shown.contains("may never read it"), "{shown}");
     assert!(!shown.contains("pefleet start"), "{shown}");
+}
+
+#[test]
+fn a_question_for_the_worker_is_a_text_of_its_own() {
+    let mut view = View::new((140, 40));
+    view.entries(0)[0]["keys"]["ask"] = true.into();
+    assert!(view.text().contains("? ask"), "{}", view.text());
+    view.say("nall\x1b", None);
+    let text = view.press(Key::Char('?'));
+    let title = "Ask the worker of web/search. It changes nothing";
+    assert!(text.contains(title) && !text.contains("all_"), "{text}");
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text().is_empty()));
+    // In the text it is a character like any other, and other work does not matter.
+    view.say("why?\x1b", None);
+    new_commit(&mut view);
+    let sent = own("search", "Ask(\"why?\")");
+    let refused = view.say("?\r", Some("Not now."));
+    assert_eq!(refused, std::slice::from_ref(&sent));
+    assert_eq!(view.say("\r", None), [sent]);
+    assert!(
+        view.text()
+            .contains("Its worker gets this as soon as it can.")
+    );
+
+    // Until a round has it, it can be taken back, and the person still has to decide.
+    let entry = &mut view.entries(0)[0];
+    entry["keys"]["ask"] = false.into();
+    entry["keys"]["back"] = true.into();
+    entry["answered"] =
+        json!({"state": "to_apply", "given": {"answer": "ask", "text": "why?", "at": NOW - 8}});
+    let text = view.text();
+    for what in ["YOUR QUESTION FOR ITS WORKER", "asked\u{2026}"] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    assert_eq!(view.say("u", None), [own("search", "Back")]);
+    let entry = &mut view.entries(0)[0];
+    entry["keys"]["ask"] = true.into();
+    entry["keys"]["back"] = false.into();
+    entry["answered"] = Value::Null;
+    view.say("?", None);
+    assert!(
+        matches!(&view.reader.mode, Mode::Write(held, field) if held.writes == Writes::Ask && field.text() == "why?")
+    );
+    // It is about this stop.
+    view.entries(0)[0]["needs_person"]["since"] = (NOW - 5).into();
+    assert_eq!(view.say("\r", None), []);
+    assert!(view.text().contains("so nothing was sent"));
+
+    let entry = &mut view.entries(0)[0];
+    entry["keys"]["ask"] = false.into();
+    entry["verdict"]["not_ask"] = "Its worker has another question.".into();
+    let text = {
+        view.say("\x1b", None);
+        view.press(Key::Char('?'))
+    };
+    assert!(text.contains("Its worker has another question."), "{text}");
+}
+
+#[test]
+fn what_the_worker_has_answered_stands_below_the_card() {
+    let said = |n: i64, errand: &str| {
+        json!({"errand": errand, "question": format!("Question {n}?"), "asked_at": NOW - 900,
+            "answer": format!("Answer {n}.\n\nMore."), "answered_at": NOW - 600 / n, "commit": null, "by": null})
+    };
+    let question = |state: &str| json!({"state": state, "text": "And now?", "since": NOW - 300, "why": "git broke", "errand": "c"});
+    let mut objects = objects();
+    for (state, shown, kind) in [
+        (
+            "asked",
+            "5m ago. Its worker gets it as soon as",
+            "asked\u{2026}",
+        ),
+        (
+            "starting",
+            "A new worker is starting to answer",
+            "asked\u{2026}",
+        ),
+        (
+            "answering",
+            "Its worker has been answering it for 5m.",
+            "asked\u{2026}",
+        ),
+        ("failed", "! No answer: git broke", "gate"),
+    ] {
+        let entry = &mut objects[0]["entries"][0];
+        // The last one is of the errand that has not ended.
+        entry["talk"] = json!([said(1, "a"), said(2, "b"), said(3, "c")]);
+        entry["question"] = question(state);
+        let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
+        let place = |what: &str| {
+            text.find(what)
+                .unwrap_or_else(|| panic!("no {what:?} in\n{text}"))
+        };
+        let order = [
+            "NOT SURE",
+            "YOU ASKED",
+            "And now?",
+            shown,
+            "Question 2?",
+            "Its worker said 5m ago:",
+            "Answer 2.",
+            "Question 1?",
+            "Its worker said 10m ago:",
+        ];
+        assert!(order.map(place).is_sorted(), "{text}");
+        assert!(!text.contains("Answer 3."), "{text}");
+        let mut view = View::new((140, 40));
+        view.objects = objects.clone();
+        let text = view.text();
+        let line = text.lines().find(|line| line.contains("web/search"));
+        assert!(line.is_some_and(|line| line.contains(kind)), "{text}");
+    }
 }

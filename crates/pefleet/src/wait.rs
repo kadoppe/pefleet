@@ -98,7 +98,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events: Vec<Event> = updated.take().into_iter().collect();
-        events.extend(position.news(log, me.as_deref())?);
+        let news = position.news(log, me.as_deref())?.into_iter();
+        events.extend(news.map(|event| with_answer(engine, event)));
         events.extend(answers(&mut position));
         let daemon = daemon::running(home).is_some();
         if daemon {
@@ -126,6 +127,15 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         }
         sleep(PAUSE);
     }
+}
+
+/// An answer can be long, so the event says how to read it.
+fn with_answer(engine: &Engine, mut event: Event) -> Event {
+    if let ("reply", Some(goal)) = (event.event, &event.goal) {
+        let read = engine.settings.command(&format!("ask {goal}"));
+        event.text += &format!(". To read that: {read}");
+    }
+    event
 }
 
 /// That this is the first call since an update, from this version if it is known. The agent that reads it may have the
@@ -494,6 +504,8 @@ impl Event {
             "KEEP" => "kept",
             "DIALOG" => "dialog",
             "READY" => "ready",
+            // The worker has answered a question. Not yet promised
+            "REPLY" => "reply",
             "DONE" => "done",
             // Who has the next move at a gate, if it is that of a person. Not yet promised
             "NEXT" => "next",
@@ -703,6 +715,12 @@ mod tests {
             ),
             ("DIALOG a: it asks", "dialog", Some("a"), "it asks"),
             ("WARN a: careful", "warning", Some("a"), "careful"),
+            (
+                "REPLY a: its worker has answered",
+                "reply",
+                Some("a"),
+                "its worker has answered",
+            ),
             (
                 "ERROR a: watching the goal crashed: x",
                 "error",

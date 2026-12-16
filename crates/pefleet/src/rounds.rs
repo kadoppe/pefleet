@@ -11,7 +11,7 @@ use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
 use pefleet_kernel::text::one_line;
-use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
+use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Reading, Stamp, Status, What};
 
 use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
@@ -88,8 +88,8 @@ impl Engine {
         // Before the watchers, which can use up the time of a round
         self.follow_gates();
         self.watch_goals();
-        // After the watchers, so that a repair gets the room before a card does
-        self.write_cards();
+        // After the watchers, so that a repair gets the room before an errand that only reads
+        self.send_to_read();
         cut
     }
 
@@ -308,17 +308,21 @@ impl Engine {
         Ok(())
     }
 
-    /// Have the cards written that a person has asked for, as far as there is room. They come in the order in which the
-    /// person sees their goals.
-    fn write_cards(&self) {
+    /// Have the questions answered and the cards written that a person has asked for, as far as there is room. Somebody
+    /// waits for an answer, so those come first. The rest of the order is the one in which the person sees their goals.
+    fn send_to_read(&self) {
         let Some(queue) = self.look() else {
             return;
         };
         let waits = queue.waits(&self.settings.kernel);
-        let wanted = queue.goals().iter();
-        let wanted = wanted.filter(|goal| goal.card_wished().is_some());
-        let mut wanted: Vec<&Goal> = wanted.collect();
-        wanted.sort_by_key(|goal| {
+        let goals = queue.goals().iter();
+        let wanted = goals.flat_map(|goal| {
+            let kinds = [(0, Reading::Question), (1, Reading::Card)].into_iter();
+            let kinds = kinds.filter(|(_, reading)| goal.wished(*reading).is_some());
+            kinds.map(move |(order, reading)| (order, reading, goal))
+        });
+        let mut wanted: Vec<(u8, Reading, &Goal)> = wanted.collect();
+        wanted.sort_by_key(|(order, _, goal)| {
             let holds_up = !waits.holds_up(goal.id()).is_empty();
             let elsewhere = match goal.waits_elsewhere(&self.settings.kernel, now()) {
                 None => 0,
@@ -326,34 +330,40 @@ impl Engine {
                 Some(_) => 1,
             };
             let rank = cards::rank(goal, holds_up);
-            (elsewhere, rank, goal.int("gate_since"))
+            (*order, elsewhere, rank, goal.int("gate_since"))
         });
         let start = now();
         let limit = self.settings.tick.as_secs_f64();
-        for goal in wanted {
+        for (_, reading, goal) in wanted {
             if (now() - start) as f64 > limit || self.is_over() {
                 return;
             }
             let id = goal.id();
-            let what = format!("{id}: asking for its card");
-            if self.end(&what, contain(|| self.write_card(id))) {
+            let (what, done) = match reading {
+                Reading::Question => (
+                    "asking its worker the question",
+                    contain(|| self.put_question(id)),
+                ),
+                Reading::Card => ("asking for its card", contain(|| self.write_card(id))),
+            };
+            if self.end(&format!("{id}: {what}"), done) {
                 // Nobody else would ever pick up an errand that was being sent.
                 let what = format!("{id}: giving up its errand");
                 self.end(&what, contain(|| self.give_up_errand(id)));
             }
         }
-        self.each(Goal::card_left_work, "comparing its work", |id| {
-            self.compare_work(id)
-        });
+        let has_left = |goal: &Goal| Reading::ALL.into_iter().any(|it| goal.has_left_work(it));
+        self.each(has_left, "comparing its work", |id| self.compare_work(id));
     }
 
-    /// Has an errand for a card that has failed changed the work? If git does not answer, the next round asks again.
+    /// Has an errand that only reads, and has failed, changed the work? If git does not answer, the next round asks again.
     fn compare_work(&self, id: &str) -> Chain<()> {
         let queue = self.read()?;
-        let Some(goal) = queue
-            .goal(id)
-            .filter(|goal| goal.has_left_work(Reading::Card))
-        else {
+        let left = queue.goal(id).and_then(|goal| {
+            let mut kinds = Reading::ALL.into_iter();
+            Some((goal, kinds.find(|kind| goal.has_left_work(*kind))?))
+        });
+        let Some((goal, kind)) = left else {
             return Ok(());
         };
         let Ok(commit) = facts::commit_of_work(&self.settings, goal) else {
@@ -363,26 +373,59 @@ impl Engine {
         self.answer(queue, id, &|_| Event::CardLeft {
             goal: id.into(),
             seen: seen.clone(),
+            kind,
             commit: commit.clone(),
+        })?;
+        Ok(())
+    }
+
+    /// The goal, if its worker can get this errand now
+    fn due<'a>(&self, queue: &'a Queue, id: &str, reading: Reading) -> Option<&'a Goal> {
+        let due = |goal: &&Goal| {
+            let is_free = !goal.has_errand() && !goal.asks_conditions();
+            goal.wished(reading).is_some() && is_free
+        };
+        let goal = queue.goal(id).filter(due)?;
+        let config = &self.settings.kernel;
+        let is_new = goal.get(reading.wish()).get("tried_at").is_none();
+        let is_blocked =
+            || config.max_errands > 0 && !queue.reading_blockers(goal, config).is_empty();
+        // Nothing can come of it then, so nobody has to ask git in every round.
+        (!is_new || !is_blocked()).then_some(goal)
+    }
+
+    /// The queue as it is after the verdicts that have come since the round began, also in this moment. `None` if the goal
+    /// has changed. With an errand, a yes would have to wait for something that nobody needs any more.
+    fn after_verdicts(&self, id: &str, seen: &Stamp) -> Chain<Option<Queue>> {
+        verdicts::apply(self);
+        let queue = self.read()?;
+        let is_same = queue.goal(id).map(Goal::stamp).as_ref() == Some(seen);
+        Ok(is_same.then_some(queue))
+    }
+
+    fn put_question(&self, id: &str) -> Chain<()> {
+        let queue = self.read()?;
+        let Some(seen) = self.due(&queue, id, Reading::Question).map(Goal::stamp) else {
+            return Ok(());
+        };
+        let Some(queue) = self.after_verdicts(id, &seen)? else {
+            return Ok(());
+        };
+        self.answer(queue, id, &|known| Event::PutQuestion {
+            goal: id.into(),
+            seen: seen.clone(),
+            facts: known.facts.clone(),
+            token: known.token.clone(),
+            sender: process::id(),
         })?;
         Ok(())
     }
 
     fn write_card(&self, id: &str) -> Chain<()> {
         let queue = self.read()?;
-        let due = |goal: &&Goal| {
-            let is_free = !goal.has_errand() && !goal.asks_conditions();
-            goal.card_wished().is_some() && is_free
-        };
-        let Some(goal) = queue.goal(id).filter(due) else {
+        let Some(goal) = self.due(&queue, id, Reading::Card) else {
             return Ok(());
         };
-        let config = &self.settings.kernel;
-        let is_new = goal.get("card_wish").get("tried_at").is_none();
-        if is_new && config.max_errands > 0 && !queue.reading_blockers(goal, config).is_empty() {
-            // Nothing can come of it, so nobody has to ask git in every round.
-            return Ok(());
-        }
         let (has_card, unknown) = match facts::card_of(&self.settings, goal) {
             Ok(FoundCard::Missing) => (false, None),
             Ok(FoundCard::Changed) => (!goal.wants_new_card(), None),
@@ -390,13 +433,9 @@ impl Engine {
             Err(why) => (false, Some(why)),
         };
         let seen = goal.stamp();
-        // A person can have said yes since the round began, also in this moment. With the errand, that would wait for a
-        // card that nobody needs any more.
-        verdicts::apply(self);
-        let queue = self.read()?;
-        if queue.goal(id).map(Goal::stamp) != Some(seen.clone()) {
+        let Some(queue) = self.after_verdicts(id, &seen)? else {
             return Ok(());
-        }
+        };
         self.answer(queue, id, &|known| Event::WriteCard {
             goal: id.into(),
             seen: seen.clone(),

@@ -2,6 +2,8 @@
 //! `card` writes them, and `inbox` adds the answers of the person. Whether a card is still about its goal, and which
 //! answers it can have, are questions for the kernel.
 //!
+//! What the workers of goals at a gate have answered to questions is here too, in a file for each goal.
+//!
 //! Everything in here is private, so nobody else can read it.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
@@ -15,7 +17,8 @@ use std::time::{Duration, Instant};
 use pefleet_kernel::card_times::{Kept, Record};
 use pefleet_kernel::cards::{Answer, Card, Fit, Nothing, Text};
 use pefleet_kernel::json::Map;
-use pefleet_kernel::{Queue, Time};
+use pefleet_kernel::talks::{Said, Talk};
+use pefleet_kernel::{Goal, Queue, Time};
 use serde_json::Value;
 
 use crate::flock::{self, flock};
@@ -71,6 +74,15 @@ fn key_of_nothing(said: &Nothing) -> String {
     key_in(&said.home, "goal", &said.goal)
 }
 
+/// The same for what the worker of a goal has answered
+fn key_of_talk(home: &str, goal: &str) -> String {
+    key_in(home, "talk", goal)
+}
+
+fn of_talk(talk: &Talk) -> String {
+    key_of_talk(&talk.home, &talk.goal)
+}
+
 fn key_in(place: &str, kind: &str, name: &str) -> String {
     format!("{}-{kind}-{name}", fingerprint(place.as_bytes()))
 }
@@ -115,12 +127,37 @@ impl Cards {
 
     /// The statements of workers that nothing is open
     fn nothings(&self) -> Vec<Nothing> {
+        self.read_all(|text| serde_json::from_slice(text).ok(), key_of_nothing)
+    }
+
+    /// Everything that is open and has this form. The name of its file has to be the one that it would get.
+    fn read_all<T>(&self, read: impl Fn(&[u8]) -> Option<T>, key: impl Fn(&T) -> String) -> Vec<T> {
         let files = files(&self.dir).ok().flatten().unwrap_or_default();
-        let said = files.iter().filter_map(|file| {
-            let said: Nothing = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-            (*file == self.path(&key_of_nothing(&said))).then_some(said)
+        let found = files.iter().filter_map(|file| {
+            let one = read(&fs::read(file).ok()?)?;
+            (*file == self.path(&key(&one))).then_some(one)
         });
-        said.collect()
+        found.collect()
+    }
+
+    /// What the worker of a goal has answered at the gate where the goal is now. An error if nobody can read it
+    pub fn talk(&self, home: &str, goal: &Goal) -> Result<Option<Talk>, String> {
+        let talk = self.any_talk(home, goal.id())?;
+        Ok(talk.filter(|talk| talk.holds_for(goal)))
+    }
+
+    /// The same, also from an earlier stop
+    fn any_talk(&self, home: &str, goal: &str) -> Result<Option<Talk>, String> {
+        let file = self.path(&key_of_talk(home, goal));
+        let failed = |why: String| format!("cannot read the answers in {}: {why}", file.display());
+        match fs::read(&file) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(failed(error.to_string())),
+            Ok(text) => {
+                let talk = serde_json::from_slice(&text);
+                talk.map(Some).map_err(|error| failed(error.to_string()))
+            }
+        }
     }
 
     /// The one with the same name and place that was closed last, as long as it is kept
@@ -317,6 +354,23 @@ impl Locked<'_> {
         self.put(&key_of_nothing(said), serde_json::to_string_pretty(said))
     }
 
+    /// Add an answer of the worker of this goal. What it has said at an earlier stop is over.
+    pub fn add_answer(&self, home: &str, goal: &Goal, said: Said, now: Time) -> Result<(), String> {
+        let before = self.cards.any_talk(home, goal.id())?;
+        let key = key_of_talk(home, goal.id());
+        let talk = match before {
+            Some(talk) if talk.holds_for(goal) => Some(talk),
+            Some(_) => {
+                self.move_to_closed(&key, now)?;
+                Talk::at(goal, home.into())
+            }
+            None => Talk::at(goal, home.into()),
+        };
+        let mut talk = talk.ok_or_else(|| format!("{} is not at a gate any more", goal.id()))?;
+        talk.put(said);
+        self.put(&key, serde_json::to_string_pretty(&talk))
+    }
+
     /// Whoever reads the file sees what was there or what is new.
     fn put(&self, key: &str, text: serde_json::Result<String>) -> Result<(), String> {
         let text = text.map_err(|error| error.to_string())?;
@@ -342,11 +396,14 @@ impl Locked<'_> {
                 ..card.clone()
             })?;
         }
-        let key = key(card);
+        self.move_to_closed(&key(card), now)
+    }
+
+    fn move_to_closed(&self, key: &str, now: Time) -> Result<(), String> {
         let closed = self.cards.dir.join("closed");
         let to = closed.join(format!("{key}.{now}.json"));
-        fs::rename(self.cards.path(&key), to)
-            .map_err(|error| format!("cannot move {}: {error}", self.cards.path(&key).display()))
+        fs::rename(self.cards.path(key), to)
+            .map_err(|error| format!("cannot move {}: {error}", self.cards.path(key).display()))
     }
 
     /// Close what is over, and forget what has been closed for long. `queue` is the one of this place, as it is while this is
@@ -369,6 +426,13 @@ impl Locked<'_> {
             let is_old = now - said.said_at > KEPT;
             if place.is_past(&said, queue) || (is_old && is_gone(&said.home)) {
                 let _ = fs::remove_file(self.cards.path(&key_of_nothing(&said)));
+            }
+        }
+        let read = |text: &[u8]| serde_json::from_slice(text).ok();
+        for talk in self.cards.read_all(read, of_talk) {
+            let last = talk.said.last().map_or(0, |said| said.answered_at);
+            if place.has_left(&talk, queue) || (now - last > KEPT && is_gone(&talk.home)) {
+                let _ = self.move_to_closed(&of_talk(&talk), now);
             }
         }
         let closed = fs::read_dir(self.cards.dir.join("closed"));
@@ -506,6 +570,15 @@ impl Place {
         };
         let goal = queue.goal(&said.goal);
         !goal.is_some_and(|goal| said.is_about(goal))
+    }
+
+    /// The same for what a worker has answered
+    fn has_left(&self, talk: &Talk, queue: Option<&Queue>) -> bool {
+        let Some(queue) = queue.filter(|_| self.home.as_deref() == Some(&talk.home)) else {
+            return false;
+        };
+        let goal = queue.goal(&talk.goal);
+        !goal.is_some_and(|goal| talk.holds_for(goal))
     }
 
     pub fn in_words(&self) -> &'static str {
