@@ -614,6 +614,28 @@ fn nothing_open_is_only_for_the_step_before_a_gate_for_questions() {
 }
 
 #[test]
+fn the_questions_of_a_parked_goal_do_not_go_away() {
+    let scene = Scene::new();
+    before_questions(&scene, "web", json!({}));
+    scene.says("web", &ABOUT_GOAL);
+    before_questions(&scene, "web", json!({"status": "park"}));
+    let refused = scene.run("web", &NOTHING).err;
+    for what in [
+        "\"Old or new?\"",
+        "pefleet accept a",
+        "card --close --goal a",
+    ] {
+        assert!(refused.contains(what), "no {what:?} in {refused}");
+    }
+    // Another card tidies, and leaves it alone.
+    let own = ["card", "own", "../card.json"];
+    scene.says("web", &own);
+    assert!(scene.closed().is_empty());
+    scene.says("web", &["card", "--close", "--goal", "a"]);
+    scene.says("web", &NOTHING);
+}
+
+#[test]
 fn nothing_open_does_not_use_up_an_answer() {
     let scene = Scene::new();
     before_questions(&scene, "web", json!({}));

@@ -436,7 +436,11 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String
         .filter(|path| !path.exists())
         .map(|path| format!("missing artifact: {}", path.display()))
         .collect();
-    if goal.next_question().is_some() && asks(settings, goal) == Asks::Unsaid {
+    let question = goal.next_question();
+    // With `ask_person`, the goal stops there anyway.
+    if question.is_some_and(|gate| goal.stops_for_questions(&gate))
+        && asks(settings, goal) == Asks::Unsaid
+    {
         unmet.push(format!(
             "you have not said whether a person has to decide something before the work goes on. If so, write the card as the rules of this step describe. If not, run: {}",
             requests.nothing_open(goal)

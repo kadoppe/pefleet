@@ -27,7 +27,11 @@ pefleet card --goal search --nothing-open
 pefleet accept search
 ```
 
-If something is open, use `continue` and let the worker ask. If this happens to every goal, the worker cannot run `pefleet card`: look at [its permissions](OPERATING.md#writing-a-card), and whether it may write into `~/.local/state/pefleet`.
+If something is open, use `continue` and let the worker ask. If this happens to every goal, the worker cannot run `pefleet card`: look at [its permissions](OPERATING.md#writing-a-card), and whether it may write into `~/.local/state/pefleet`. The worker and the daemon also need the same `XDG_STATE_HOME`.
+
+- If the worker had a question when the goal was parked, `--nothing-open` is refused and shows it. `accept` then takes the goal to the gate, where you can answer.
+- A card that somebody writes about the park takes the place of what the worker has said. Then this reason comes although the worker has said it, so look at its result.
+- If you have answered a card of the goal and no agent has read that yet, the worker can neither ask nor say that nothing is open. Read it with `pefleet card --take --goal search`, and then use `continue`.
 
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 

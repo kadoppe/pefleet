@@ -170,7 +170,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `from` | The [issue](ISSUES.md) that the goal was made from: its `item`, a name that never changes, and its `url` |
 | `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
-| `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked. `nothing_open` names the [gate for questions](GATES.md#gates-for-questions) that the goal goes past after the checks |
+| `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked. `nothing_open` names the [gate for questions](GATES.md#gates-for-questions) that the goal goes past after the checks, unless its worker asks something meanwhile |
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](REPORTS.md#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results. `launched_at` is there if the errand needed a new worker, and `null` while that starts. `new_worker` marks such an errand in `errands`. `kind` is `card` if it is for [the card](OPERATING.md#asking-the-worker-for-a-card), and `commit` is where the branch was then |

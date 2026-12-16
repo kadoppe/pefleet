@@ -546,7 +546,9 @@ fn add_verdict(
     let waiting = at.and_then(|at| gates.files.waiting(at));
     entry["keys"]["yes"] = (waiting.is_none() && not_yes.is_none()).into();
     entry["keys"]["no"] = (waiting.is_none() && not_no.is_none()).into();
-    let asks = goal.cur_step().is_some_and(|gate| gate.is_only_if_asked());
+    let asks = goal
+        .cur_step()
+        .is_some_and(|gate| goal.stops_for_questions(&gate));
     if asks {
         // A text is the answer to what the worker asks, so it goes there, and not to an agent.
         entry["keys"]["text"] = entry["keys"]["no"].clone();

@@ -330,7 +330,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
 /// it would be parked.
 fn is_unread(id: &str) -> String {
     format!(
-        "the person has answered the last card of {id}, and nobody has read that yet. It is for whoever looks after the queue, so leave it alone, and ask for a human decision"
+        "the person has answered the last card of {id}, and nobody has read that yet. It is for whoever looks after the queue, so leave it alone, ask for a human decision, and give this as the reason"
     )
 }
 
@@ -361,13 +361,25 @@ fn nothing_open(engine: &mut Engine, cards: &Cards, id: &str) -> Done {
     let home = place.home.clone().unwrap_or_default();
     let Some(said) = Nothing::of(goal, home, me, now()) else {
         return told(format!(
-            "{id} is {}, and no worker has begun the step before the gate {gate} yet",
+            "{id} is {}, and no worker has begun the step before the gate {gate} yet. If this is its worker, pefleet notes that at any moment, so try again",
             text(goal.get("status"))
         ));
     };
     if let Some(before) = locked.same(&place.card(id, true, 0)) {
         if before.waiting_answer().is_some() {
             return told(is_unread(id));
+        }
+        // A worker can have changed its mind. But nobody has seen the card of a parked goal, and whoever looks at that may
+        // not know that there is one.
+        if matches!(status, Status::Park { .. }) && before.asks_ahead(goal) {
+            let accept = engine.settings.command(&format!("accept {id}"));
+            let close = engine
+                .settings
+                .command(&format!("card --close --goal {id}"));
+            return told(format!(
+                "the worker of {id} has asked something: \"{}\". To see it in inbox, let the goal go on to its gate: {accept}. If nothing of it is open any more, close the card first: {close}",
+                title(&before)
+            ));
         }
         locked.close(&before, None, now())?;
     }

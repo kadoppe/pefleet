@@ -151,6 +151,11 @@ fn a_worker_has_to_say_whether_it_asks_something() {
         "{unmet:?}"
     );
 
+    // With this, the goal stops there anyway.
+    s.goal["ask_person"] = json!(true);
+    assert!(s.unmet().is_empty());
+    s.goal["ask_person"] = Value::Null;
+
     let cards = Cards::of(s.settings.given.as_ref()).unwrap();
     let place = Place::of(&s.settings).unwrap();
     let home = place.home.clone().unwrap();

@@ -102,7 +102,9 @@ impl Requests<'_> {
             body.push('\n');
         }
         body += &self.rules(goal, of_step("name"))?;
-        let asked_at = goal.next_question().map(|gate| gate.name());
+        let question = goal.next_question();
+        let question = question.filter(|gate| goal.stops_for_questions(gate));
+        let asked_at = question.map(|gate| gate.name());
         let is_answer = |entry: &&Value| {
             let from = get(entry, "from").as_str();
             from.is_some() && from == asked_at.as_deref()
@@ -467,7 +469,7 @@ impl Requests<'_> {
     fn gate_rule(&self, goal: &Goal, gate: &Step) -> String {
         let then = after_yes(goal, goal.step_idx() + 1);
         let note = gate_note(goal, gate, self.settings);
-        if gate.is_only_if_asked() {
+        if goal.stops_for_questions(gate) {
             return self.question_rule(goal, &gate.name(), &then, &note);
         }
         format!(

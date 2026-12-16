@@ -358,7 +358,9 @@ impl Locked<'_> {
             let is_old = now - card.asked_at > KEPT;
             let answer = card.answers.last();
             let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT);
-            if (place.is_over(&card, queue) && !is_needed) || (is_old && place_is_gone(&card)) {
+            if (place.is_over(&card, queue) && !is_needed && !place.is_asked(&card, queue))
+                || (is_old && place_is_gone(&card))
+            {
                 let _ = self.close(&card, None, now);
             }
         }
@@ -490,7 +492,14 @@ impl Place {
         card.fit(goal, None, None) == Fit::Over
     }
 
-    /// The same for the statement that nothing is open
+    /// Has the worker of a goal asked this before its goal was parked? Then it counts as soon as the goal goes on.
+    fn is_asked(&self, card: &Card, queue: Option<&Queue>) -> bool {
+        let goal = card.goal.as_deref().filter(|_| self.has(card));
+        let goal = goal.and_then(|id| queue?.goal(id));
+        goal.is_some_and(|goal| card.asks_ahead(goal))
+    }
+
+    /// The same as `is_over` for the statement that nothing is open
     fn is_past(&self, said: &Nothing, queue: Option<&Queue>) -> bool {
         let Some(queue) = queue.filter(|_| self.home.as_deref() == Some(&said.home)) else {
             return false;

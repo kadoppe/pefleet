@@ -837,6 +837,51 @@ fn a_goal_stops_before_the_code_only_as_long_as_its_worker_asks_something() {
 }
 
 #[test]
+fn a_question_survives_a_park_and_the_checks_of_the_step() {
+    let ask = |s: &Scene| {
+        write_card(s, "Which format?");
+        let tip = s.tip("pefleet/a");
+        s.run(&format!("card --goal a --commit {} card.json", tip.trim()));
+    };
+    play_on_one_terminal(|s| {
+        writes_design(s);
+        ask(s);
+        let draft = s.worktree("a").join("draft");
+        write(&draft, "");
+        for _ in 0..2 {
+            s.finish("a");
+            s.run("tick");
+        }
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+        fs::remove_file(draft).unwrap();
+        s.run("accept a");
+        assert_eq!(s.step("a"), "2/3 decisions");
+        assert!(s.run("inbox").contains("Which format?"));
+    });
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.extension("own/look", "echo later; exit 30");
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "checks": ["own/look"]},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "I"},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "working");
+        s.run("tick");
+        says_nothing_open(s);
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.step("a"), "1/3 design", "{}", s.log());
+        ask(s);
+        s.extension("own/look", "exit 0");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/3 decisions", "{}", s.log());
+    });
+}
+
+#[test]
 fn a_goal_goes_on_to_the_code_if_its_worker_asks_nothing() {
     play_on_one_terminal(|s| {
         writes_design(s);

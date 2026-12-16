@@ -4165,7 +4165,7 @@
       "token": "t2",
       "commit": "abc",
       "head": "abc",
-      "facts": {"worker": "idle", "screen": "done"}
+      "facts": {"worker": "idle", "screen": "done", "asks": "nothing"}
     },
     "change": {
       "a": {
@@ -4178,6 +4178,162 @@
       }
     },
     "do": [{"log": "SKIP a: decisions, nothing is open"}, {"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "the last check has passed, and nothing was open when they began: is that still so?",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "nothing_open": "decisions"
+          },
+          "steps": [
+            {"name": "design", "prompt": "do design", "checks": ["c/a"]},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "refuse": {"kind": "need", "fact": "asks"}
+  },
+  {
+    "name": "the worker has written a card during the checks: the goal stops",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "nothing_open": "decisions"
+          },
+          "steps": [
+            {"name": "design", "prompt": "do design", "checks": ["c/a"]},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done", "asks": "card"}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"decisions": {"at": 10000, "commit": "abc"}}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
+  },
+  {
+    "name": "the statement is gone after the checks: the goal stops",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "nothing_open": "decisions"
+          },
+          "steps": [
+            {"name": "design", "prompt": "do design", "checks": ["c/a"]},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done", "asks": "unsaid"}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "step": 1, "reached": {"decisions": {"at": 10000, "commit": "abc"}}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
   },
   {
     "name": "the last check has passed, and nobody has said that nothing is open: the goal stops",
@@ -4276,7 +4432,7 @@
       "token": "t2",
       "commit": "abc",
       "head": "abc",
-      "facts": {"worker": "idle", "screen": "done"}
+      "facts": {"worker": "idle", "screen": "done", "asks": "nothing"}
     },
     "change": {
       "a": {

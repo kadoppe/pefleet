@@ -1,7 +1,8 @@
 //! What a person has to decide, as a card that says it for somebody who has forgotten everything: what has to be in one,
 //! whether it is still about its goal, and what goes first.
 //!
-//! No decision about the queue depends on a card. A goal that needs a person does so with or without one.
+//! No decision about the queue depends on what a card says. A goal that needs a person does so with or without one. Only at
+//! a gate with `only_if_asked`, it matters whether the worker has written one, or has said that nothing is open.
 
 use crate::json::Map;
 use crate::problems::is_id;
@@ -290,6 +291,16 @@ impl Stop {
         })
     }
 
+    /// Is this the gate for questions after the step of the goal, in this turn of it? Also while the goal is parked there
+    fn is_question_of(&self, goal: &Goal) -> bool {
+        let gate = goal.next_question().map(|gate| gate.name());
+        self.is_gate()
+            && gate.is_some()
+            && self.gate == gate
+            && self.after.is_some()
+            && self.after == goal.time("step_started_at")
+    }
+
     /// Is the goal at this stop, or still on its way to it?
     fn holds_for(&self, goal: &Goal) -> bool {
         let Some(after) = self.after else {
@@ -348,14 +359,7 @@ impl Nothing {
     /// Can it still hold, or hold again? While a parked goal is on its way back to its worker, it says nothing, and must
     /// not get lost.
     pub fn is_about(&self, goal: &Goal) -> bool {
-        let gate = goal.next_question().map(|gate| gate.name());
-        self.nothing_open
-            && self.goal == goal.id()
-            && self.stop.is_gate()
-            && gate.is_some()
-            && self.stop.gate == gate
-            && self.stop.after.is_some()
-            && self.stop.after == goal.time("step_started_at")
+        self.nothing_open && self.goal == goal.id() && self.stop.is_question_of(goal)
     }
 }
 
@@ -377,11 +381,8 @@ impl Asks {
         if Nothing::deserialize(kept).is_ok_and(|said| said.holds_for(goal)) {
             return Asks::Nothing;
         }
-        let is_ahead = |card: Card| {
-            let stop = Stop::ahead(goal);
-            card.goal.as_deref() == Some(goal.id()) && stop.is_some() && card.stop == stop
-        };
-        match Card::deserialize(kept).is_ok_and(is_ahead) {
+        let is_there = matches!(goal.status(), Status::Running { .. } | Status::Park { .. });
+        match is_there && Card::deserialize(kept).is_ok_and(|card| card.asks_ahead(goal)) {
             true => Asks::Card,
             false => Asks::Unsaid,
         }
@@ -473,6 +474,14 @@ pub enum Fit {
 }
 
 impl Card {
+    /// Has the worker asked this at the gate for questions after the step of the goal, in this turn of it? If the goal is
+    /// parked then, nobody sees the card for now, but the questions are still open.
+    pub fn asks_ahead(&self, goal: &Goal) -> bool {
+        let stop = self.stop.as_ref();
+        self.goal.as_deref() == Some(goal.id())
+            && stop.is_some_and(|stop| stop.is_question_of(goal))
+    }
+
     /// The goal that decides whether this card is over, if there is one
     pub fn about(&self) -> Option<&str> {
         self.goal.as_deref().or(self.with.as_deref())

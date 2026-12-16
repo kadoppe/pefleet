@@ -1241,7 +1241,9 @@ impl Player {
             }
             Need::Head => facts.head = Some("c0ffee".into()),
             Need::Asks => {
-                facts.asks = Some(*self.rng.pick(&[Asks::Nothing, Asks::Card, Asks::Unsaid]));
+                // After checks, it is asked twice, and the goal goes on only if it is nothing both times.
+                let asks = [Asks::Nothing, Asks::Nothing, Asks::Card, Asks::Unsaid];
+                facts.asks = Some(*self.rng.pick(&asks));
             }
             Need::Uncommitted => {
                 facts.uncommitted = Some(self.rng.chance(10).into());

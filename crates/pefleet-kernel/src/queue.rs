@@ -856,6 +856,11 @@ impl Goal {
     pub fn next_question(&self) -> Option<Step<'_>> {
         self.next_gate().filter(Step::is_only_if_asked)
     }
+    /// Is this gate only there for questions of the worker? Not if a person wants to decide at every gate of the goal: then
+    /// it is one like the others.
+    pub fn stops_for_questions(&self, gate: &Step) -> bool {
+        gate.is_only_if_asked() && !self.asks_person()
+    }
     /// The name of the current step, for a text or as a key
     pub fn step_name(&self) -> String {
         self.cur_step().map_or("null".into(), |s| s.name())

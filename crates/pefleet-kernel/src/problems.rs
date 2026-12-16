@@ -234,11 +234,14 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
     for (i, step) in steps.iter().enumerate() {
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
+        let for_questions = i > 0 && truthy(get(&steps[i - 1], "only_if_asked"));
         let wrong = match value {
             Value::Null => continue,
             _ if !work(step) || !after_gate => {
                 "gate_again_min is only for a work step right after a gate"
             }
+            // The goal may never have been there, and a person there answers questions.
+            _ if for_questions => "gate_again_min cannot come after a gate with only_if_asked",
             _ if items(get(step, "resources")).is_empty() => {
                 "gate_again_min needs resources of the step, which the goal gives up at the gate"
             }

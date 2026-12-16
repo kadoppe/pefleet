@@ -679,5 +679,23 @@
       ]
     },
     "problems": []
+  },
+  {
+    "name": "nobody goes back to a gate that is only there for questions",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl", "resources": ["db"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "problems": ["a: step impl: gate_again_min cannot come after a gate with only_if_asked"]
   }
 ]

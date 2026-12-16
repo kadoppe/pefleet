@@ -56,7 +56,7 @@ A design can leave something open that only you can decide. A gate with `only_if
 - **Nobody checks whether the worker is right that nothing is open.** You see its decisions at the next gate. If you want to read every design, use a gate without this key.
 - **`--nothing-open` counts for one turn of the step.** After a rejection, the worker has to say it again. A damaged file counts like none.
 - A gate that was passed in this way counts as reached for goals that wait for it with [`--after`](CONCEPTS.md#dependencies-and-resources). Nobody has approved it, so `pefleet opened` does not list it.
-- **With `ask-person`,** the goal stops there in any case. `PEFLEET_APPROVE_IF=0` changes nothing, because the gate has no conditions.
+- **With `ask-person`,** the goal stops there in any case, and the gate is one like the others: the worker writes a card for it, and a text from you is a rejection. `PEFLEET_APPROVE_IF=0` changes nothing, because the gate has no conditions.
 - An answer with a text is a rejection for pefleet. So if a later gate of the goal has [conditions](#gates-that-open-by-themselves), they leave the decision to you.
 - A [follower](OPERATING.md#who-has-the-next-move) is not asked about such a gate: the next move is always yours.
 - **Workers that are shut in** need to write into `~/.local/state/pefleet`, or below `XDG_STATE_HOME`. Otherwise they can do neither, and each goal is parked after this step.

@@ -97,7 +97,7 @@ impl Work<'_> {
     /// The worker has met the conditions. The checks come next, or the goal moves on if it has none.
     pub(super) fn begin_checks(&mut self, id: &str, look: &Look) -> Done {
         let commit = look.commit()?;
-        // The last answer of a check has no such facts, so the record keeps it until then.
+        // With a declaration that asks nothing, the last answer only has to find that this is still so.
         let nothing_open = look.nothing_open()?;
         let duty = look.goal.duty();
         // It had nothing to do with the work, which is finished.
@@ -300,7 +300,14 @@ impl Work<'_> {
                 self.put_check(id, Phase::Queued, &next);
             }
             // The commit that was checked. The branch is still there.
-            None => self.complete(id, record.nothing_open.as_deref(), &record.commit),
+            None => {
+                // Its worker can have thought of a question during the checks, and have written a card.
+                let nothing_open = match record.nothing_open {
+                    Some(_) => look.nothing_open()?,
+                    None => None,
+                };
+                self.complete(id, nothing_open.as_deref(), &record.commit);
+            }
         }
         Ok(())
     }
