@@ -84,8 +84,8 @@ fn the_worker_answers_and_the_goal_stays_as_it_was() {
         for what in [
             "waits for a person at the gate `look`",
             "Only read: change no file, commit nothing, push nothing",
-            "If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose.",
-            "First answer in one to three sentences, with the reason.",
+            "say in one sentence that they have to decide and on what it depends, and give each option one line with the one thing that counts most.",
+            "First answer in one to three sentences with the reason, or in the form above if the person has to decide.",
             &format!("> {QUESTION}\n"),
             "Change nothing in it. Do not commit, do not push",
             "Write no card.",
