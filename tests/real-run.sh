@@ -221,7 +221,7 @@ code=\$?
 cat "\$calls.\$\$" >&2
 line=\$(echo "\$code \$* | \$(cat "\$calls.\$\$")" | tr '\n' ' ')
 echo "\$line" >> "\$calls"
-rm -f "\$calls.\$\$"
+rm -f "\${calls:?}.\$\$"
 exit "\$code"
 SCRIPT
 }
