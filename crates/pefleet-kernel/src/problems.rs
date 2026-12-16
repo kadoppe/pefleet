@@ -65,6 +65,13 @@ fn found(queue: &Value) -> Result<Vec<String>, String> {
         Ok(())
     })?);
     out.extend(all(&|goal, id, out| {
+        let theme = get(goal, "theme");
+        if !theme.is_null() && !theme.as_str().is_some_and(is_theme) {
+            out.push(format!("{id}: malformed theme: {}", text(theme)));
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
         for path in list(goal, "copy")? {
             let p = string(path)?;
             if p.is_empty() || p.starts_with('/') || has_parent(p) || is_in_git(p) {
@@ -501,6 +508,11 @@ pub(crate) fn is_id(s: &str, max: usize) -> bool {
         && s.len() <= max
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// The name of a theme has the form of an ID.
+pub(crate) fn is_theme(s: &str) -> bool {
+    is_id(s, 29) && !s.ends_with('\n')
 }
 
 /// `^[A-Za-z0-9_][A-Za-z0-9._/-]*$`

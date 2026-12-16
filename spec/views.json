@@ -2113,6 +2113,156 @@
     "waits_elsewhere": {"a": null}
   },
   {
+    "name": "the focus counts within each group of the line, and not across groups. Among urgent goals, only their place in the queue does",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "n1", "prompt": "do n1", "status": "pending"},
+        {"id": "n2", "prompt": "do n2", "status": "pending", "theme": "inbox"},
+        {"id": "u1", "prompt": "do u1", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]},
+        {"id": "u2", "prompt": "do u2", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}], "theme": "inbox"},
+        {"id": "l1", "prompt": "do l1", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}]},
+        {"id": "l2", "prompt": "do l2", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}], "theme": "inbox"},
+        {"id": "x", "prompt": "do x", "status": "pending", "urgent_at": 5},
+        {"id": "y", "prompt": "do y", "status": "pending", "urgent_at": 5, "theme": "inbox"}
+      ]
+    },
+    "order": ["x", "y", "l2", "l1", "u2", "u1", "n2", "n1"]
+  },
+  {
+    "name": "two themes go in the order of the focus, and all others come after them in the order of the queue",
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "pending", "theme": "fixes"},
+        {"id": "d", "prompt": "do d", "status": "pending", "theme": "docs"},
+        {"id": "e", "prompt": "do e", "status": "pending"}
+      ]
+    },
+    "order": ["c", "b", "a", "d", "e"]
+  },
+  {
+    "name": "a focus that cannot be read counts as none: [\"inbox\", \"inbox\"]",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "order": ["a", "b"],
+    "claimable": ["a", "b"],
+    "themes": [
+      {"theme": "inbox", "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0},
+      {"theme": null, "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0}
+    ]
+  },
+  {
+    "name": "a focus that cannot be read counts as none: [\"In box\"]",
+    "now": 10000,
+    "queue": {
+      "focus": ["In box"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "order": ["a", "b"],
+    "claimable": ["a", "b"],
+    "themes": [
+      {"theme": "inbox", "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0},
+      {"theme": null, "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0}
+    ]
+  },
+  {
+    "name": "a focus that cannot be read counts as none: \"inbox\"",
+    "now": 10000,
+    "queue": {
+      "focus": "inbox",
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "order": ["a", "b"],
+    "claimable": ["a", "b"],
+    "themes": [
+      {"theme": "inbox", "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0},
+      {"theme": null, "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0}
+    ]
+  },
+  {
+    "name": "a goal outside of the focus keeps clear of a resource that one in focus needs",
+    "config": {"max_parallel": 5},
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db", "port"], "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["port"]}
+      ]
+    },
+    "order": ["b", "a"],
+    "claimable": [],
+    "waits_for": {"a": ["turn:b"], "b": ["res:port"]}
+  },
+  {
+    "name": "the same with the two in the same group at a later step",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}]},
+        {"id": "b", "prompt": "do b", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}], "theme": "inbox"}
+      ]
+    },
+    "claimable": ["b"],
+    "waits_for": {"a": ["turn:b"], "b": []}
+  },
+  {
+    "name": "what the goals of each theme are doing",
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "docs"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "park", "theme": "inbox"},
+        {"id": "d", "prompt": "do d", "status": "running", "theme": "inbox"},
+        {"id": "e", "prompt": "do e", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}], "theme": "inbox"},
+        {"id": "f", "prompt": "do f", "status": "done", "theme": "docs"},
+        {"id": "g", "prompt": "do g", "status": "done", "theme": "old"},
+        {"id": "h", "prompt": "do h", "status": "pending"},
+        {"id": "i", "prompt": "do i", "status": "done"},
+        {"id": "j", "prompt": "do j", "status": "running", "token": "t", "dialog_since": 5, "theme": "inbox"}
+      ]
+    },
+    "themes": [
+      {"theme": "fixes", "place": 1, "open": 0, "not_started": 0, "under_way": 0, "for_a_person": 0},
+      {"theme": "inbox", "place": 2, "open": 5, "not_started": 1, "under_way": 1, "for_a_person": 3},
+      {"theme": "docs", "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0},
+      {"theme": "old", "place": null, "open": 0, "not_started": 0, "under_way": 0, "for_a_person": 0},
+      {"theme": null, "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0}
+    ]
+  },
+  {
+    "name": "a goal whose check does not end is there for a person, although it counts as running",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "t1", "theme": "inbox", "steps": [{"name": "one", "prompt": "x", "checks": ["c/a"]}],
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r1", "token": "t1", "stuck": true}}
+      ]
+    },
+    "themes": [{"theme": "inbox", "place": null, "open": 1, "not_started": 0, "under_way": 0, "for_a_person": 1}]
+  },
+  {
     "name": "an errand for a card checks and pushes nothing, whatever the gate and the steps before it allow",
     "now": 10000,
     "queue": {

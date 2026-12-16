@@ -1,4 +1,4 @@
-//! `change`: what a goal in the queue waits for, its prompt, its steps and its place
+//! `change`: what a goal in the queue waits for, its prompt, its theme, its steps and its place
 
 use std::path::PathBuf;
 
@@ -17,7 +17,7 @@ use crate::place::logical;
 use crate::scratch;
 use crate::settings::Settings;
 
-const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]";
+const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]";
 
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
@@ -82,7 +82,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
     }
     let (mut after, mut not_after) = (Vec::new(), Vec::new());
     let (mut prompt, mut place, mut steps, mut pipeline) = (None, None, None, None);
-    let mut from_file = None;
+    let (mut from_file, mut theme) = (None, None);
     let mut options = Options::of(options, USAGE);
     while let Some(option) = options.pop() {
         match option {
@@ -97,6 +97,13 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
                 need_one_text(settings, &before, text, rest, "prompt")?;
             }
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
+            "--theme" | "--no-theme" if theme.is_some() => return told(USAGE),
+            "--theme" => match options.value_of(option)? {
+                // An empty variable is no wish to take it away.
+                "" => return told(USAGE),
+                name => theme = Some(name.to_string()),
+            },
+            "--no-theme" => theme = options.flag(option)?.then(String::new),
             "--first" | "--ahead-of" if place.is_some() => return told(USAGE),
             "--first" | "--ahead-of" => place = Some(options.spot(option)?),
             "--pipeline" => {
@@ -111,6 +118,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
     let nothing = after.is_empty()
         && not_after.is_empty()
         && prompt.is_none()
+        && theme.is_none()
         && place.is_none()
         && steps.is_none();
     if nothing || prompt.as_deref() == Some("") {
@@ -123,6 +131,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
         after,
         not_after,
         prompt,
+        theme,
         place,
         steps,
         pipeline: name.unwrap_or_default(),

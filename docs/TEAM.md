@@ -49,6 +49,8 @@ Yours comes first, then what the project brings, then what comes with pefleet.
 
 So everybody can replace a check of the team on their own machine. What has to hold for everybody belongs into CI. `pefleet check` lists what of yours takes the place of something of the project.
 
+What counts if a prompt, a rule and the other parts of a request contradict each other is in [What a worker reads](PIPELINES.md#what-a-worker-reads).
+
 ### Settings of a project
 
 `settings.conf` is not a script. Each line is `NAME=value`, and the value is taken as it is, without quotes, variables or commands. A comment needs a line of its own that begins with `#`.

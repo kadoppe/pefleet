@@ -733,6 +733,7 @@ mod tests {
             "ADOPT a: at 3/3 two (waiting), branch x",
             "MARK a: set to pending by a person",
             "URGENT a: marked by a person",
+            "FOCUS inbox, speed (before: nothing)",
             "COMMAND from claude:x",
             "VERDICT a: approved gate review (by x, y)",
             "RUN started (up to 2 goals, every 20s)",

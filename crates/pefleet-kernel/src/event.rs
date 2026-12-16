@@ -303,6 +303,11 @@ pub enum Event {
         goal: String,
         on: bool,
     },
+    /// Which themes go first, in this order. This replaces the whole list, and without any, the order of the queue counts.
+    /// Only a command of a person leads to this. It is about no goal, so it has no stamp.
+    Focus {
+        themes: Vec<String>,
+    },
 
     // --- The queue ---
     Add {
@@ -326,6 +331,10 @@ pub enum Event {
         not_after: Vec<String>,
         #[serde(default)]
         prompt: Option<String>,
+        /// An empty one takes the theme away. It decides about the next steps too, so it can change until the goal is
+        /// done.
+        #[serde(default)]
+        theme: Option<String>,
         #[serde(default)]
         place: Option<Spot>,
         /// A whole pipeline. The rules decide which of its steps the goal gets.
@@ -418,6 +427,7 @@ impl Event {
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Focus { .. }
             | Event::Add { .. }
             | Event::Change { .. }
             | Event::Adopt { .. }
@@ -722,6 +732,7 @@ impl Event {
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Focus { .. }
             | Event::Change { .. }
             | Event::Add { .. }
             | Event::Adopt { .. }

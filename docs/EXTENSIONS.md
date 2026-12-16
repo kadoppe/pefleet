@@ -329,7 +329,7 @@ exit 10
 While the worker is on an errand from a watcher (one for [a card](OPERATING.md#asking-the-worker-for-a-card) changes nothing, so it needs no commit, runs no `watch_checks` and holds no resources):
 
 - The goal stays at its gate, or done. `list` shows the errand.
-- The errand is complete under the same conditions as a step: a declaration, everything committed, and the right branch. Then the `watch_checks` run, with one chance to fix each. The worker may push and switch branches if an earlier step was allowed to. The timeout is that of the goal.
+- The errand is complete under the same conditions as a step: a declaration, everything committed, and the right branch. Then the `watch_checks` run, with one chance to fix each. The worker may push and switch branches if an earlier step was allowed to. [What a worker reads](PIPELINES.md#what-a-worker-reads) says what else is in the request. The timeout is that of the goal.
 - The errand holds the resources of the goal and of the last work step. If they are not free, or `PEFLEET_MAX_ERRANDS` errands are open, the watcher is asked again once there is room. Errands do not count towards `PEFLEET_MAX_PARALLEL`.
 - If the errand stalls, times out, fails its checks or needs a person, it ends. You are notified, and `list` keeps the reason. The goal is not parked.
 - `approve` is refused, because the result may still change. An approving verdict file waits until the errand has ended, and then takes effect, whether the errand succeeded or not. One that names a [`commit`](GATES.md#gate-verdicts-from-other-tools) does not count any more if the errand has made another.

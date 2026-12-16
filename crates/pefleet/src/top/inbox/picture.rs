@@ -1,0 +1,503 @@
+//! What `inbox` looks like: the list, the text of the chosen entry, the lines for an answer, and the keys.
+
+use serde_json::Value;
+
+use super::super::full::{AMBER, BG, DIM, GREEN, INK, MID, RED};
+use super::super::object::{diff, list, text as text_of};
+use super::super::rows::{Place, cut, flow, keys};
+use super::super::signs::Signs;
+use super::super::{small, too_small};
+use super::Say;
+use super::entries::{
+    Entries, Entry, FOR_OTHERS, FOR_WORKER, entries, how_many, pages, problems, queue_names,
+};
+use super::reader::{Mode, Reader};
+use crate::screen::{Grid, Style, columns};
+
+/// From this width on, the text is beside the list, and not below it.
+pub const WIDE: usize = 100;
+/// Below this, there is only room for one of the two.
+const BOTH: (usize, usize) = (60, 16);
+/// The most columns of the list beside the text, and of the text. Longer lines are hard to read.
+const LIST: usize = 46;
+const TEXT: usize = 90;
+/// The most lines of a text that can be seen while somebody writes it
+const LINES: usize = 6;
+
+/// The lines above the keys, for what the person is asked or writes there
+#[derive(Default)]
+struct Prompt {
+    rows: Vec<(usize, String, Style)>,
+    /// Its column, and its line among the rows
+    cursor: Option<(usize, usize)>,
+}
+
+fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
+    let mut prompt = Prompt::default();
+    let mut say = |text: &str, style: Style, most: usize| {
+        for line in flow(text, width - 2).into_iter().take(most) {
+            prompt.rows.push((1, line, style));
+        }
+    };
+    let note = reader.note.as_deref();
+    match &reader.mode {
+        Mode::Look => {
+            if let Some(note) = note {
+                say(note, Style::bold(INK), 2);
+            }
+        }
+        Mode::Ask(held, answer) => {
+            let entry = held.entry();
+            let title = entry.title();
+            let changed = match text_of(&held.value, "fit") {
+                "changed" => "The work has changed since. ",
+                _ => "",
+            };
+            let question = match answer {
+                Say::Yes if entry.is_for_pefleet() => to_approve(&entry),
+                Say::Yes => format!("Answer yes to \"{title}\"?"),
+                Say::No => format!("Answer no to \"{title}\"?"),
+                Say::Option(n) => {
+                    let options = entry.options();
+                    let option = options.get(n - 1).copied().unwrap_or_default();
+                    format!("Answer {n}, \"{option}\", to \"{title}\"?")
+                }
+                // Neither of the two is asked about.
+                Say::Text(_) | Say::Reject(_) | Say::Back => String::new(),
+            };
+            say(
+                &format!("{changed}{question}"),
+                Style::bold(INK),
+                height / 2,
+            );
+        }
+        Mode::Write(held, field) => {
+            let entry = held.entry();
+            let title = match held.rejects {
+                true => {
+                    let back_to = text_of(&held.value["verdict"], "back_to");
+                    format!("Send {} back to {back_to}. What has to change?", entry.name)
+                }
+                false => {
+                    let to = entry.program().unwrap_or("the agent");
+                    format!("To {to}, about \"{}\"", entry.title())
+                }
+            };
+            let title = match note {
+                Some(note) => format!("! {note}"),
+                None if field.is_full() => "! 4000 characters at most".into(),
+                None => title,
+            };
+            say(&cut(&title, width - 2), Style::bold(INK), 1);
+            let (rows, (x, y)) = field.rows(width - 4);
+            let most = LINES.min((height / 2).saturating_sub(1)).max(1);
+            let first = y.saturating_sub(most / 2);
+            let first = first.min(rows.len().saturating_sub(most));
+            let top = prompt.rows.len();
+            for row in rows.into_iter().skip(first).take(most) {
+                prompt.rows.push((3, row, INK.into()));
+            }
+            prompt.cursor = Some((3 + x, top + y - first));
+        }
+    }
+    prompt
+}
+
+/// What a yes at a gate does
+fn to_approve(entry: &Entry) -> String {
+    let name = &entry.name;
+    let commit = match entry.commit() {
+        "" => String::new(),
+        commit => format!(" at {commit}"),
+    };
+    let next = match text_of(&entry.value["verdict"], "next") {
+        "" => "Then it is done.".into(),
+        next => format!("Next: {next}."),
+    };
+    match entry.value["card"].is_object() {
+        true => format!("Approve {name}{commit}? {next}"),
+        false => format!("Nobody has looked at {name} for you. Approve it{commit}? {next}"),
+    }
+}
+
+/// Everything that decides the picture
+pub struct Look<'a> {
+    pub size: (usize, usize),
+    pub now: i64,
+    /// `hh:mm`
+    pub clock: &'a str,
+    pub signs: Signs,
+    pub sandbox: bool,
+}
+
+pub fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
+    let (width, height) = look.size;
+    let mut grid = if width < small::LEAST.0 || height < small::LEAST.1 {
+        reader.reads = false;
+        too_small(look.size)
+    } else {
+        let names = queue_names(objects);
+        let entries = reader.divide(entries(objects, &names));
+        reader.settle(&entries);
+        picture(&entries, &problems(objects, &names, look.now), look, reader)
+    };
+    look.signs.replace(&mut grid);
+    grid
+}
+
+fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut Reader) -> Grid {
+    let (width, height) = look.size;
+    let entries = &all.shown[..];
+    let mut grid = Grid::new(width, height, BG);
+    let mut x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
+    if look.sandbox {
+        x = grid.put(x, 0, "SANDBOX", Style::bold(AMBER)) + 3;
+    }
+    let room = width - columns(look.clock) - 1;
+    grid.put(room, 0, look.clock, Style::bold(INK));
+    let left = room.saturating_sub(x + 1);
+    let count = cut(&how_many(all, problems, reader.shows_all, left), left);
+    grid.put(x, 0, &count, if entries.is_empty() { MID } else { INK });
+    let mut y = 1;
+    if !problems.is_empty() {
+        let all: Vec<&str> = problems.iter().map(|(text, _)| text.as_str()).collect();
+        let is_bad = problems.iter().any(|(_, is_bad)| *is_bad);
+        let color = if is_bad { RED } else { AMBER };
+        grid.put(1, 1, "!", Style::bold(color));
+        grid.put(3, 1, &cut(&all.join("   "), width - 4), INK);
+        y = 2;
+    }
+    let prompt = prompt(reader, look.size);
+    let body = Place {
+        x: 0,
+        y,
+        width,
+        height: height - y - 1 - prompt.rows.len(),
+    };
+    // From the whole size, so that nothing jumps when the person begins to write
+    let both = width >= BOTH.0 && height >= BOTH.1;
+    let (beside, text) = if !both {
+        let text = reader.open.then_some(Place {
+            x: 1,
+            width: width - 2,
+            ..body
+        });
+        (text.is_none().then_some(body), text)
+    } else if width >= WIDE {
+        let left = LIST.min(width * 2 / 5);
+        for y in body.y..body.y + body.height {
+            grid.set(left - 1, y, '│', DIM, None, false);
+        }
+        // A line of air, as above the text of a page
+        let (y, height) = (body.y + 1, body.height - 1);
+        let list = Place {
+            y,
+            width: left - 1,
+            height,
+            ..body
+        };
+        let x = left + 1;
+        (
+            Some(list),
+            Some(Place {
+                x,
+                y,
+                width: TEXT.min(width - x - 1),
+                height,
+            }),
+        )
+    } else {
+        let rows = list_rows(entries).len().max(1);
+        let lines = rows.min((body.height / 4).max(3));
+        grid.put(0, body.y + lines, &"─".repeat(width), DIM);
+        let list = Place {
+            height: lines,
+            ..body
+        };
+        let y = body.y + lines + 1;
+        (
+            Some(list),
+            Some(Place {
+                x: 1,
+                y,
+                width: TEXT.min(width - 2),
+                height: body.y + body.height - y,
+            }),
+        )
+    };
+    if let Some(place) = beside {
+        put_list(&mut grid, entries, place, look.now, reader);
+    }
+    let mut lines = None;
+    if let Some(place) = text {
+        lines = put_text(&mut grid, entries, place, look.now, reader);
+        if entries.is_empty() {
+            let mut text = match problems.iter().any(|(_, is_bad)| *is_bad) {
+                true => "Not every queue can be read, so something may need you all the same.",
+                false => "Nothing needs you.",
+            }
+            .to_string();
+            match all.hidden.len() {
+                0 => {}
+                1 => text += "\nh shows 1 that waits for somebody else.",
+                many => text += &format!("\nh shows {many} that wait for somebody else."),
+            }
+            for (line, y) in flow(&text, place.width).iter().zip(place.y..height - 1) {
+                grid.put(place.x, y, line, MID);
+            }
+        }
+    }
+    reader.reads = text.is_some();
+    for ((x, text, style), y) in prompt.rows.iter().zip(body.y + body.height..) {
+        if *x > 1 {
+            grid.put(1, y, "│", GREEN);
+        }
+        grid.put(*x, y, text, *style);
+    }
+    if let Some((x, line)) = prompt.cursor {
+        grid.cursor = Some((x, body.y + body.height + line));
+    }
+    let help = match &reader.mode {
+        Mode::Look => help(all, reader, both, lines.is_some()),
+        Mode::Ask(..) => vec![(0, ("enter", "send")), (0, ("esc", "cancel"))],
+        Mode::Write(..) => vec![
+            (0, ("enter", "send")),
+            (1, ("^J", "new line")),
+            (1, ("^G", "editor")),
+            (0, ("esc", "close")),
+        ],
+    };
+    let end = put_help(&mut grid, height - 1, help);
+    if let Some(lines) = lines.filter(|lines| end + 2 + columns(lines) < width) {
+        grid.put(width - columns(&lines) - 1, height - 1, &lines, MID);
+    }
+    grid
+}
+
+/// A key and what it does, with how easily one can do without reading that. 0 is always there.
+type Help = (u8, (&'static str, &'static str));
+
+fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Help> {
+    let chosen = entries.shown.get(reader.at);
+    let is_list = !both && !reader.open;
+    let is_alone = !both && reader.open;
+    let mut help: Vec<Help> = Vec::new();
+    help.extend(is_alone.then_some((1, ("esc", "back"))));
+    help.push((3, ("j/k", "choose")));
+    help.extend(is_list.then_some((1, ("enter", "read"))));
+    if let Some(entry) = chosen.filter(|_| reader.can_answer && reader.reads) {
+        let has_yes = entry.offers("yes") && !reader.has_changed;
+        help.extend(has_yes.then_some((2, ("y", "yes"))));
+        const YES_IS: [&str; 7] = ["", "as 1", "as 2", "as 3", "as 4", "as 5", "as 6"];
+        let yes_is = entry.yes_is().and_then(|number| YES_IS.get(number));
+        help.extend(yes_is.map(|what| (2, ("y", *what))));
+        help.extend(entry.offers("no").then_some((2, ("n", "no"))));
+        const PICK: [&str; 7] = ["", "1", "1-2", "1-3", "1-4", "1-5", "1-6"];
+        let pick = PICK.get(entry.options().len());
+        let pick = pick.filter(|pick| !pick.is_empty());
+        help.extend(pick.map(|pick| (2, (*pick, "pick"))));
+        help.extend(entry.offers("text").then_some((2, ("a", "write"))));
+        help.extend(entry.offers("back").then_some((2, ("u", "take back"))));
+    }
+    help.extend(is_cut.then_some((4, ("space", "more"))));
+    help.extend((reader.top > 0 && !is_list).then_some((6, ("b", "up"))));
+    let has_diff = chosen.is_some_and(|entry| diff(entry.value).is_some());
+    help.extend(has_diff.then_some((5, small::DIFF)));
+    let what = if reader.shows_all { "hide" } else { "hidden" };
+    let has_hidden = entries.elsewhere() != (0, 0);
+    help.extend(has_hidden.then_some((1, ("h", what))));
+    help.push((0, ("q", "quit")));
+    help
+}
+
+/// Put there what has room, the most important first, and return the column after it.
+fn put_help(grid: &mut Grid, y: usize, mut help: Vec<Help>) -> usize {
+    let between = if grid.width < 45 { 2 } else { 3 };
+    loop {
+        let wide = help
+            .iter()
+            .map(|(_, (key, what))| columns(key) + 1 + columns(what));
+        let end = 1 + wide.sum::<usize>() + between * help.len().saturating_sub(1);
+        let least = help.iter().map(|(order, _)| *order).max().unwrap_or(0);
+        if end <= grid.width || least == 0 {
+            let all: Vec<_> = help.into_iter().map(|(_, item)| item).collect();
+            keys(grid, y, &all);
+            return end;
+        }
+        if let Some(at) = help.iter().rposition(|(order, _)| *order == least) {
+            help.remove(at);
+        }
+    }
+}
+
+/// A line of the list: a title, an entry by its place, or nothing
+enum Line {
+    Title(&'static str),
+    Entry(usize),
+    Blank,
+}
+
+/// What stands above the entries of a rank
+pub fn title(rank: i64) -> &'static str {
+    match rank {
+        0 => "QUICK DECISIONS",
+        1 => "NEEDS YOU FIRST",
+        3 => "YOU HAVE ANSWERED",
+        4 => "CLOSED WITH A REPORT",
+        FOR_OTHERS => "WAIT FOR OTHERS",
+        FOR_WORKER => "WAIT FOR THEIR WORKER",
+        _ => "NEEDS YOU",
+    }
+}
+
+fn list_rows(entries: &[Entry]) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut rank = None;
+    for (at, entry) in entries.iter().enumerate() {
+        if rank != Some(entry.rank) {
+            if rank.is_some() {
+                lines.push(Line::Blank);
+            }
+            lines.push(Line::Title(title(entry.rank)));
+            rank = Some(entry.rank);
+        }
+        lines.push(Line::Entry(at));
+    }
+    lines
+}
+
+/// Put the part of the list there that has room. The chosen entry is always in it, with the title of its section above
+/// it. How many entries are missing is in the last line.
+fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: &Reader) {
+    let mut lines = list_rows(entries);
+    let is_cut = lines.len() > place.height;
+    // A list that is cut has at least three lines: a title, the chosen entry, and how many are missing.
+    let room = place.height - usize::from(is_cut);
+    let mut first = 0;
+    if is_cut {
+        let is_at = |line: &Line| matches!(line, Line::Entry(at) if *at == reader.at);
+        let chosen = lines.iter().position(is_at).unwrap_or(lines.len() - 1);
+        // What was answered or waits for others does not push out what needs the person, unless they go down to it.
+        let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].rank < 3);
+        let end = lines.iter().rposition(needs).map_or(0, |at| at + 1);
+        let least = (chosen + 1).saturating_sub(room);
+        // Further down, where nothing needs the person any more, the chosen one gets back to the middle step by step.
+        first = (least + least.saturating_sub(end))
+            .max(end.saturating_sub(room))
+            .min(chosen.saturating_sub(room / 2))
+            .min(lines.len() - room)
+            .max(least);
+        // The first line is for a title. If nothing of its section would be below it, the next section begins there.
+        if matches!(lines[first + 1], Line::Blank) {
+            first += 1;
+        }
+        if matches!(lines[first], Line::Blank) {
+            first += 1;
+        }
+        if let Line::Entry(at) = lines[first] {
+            lines[first] = Line::Title(title(entries[at].rank));
+        }
+    }
+    let shown = &lines[first..lines.len().min(first + room)];
+    for (line, y) in shown.iter().zip(place.y..) {
+        match line {
+            Line::Blank => {}
+            Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(INK))),
+            Line::Entry(at) => {
+                put_entry(grid, &entries[*at], (place.x, y), place.width, now, reader)
+            }
+        }
+    }
+    if is_cut {
+        let mut there = shown.iter().filter_map(|line| match line {
+            Line::Entry(at) => Some(*at),
+            _ => None,
+        });
+        let above = there.next().unwrap_or(0);
+        let below = entries.len() - 1 - there.next_back().unwrap_or(above);
+        let text = match (above, below) {
+            (0, below) => format!("{below} more below"),
+            (above, 0) => format!("{above} more above"),
+            (above, below) => format!("{above} more above, {below} below"),
+        };
+        grid.put(place.x + 1, place.y + room, &text, MID);
+    }
+}
+
+/// The name, how many wait, what it is, and since when
+fn put_entry(
+    grid: &mut Grid,
+    entry: &Entry,
+    (x, y): (usize, usize),
+    width: usize,
+    now: i64,
+    reader: &Reader,
+) {
+    let is_chosen = reader.chosen.as_ref() == Some(&entry.key);
+    if is_chosen {
+        grid.put(x, y, "▌", Style::bold(GREEN));
+    }
+    let end = x + width - 1;
+    let age = entry.since.map_or("?".into(), |since| short(now - since));
+    grid.put(end - columns(&age), y, &age, MID);
+    let kind = end - 12;
+    grid.put(kind, y, entry.kind(), if is_chosen { INK } else { MID });
+    let waiting = match list(entry.value, "holds_up").len() {
+        0 => String::new(),
+        1 => "1 waits".into(),
+        many => format!("{many} wait"),
+    };
+    let mut room = kind - 1;
+    if !waiting.is_empty() {
+        room -= columns(&waiting).max(7) + 1;
+        grid.put(room + 1, y, &waiting, Style::bold(INK));
+    }
+    let mark = if reader.is_new(entry) { " new" } else { "" };
+    let name = entry.label(room.saturating_sub(x + 1 + columns(mark)));
+    let style = if is_chosen {
+        Style::bold(INK)
+    } else {
+        INK.into()
+    };
+    let after = grid.put(x + 1, y, &name, style);
+    grid.put(after, y, mark, Style::bold(GREEN));
+}
+
+/// A duration with one unit, because a list is read at a glance
+fn short(secs: i64) -> String {
+    match secs.max(0) {
+        secs @ 0..60 => format!("{secs}s"),
+        secs @ 60..3600 => format!("{}m", secs / 60),
+        secs @ 3600..86400 => format!("{}h", secs / 3600),
+        secs => format!("{}d", secs / 86400),
+    }
+}
+
+/// Put the text of the chosen entry there. If it does not fit, this says which lines they are.
+fn put_text(
+    grid: &mut Grid,
+    entries: &[Entry],
+    place: Place,
+    now: i64,
+    reader: &mut Reader,
+) -> Option<String> {
+    let held = match &reader.mode {
+        Mode::Write(held, _) if held.is_gone => Some(held.entry()),
+        _ => None,
+    };
+    let entry = held.as_ref().or(entries.get(reader.at))?;
+    let rows = pages(entry, place.width, now, reader.reading());
+    reader.last_top = rows.len().saturating_sub(place.height);
+    // Two lines stay, so that the eye finds where it was.
+    reader.page = place.height.saturating_sub(2).max(1);
+    // The text can be a shorter one by now, or have more room.
+    reader.top = reader.top.min(reader.last_top);
+    let shown = rows.iter().skip(reader.top);
+    for (row, y) in shown.zip(place.y..place.y + place.height) {
+        for piece in row {
+            grid.put(place.x + piece.x, y, &piece.text, piece.style);
+        }
+    }
+    let end = (reader.top + place.height).min(rows.len());
+    (reader.last_top > 0).then(|| format!("lines {}-{end} of {}", reader.top + 1, rows.len()))
+}

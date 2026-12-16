@@ -957,6 +957,17 @@ fn the_check_of_issues() {
 }
 
 #[test]
+fn a_focus_that_cannot_be_read_stops_nothing() {
+    let stage = scene();
+    let broken = json!({"goals": [], "focus": ["inbox", "inbox"]});
+    write(&stage.queue(), &broken.to_string());
+    let text = says(&stage, 0, &[]);
+    let later = later(&text);
+    assert!(later.contains("focus: inbox is named twice"), "{text}");
+    assert!(later.contains("pefleet focus --off"), "{text}");
+}
+
+#[test]
 fn the_shipped_extensions_say_what_they_are_and_need() {
     let mut seen = 0;
     let kinds = fs::read_dir(root().join("extensions")).unwrap().flatten();

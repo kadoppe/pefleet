@@ -22,6 +22,7 @@ fn stay(step: &str, state: State, from: i64, to: Option<i64>) -> Stay {
     let gate = step == "look";
     Stay {
         goal: "a".into(),
+        theme: None,
         step: step.into(),
         index: usize::from(gate),
         of: 2,

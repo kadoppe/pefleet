@@ -474,7 +474,8 @@ to the declaration and the artifacts. If they are not met, the worker is asked o
 then the goal is parked, just as with a missing artifact.
 
 The prompt tells the worker that its directory is a worktree used only for this goal, that changes
-have to be committed to its branch, and that it must not switch branches or push.
+have to be committed to its branch, and that it must not switch branches or push. Without a worktree, it
+still says whether the worker may push.
 
 Some steps need more. One that opens a pull request has to push, and one that splits the work ends on
 another branch. Both are permissions of a single step, so that the rule stays in force everywhere
@@ -1192,6 +1193,24 @@ Still, each request is written so that it works without that context. It contain
 whole goal and the prompt of the current step. A worker can be lost on the way, and its replacement
 does not know what happened in earlier steps.
 
+A request has text from several people: whoever added the goal, the pipeline, the project, the user, and whoever
+rejected or resumed the goal. They do not know of each other, so they can contradict each other, and an agent then
+picks one. So the request for a step says what wins: the later part. That fits the order in which people speak. What was said
+last, by somebody who has seen the most, comes last.
+
+The ground rules of the orchestrator come at the very end and count above everything. They have what the orchestrator
+itself relies on, such as the form of the declaration, the branch and the card for the gate. A project that
+replaces every request must not lose that, so there is no file for them, and nothing can be added. At the end is also the
+best place for the token, because the worker needs it last. What only a single check needs, such as the record of the
+tested commit, is not in them but in the request of the step. Otherwise every worker would read about files that its
+pipeline does not have. The price is that whoever replaces such a request has to keep that part.
+
+One ground rule can be lifted: a person who resumes a goal or approves a gate can ask for a push. Otherwise the worker
+would have to refuse the very person it works for. The exception is in the request only if such a text is too,
+and it names the place: directly above the ground rules, where nobody else can write. So a heading that looks the same,
+in a goal or in the output of a check, is not meant. That is an instruction to the agent and no lock. The orchestrator cannot tell
+whether a person or their agent ran the command. The same is true of an approval.
+
 Completion is decided per step, with the same three conditions: declaration, artifacts, commits.
 Each step has a new token, so the declaration of one step is never read as that of the next.
 
@@ -1268,6 +1287,28 @@ force. The goals in `after` do not become urgent by themselves. The command name
 is no option for the mark when a goal is added, so that an agent that adds goals does not set it in passing.
 No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
 orchestrator cannot tell a worker with a shell from a person.
+
+Often it is not one goal that comes first but a subject, such as everything about one part of the program. On one day, 21 of
+about 25 new goals were put ahead of others. Then being first means little, each goal is passed again by the next ones,
+and others have to be moved by hand. So a goal can have a theme, and the person says which themes are in focus. That also
+counts for goals that come later. In the records of two days, about half of the times that one goal was put ahead of another,
+it was a goal of the same one subject that passed one outside of it.
+
+A theme is only a name. With a state, steps or an end of its own, it would be a second kind of goal, and every place that
+lists goals would need an exception. A goal has one theme and not several, because with two it is unclear which one gives the
+place, and its time would count twice. The focus is a list and no number for each theme, for the reason given above, and it
+is in the queue and not in the settings: it changes while the daemon runs, and the order has to follow from the queue alone.
+It moves no goal. Otherwise each later goal would have to be moved too, and nobody could take the focus back.
+
+The focus orders goals within each group of the line, and not across groups. If new goals in focus started before others land
+or go on, those would keep their working trees for longer, and conflicts would grow. Among urgent goals it does not count,
+because a person has named these one by one. It also goes before a place that was given with the goal: if `--first` went past the
+focus, each such goal would undo a part of what it is for. The answer says so, because people expect something else. What a
+goal in focus waits for does not come into focus by itself. As with urgent goals, the command names it, and the person decides.
+
+The price is paid outside of the focus. Goals under way there can be passed at a shared resource for as long as
+goals in focus keep coming, and nothing prevents that. The focus also stays when no goal of its themes is open. If it ended by itself, the
+next goal of the theme would wait, and that is what it is there against.
 
 ### Changing goals that are in the queue
 

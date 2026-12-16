@@ -105,6 +105,16 @@ NOT NOW
 - **PERSON** has one more line if goals waited for [quick decisions](PIPELINES.md#quick-decisions). That time is a part of the time at gates. If an older pefleet has recorded the arrival, the time counts as that at other gates once the goal has left the gate.
 - **CARDS** says how long decisions waited, from the [cards](OPERATING.md#writing-a-card) of this queue. See [below](#how-long-decisions-wait).
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
+- **THEME** is a table that is only there if a goal with a [theme](CONCEPTS.md#themes-and-the-focus) was under way:
+
+  ```text
+  THEME     GOALS  DONE  WORK   WAITED  PERSON
+  inbox     9      6     7h12m  1h40m   3h05m
+  docs      2      2     48m    5m      20m
+  no theme  14     9     6h30m  2h10m   4h00m
+  ```
+
+  WORK is the time of the workers, with launches and errands. WAITED is for a slot or a resource, and PERSON at gates or parked. The time counts for the theme that the goal had when it came to that place, so another theme counts from the next move on, and the goal is in both lines. How long goals of a theme waited before they started is not recorded, and neither is the theme of a goal in lines that an older pefleet has written.
 
 **These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and the first two go away once no goal needs them any more:
 
@@ -222,6 +232,7 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
  "cards":{"written":6,"answered":5,"decided":4,"to_answer":{"median_secs":550,"longest_secs":1035},"unanswered":0,"waiting":[{"name":"tags","goal":"tags","secs":980}],
   "without_card":{"gates":2,"secs":1265,"longest_secs":760,"before_card_secs":510},"taken":1,"to_take":{"median_secs":40,"longest_secs":40},"not_taken":0},
  "steps":[{"step":"suite","ended":10,"working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
+ "themes":[{"theme":"inbox","goals":9,"done":6,"working_secs":25920,"waited_secs":6000,"person_secs":11100}],
  "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
 ```
 
@@ -243,6 +254,7 @@ All times are in seconds since 1970, and durations in seconds. Those of several 
 | `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `quick_secs` is the part of `gate_secs` for [quick decisions](PIPELINES.md#quick-decisions), and `quick_goals` the number of these goals. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts. `waits` says where goals waited for a person, the longest first: `goal`, `step`, `state` (`gate` or `parked`), `secs` in the period, with all visits together, whether that was for a quick decision (`quick_decision`), and whether it waits there now (`still`), whenever the period ended. It adds up to the first two |
 | `cards` | [How long decisions waited](#how-long-decisions-wait), see below. `null` if cards from this period may have been deleted, if the cards cannot be read, or if nothing is recorded |
 | `steps` | The steps at which goals were, see below |
+| `themes` | Where the time of the goals of each [theme](CONCEPTS.md#themes-and-the-focus) went, see below. `[]` if no goal had one |
 | `suggestions` | `kind` is `drop_step` (`step`, and `repeated_by` is the later one), `past_limit` (`step`), `raise_limit` (`limit` is the one at the end of the period) or `keep_limit` (the same). The last one says what not to do |
 
 In `waiting`:
@@ -280,6 +292,16 @@ In `steps`:
 | `fixes` | Each `check` that asked for a fix here, and how many `times` |
 | `sent_back` | How often a goal was sent back from here |
 
+In `themes`, with the most work first:
+
+| Key | Meaning |
+|---|---|
+| `theme` | The name, or `null` for goals without a theme. They are the last entry |
+| `goals`, `done` | How many of its goals were under way or got done, and how many of these got done |
+| `working_secs` | How long they worked, with launches and errands |
+| `waited_secs` | How long they waited for a slot or a resource. Not the time before they started, because the history does not say which goals that was about |
+| `person_secs` | How long they were at gates or parked |
+
 With `--compare-since`, there is another object:
 
 ```json
@@ -313,13 +335,14 @@ All of these keys are always there. They can still change, because they are [not
 **It also shows what the workers run.** Such a command can contain a secret, so use `--no-text` if others can see your screen. Reasons and notes stay, and they can quote a worker or the output of a command.
 
 - **The graph at the top** shows how many records the workers wrote, with the newest on the right. The height of a column is their number in the minute before it, and the number at the top left is the end of the scale. An orange `▴` below it is a goal that got done at that time.
+- **The first line** ends with the [themes in focus](CONCEPTS.md#themes-and-the-focus), if there are any and there is room. With several queues they are left out, because each has its own.
 - **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
 - **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal. [Quick decisions](PIPELINES.md#quick-decisions) come first.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
 On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
 
-**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands by itself, and only the last one for you, with `d`. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
+**To see more of a goal,** select it and press enter: why it needs you, its [theme](CONCEPTS.md#themes-and-the-focus), what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands by itself, and only the last one for you, with `d`. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
 
 | Key | What it does |
 |---|---|
@@ -396,6 +419,7 @@ All times are in seconds since 1970, and durations in seconds.
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |
 | `order` | The goals that wait for their turn, the next one first. See [Who goes first](CONCEPTS.md#who-goes-first). Goals that need something that only a person can free are not in it. Those behind a worker at a dialog are, because it can go on by itself |
+| `focus` | The [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first, or `[]`. It is also `[]` if the key in `queue.json` cannot be read. `pefleet check` and `list` say so then |
 | `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
 | `disk` | Why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left, or `null`: `path` (on that disk), `limit` and `needed` (so many bytes have to be free before goals start again), `since` and `text`. It is what the last round has found |
 | `usage_limit` | The [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) that goals wait for, or `null`: `since`, `until` (`null` if the agent has not said when it ends), `again_at` (when the workers are told to carry on) and `text`. If there are several, it is the one that lasts longest |
@@ -414,6 +438,7 @@ A goal has these keys:
 |---|---|
 | `goal`, `status`, `step` | The ID, the [status](CONCEPTS.md#goal-status) and the name of the current step |
 | `from` | The address of the [issue](ISSUES.md) that it was made from, or `null` |
+| `theme`, `focus_place` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal, and the place of that in `focus`, from 1 on. Each is `null` if there is none |
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
 | `done_at` | When it got done |

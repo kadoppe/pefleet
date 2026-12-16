@@ -34,6 +34,7 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 
 - A dependency is there for a reason that is not in the queue. Adding one costs time, and can change what the branch starts from. Taking one away can let a goal start without the work that it needs, so an agent should say what it was for before it uses `--not-after`.
 - `--first` and `--ahead-of` take the turn of somebody else's goal. An agent uses them, also with `add`, only if you have said what comes first.
+- It can give a [theme](CONCEPTS.md#themes-and-the-focus) to the goals that it adds, by what they are about and not by how important they are. It sets or changes the focus, or the theme of somebody else's goal, only when you ask for it.
 - `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
 - It reads the answer of the command, and tells you which goals have been passed or wait longer.
 - It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again` only if you have said so. It does not set the label that accepts an issue.
@@ -128,12 +129,14 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 | `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
 | `--prompt TEXT`, `--prompt-file FILE` | Another prompt, or one [from a file](REFERENCE.md#a-text-from-a-file). The answer has the old one, because the log does not | It starts |
 | `--pipeline NAME` | The steps that it has not begun, from this [pipeline](PIPELINES.md#shipped-pipelines-and-checks) | It is done, or has begun a step with `past_limit` |
+| `--theme NAME`, `--no-theme` | Another [theme](CONCEPTS.md#themes-and-the-focus), or none. It decides about the next steps of a goal that runs | It is done |
 | `--first` | Ahead of all others that are not done | It is done |
 | `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |
 
 `add` has `--first` and `--ahead-of` too.
 
 - **A place counts within a group** of [the order above](CONCEPTS.md#who-goes-first). So `--first` puts a new goal ahead of other new ones, and goals under way still go first. It needs a free slot like any other. [`urgent`](CONCEPTS.md#putting-a-goal-first) is for a goal that cannot wait for that. Among urgent goals, the place decides. `change` leaves the mark as it is.
+- **A place does not go past [the focus](CONCEPTS.md#themes-and-the-focus).** Goals of a theme in focus go before others of their group, wherever they are in the queue. The answer names them.
 - **The order of `after` matters,** because the branch starts from the first one and the others are merged into it. New ones go to the end. The last line says what the branch will start from. Without a dependency, the goal starts without that work.
 - **A goal has started** as soon as a round launches it. From then on, its branch is there and its worker has the prompt, so use `reject` or `continue` with a text. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
 - **`rm` refuses a goal that others name in `after`,** also if these are done, and says which. Use `--not-after` for each of them first, or remove them before it. Only next to a damaged goal, where `change` does not work, `rm` removes it anyway. Then rounds do not run and nothing can be added until you have used `--not-after` with the ID that is gone, for one goal after the other.
@@ -263,7 +266,7 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
 
-The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. Without one, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
+The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 With a [follower](#who-has-the-next-move), a gate is in the list only if the next move is yours. One that waits for others, for CI or for its worker is hidden, with or without a card, and the first line counts it: `4 need you · hidden: 25 wait for others, 3 for workers`. `h` shows what is hidden, and hides it again. Without a follower, nobody can say whose move it is, so every gate is listed.
 

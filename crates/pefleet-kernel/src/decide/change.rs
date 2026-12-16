@@ -1,4 +1,4 @@
-//! Changing a goal that is in the queue: what it waits for, its prompt, its steps and its place
+//! Changing a goal that is in the queue: what it waits for, its prompt, its theme, its steps and its place
 
 use serde_json::Value;
 
@@ -6,7 +6,7 @@ use super::{Done, Work};
 use crate::effect::Refusal;
 use crate::event::Spot;
 use crate::json::{get, items, text, unique};
-use crate::problems::CYCLE;
+use crate::problems::{CYCLE, is_theme};
 use crate::queue::{Goal, Queue};
 use crate::rules::dependency;
 use crate::status::Status;
@@ -18,6 +18,8 @@ pub(super) struct Wish<'a> {
     pub after: &'a [String],
     pub not_after: &'a [String],
     pub prompt: Option<&'a str>,
+    /// An empty one takes it away.
+    pub theme: Option<&'a str>,
     pub place: Option<&'a Spot>,
     pub steps: Option<&'a Value>,
     /// What the person calls these steps
@@ -51,6 +53,10 @@ impl Work<'_> {
         if let Some(prompt) = wish.prompt {
             self.change_prompt(id, prompt);
         }
+        // Before the place, because it decides who goes first all the same.
+        if let Some(theme) = wish.theme {
+            self.change_theme(id, theme);
+        }
 
         let mut waits_anew = false;
         if let Some(steps) = wish.steps {
@@ -70,7 +76,7 @@ impl Work<'_> {
             self.reply(format!(
                 "The queue still has problems, so run and tick refuse it:\n{problems}"
             ));
-        } else if other_after || wish.place.is_some() || waits_anew {
+        } else if other_after || wish.theme.is_some() || wish.place.is_some() || waits_anew {
             self.reply_what_now(id, wish.place.is_some());
         }
         Ok(())
@@ -472,6 +478,15 @@ impl Work<'_> {
                     self.reply(format!("{id} is ahead of {other} already"));
                 }
             }
+            if !is_new {
+                // Being in front does not help against the focus, and whoever says it again may not know that.
+                let others = match spot {
+                    Spot::AheadOf(other) => vec![other.clone()],
+                    Spot::First => self.queue.goals().iter().map(|g| g.id().into()).collect(),
+                };
+                let first = self.first_by_theme(id, &others);
+                first.into_iter().for_each(|line| self.reply(line));
+            }
             return Ok(());
         }
         let how = if is_new { "added" } else { "moved" };
@@ -485,8 +500,9 @@ impl Work<'_> {
         self.reply(format!("{id} is now ahead of {}", counted.join(", ")));
 
         let (goal, config) = (self.goal(id), self.config);
-        let (urgent, further) = self.queue.first_all_the_same(goal, &passed, config);
-        let lines: Vec<String> = [(urgent, "urgent"), (further, "further on")]
+        let first = self.queue.first_all_the_same(goal, &passed, config);
+        let groups = [(first.urgent, "urgent"), (first.further_on, "further on")];
+        let mut lines: Vec<String> = groups
             .into_iter()
             .filter(|(who, _)| !who.is_empty())
             .map(|(who, why)| {
@@ -494,8 +510,25 @@ impl Work<'_> {
                 format!("These go first all the same, because they are {why}: {who}")
             })
             .collect();
+        lines.extend(self.first_by_theme(id, &passed));
         lines.into_iter().for_each(|line| self.reply(line));
         Ok(())
+    }
+
+    /// Which of these go before the goal because of the focus, for a person who has given it a place
+    fn first_by_theme(&self, id: &str, among: &[String]) -> Option<String> {
+        let goal = self.goal(id);
+        let first = self.queue.first_all_the_same(goal, among, self.config);
+        let why = match self.queue.place_in_focus(goal) {
+            Some(_) => "earlier in the focus",
+            None => "in focus",
+        };
+        let who = first.in_focus.join(", ");
+        (!who.is_empty()).then(|| {
+            format!(
+                "These go first all the same, because their theme is {why}: {who}. Only the person can change that, with focus or urgent"
+            )
+        })
     }
 
     /// When a goal that a person has changed goes on. `placed` says that its place was one of the things.
@@ -530,11 +563,15 @@ impl Work<'_> {
     }
 }
 
-/// Is it too late for what a person wants? Only a place and the repair of `after` still mean something later.
+/// Is it too late for what a person wants? Only a theme, a place and repairs still mean something later.
 fn may_change(goal: &Goal, wish: &Wish) -> Done {
     let (id, status) = (goal.id(), goal.status_text());
+    // A malformed one makes the whole queue invalid, also that of a done goal.
+    let repairs_theme =
+        wish.theme == Some("") && goal.theme().is_some_and(|theme| !is_theme(theme));
     let only_repair = wish.after.is_empty()
         && wish.prompt.is_none()
+        && (wish.theme.is_none() || repairs_theme)
         && wish.place.is_none()
         && wish.steps.is_none();
     if is_done(goal) && !only_repair {

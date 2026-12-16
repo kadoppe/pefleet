@@ -1,0 +1,720 @@
+//! What the entries of `inbox` say: which there are, in which order, and the whole text of each. Also what is wrong with the
+//! queues, and how many need the person. Nothing here knows which entry is chosen.
+
+use serde_json::Value;
+
+use super::super::all::{in_queue, whole_names};
+use super::super::full::{AMBER, GREEN, INK, MID, ago};
+use super::super::object::{list, number, text as text_of, words};
+use super::super::rows::{Row, cut, flow, piece};
+use crate::screen::{Style, columns};
+
+/// The fewest columns that the name of a goal keeps behind that of its queue
+const LEAST_OF_NAME: usize = 4;
+/// After how many seconds without a look the view says how old a queue is
+const OLD: i64 = 60;
+/// After how many seconds the view says that nobody has read an answer
+const UNREAD: i64 = 120;
+/// The same for a program that reads the answer itself. It only looks from time to time.
+const UNREAD_BY_PROGRAM: i64 = 900;
+/// For a terminal in which nobody can answer
+const LOCKED: &str = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
+/// Why there is no yes to a goal at a gate for the moment
+pub const CHANGED: &str = "The work has changed while you were reading, so look at it again. y works after d for the diff, or after j, k, g or G.";
+/// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
+pub const FOR_OTHERS: i64 = 5;
+pub const FOR_WORKER: i64 = 6;
+
+/// Something that needs the person, or did until a moment ago
+#[derive(Clone)]
+pub struct Entry<'a> {
+    /// What stays the same for as long as it is in the list
+    pub key: String,
+    /// With the name of its queue, if there are several
+    pub name: String,
+    /// What comes before the names of other goals of its queue
+    pub queue: Option<&'a str>,
+    pub value: &'a Value,
+    pub rank: i64,
+    pub since: Option<i64>,
+}
+
+impl Entry<'_> {
+    /// Another stop of the same goal is news.
+    pub fn news(&self) -> String {
+        format!("{} {:?}", self.key, self.since)
+    }
+
+    fn why(&self) -> &str {
+        match text_of(self.value, "goal") {
+            "" => "card",
+            _ => text_of(&self.value["needs_person"], "why"),
+        }
+    }
+
+    /// One word for the list
+    pub fn kind(&self) -> &str {
+        match (self.rank, self.why()) {
+            (FOR_OTHERS, _) => "others",
+            (FOR_WORKER, _) => "worker",
+            (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
+            (_, "park") => "parked",
+            (_, why) => why,
+        }
+    }
+
+    /// What has become of the card that its worker was asked for, and whether that has failed. Nothing if a card is there
+    /// that is right
+    fn card_errand(&self) -> Option<(bool, &Value)> {
+        let errand = &self.value["card_errand"];
+        let has_card = self.value["card"].is_object() && self.value["fit"] != "changed";
+        let is_asked = errand.is_object() && !has_card;
+        is_asked.then(|| (errand["state"] == "failed", errand))
+    }
+
+    pub fn waits_elsewhere(&self) -> bool {
+        self.rank >= FOR_OTHERS
+    }
+
+    pub fn title(&self) -> &str {
+        text_of(&self.value["card"], "title").trim()
+    }
+
+    /// Does this entry offer that key now?
+    pub fn offers(&self, key: &str) -> bool {
+        self.value["keys"][key] == true
+    }
+
+    /// Does a yes or no go to pefleet, and not to an agent?
+    pub fn is_for_pefleet(&self) -> bool {
+        self.value["verdict"].is_object()
+    }
+
+    /// What the person says yes or no to, if it is a goal. It is another question once the goal has moved on.
+    pub fn stop(&self) -> (&Value, &Value) {
+        let needs = &self.value["needs_person"];
+        (&needs["gate"], &needs["since"])
+    }
+
+    /// The same as text, with the goal
+    pub fn visit(&self) -> String {
+        format!("{}\n{:?}", self.key, self.stop())
+    }
+
+    /// The commit and the other files that a yes at a gate is for. `None` if nobody knows them at the moment
+    pub fn work(&self) -> Option<(&Value, &Value)> {
+        let work = (&self.value["commit"], &self.value["files"]);
+        work.0.is_string().then_some(work)
+    }
+
+    /// The commit as a person reads it, or nothing
+    pub fn commit(&self) -> &str {
+        let commit = text_of(self.value, "commit");
+        commit.get(..7).unwrap_or(commit)
+    }
+
+    pub fn options(&self) -> Vec<&str> {
+        words(&self.value["keys"], "options")
+    }
+
+    /// The option that a yes stands for, from 1 on
+    pub fn yes_is(&self) -> Option<usize> {
+        let number = usize::try_from(number(&self.value["keys"], "yes_is")?).ok()?;
+        (1..=self.options().len())
+            .contains(&number)
+            .then_some(number)
+    }
+
+    /// The program that reads the answer itself, so that no agent does
+    pub fn program(&self) -> Option<&str> {
+        self.value["card"]["to"].as_str()
+    }
+
+    /// The name for the list, in this many columns. That of the queue is there as a whole or not at all, because half of
+    /// one says nothing. The text of the entry always has it.
+    pub fn label(&self, room: usize) -> String {
+        let own = text_of(self.value, "name");
+        let queue = self.name.strip_suffix(own).unwrap_or_default();
+        if queue.is_empty() || columns(queue) + columns(own).min(LEAST_OF_NAME) <= room {
+            return cut(&self.name, room);
+        }
+        cut(&format!("…/{own}"), room)
+    }
+
+    fn other(&self, goal: &str) -> String {
+        match self.queue {
+            Some(queue) => in_queue(queue, goal),
+            None => goal.into(),
+        }
+    }
+}
+
+/// Those of all queues, in the order in which the person should look at them. Among equal ones, the oldest is first. What
+/// was answered comes after that, the latest first, and at the end what waits for somebody else.
+pub fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>> {
+    let mut all = Vec::new();
+    let mut names = names.iter();
+    for object in objects {
+        let is_queue = object["queue"].is_object();
+        let queue = if is_queue { names.next() } else { None };
+        let many = objects.iter().filter(|object| object["queue"].is_object());
+        let queue = queue.filter(|_| many.count() > 1).map(String::as_str);
+        for value in list(object, "entries") {
+            let (name, goal) = (text_of(value, "name"), text_of(value, "goal"));
+            let place = match is_queue {
+                true => text_of(&object["queue"], "home"),
+                false => text_of(value, "place"),
+            };
+            let shown = match queue {
+                Some(queue) => in_queue(queue, name),
+                // A goal of a queue that is not here
+                None if !is_queue && !goal.is_empty() => {
+                    in_queue(text_of(&value["card"], "from"), name)
+                }
+                None => name.into(),
+            };
+            all.push(Entry {
+                // One name can be there twice: what was closed, or is about an earlier stop, and what is open now
+                key: format!(
+                    "{place}\n{}\n{name}\n{}\n{}",
+                    goal.is_empty(),
+                    value["closed_at"],
+                    value["moved_on"].is_boolean()
+                ),
+                name: shown,
+                queue,
+                value,
+                rank: number(value, "rank").unwrap_or(2),
+                since: number(value, "since"),
+            });
+        }
+    }
+    let place = |entry: &Entry| {
+        let since = entry.since;
+        let since = if (3..FOR_OTHERS).contains(&entry.rank) {
+            since.map(|at| -at)
+        } else {
+            since
+        };
+        (entry.rank, since)
+    };
+    all.sort_by(|one, other| (place(one), &one.key).cmp(&(place(other), &other.key)));
+    all
+}
+
+/// All entries, divided into what is in the list and what is only counted
+pub struct Entries<'a> {
+    pub shown: Vec<Entry<'a>>,
+    pub hidden: Vec<Entry<'a>>,
+}
+
+impl Entries<'_> {
+    /// How many wait for others, and how many for their worker, whether or not they are shown
+    pub fn elsewhere(&self) -> (usize, usize) {
+        let all = || self.shown.iter().chain(&self.hidden);
+        let of_rank = |rank| all().filter(|entry| entry.rank == rank).count();
+        (of_rank(FOR_OTHERS), of_rank(FOR_WORKER))
+    }
+}
+
+/// The names of the queues, in the order of the objects. Other objects have none.
+pub fn queue_names(objects: &[&Value]) -> Vec<String> {
+    let queues = objects.iter().copied();
+    let queues: Vec<&Value> = queues
+        .filter(|object| object["queue"].is_object())
+        .collect();
+    whole_names(&queues)
+}
+
+// --- What an entry says -----------------------------------------------------------
+
+/// Rows of text, as they are collected for one entry
+struct Pages {
+    rows: Vec<Row>,
+    width: usize,
+}
+
+impl Pages {
+    fn put(&mut self, x: usize, text: &str, style: impl Into<Style>) {
+        let style = style.into();
+        for line in flow(text, self.width.saturating_sub(x)) {
+            self.rows.push(vec![piece(x, line, style)]);
+        }
+    }
+
+    /// What the person must not miss. Only the mark has a color, because yellow is hard to read on white.
+    fn warn(&mut self, x: usize, text: &str) {
+        let first = self.rows.len();
+        self.put(x + 2, text, Style::bold(INK));
+        if let Some(row) = self.rows.get_mut(first) {
+            row.insert(0, piece(x, "!", Style::bold(AMBER)));
+        }
+    }
+
+    fn part(&mut self, title: &str, text: &str, style: impl Into<Style>) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.heading(title);
+        self.put(2, text, style);
+    }
+
+    fn heading(&mut self, title: &str) {
+        self.rows.push(Vec::new());
+        self.put(0, title, Style::bold(GREEN));
+    }
+}
+
+/// Where somebody reads an entry
+#[derive(Clone, Copy)]
+pub enum Reading<'a> {
+    Printed,
+    /// In a terminal that an agent has opened
+    Locked,
+    /// With the answers that this view has taken, and whether the work has changed while the person was reading
+    Open(&'a [Value], bool),
+}
+
+/// All that there is to read about an entry. `now` is the time for how long it waits.
+pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
+    let (value, card) = (entry.value, &entry.value["card"]);
+    let mut pages = Pages {
+        rows: Vec::new(),
+        width,
+    };
+    let title = match card.is_object() {
+        true => entry.title().to_string(),
+        false => match text_of(value, "first_line") {
+            "" => text_of(value, "name").into(),
+            line => format!("{}: {line}", text_of(value, "name")),
+        },
+    };
+    pages.put(0, &title, Style::bold(INK));
+    pages.put(0, &where_it_is(entry, now), MID);
+    let is_goal = entry.why() != "card";
+    if card.is_object() && is_goal {
+        let doubt = match text_of(value, "fit") {
+            "now" if value["unchecked"] == true => {
+                "git has not answered, so nobody knows whether the work has changed since."
+            }
+            "now" => "",
+            "changed" => "The work has changed since this was written.",
+            _ => "Nobody can see here how this goal is now. It may have moved on.",
+        };
+        if !doubt.is_empty() {
+            pages.rows.push(Vec::new());
+            pages.warn(0, doubt);
+        }
+        if let Some((_, errand)) = entry.card_errand() {
+            pages.warn(0, &format!("No new card{}", after_no_card(errand, now)));
+        }
+    }
+    let has_changed = matches!(reading, Reading::Open(_, true));
+    if has_changed && entry.is_for_pefleet() && value["fit"] != "changed" {
+        pages.rows.push(Vec::new());
+        pages.warn(0, CHANGED);
+    }
+    if value["moved_on"] == true {
+        pages.rows.push(Vec::new());
+        pages.warn(0, "The goal has moved on.");
+    }
+    if value["with_is_over"] == true {
+        let goal = entry.other(text_of(card, "with"));
+        pages.rows.push(Vec::new());
+        pages.warn(0, &format!("The goal {goal} is over."));
+    }
+    if let Some(goal) = card["worker"].as_str() {
+        let worker = entry.other(goal);
+        let text =
+            format!("Written by the worker of {worker}, not by whoever looks after the queue.");
+        pages.rows.push(Vec::new());
+        pages.warn(0, &text);
+    }
+    if value["refused"].is_object() {
+        put_refused(&mut pages, &value["refused"], now);
+    }
+    if value["answered"].is_object() {
+        put_answer(&mut pages, entry, now, reading);
+    }
+    pages.part("NEXT MOVE", &next_move(value, now), INK);
+    if card.is_object() {
+        pages.part("ABOUT", text_of(card, "about"), INK);
+        pages.part("DECIDE", text_of(card, "decide"), INK);
+        let options = words(card, "options").into_iter().zip(1..);
+        let options: Vec<String> = options.map(|(text, n)| format!("{n}  {text}")).collect();
+        pages.part("CHOOSE", &options.join("\n"), INK);
+        pages.part("RECOMMENDED", text_of(card, "recommend"), INK);
+        pages.part("NOT SURE", text_of(card, "unsure"), INK);
+    } else if !entry.waits_elsewhere() {
+        pages.part("DECIDE", what_to_do(entry), INK);
+        if value["can_have_card"] == true {
+            let nobody = match entry.card_errand() {
+                Some((_, errand)) => format!("No card{}", after_no_card(errand, now)),
+                None => {
+                    "No card. Nobody has written what this is about or looked at it for you.".into()
+                }
+            };
+            pages.heading("RECOMMENDED");
+            pages.warn(2, &nobody);
+        }
+        if entry.is_for_pefleet() && matches!(reading, Reading::Locked) {
+            pages.rows.push(Vec::new());
+            pages.put(0, LOCKED, INK);
+        }
+    }
+    let waiting = words(value, "holds_up").into_iter();
+    let waiting: Vec<String> = waiting.map(|goal| entry.other(goal)).collect();
+    pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
+    pages.part("WAITING FOR THIS", text_of(card, "blocks"), INK);
+    pages.part("MORE", &words(card, "more").join("\n"), INK);
+    if card.is_object() {
+        put_where(&mut pages, entry, reading);
+    } else {
+        let mut how = words(value, "commands").join("\n");
+        let look = text_of(value, "look");
+        if !look.is_empty() {
+            how += &format!("\nIts worker: {look}");
+        }
+        pages.part("HOW", how.trim(), INK);
+    }
+    pages.rows
+}
+
+/// What an answer says, whoever it is for
+fn in_short(given: &Value) -> String {
+    let text = text_of(given, "text");
+    match (text_of(given, "answer"), number(given, "option")) {
+        ("option", Some(n)) => format!("{n}  {text}"),
+        ("text", _) => text.into(),
+        (answer, _) if text.is_empty() => answer.into(),
+        (answer, _) => format!("{answer}: {text}"),
+    }
+}
+
+/// A yes or no at this gate that pefleet has not applied
+fn put_refused(pages: &mut Pages, refused: &Value, now: i64) {
+    let given = &refused["given"];
+    pages.part("THIS ANSWER DID NOT COUNT", &in_short(given), INK);
+    let at = ago(now - number(given, "at").unwrap_or(now));
+    pages.warn(2, &format!("{at} ago: {}", text_of(refused, "why")));
+}
+
+/// What is known about who has the next move, since when, and where. Empty if nobody has said it
+fn next_move(value: &Value, now: i64) -> String {
+    let next = &value["next"];
+    let mut text = text_of(next, "text").to_string();
+    if let Some(since) = number(next, "since") {
+        text += &format!(", for {}", ago(now - since));
+    }
+    format!("{text}\n{}", text_of(next, "url"))
+}
+
+/// What the person has answered, and what has become of it
+fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
+    let answered = &entry.value["answered"];
+    let given = &answered["given"];
+    let before = |value: &Value| ago(now - value.as_i64().unwrap_or(now));
+    pages.part("YOUR ANSWER", &in_short(given), INK);
+    let at = before(&given["at"]);
+    let from = text_of(&entry.value["card"], "from");
+    let can_take_back = matches!(reading, Reading::Open(..)) && entry.offers("back");
+    let is_old = now - number(given, "at").unwrap_or(now) >= UNREAD;
+    let (state, is_bad) = match text_of(answered, "state") {
+        "to_apply" | "applying" if answered["start"].is_string() => {
+            let start = text_of(answered, "start");
+            let text = format!("No daemon is running, so nobody applies this: {start}");
+            (text, true)
+        }
+        "to_apply" | "applying" if is_old => {
+            let text = format!(
+                "Not applied for {at}. A round waits for checks, and a yes waits for an errand of the worker. If it is neither, look into pefleet.log."
+            );
+            (text, true)
+        }
+        "to_apply" => (format!("{at} ago. The next round applies it."), false),
+        "applying" => (format!("{at} ago. pefleet is applying it."), false),
+        "waiting" if entry.program().is_some() => {
+            let waits = now - number(given, "at").unwrap_or(now);
+            waits_for_program(entry, waits, can_take_back)
+        }
+        "waiting" if is_old => (
+            format!(
+                "Nobody has read this for {at}. Is the session \"{from}\" still running? A new one starts with: pefleet orchestrate"
+            ),
+            true,
+        ),
+        "waiting" => (format!("{at} ago. Not read yet."), false),
+        "taken" => {
+            let read = before(&answered["taken_at"]);
+            (format!("{at} ago. Read {read} ago."), false)
+        }
+        "forgotten" => {
+            let read = before(&answered["taken_at"]);
+            (
+                format!("Read {read} ago, and nobody has said what came of it."),
+                true,
+            )
+        }
+        _ if given.is_object() => (format!("{at} ago."), false),
+        _ => (String::new(), false),
+    };
+    match is_bad {
+        true => pages.warn(2, &state),
+        false => pages.put(2, &state, MID),
+    }
+    let is_own = match reading {
+        Reading::Open(own, _) => own.contains(given),
+        // There is nothing to compare it with.
+        _ => true,
+    };
+    if !is_own && given.is_object() {
+        let via = text_of(given, "via");
+        let via = match via {
+            "" => String::new(),
+            via => format!(" ({via})"),
+        };
+        let text = format!("Answered in another inbox{via}. Not here.");
+        pages.warn(2, &text);
+    }
+    pages.part("WHAT CAME OF IT", text_of(answered, "report"), INK);
+}
+
+/// What to expect of the program that reads an answer, and whether something is wrong with that
+fn waits_for_program(entry: &Entry, waits: i64, can_take_back: bool) -> (String, bool) {
+    let program = entry.program().unwrap_or_default();
+    let reader = &entry.value["reader"];
+    let back = if can_take_back {
+        " u takes it back until then."
+    } else {
+        ""
+    };
+    if entry.value["with_is_gone"] == true {
+        let text =
+            format!("Not read yet, and {program} may never read it, because its goal is gone.");
+        let back = if can_take_back {
+            " u takes it back."
+        } else {
+            ""
+        };
+        return (text + back, true);
+    }
+    let start = text_of(reader, "start");
+    if !start.is_empty() {
+        let text = format!("Nobody reads this: no daemon is running. Start it with: {start}");
+        return (text, true);
+    }
+    let every = number(reader, "every");
+    if waits >= UNREAD_BY_PROGRAM.max(every.unwrap_or(0).saturating_mul(3)) {
+        let doubt = match text_of(&entry.value["card"], "with") {
+            "" => format!("Does {program} still run?"),
+            goal => format!("Does {} have its worker?", entry.other(goal)),
+        };
+        return (
+            format!("Nobody has read this for {}. {doubt}", ago(waits)),
+            true,
+        );
+    }
+    let when = match every {
+        Some(secs) => format!("{program} reads this within about {}.", ago(secs)),
+        None => format!("{program} reads this itself."),
+    };
+    (when + back, false)
+}
+
+/// The last lines about a card: where the person can answer it
+fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
+    if entry.value["closed_at"].is_i64() {
+        return;
+    }
+    let (from, name) = (
+        text_of(&entry.value["card"], "from"),
+        text_of(entry.value, "name"),
+    );
+    let chat = format!("in the chat of \"{from}\": {name}");
+    let offers_choice = entry.offers("yes") || entry.offers("no") || !entry.options().is_empty();
+    let is_gate = entry.why() == "gate";
+    if is_gate {
+        let how = words(entry.value, "commands").join("\n");
+        pages.part("HOW", &how, INK);
+    }
+    pages.rows.push(Vec::new());
+    let text = match reading {
+        _ if entry.program().is_some() => {
+            let program = entry.program().unwrap_or_default();
+            let acts = format!("{program} acts on your answer. No agent reads it before.");
+            match reading {
+                Reading::Printed => format!("Answer in pefleet inbox. {acts}"),
+                _ => acts,
+            }
+        }
+        Reading::Open(..) if offers_choice => format!("Answer here, or {chat}"),
+        Reading::Open(..) if is_gate && !entry.offers("back") => {
+            format!("Or say yes or no {chat}")
+        }
+        Reading::Open(..) if entry.value["keys"].is_object() => return,
+        _ => format!("Answer {chat}"),
+    };
+    pages.put(0, &text, INK);
+    if matches!(reading, Reading::Locked) {
+        pages.put(0, LOCKED, INK);
+    }
+}
+
+/// How it goes on with the card that the worker was asked for, after the words "No card"
+fn after_no_card(errand: &Value, now: i64) -> String {
+    let lasts = number(errand, "since").map_or("a moment".into(), |since| ago(now - since));
+    match text_of(errand, "state") {
+        "failed" => format!(
+            ". The worker was asked for one, but: {}",
+            text_of(errand, "why")
+        ),
+        "asked" => match text_of(errand, "start") {
+            "" => format!(
+                " yet. It was asked for {lasts} ago, and is written as soon as there is room for an errand."
+            ),
+            start => format!(
+                " yet. It was asked for {lasts} ago, but no daemon is running. Start one: {start}"
+            ),
+        },
+        "starting" => " yet. A new worker is starting for it.".into(),
+        _ => format!(" yet. The worker has been writing it for {lasts}."),
+    }
+}
+
+/// For an entry without a card
+fn what_to_do<'a>(entry: &'a Entry) -> &'a str {
+    match (entry.why(), text_of(&entry.value["needs_person"], "text")) {
+        ("dialog", _) => "Its worker asks something in its terminal. Answer it there.",
+        ("gate", "") => "May this goal pass its gate?",
+        (_, "") => "pefleet does not know more about it.",
+        (_, text) => text,
+    }
+}
+
+/// The line below the title
+fn where_it_is(entry: &Entry, now: i64) -> String {
+    let needs = &entry.value["needs_person"];
+    let lasts = entry.since.map(|since| ago(now - since));
+    let lasts = |word: &str| match &lasts {
+        Some(lasts) => format!("{word} for {lasts}"),
+        None => word.into(),
+    };
+    let how = match entry.why() {
+        _ if entry.value["closed_at"].is_i64() => "done".into(),
+        _ if entry.rank == 3 => "answered".into(),
+        "card" => lasts("open"),
+        "gate" => {
+            let quick = match needs["quick_decision"] == true {
+                true => ", a quick decision",
+                false => "",
+            };
+            lasts(&format!("at {}", text_of(needs, "gate"))) + quick
+        }
+        "park" => lasts("parked"),
+        "ready" => format!("{}, meets its conditions by now", lasts("parked")),
+        "dialog" => lasts("at a dialog"),
+        "watch" => "a watcher has found something".into(),
+        _ => "a check does not end".into(),
+    };
+    let theme = entry.value["theme"].as_str();
+    let theme = theme.map(|theme| format!(" · theme {theme}"));
+    let card = &entry.value["card"];
+    let by = card.is_object().then(|| {
+        let session = if card["by"].is_null() {
+            ""
+        } else {
+            "the session "
+        };
+        format!(" · by {session}\"{}\"", text_of(card, "from"))
+    });
+    let with = card["with"].as_str();
+    let with = with.map(|goal| format!(" · {}", entry.other(goal)));
+    let commit = match entry.commit() {
+        "" => String::new(),
+        commit => format!(" · {commit}"),
+    };
+    format!(
+        "{}{}{} · {how}{commit}{}",
+        entry.name,
+        theme.unwrap_or_default(),
+        with.unwrap_or_default(),
+        by.unwrap_or_default()
+    )
+}
+
+/// What is wrong with the queues, as far as that keeps something away from the person
+pub fn problems(objects: &[&Value], names: &[String], now: i64) -> Vec<(String, bool)> {
+    let queues = objects.iter().filter(|object| object["queue"].is_object());
+    let problems = queues.zip(names).flat_map(|(object, name)| {
+        let age = now - number(object, "as_of").unwrap_or(now);
+        let problem = match object["queue"]["problem"].as_str() {
+            Some(why) => Some((format!("{name}: {why}"), true)),
+            None if age > OLD => Some((format!("{name}: as it was {} ago", ago(age)), false)),
+            None if object["no_daemon"] == true => {
+                Some((format!("{name}: no daemon is running"), false))
+            }
+            None => None,
+        };
+        // Why what is hidden could need the person all the same
+        let doubt = object["follower"].as_str();
+        let doubt = doubt.map(|why| (format!("{name}: {why}"), false));
+        problem.into_iter().chain(doubt)
+    });
+    let mut problems: Vec<_> = problems.collect();
+    // There is not room for all of them, and behind these are goals that nobody sees.
+    problems.sort_by_key(|(_, is_bad)| !is_bad);
+    problems
+}
+
+/// How many need the person, and how many wait for somebody else. With less than `room` columns, it says less.
+pub fn how_many(
+    entries: &Entries,
+    problems: &[(String, bool)],
+    shows_all: bool,
+    room: usize,
+) -> String {
+    let need = how_many_need(&entries.shown, problems);
+    let (others, workers) = entries.elsewhere();
+    let all = others + workers;
+    if all == 0 {
+        return need;
+    }
+    let wait = |count| if count == 1 { "waits" } else { "wait" };
+    let worker = if workers == 1 { "a worker" } else { "workers" };
+    let why = match (others, workers) {
+        (_, 0) => format!("{others} {} for others", wait(others)),
+        (0, _) => format!("{workers} {} for {worker}", wait(workers)),
+        _ => format!(
+            "{others} {} for others, {workers} for {worker}",
+            wait(others)
+        ),
+    };
+    let word = if shows_all { "not yours" } else { "hidden" };
+    let short = need.split(',').next().unwrap_or_default();
+    let forms = [
+        format!("{need} · {word}: {why}"),
+        format!("{short} · {word}: {why}"),
+        format!("{short} · {all} {word}"),
+        format!("{short} +{all}"),
+    ];
+    let mut forms = forms.into_iter();
+    let fits = forms.find(|form| columns(form) <= room);
+    fits.unwrap_or_else(|| format!("{all} {word}"))
+}
+
+fn how_many_need(entries: &[Entry], problems: &[(String, bool)]) -> String {
+    let of_rank = |rank| entries.iter().filter(|entry| entry.rank == rank).count();
+    // What was answered does not need the person any more.
+    let all = entries.iter().filter(|entry| entry.rank <= 2).count();
+    match (all, of_rank(0), of_rank(1)) {
+        (0, ..) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
+        (0, ..) => "nothing needs you".into(),
+        (1, 0, 0) => "1 needs you".into(),
+        (1, 0, _) => "1 needs you, and goes first".into(),
+        (1, ..) => "1 needs you, a quick decision".into(),
+        (all, 0, 0) => format!("{all} need you"),
+        (all, 0, first) => format!("{all} need you, {first} first"),
+        (all, quick, 0) => format!("{all} need you, {quick} quick"),
+        (all, quick, first) => format!("{all} need you, {quick} quick, {first} first"),
+    }
+}
