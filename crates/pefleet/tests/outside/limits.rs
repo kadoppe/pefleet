@@ -174,3 +174,32 @@ fn a_terminal_that_is_silent_at_the_reset_lets_no_goal_wait_for_ever() {
         assert_eq!(s.status("a"), "park", "{}", s.log());
     });
 }
+
+#[test]
+fn a_limit_in_the_middle_of_a_step_only_interrupts_it() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.transcript("a");
+        s.run("tick");
+        assert!(s.goal("a")["usage_limit"].is_null());
+        s.meets_limit("a", Some(36000));
+        s.run("tick");
+        s.run("tick");
+        assert_eq!((s.status("a").as_str(), s.prompts("a")), ("running", 1));
+
+        s.limit_ends("a");
+        s.run("tick");
+        assert_eq!((s.prompts("a"), s.starts("a")), (2, 1), "{}", s.log());
+        assert!(s.last_request("a").contains(CARRY_ON));
+        s.transcript("a");
+        s.run("tick");
+        assert!(s.goal("a")["usage_limit"].is_null(), "{}", s.log());
+        assert_eq!(s.status("a"), "running");
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        assert!(!s.log().contains("NUDGE"), "{}", s.log());
+    });
+}
