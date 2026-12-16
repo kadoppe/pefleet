@@ -57,14 +57,14 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/debug/pefleet` as it is, so build it again after a change. `cargo test -p pefleet` builds it too, so do not call it while `tests/run.sh` runs, which fails then. The tests take as long with a release build, and that one costs far more time to make, so only CI and the release test it. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
-`crates/pefleet/tests/outside/update.rs` is about updates: an older pefleet begins with a queue, and yours goes on with it. `PEFLEET_BEFORE` is the absolute path of the older one, in its unpacked archive, because it needs the files beside it. Without the variable, these tests pass without testing anything, and only `--nocapture` shows that. CI runs them on Linux with the newest release. If you change what is in the queue, or what passes between the daemon, its workers and the commands, run them yourself:
+`crates/pefleet/tests/outside/update.rs` is about updates: an older pefleet begins with a queue, and yours goes on with it. `PEFLEET_BEFORE` is the absolute path of the older one, in its unpacked archive, because it needs the files beside it. Without the variable, these tests pass without testing anything, and only `--nocapture` shows that. CI runs them on Linux with the newest release, and with 0.10.0 for people who skip versions. If you change what is in the queue, or what passes between the daemon, its workers and the commands, run them yourself:
 
 ```bash
-PEFLEET_BEFORE=/path/to/pefleet-0.9.0-aarch64-apple-darwin/pefleet \
+PEFLEET_BEFORE=/path/to/pefleet-0.10.0-aarch64-apple-darwin/pefleet \
   cargo test -p pefleet --test outside update:: -- --nocapture
 ```
 
-The older program meets the stand-ins of today. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal until the next release.
+The older program meets the stand-ins of today, and until `s.update()` a test can use only what 0.10.0 has. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal for this release. If 0.10.0 cannot work with the stand-ins at all any more, put the oldest release that can into the job `update` in `ci.yml`, and say why there.
 
 `tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
 
