@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::slice;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -1844,6 +1845,14 @@ fn what_a_worker_is_sent() {
     let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
     let mut of_new = nowhere.clone();
     of_new["errand"] = card.clone();
+    let before_questions = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "design", "prompt": "Think"},
+        {"name": "decisions", "type": "gate", "only_if_asked": true, "note": "answer what is open"},
+        {"name": "impl", "prompt": "Build"}, {"name": "review", "type": "gate"}]});
+    let mut answered = before_questions.clone();
+    answered["feedback"] = json!([
+        {"step": "design", "from": "review", "text": "Start again"},
+        {"step": "design", "from": "decisions", "text": "1: the old one"}
+    ]);
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1907,6 +1916,18 @@ fn what_a_worker_is_sent() {
             "",
         ),
         (
+            "a gate for questions comes next",
+            before_questions.clone(),
+            What::Step,
+            "",
+        ),
+        (
+            "a gate for questions has sent the goal back, and a later one too",
+            answered,
+            What::ResumedStep,
+            "",
+        ),
+        (
             "a check that failed",
             scene.goal(json!({})),
             What::Fix,
@@ -1935,6 +1956,18 @@ fn what_a_worker_is_sent() {
     );
 }
 
+#[test]
+fn with_ask_person_a_gate_for_questions_is_one_like_the_others() {
+    let scene = Scene::new();
+    let goal = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "ask_person": true,
+        "steps": [{"name": "design", "prompt": "Think"}, {"name": "decisions", "type": "gate", "only_if_asked": true}],
+        "feedback": [{"step": "design", "from": "decisions", "text": "Another way"}]});
+    let request = scene.request(&goal, What::ResumedStep, "").unwrap();
+    assert!(request.contains("the goal waits for a person at the gate `decisions`"));
+    assert!(request.contains("This step was rejected."), "{request}");
+    assert!(!request.contains("--nothing-open"), "{request}");
+}
+
 /// From its own worktree, a worker finds the queue of that repository, but not that of another one.
 #[test]
 fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
@@ -1953,6 +1986,22 @@ fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
         let request = scene.request(&goal, What::Step, "").unwrap();
         assert_eq!(request.contains("\npefleet card --goal a "), finds);
         assert_eq!(request.contains(&named), !finds, "{request}");
+    }
+}
+
+/// `preview` asks before there is a worktree. The worker will find the right branch in there, and the queue.
+#[test]
+fn a_worktree_that_is_not_there_yet_is_as_it_will_be() {
+    let mut scene = Scene::new();
+    scene.settings.cwd = scene.stage.dir.join("repo");
+    let there = scene.goal(json!({"step": 2, "cwd": scene.stage.dir.join("repo")}));
+    let mut step = there.clone();
+    step["steps"][2]["any_branch"] = false.into();
+    for mut goal in [there, step] {
+        let real = scene.request(&goal, What::Step, "").unwrap();
+        assert!(real.contains("\npefleet card --goal a "), "{real}");
+        goal["worktree"] = "(its worktree)".into();
+        assert_eq!(scene.request(&goal, What::Step, "").unwrap(), real);
     }
 }
 
@@ -2234,12 +2283,16 @@ fn a_goal_without_files_gets_no_directory() {
     fs::remove_dir_all(scene.stage.home().join("rules")).unwrap();
     let directory = scene.stage.home().join("goals/a");
     let bare = json!({"id": "a", "prompt": "Do it", "token": TOKEN});
-    scene.request(&bare, What::Step, "").unwrap();
+    scene.request(&bare, What::Fix, "Fix it").unwrap();
     assert!(!directory.exists());
     scene
         .parts(&scene.goal(json!({"step": 1})), What::Step, "")
         .unwrap();
     assert!(!directory.exists(), "nobody has been sent anything");
+    // A step names the file for notes.
+    scene.request(&bare, What::Step, "").unwrap();
+    assert!(directory.is_dir());
+    fs::remove_dir(&directory).unwrap();
     // A file can name it without the placeholder.
     let file = scene.stage.home().join("prompts/own.md");
     write(&file, "Write to $PEFLEET_HOME/goals/{{id}}/x.md");
@@ -2251,6 +2304,69 @@ fn a_goal_without_files_gets_no_directory() {
         .request(&scene.goal(json!({"step": 1})), What::Step, "")
         .unwrap();
     assert!(directory.is_dir());
+}
+
+/// Whoever begins a step or an errand hears of the notes. Who writes a card must change no file.
+#[test]
+fn a_step_and_an_errand_ask_for_notes() {
+    let scene = Scene::new();
+    let errand = |kind: &str| {
+        let errand = json!({"key": "k", "kind": kind, "watcher": "w"});
+        scene.goal(json!({"step": 3, "status": "gate", "errand": errand}))
+    };
+    let step = scene.goal(json!({}));
+    let file = scene.stage.home().join("goals/a/notes.md");
+    let rule = format!(
+        "\n- Your notes for later steps and for the person go into `{}`",
+        file.display()
+    );
+    for (goal, what, asked) in [
+        (&step, What::Step, true),
+        (&step, What::ResumedStep, true),
+        (&errand("watch"), What::Errand, true),
+        (&errand("card"), What::Errand, false),
+        (&step, What::Fix, false),
+        (&step, What::CarryOn, false),
+        (&step, What::DeclareAgain, false),
+        (&step, What::Nudge, false),
+    ] {
+        let request = scene.request(goal, what, "x").unwrap();
+        assert_eq!(request.contains(&rule), asked, "{what:?}: {request}");
+    }
+}
+
+/// Claude Code asks about a file behind a link unless both names are allowed.
+#[test]
+fn the_file_for_notes_is_allowed_under_its_real_name_too() {
+    let mut scene = Scene::new();
+    let goal = scene.goal(json!({}));
+    let home = scene.stage.home().canonicalize().unwrap();
+    let files = |scene: &Scene| scene.ask(&goal, |requests, goal| requests.notes_files(goal));
+    scene.settings.home = home.clone();
+    let real = home.join("goals/a/notes.md");
+    assert_eq!(files(&scene), slice::from_ref(&real));
+    // Spelled as a person may do it. Paths that are equal can still look different.
+    let spelled = format!(
+        "{}/.//{}",
+        home.parent().unwrap().display(),
+        home.file_name().unwrap().display()
+    );
+    scene.settings.home = spelled.into();
+    let found = files(&scene);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].as_os_str(), real.as_os_str());
+    fs::remove_dir_all(scene.stage.home().join("rules")).unwrap();
+    let request = scene.request(&goal, What::Step, "").unwrap();
+    assert!(request.contains(&format!("`{}`", real.display())));
+    assert!(home.join("goals/a").is_dir());
+    fs::remove_dir(home.join("goals/a")).unwrap();
+    let link = scene.stage.dir.join("link");
+    symlink(&home, &link).unwrap();
+    scene.settings.home = link.clone();
+    // A worker could have put this one there, to be allowed more the next time.
+    fs::create_dir_all(home.join("goals")).unwrap();
+    symlink(&*scene.stage.dir, home.join("goals/a")).unwrap();
+    assert_eq!(files(&scene), [link.join("goals/a/notes.md"), real]);
 }
 
 #[test]

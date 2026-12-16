@@ -18,6 +18,7 @@ pub mod disk;
 pub mod effect;
 pub mod event;
 pub mod follow;
+pub mod for_person;
 pub mod insights;
 pub mod issues;
 pub mod json;
@@ -42,6 +43,7 @@ pub use effect::{Decision, Effect, Kind, Need, Refusal, What};
 pub use event::{
     Answer, By, Event, Fact, Facts, Origin, Over, Record, Said, Screen, Spot, Transcript, Worker,
 };
+pub use for_person::{AtGate, ForPerson, ForWhat, OnErrand};
 pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
-pub use rules::{ForPerson, Opening};
+pub use rules::Opening;
 pub use status::{CheckRun, Conditions, Phase, Status, Time};

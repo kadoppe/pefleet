@@ -455,8 +455,37 @@ fn an_unfinished_release_comes_before_everything_else() {
     here.json("releases", json!([]));
     here.stops(
         &here.decide(&[]),
-        "Look at the runs of the workflow \"Release\"",
+        "Look at the runs of the workflow \"Daily release\"",
     );
+}
+
+/// The table in `docs/TERMINALS.md` can wait for the next release, so nothing about it stops this one.
+#[test]
+fn the_rows_of_the_real_runs_come_from_github_if_it_has_them() {
+    let here = Scene::new(ADDED);
+    let rows = || here.run("real-rows.sh", &[&here.base], &[]);
+    let none = rows();
+    assert_eq!((none.code, none.out.as_str()), (0, ""), "{}", none.err);
+
+    here.json(
+        "statuses",
+        json!([
+            {"context": "real-run/tmux", "state": "success", "description": "| tmux 3.8a | a |"},
+            {"context": "real-run/rex", "state": "failure", "description": "NO: | Rex 1.0.1 |"},
+            {"context": "real-run/herdr", "state": "success", "description": null},
+            {"context": "real-run/orca", "state": "success", "description": "| Orca 1.4 | b |"},
+            {"context": "other", "state": "success", "description": "| c |"},
+        ]),
+    );
+    let said = rows();
+    let expected = "| tmux 3.8a | a |\n| Orca 1.4 | b |\n";
+    assert_eq!((said.code, &*said.out), (0, expected), "{}", said.err);
+
+    here.trouble(&["GET commits\trefuse"]);
+    let said = rows();
+    assert_eq!((said.code, said.out.as_str()), (0, ""), "{}", said.err);
+    assert!(here.summary().contains("TERMINALS.md stays as it is"));
+    assert!(here.changes().is_empty());
 }
 
 fn ci(id: u32, attempt: u32, state: &str, conclusion: Option<&str>) -> Value {
@@ -921,6 +950,7 @@ fn the_scripts_refuse_words_that_they_do_not_expect() {
     for (script, words) in [
         ("decide.sh", &["main"][..]),
         ("wait-for-ci.sh", &["main"]),
+        ("real-rows.sh", &["main"]),
         ("branch.sh", &["release/next", ""]),
         ("commit.sh", &["release/next", "main", "Release 0.2.0"]),
         ("land.sh", &["v0.2.0", NO_COMMIT, dist.to_str().unwrap()]),
@@ -1021,7 +1051,31 @@ fn every_job_of_a_release_takes_the_commit_that_it_is_told() {
         );
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 6);
     // The answer to "which commit?" can change during a run
     assert!(!workflow("daily.yml").contains("github.sha"));
+}
+
+/// A release that a tag starts would be one that has not been tested before it is in `main`.
+#[test]
+fn only_the_daily_release_publishes() {
+    let text = workflow("release.yml");
+    for word in ["push:", "tags:", ": write", "gh release"] {
+        assert!(!text.contains(word), "{word}");
+    }
+}
+
+/// `prepare.sh` gets the rows, and a step that asks for them and fails or hangs does not hold up the release.
+#[test]
+fn the_daily_release_goes_on_without_the_rows() {
+    let text = workflow("daily.yml");
+    let step = text
+        .split("\n      - ")
+        .find(|step| step.contains("packaging/real-rows.sh"))
+        .unwrap();
+    assert!(step.contains("\n        continue-on-error: true\n"));
+    assert!(step.contains("\n        timeout-minutes: "));
+    let file = "\"$RUNNER_TEMP/rows\"";
+    assert!(step.contains(&format!("real-rows.sh \"$BASE\" > {file}")));
+    assert!(text.contains(&format!("prepare.sh \"$VERSION\" {file}")));
 }

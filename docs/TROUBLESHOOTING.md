@@ -22,6 +22,19 @@ If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the d
 
 **A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it. A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) is kept in the same way, for the step that it is for.
 
+**"You have not said whether a person has to decide something"** as the reason means that the step comes before a [gate for questions](GATES.md#gates-for-questions), such as `design` in the `full-` pipelines, and the worker has neither written a card nor said that nothing is open. Read its result. If nothing is open, say it for the worker, and go on:
+
+```bash
+pefleet card --goal search --nothing-open
+pefleet accept search
+```
+
+If something is open, use `continue` and let the worker ask. If this happens to every goal, the worker cannot run `pefleet card`: look at [its permissions](OPERATING.md#writing-a-card), and whether it may write into `~/.local/state/pefleet`. The worker and the daemon also need the same `XDG_STATE_HOME`.
+
+- If the worker had a question when the goal was parked, `--nothing-open` is refused and shows it. `accept` then takes the goal to the gate, where you can answer.
+- A card that somebody writes about the park takes the place of what the worker has said. Then this reason comes although the worker has said it, so look at its result.
+- If you have answered a card of the goal and no agent has read that yet, the worker can neither ask nor say that nothing is open. Read it with `pefleet card --take --goal search`, and then use `continue`.
+
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 
 If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. A goal that is about to start is parked. A [new worker for an errand](EXTENSIONS.md#if-the-worker-is-gone) does not start. If git cannot even be killed, the round hangs.
@@ -87,7 +100,7 @@ The goal stays parked, and the goals after it stay pending, until you decide.
 
 ## A request that is too long
 
-A request has [several layers](PIPELINES.md#what-a-worker-reads), such as the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause.
+A request has [several layers](PIPELINES.md#what-a-worker-reads), such as the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause. [`pefleet preview ID`](PIPELINES.md#what-a-worker-reads) shows the parts of the request for a step and its size, so you see what makes it long. For an errand, it does not know what the watcher will find.
 
 Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`:
 

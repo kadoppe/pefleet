@@ -11,6 +11,7 @@
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](TEAM.md#what-wins) of something of the project |
 | `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
+| `preview <id> [--step STEP]`, `preview --pipeline NAME [--step STEP]` | Show [the request that a worker would get](PIPELINES.md#what-a-worker-reads), and whose words each part is, for a goal or for one that would be added here with this pipeline. Without `--step`, it is about the current step, and at a gate about the next one for a worker. `TOKEN` stands for the word that is new in each request. It is the request with which a step begins: to a worker that has the step already, `continue` sends [less](PIPELINES.md#what-a-worker-reads). Changes nothing. The exit code is `1` if there is no such request, or if it could not be built |
 | `next` | Print the goals that could start or resume now, in this order and without starting them. It does not matter whether a slot is free |
 | `start` | Start [the daemon](OPERATING.md#the-daemon) in the background. It runs rounds until every goal is done and merged. See [When a goal waits for a person](OPERATING.md#when-a-goal-waits-for-a-person) |
 | `run` | The same in the foreground |
@@ -20,6 +21,7 @@
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, `--ascii` uses only characters that every terminal has, and `--terminal-colors` the [colors of your terminal](REPORTS.md#the-queue-on-the-whole-screen). See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
 | `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted |
 | `card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
+| `card --goal ID --nothing-open` | Say that no person has to decide anything, so that the goal goes past the [gate for questions](GATES.md#gates-for-questions) after its step. For the worker of that step, or for you if the goal was parked because its worker has not said it |
 | `card --ask ID`, `card --ask --all` | Have the worker of a goal at a gate [write the card](OPERATING.md#asking-the-worker-for-a-card) that is missing there, or those of all such goals |
 | `card --take NAME [--again]`, `card --take --goal ID [--again]` | Print [the answer of the person](OPERATING.md#reading-an-answer) as JSON, once |
 | `card NAME --to PROGRAM [--with ID] [--from TEXT] FILE`, `card --take NAME --to PROGRAM`, `card --state NAME` | For [a program that asks](EXTENSIONS.md#asking-a-person) and reads the answer itself: ask, read the answer as often as it wants, and print whether there is one, without using it up |
@@ -169,7 +171,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `from` | The [issue](ISSUES.md) that the goal was made from: its `item`, a name that never changes, and its `url` |
 | `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
-| `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
+| `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked. `nothing_open` names the [gate for questions](GATES.md#gates-for-questions) that the goal goes past after the checks, unless its worker asks something meanwhile |
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](REPORTS.md#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results. `launched_at` is there if the errand needed a new worker, and `null` while that starts. `new_worker` marks such an errand in `errands`. `kind` is `card` if it is for [the card](OPERATING.md#asking-the-worker-for-a-card), and `commit` is where the branch was then |
@@ -221,6 +223,7 @@ git config pefleet.home ../notes/pefleet
 - While another git command changes the main checkout, the daemon waits for it, as do `tick`, `accept` and `continue` before they use your files, because git lists new files only at the end. This includes a `git commit -a` whose editor is open. If it takes longer than a minute, pefleet tells you.
 - `pefleet stop` also works if the directory is part of the repository. It refuses only if git tracks `daemon.pid` or `daemon.lock`, which say what process to stop, or the directory itself as a link or a submodule. The daemon ends by itself then, at the latest in its next round.
 - git does not know where every file comes from. If a pull breaks off, or you use `git reset` to leave somebody's branch, files can stay behind that git does not track, and pefleet would use them. Look into `.pefleet` then. And do not start pefleet while a pull is running, because the first look at a command's start does not wait for git.
+- `proposals/` in this directory has what `github/comments` has [proposed and done](OPERATING.md#comments-on-your-pull-requests), in one file for each thread. Do not change these files while a card is open. What is over is removed after 90 days.
 - Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
 
@@ -286,10 +289,12 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_FOLLOW` | empty | The program that says [who has the next move](OPERATING.md#who-has-the-next-move) at the gates, such as `follow/github`. Empty means that nobody asks. A project cannot set it |
 | `PEFLEET_FOLLOW_APPROVES` | `0` | Open a gate [once the follower says that everything is merged](OPERATING.md#gates-that-open-after-the-merge). Does nothing without `PEFLEET_FOLLOW`. A project cannot set it |
 | `PEFLEET_GITHUB_MERGE_BOTS`, `PEFLEET_GITHUB_MERGE_METHOD`, `PEFLEET_GITHUB_MERGE_UNCHECKED` | empty, empty, `0` | What has to be true before a pull request [is merged](OPERATING.md#merging-what-you-have-allowed) with `github/merge`. A project cannot set them |
+| `PEFLEET_GITHUB_ASK_AGAIN` | `0` | With `1`, the watcher `github/ask-again` [asks for another review](EXTENSIONS.md#asking-for-another-review) without asking you before. A project cannot set it |
+| `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. A project cannot set them |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
-| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. pefleet adds one of its own for Claude Code, the [permission for `pefleet card`](OPERATING.md#writing-a-card) |
+| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker) |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |

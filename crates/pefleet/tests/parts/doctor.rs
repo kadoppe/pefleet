@@ -989,6 +989,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Check of an issue: ",
                 "# Follower: ",
                 "# For a person: ",
+                "# Helper: ",
             ];
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
@@ -997,15 +998,18 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 .lines()
                 .filter(|line| !line.trim_start().starts_with('#'));
             let code: String = code.map(|line| format!("{line}\n")).collect();
-            let used = [("jq", "jq "), ("gh", "PEFLEET_GH")];
-            let used = used.iter().filter(|(_, sign)| code.contains(sign));
+            // What a helper needs, the program that calls it needs too.
+            let used = [
+                ("jq", &["jq "][..]),
+                ("gh", &["PEFLEET_GH", "github/open-comments"]),
+            ];
+            let used = used
+                .iter()
+                .filter(|(_, signs)| signs.iter().any(|sign| code.contains(sign)));
             let used: Vec<&str> = used.map(|(name, _)| *name).collect();
-            assert_eq!(
-                files::needs(&file.path()),
-                used,
-                "{}",
-                file.path().display()
-            );
+            let mut needs = files::needs(&file.path());
+            needs.retain(|word| !word.starts_with("pefleet>="));
+            assert_eq!(needs, used, "{}", file.path().display());
         }
     }
     assert!(seen > 0, "there are no extensions");

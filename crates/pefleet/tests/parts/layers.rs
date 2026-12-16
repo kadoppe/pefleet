@@ -78,6 +78,7 @@ const LAYERS: &[&[&str]] = &[
         "focus",
         "issues",
         "orchestrate",
+        "sent",
         "top",
     ],
     &["commands"],
@@ -114,7 +115,15 @@ const NAMES: &[&str] = &["claude", "herdr", "orca", "osascript", "rex", "tmux"];
 
 /// Files in the state of a goal whose form only requests and extensions know, so that a project can replace both. If
 /// a new extension that comes with pefleet has such a file, put it here.
-const FILES_OF_EXTENSIONS: &[&str] = &["prs.json", "segments.json"];
+const FILES_OF_EXTENSIONS: &[&str] = &[
+    "prs.json",
+    "segments.json",
+    "pr-comments.json",
+    "pr-comments.md",
+    "pr-decided.json",
+    "pr-proposals.json",
+    "pr-done.json",
+];
 
 /// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. `Path::exists`
 /// and the like look at the disk, and `clippy.toml` of the kernel has those.

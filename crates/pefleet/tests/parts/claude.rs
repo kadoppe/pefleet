@@ -10,7 +10,7 @@ use common::{DAY, Session, Temp, script, time, usage, write};
 use pefleet::drivers::claude::ClaudeCode;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Act, Background, Call, Found, Harness, LaunchSpec, Mark, Request, Said, Tokens,
+    Act, Background, Call, Found, Harness, LaunchSpec, Mark, Permit, Request, Said, Tokens,
 };
 use serde_json::{Value, json};
 
@@ -52,17 +52,45 @@ fn arguments_of_the_goal_come_last() {
 #[test]
 fn a_worker_may_run_the_commands_of_pefleet_and_only_claude_code_is_told_so() {
     let mut agent = claude(Path::new("/"));
-    let allowed = ["pefleet card".to_string()];
+    let allowed = [
+        Permit::Command("pefleet card".into()),
+        Permit::File("/a/notes.md".into()),
+    ];
     let spec = agent.launch(Some("--allowedTools Edit"), &allowed);
     let args = [
         "--verbose",
         "--allowedTools",
         "Edit",
         "--allowedTools=Bash(pefleet card:*)",
+        "--allowedTools=Edit(//a/notes.md)",
     ];
     assert_eq!(spec.args, args);
     agent.kind = "other".into();
     assert_eq!(agent.launch(None, &allowed).args, ["--verbose"]);
+}
+
+/// The path in a rule is a pattern, and the rules are a list. A path that would mean more than its file is left out.
+#[test]
+fn a_worker_may_write_one_file_and_no_rule_means_more_than_that() {
+    let agent = claude(Path::new("/"));
+    let args = |path: &str| agent.launch(None, &[Permit::File(path.into())]).args;
+    for path in ["/a/notes.md", "/a b/c, d/notes.md", "/Box (me)/notes.md"] {
+        let rule = format!("--allowedTools=Edit(/{path})");
+        assert_eq!(args(path), ["--verbose", &*rule]);
+    }
+    for path in [
+        "/a*/notes.md",
+        "/a?/notes.md",
+        "/[ab]/notes.md",
+        "/{a,b}/notes.md",
+        "/!a/notes.md",
+        r"/a\b/notes.md",
+        "/a\nb/notes.md",
+        "/a) Bash (b/notes.md",
+        "/a),Bash,(b/notes.md",
+    ] {
+        assert_eq!(args(path), ["--verbose"], "{path}");
+    }
 }
 
 #[test]

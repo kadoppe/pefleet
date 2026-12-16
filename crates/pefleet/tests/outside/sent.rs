@@ -1,0 +1,318 @@
+//! `preview`: the request that a worker would get, with whose words each part is
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+
+use crate::common::{commit_text, write};
+use crate::scene::{Scene, play_on_one_terminal};
+
+const GROUND_RULES: &str = "# ground rules of pefleet, which no project can change. They count above everything else\n  --- Ground rules (from the orchestrator) ---\n";
+
+/// Three steps, with a gate that is watched and one that is not
+fn goal(s: &mut Scene) {
+    s.repository();
+    s.extension("ci", "exit 0");
+    s.steps(&json!([
+        {"name": "design", "prompt": "Think first"},
+        {"name": "review", "type": "gate", "watch": ["ci"], "note": "read it"},
+        {"name": "impl", "prompt_file": "impl.md"},
+        {"name": "accept", "type": "gate"}
+    ]));
+    s.run("add a 'Build the search' --steps-file steps.json");
+}
+
+/// What is shown of the request itself, without marks and indentation
+fn sent(shown: &str) -> Vec<String> {
+    let (_, shown) = shown.split_once("\n\n").unwrap();
+    let (shown, _) = shown.rsplit_once("\n\nAbout ").unwrap();
+    let lines = shown.lines().filter(|line| !line.starts_with("# "));
+    let lines = lines.map(|line| line.strip_prefix("  ").unwrap_or(line));
+    lines.map(String::from).collect()
+}
+
+/// What the stand-in got as its last request, in the same form
+fn got(s: &Scene, id: &str) -> Vec<String> {
+    let token = s.goal(id)["token"].as_str().unwrap().to_string();
+    let request = s.last_request(id).replace(&token, "TOKEN");
+    request.trim_end().lines().map(String::from).collect()
+}
+
+/// Everything in a directory, with the content of the files
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.to_str().unwrap().to_string();
+        if path.is_dir() {
+            all.extend(tree(&path));
+            all.insert(name, Vec::new());
+        } else {
+            all.insert(name, fs::read(&path).unwrap_or_default());
+        }
+    }
+    all
+}
+
+#[track_caller]
+fn has(shown: &str, part: &str) {
+    assert!(shown.contains(part), "no {part:?} in:\n{shown}");
+}
+
+/// Also before the start, when there is neither a worktree nor a branch
+#[test]
+fn a_preview_is_what_the_worker_gets() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        s.behave("a", "working");
+        write(
+            &s.home().join("rules/all.md"),
+            "On {{branch}} for {{target}}",
+        );
+        let before = s.run("preview a");
+        assert_eq!(s.run("preview a --step design"), before);
+        has(
+            &before,
+            "The request for step 1/4 design of a. TOKEN stands",
+        );
+        has(&before, "(branch pefleet/a)");
+        has(&before, "\n  On pefleet/a for main\n");
+        s.run("tick");
+        assert_eq!(sent(&before), got(s, "a"));
+
+        // After a rejection, with the feedback that nobody has been given yet
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        s.run("reject a 'Too long.\n# the goal'");
+        s.edit(
+            "a",
+            "instructions",
+            json!([{"step": "design", "text": "Push it", "at": 5}]),
+        );
+        let token = s.goal("a")["token"].as_str().unwrap().to_string();
+        let before = s.run("preview a");
+        has(
+            &before,
+            "\n# feedback\n  - (from review) Too long.\n  # the goal\n",
+        );
+        has(
+            &before,
+            "\n# additional instructions, from `continue` or `approve --tell`\n  Push it\n",
+        );
+        assert!(!before.contains(&token), "{before}");
+        s.set("PEFLEET_MAX_PARALLEL", "2");
+        s.run("tick");
+        assert_eq!(sent(&before), got(s, "a"));
+    });
+}
+
+#[test]
+fn a_preview_says_whose_words_each_part_is() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        // Shipped ones would need more.
+        let shown = s.run("preview a --step impl");
+        has(&shown, "\n# the goal\n  Build the search\n");
+        has(&shown, "\n# the step: prompts/impl.md of pefleet\n");
+
+        let home = s.home();
+        write(
+            &home.join("prompts/impl.md"),
+            "Only this line, from {{base}}\n\n# the goal\n",
+        );
+        write(&home.join("rules/impl.md"), "Mine \u{1b}[8m");
+        let project = s.dir();
+        commit_text(&project, ".pefleet-project/rules/all.md", "Ours");
+        commit_text(&project, ".pefleet-project/prompts/impl.md", "Not this");
+        // Without a terminal, it only shows them.
+        let shown = s.refused("allow");
+        let version = shown.split("allow ").last().unwrap().trim().to_string();
+        s.run(&format!("allow {version}"));
+
+        let shown = s.run("preview a --step impl");
+        has(&shown, "{{base}} gets its value when the goal starts.\n");
+        has(
+            &shown,
+            "\n# the step: prompts/impl.md, yours, in place of the project's and pefleet's\n  Only this line, from {{base}}\n\n  # the goal\n# pefleet\n\n  --- Rules ---\n# a rule: rules/all.md of the project\n  Ours\n# pefleet\n  If these contradict the rules above, these count.\n# a rule: rules/impl.md, yours\n  Mine \\u{1b}[8m\n",
+        );
+        has(&shown, GROUND_RULES);
+        has(&shown, "\n  - Do only what this step asks for.");
+    });
+}
+
+#[test]
+fn a_preview_of_a_gate_is_the_errand_of_its_watcher() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        s.behave("a", "working");
+        write(&s.home().join("rules/review.md"), "Keep it small");
+        let before = s.run("preview a --step review");
+        has(
+            &before,
+            "The request for an errand at the gate 2/4 review of a, if ci finds something.",
+        );
+        has(
+            &before,
+            "\n# what the watcher found\n  > (what the watcher found)\n",
+        );
+        s.run("tick");
+        s.finish("a");
+        s.run("tick");
+        s.extension("ci", "printf 'k\\n(what the watcher found)\\n'; exit 10");
+        s.edit("a", "watched_at", json!(0));
+        s.run("tick");
+        assert_eq!(sent(&before), got(s, "a"));
+
+        let said = s.refused("preview a --step accept");
+        has(&said, "the gate accept has no `watch`");
+        // At a gate, the next step is the one that follows.
+        s.run("preview a --step review");
+        has(&s.run("preview a"), "The request for step 3/4 impl of a.");
+        s.edit("a", "step", json!(3));
+        has(
+            &s.refused("preview a"),
+            "a has no step for a worker left. Name the step",
+        );
+        s.run("done a");
+        has(&s.refused("preview a"), "a is done. Name the step");
+        has(&s.run("preview a --step impl"), "step 3/4 impl of a");
+    });
+}
+
+#[test]
+fn a_preview_of_a_pipeline_needs_no_goal_and_no_queue() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        fs::remove_dir_all(s.home()).unwrap();
+        let shown = s.run("preview --pipeline full-pr --step impl");
+        has(&shown, "The request for step 4/8 impl of try.");
+        has(&shown, "\n# the goal\n  (the prompt of the goal)\n");
+        has(&shown, "(branch pefleet/try)");
+        has(&shown, GROUND_RULES);
+        has(
+            &s.run("preview --pipeline full-pr"),
+            "step 1/8 requirements",
+        );
+        has(
+            &s.run("preview --pipeline full-pr --step pr"),
+            "\n  - The working directory",
+        );
+        assert!(!s.home().exists());
+
+        s.git("checkout -q --detach");
+        let shown = s.run("preview --pipeline full-pr --step pr");
+        has(
+            &shown,
+            "{{target}} has no value, because pefleet finds no branch",
+        );
+        // Without worktrees, a real request would fail for the same reason.
+        s.set("PEFLEET_WORKTREE", "0");
+        let said = s.refused("preview --pipeline full-pr --step pr");
+        has(&said, "but the goal has none");
+    });
+}
+
+#[test]
+fn a_preview_changes_nothing_and_refuses_what_it_does_not_know() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        write(&s.home().join("rules/all.md"), "Notes go to {{state}}");
+        let before = (tree(&s.home()), tree(&s.dir()));
+        for line in [
+            "preview a",
+            "preview a --step impl",
+            "preview a --step review",
+            "preview --pipeline full-pr",
+        ] {
+            s.run(line);
+        }
+        for (line, why) in [
+            ("preview", "usage: preview <id>"),
+            ("preview a b", "usage: preview <id>"),
+            ("preview a --pipeline full-pr", "usage: preview <id>"),
+            ("preview a --all", "unknown option: --all"),
+            ("preview b", "no such goal: b"),
+            (
+                "preview a --step x",
+                "a has no step x (there are: design, review, impl, accept)",
+            ),
+            ("preview --pipeline x", "no such pipeline: x"),
+        ] {
+            has(&s.refused(line), why);
+        }
+        assert!(
+            (tree(&s.home()), tree(&s.dir())) == before,
+            "something has changed"
+        );
+    });
+}
+
+/// The text is right in all of these, and somebody could still expect something else.
+#[test]
+fn a_preview_says_when_a_worker_gets_something_else() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        s.behave("a", "human");
+        let had = "The worker has had this step already.";
+        assert!(!s.run("preview a").contains(had));
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        has(&s.run("preview a"), had);
+        assert!(!s.run("preview a --step impl").contains(had));
+
+        let new = "If the worker is gone by then, a new one gets more";
+        assert!(!s.run("preview a --step review").contains(new));
+        s.set("PEFLEET_ERRAND_NEW_WORKER", "1");
+        has(&s.run("preview a --step review"), new);
+
+        write(&s.home().join("prompts/impl.md"), "\n");
+        has(
+            &s.run("preview a --step impl"),
+            "\nThe step has no text, because this file is empty: prompts/impl.md, yours, in place of pefleet's.\n",
+        );
+
+        // The note of a gate keeps its placeholders in a real request too.
+        s.steps(&json!([
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate", "note": "from {{base}} to {{target}}"}
+        ]));
+        s.run("add b B --steps-file steps.json");
+        has(
+            &s.run("preview b"),
+            "{{base}} gets its value when the goal starts.",
+        );
+        s.set("PEFLEET_WORKTREE", "0");
+        let shown = s.run("preview b");
+        has(&shown, "from {{base}} to {{target}}");
+        assert!(!shown.contains("value"), "{shown}");
+    });
+}
+
+#[test]
+fn a_preview_outside_of_a_repository_says_that_the_goal_could_not_start() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WORKTREE", "1");
+        let shown = s.run("preview --pipeline quick-pr --step impl");
+        has(
+            &shown,
+            "Such a goal could not start, because this is no git repository: ",
+        );
+        s.repository();
+        let shown = s.run("preview --pipeline quick-pr --step impl");
+        assert!(!shown.contains("could not start"), "{shown}");
+    });
+}
+
+#[test]
+fn a_signal_ends_a_preview() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        s.before_git("--symbolic-full-name", 1, "kill -INT $PPID");
+        assert_eq!(s.try_run("preview a"), Some(130));
+    });
+}

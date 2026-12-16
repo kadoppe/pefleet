@@ -24,8 +24,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe,
-    Request, Running, Said, last_words, not_found, version_in,
+    Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Permit,
+    Probe, Request, Running, Said, last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -55,6 +55,29 @@ impl ClaudeCode {
             .file_name()
             .is_some_and(|name| name == COMMAND)
     }
+}
+
+/// The rule for `--allowedTools`. `None` if the path would make it one for something else.
+fn rule(permit: &Permit) -> Option<String> {
+    match permit {
+        Permit::Command(command) => Some(format!("Bash({command}:*)")),
+        // `Edit` covers every tool that writes files, reading this one, and `>>` in the shell. Of an absolute path, the rule
+        // wants two slashes (tried with 2.1.348).
+        Permit::File(path) => {
+            let path = path.to_str().filter(|path| is_literal(path))?;
+            Some(format!("Edit(/{path})"))
+        }
+    }
+}
+
+/// Does a rule with this path mean this one file? The path in it is a pattern, as in `.gitignore`. And the list of rules
+/// is divided at blanks and commas outside of parentheses, where the first `)` seems to end all of them: with 2.1.348, a
+/// file below `a (b)` was allowed, and one below `a (b) c` was not.
+fn is_literal(path: &str) -> bool {
+    let after = path.split_once(')').map_or("", |(_, after)| after);
+    !path.contains(['*', '?', '[', ']', '{', '}', '!', '\\'])
+        && !path.contains(char::is_control)
+        && !after.contains([' ', ','])
 }
 
 fn asker(id: &str) -> Option<String> {
@@ -144,11 +167,12 @@ impl Harness for ClaudeCode {
 
     /// `--allowedTools` adds to the settings of the person and to the same option in their arguments, and what they deny
     /// stays denied (tried with 2.1.347). It is one word with a `=`, because without that it would take the words after it.
-    fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec {
+    fn launch(&self, own_args: Option<&str>, allowed: &[Permit]) -> LaunchSpec {
         let words = self.args.split_whitespace();
         let own = own_args.unwrap_or_default().split_whitespace();
         let allowed = allowed.iter().filter(|_| self.is_claude());
-        let allowed = allowed.map(|command| format!("--allowedTools=Bash({command}:*)"));
+        let allowed = allowed.filter_map(rule);
+        let allowed = allowed.map(|rule| format!("--allowedTools={rule}"));
         LaunchSpec {
             kind: self.kind.clone(),
             args: words.chain(own).map(String::from).chain(allowed).collect(),

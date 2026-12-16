@@ -1,6 +1,7 @@
 //! Collecting results: has the worker finished, does it need a person, has it stalled?
 
 use super::{Done, Work};
+use crate::cards::Asks;
 use crate::config::Config;
 use crate::effect::{Need, Refusal, What};
 use crate::event::{Facts, Record, Said, Screen, Transcript, Worker};
@@ -44,6 +45,16 @@ impl Look<'_> {
             .commit
             .as_deref()
             .ok_or(Refusal::need(Need::Commit))
+    }
+
+    /// The gate after the step, if the worker has said that nothing is open there. It is only asked about a gate where that
+    /// makes a difference.
+    pub fn nothing_open(&self) -> Result<Option<String>, Refusal> {
+        let Some(gate) = self.goal.next_question() else {
+            return Ok(None);
+        };
+        let asks = self.facts.asks.ok_or(Refusal::need(Need::Asks))?;
+        Ok((asks == Asks::Nothing).then(|| gate.name()))
     }
 
     pub fn head(&self) -> Result<&str, Refusal> {

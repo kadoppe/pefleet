@@ -1,10 +1,17 @@
 # Make a release out of what is on main, without a person: find the version, commit it on a branch of its own, build and
 # test that commit as release.yml does, and only then bring it into main and publish it. If anything fails before that,
 # main is as it was, and the next try begins from nothing.
-# It is started by hand. What it decides is in the scripts in packaging/, because only these can be tested.
+# What it decides is in the scripts in packaging/, because only these can be tested.
 name: Daily release
 
 on:
+  # 02:43 and 05:13 in Japan. GitHub can start a run late or drop it, so there are two. The second one also tries again what
+  # has failed in the first, and has nothing to do after a release. A run from here has no inputs, so it is no rehearsal.
+  # NOT SWITCHED ON YET. To begin, remove this line and the next, and the "# " of the three that follow. Whoever commits
+  # that gets the mails of GitHub about nights that fail, so the maintainer has to do it.
+  # schedule:
+  #   - cron: '43 17 * * *'
+  #   - cron: '13 20 * * *'
   workflow_dispatch:
     inputs:
       rehearse:
@@ -80,6 +87,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      statuses: read
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
     env:
@@ -90,7 +98,15 @@ jobs:
         with:
           ref: ${{ needs.decide.outputs.base }}
           persist-credentials: false
-      - run: packaging/prepare.sh "$VERSION"
+      # The release goes on without them, also if GitHub never answers. The file is not in the checkout, of which
+      # everything gets into the commit
+      - name: Get the rows of the real runs
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/real-rows.sh "$BASE" > "$RUNNER_TEMP/rows"
+      - run: packaging/prepare.sh "$VERSION" "$RUNNER_TEMP/rows"
         env:
           TZ: Asia/Tokyo   # the date in the changelog
       - name: Commit it on release/next
@@ -107,10 +123,6 @@ jobs:
   build:
     name: Build
     needs: prepare
-    # GitHub refuses the whole run if a job in there asks for more than this, also one that is skipped. The one for the
-    # draft does. The others ask for "contents: read" and get no more.
-    permissions:
-      contents: write
     uses: ./.github/workflows/release.yml
     with:
       commit: ${{ needs.prepare.outputs.commit }}
