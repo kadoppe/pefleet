@@ -22,7 +22,7 @@ if [ "$published" != true ]; then
   if [ -n "$run" ]; then
     todo="Open $run and click on \"Re-run failed jobs\". If that does not help, publish the draft yourself: gh release edit v$version --draft=false --latest"
   else
-    todo="Look at the runs of the workflow \"Release\" and at the drafts."
+    todo="Look at the runs of the workflow \"Daily release\" and at the drafts."
   fi
   stop "The release of $version is unfinished: main has the version, but it is not published. $todo"
 fi
