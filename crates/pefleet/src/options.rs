@@ -61,6 +61,17 @@ pub fn need_queue(engine: &Engine) -> Done {
     told(no_queue(&engine.settings))
 }
 
+/// In a sandbox, nobody gets a worker in their real terminal only because that is the default.
+pub fn need_named_terminal(settings: &Settings) -> Done {
+    if settings.sandbox().is_none() || settings.is_terminal_named {
+        return Ok(());
+    }
+    told(format!(
+        "in a sandbox, name the terminal for the workers: PEFLEET_BACKEND={}. It is the real one unless you also name a stand-in",
+        terminals::names("|")
+    ))
+}
+
 pub fn no_queue(settings: &Settings) -> String {
     let (path, init) = (settings.queue.display(), settings.command("init"));
     format!("no queue at {path} (create it with: {init})")

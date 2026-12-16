@@ -363,6 +363,7 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 - **The name of a queue** is that of its repository. With `PEFLEET_HOME` or outside of a repository, it is the directory above a home such as `.pefleet`, `.local/pefleet` or `.state`, and any other home has its own name. Of two queues in one project, the one that is not in `.pefleet` has its place behind the name, as in `web/.local`. [`inbox`](OPERATING.md#everything-that-needs-you-in-one-place) uses the same names and does not cut them.
 - **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. You are told why when `top` starts, and see it again when you quit.
 - `PEFLEET_*` variables in your environment do not count for the other queues. What you have set only in the environment of their daemon is not known, except for `PEFLEET_HOME`.
+- **In a [sandbox](REFERENCE.md#trying-things-in-a-sandbox),** `top` and `inbox` show only the queues of that sandbox, with `SANDBOX` in the first line. Queues of a sandbox are never in your ordinary views.
 - `top` looks for queues when it starts. Start it again to see one that is new.
 - Before there is a view, `top` reads the settings of one queue after the other, so a `pefleet.conf` that takes long holds it up. After that, if one queue gives no answer, the others go on, and the first line says how old it is.
 
@@ -390,7 +391,7 @@ All times are in seconds since 1970, and durations in seconds.
 | Key | Meaning |
 |---|---|
 | `as_of` | The time at which all of this is right |
-| `queue` | `name` of the project, `home` (the directory with the state), `call` (how to call pefleet for this queue in the directory and environment in which you have called `state`: `pefleet`, or with `--all` also such as `cd /path/web && pefleet`) and `problem` |
+| `queue` | `name` of the project, `home` (the directory with the state), `call` (how to call pefleet for this queue in the directory and environment in which you have called `state`: `pefleet`, or with `--all` also such as `cd /path/web && pefleet`), `problem` and `sandbox` (the directory of the [sandbox](REFERENCE.md#trying-things-in-a-sandbox), or `null`) |
 | `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |

@@ -20,6 +20,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 - Write the output of a test run to a file and read that. Do not run the tests again to see more of it.
 - Check that each new test fails without your change ([more](CONTRIBUTING.md#what-a-change-needs)).
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
+- Try things by hand only in a sandbox ([how](CONTRIBUTING.md#trying-it-by-hand)).
 - Write everything in the repository in English ([more](CONTRIBUTING.md#code-and-scripts)).
 - Put nothing private into files or commit messages ([more](CONTRIBUTING.md#commits)).
 - If users notice your change, describe it in a new file in `changelog.d/` and not in `CHANGELOG.md` ([how](CONTRIBUTING.md#the-changelog)).

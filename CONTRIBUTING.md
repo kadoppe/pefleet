@@ -101,6 +101,19 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 **Never use `pkill` or `killall`,** and end only processes that you started, by their PID. macOS takes options after the pattern as more patterns, and one such call ended programs all over a machine.
 
+### Trying it by hand
+
+Do that in a [sandbox](docs/REFERENCE.md#trying-things-in-a-sandbox), so that neither your queues nor your `inbox` notice it. Take a new directory for each try, and call the program that you have built by its full path, because an older one ignores the variable:
+
+```bash
+pefleet=$PWD/target/debug/pefleet
+mkdir -p target/scratch/try1 && cd target/scratch/try1
+export PEFLEET_SANDBOX=$PWD
+"$pefleet" init && "$pefleet" inbox
+```
+
+A sandbox does not replace the terminal. To start workers, name a stand-in from `tests/` in `PEFLEET_BACKEND` and the setting for its program, such as `PEFLEET_HERDR`. The tests run in sandboxes too. Those about what is outside of one use `Stage::outside()`, with a state directory of their own.
+
 ## What a change needs
 
 - **Tests that fail without it.** Try that for each new one.
@@ -216,8 +229,16 @@ The repository is public. Keep names of companies and private projects, internal
 This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
 
 1. Be on `main`, up to date with GitHub, and see that CI has passed there. Let nothing land during steps 2 to 4, for example by stopping the daemon of pefleet. Otherwise its code gets into this version and its file in `changelog.d/` does not, or it has to merge and test again.
-2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on.
-3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version.
+2. Find the number and prepare the version:
+
+   ```bash
+   packaging/next-version.sh         # prints the next version, for example 1.2.3
+   packaging/next-version.sh --why   # prints what people have to do after the update, or nothing
+   packaging/prepare.sh 1.2.3
+   ```
+
+   The headings in `changelog.d/` decide [which number goes up](docs/STABILITY.md#which-number-goes-up). Only you can decide on a new first number: give it to `prepare.sh` yourself. `prepare.sh` sets the version in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, and makes the section of the version out of the files in `changelog.d/`, which it removes. It commits nothing. If it fails, it puts all of this back. If it was killed, do that yourself with `git restore Cargo.toml Cargo.lock CHANGELOG.md changelog.d`.
+3. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on. If that needs a repair, first take back the version with the same `git restore`, then commit the repair, and begin again with step 1.
 4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `docs/TERMINALS.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
 5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
 

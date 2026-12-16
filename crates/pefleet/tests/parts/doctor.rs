@@ -25,7 +25,7 @@ const TRUST: &str = "pefleet cannot tell whether this is fine, so look yourself:
 
 /// A repository in `repo`, an empty queue, and an empty directory `bin`, which comes first in the PATH
 fn scene() -> Stage {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     repository(&stage.dir.join("repo"));
     put(&stage, &json!([]));
     fs::create_dir(stage.dir.join("bin")).unwrap();
@@ -1036,7 +1036,7 @@ fn a_missing_terminal_that_is_only_there_for_notifications() {
 
 #[test]
 fn init_names_it() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let out = run(&stage, "herdr", &["init"], "").out;
     assert!(
         out.ends_with(": PEFLEET_HOME=DIR/home pefleet doctor\n"),
@@ -1239,7 +1239,7 @@ fn a_repository_that_does_not_answer() {
 
 #[test]
 fn the_repository_of_the_queue_does_not_answer() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     repository(&stage.dir);
     put(&stage, &json!([]));
     let settings = [

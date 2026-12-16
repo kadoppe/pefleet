@@ -218,18 +218,45 @@ git config pefleet.home ../notes/pefleet
 - Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
 
+### Trying things in a sandbox
+
+To try pefleet, a setting or an extension without touching your queues, set `PEFLEET_SANDBOX` to an existing directory. Every command and the daemon then keep everything of pefleet's in there:
+
+```bash
+mkdir /tmp/try && cd /tmp/try
+export PEFLEET_SANDBOX=$PWD
+pefleet init && pefleet inbox    # SANDBOX /tmp/try: queues outside of it are not shown
+```
+
+| What | Where it is in a sandbox |
+|---|---|
+| The queue and the files beside it | `.pefleet` in the sandbox. git is not asked for another place. `PEFLEET_HOME` can name one, also for a second queue, but only in the sandbox. A queue that was not created in a sandbox is refused, also a copy |
+| What your queues share: the [list of queues](REPORTS.md#several-queues) and the [cards](OPERATING.md#writing-a-card) | `state` |
+| Notifications | lines in `notifications.log`. Only a program in `PEFLEET_NOTIFY` whose path is in the sandbox is called instead |
+| Temporary files of pefleet | `tmp` |
+| Transcripts of the agent | `projects`. `PEFLEET_TRANSCRIPT_ROOT` can name another place, also one outside |
+
+- **What leads out is refused,** and the message says what it is: one of the paths in the settings, or a goal in a repository outside. So clone a repository into the sandbox to try goals with it. A queue with a goal from outside is not used at all, because cleaning up would delete a branch there. A `pefleet.conf` from outside never runs.
+- **Name the terminal for the workers** with `PEFLEET_BACKEND`. Without it, `start`, `run`, `tick` and `adopt` are refused, because the terminal is the real one, also in a sandbox.
+- `inbox`, `top`, `check` and `doctor` say that you are in a sandbox, and commands to copy begin with the variable. It cannot be set in `pefleet.conf`.
+- **It is no protection.** It separates what pefleet itself reads and writes, and keeps its own calls of git out of a repository around the sandbox. A worker, a check or a setup command can do there what it can do everywhere. Workers do not get the variable. Their request names it in the command for [their card](OPERATING.md#writing-a-card), but a worker that calls pefleet in another way uses your real queues.
+- **Take a new directory.** The variable must not be empty, and the directory cannot be one around the list of your real queues. The main checkout of a repository with a real queue does not work either: pefleet refuses that queue.
+- An older pefleet ignores the variable. `pefleet help` names it if yours knows it.
+- To end it, stop its daemon with `pefleet stop`, `unset PEFLEET_SANDBOX` and delete the directory.
+
 ## Settings
 
 Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
 **Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` give a hint for such a line if it begins with the name of a setting and has nothing but plain words after it. This works for most of the settings below. They do not find every such line, for example not `export PEFLEET_WORKTREE_SETUP=npm ci`, one with `&&` or quotes in it, or one whose second word is `exec`, which ends pefleet before it can say anything. If you do want to run a command with such a variable, write `env` before the line.
 
-A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
+A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` and `PEFLEET_SANDBOX` can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | **General** | | |
 | `PEFLEET_HOME` | `.pefleet` in the main checkout | [Where pefleet keeps its state](#where-the-state-is) |
+| `PEFLEET_SANDBOX` | not set | A directory in which you [try things](#trying-things-in-a-sandbox), away from your queues |
 | `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |

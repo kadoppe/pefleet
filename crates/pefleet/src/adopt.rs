@@ -20,6 +20,7 @@ use crate::options::{
     read_steps, separated, text_and_options, text_from, told, until_option, unused, with_terminals,
 };
 use crate::place::{is_same, logical};
+use crate::scratch;
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
@@ -214,6 +215,7 @@ fn find(settings: &Settings, git: &Program, wish: &Wish, at: usize) -> Result<Fo
     let (top, prefix) = here.at().toplevel_and_prefix().ok_or_else(not_git)?;
     let listed = here.at().worktrees();
     let main = listed.first().ok_or_else(not_git)?.path.clone();
+    settings.need_repository_inside(git, &cwd)?;
     let in_main = repo(&main);
     let in_main = in_main.at();
     let branch = wish.branch;
@@ -233,6 +235,9 @@ fn find(settings: &Settings, git: &Program, wish: &Wish, at: usize) -> Result<Fo
         let Some(wt) = top_of_it.filter(|wt| is_listed(wt)) else {
             return told(format!("not a worktree of {}: {given}", main.display()));
         };
+        if let Some(sandbox) = settings.sandbox() {
+            sandbox.need("the worktree", &wt)?;
+        }
         let shown = wt.display();
         if wt == main {
             return told(format!(
@@ -596,7 +601,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let asked = asked(&wish)?;
     // What git is asked about the repositories has a limit. One of them can be on a disk that does not answer.
     let git = settings.git();
-    let git = git.within(settings.git_limit, &std::env::temp_dir());
+    let git = git.within(settings.git_limit, &scratch::temp_dir());
     let found = find(settings, &git, &wish, at);
     // What was made of a missing answer says nothing.
     need_answers(&git, &settings.goal_dir(wish.cwd)?)?;

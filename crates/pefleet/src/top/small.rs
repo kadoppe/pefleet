@@ -603,6 +603,9 @@ fn flow(goals: &[&Value], begin: Row, width: usize, (lines, part): (usize, Part)
 fn head(grid: &mut Grid, view: &View) {
     let (object, look) = (view.parts.object, view.look);
     let mut x = grid.put(1, 0, "pefleet", Style::bold(GREEN)) + 3;
+    if look.sandbox {
+        x = grid.put(x, 0, "SANDBOX", Style::bold(AMBER)) + 3;
+    }
     let mut facts: Vec<(String, String, Style)> = Vec::new();
     let goals = list(object, "goals");
     let open = goals.iter().filter(|goal| text(goal, "status") != "done");

@@ -258,9 +258,12 @@ pub fn args(words: &[&str]) -> Vec<OsString> {
 }
 
 /// A stage for the stand-ins in tests/. Their state is in `stub`.
+///
+/// Commands run in a sandbox, which is the directory of the stage, so that no test reaches the queues of whoever runs it.
 pub struct Stage {
     pub dir: Temp,
     pub stub: PathBuf,
+    is_sandbox: bool,
 }
 
 impl Stage {
@@ -268,7 +271,21 @@ impl Stage {
         let dir = Temp::new();
         let stub = dir.join("stub");
         fs::create_dir(&stub).unwrap();
-        Stage { dir, stub }
+        Stage {
+            dir,
+            stub,
+            is_sandbox: true,
+        }
+    }
+
+    /// For tests about what a sandbox changes: how pefleet finds a queue, what several queues share, and notifications
+    /// through the terminal. What the queues share is in the directory of the stage all the same. A stage is of one kind
+    /// for good, because pefleet refuses a sandbox around a directory that queues outside of it share.
+    pub fn outside() -> Self {
+        Stage {
+            is_sandbox: false,
+            ..Stage::new()
+        }
     }
 
     /// The stand-in for a program: herdr, rex, ps, stty or notify
@@ -410,6 +427,15 @@ impl Stage {
         self.home().join("queue.json")
     }
 
+    /// The stand-in for notifications, through a link: in a sandbox, only a program in there is called. Do not write to it.
+    fn notifier(&self) -> PathBuf {
+        let link = self.dir.join("stand-in-notify");
+        let made = symlink(root().join("tests/fake-notify"), &link);
+        // It is there from the second time on.
+        assert!(made.is_ok() || link.exists(), "{made:?}");
+        link
+    }
+
     /// The settings on this stage
     pub fn variables(&self, backend: &str) -> Vec<(&'static str, OsString)> {
         let fake = |name: &str| root().join("tests").join(name).into();
@@ -424,7 +450,7 @@ impl Stage {
             ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_STTY", fake("fake-stty")),
-            ("PEFLEET_NOTIFY", fake("fake-notify")),
+            ("PEFLEET_NOTIFY", self.notifier().into()),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
@@ -474,6 +500,11 @@ impl Stage {
     /// A command that sees this stage and nothing of the pefleet that may run these tests: its
     /// environment names the real queue, and the tab of the terminal in which they run.
     pub fn command(&self, program: impl Into<OsString>, backend: &str) -> Command {
+        let mark = self.home().join(".sandbox");
+        if self.is_sandbox && self.queue().exists() && !mark.exists() {
+            // As `init` does. Many tests write a queue by themselves.
+            fs::write(mark, "").unwrap();
+        }
         let mut command = Command::new(program.into());
         for (name, _) in std::env::vars_os() {
             let of = |prefix| name.to_string_lossy().starts_with(prefix);
@@ -495,10 +526,11 @@ impl Stage {
         command
             .env("PATH", path)
             .env("STUB", &self.stub)
-            // Where daemons leave notes about their queues
+            // Where daemons leave notes about their queues, outside of a sandbox
             .env("XDG_STATE_HOME", self.dir.join("state-home"))
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))
+            .envs(self.is_sandbox.then(|| ("PEFLEET_SANDBOX", &*self.dir)))
             .current_dir(&*self.dir)
             .stdin(Stdio::null());
         command

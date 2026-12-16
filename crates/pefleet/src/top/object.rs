@@ -348,3 +348,9 @@ fn reason(goal: &Value) -> (String, String) {
         None => ("nothing".into(), "starts with the next round".into()),
     }
 }
+
+/// Is this the queue of a sandbox, or are these several of one?
+pub fn is_in_sandbox(object: &Value) -> bool {
+    let is_one = |object: &Value| object["queue"]["sandbox"].is_string();
+    is_one(object) || list(object, "queues").iter().any(is_one)
+}

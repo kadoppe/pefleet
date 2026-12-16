@@ -1700,6 +1700,34 @@ view takes none in a terminal that an agent has opened, and it says which answer
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
 
+### Trying something apart from the real queues
+
+Queues of one person share a list, cards and notifications, because the person has one view for all of them. So a
+queue that somebody has made only to try something would be in that view too, and the trial would see the real cards.
+An agent that tests pefleet does this all day.
+
+`PEFLEET_SANDBOX` names a directory that holds all of it. It is a variable and not an option, because the daemon,
+checks and setup commands inherit it. One call without the option would be enough to reach the real queues.
+
+pefleet does not guess that a queue is a trial. For a guess, there is only a `PEFLEET_HOME` that the list does not
+know, and a real queue looks the same before the first start of its daemon. A wrong guess hides a goal that waits for
+the person.
+
+For the same reason, what leads out of the sandbox is refused and not bent into it, and an empty value is refused too:
+it is what a shell gives for a misspelled name. A warning would come too late, because the file is written by then.
+
+`init` marks the queue of a sandbox. A queue without the mark is refused, because the directory that somebody names can
+be that of a real project, and a copy of a real queue has goals whose worktrees and branches are the real ones. Where
+the goals are is looked at each time the queue is read, and not only when one starts: cleaning up deletes more than
+starting does.
+
+It is no protection, and workers do not even get the variable. Only the command for their card names it. A terminal cannot be put into a directory either, so a
+sandbox has no default for it, and somebody has to name one.
+
+Outside of a sandbox, a view still runs the `pefleet.conf` of every queue that it shows. That file says where the queue
+is, who waits for whom and how to look at a worker. If the daemon wrote these values down instead, they would be missing
+from an older daemon and wrong after a change.
+
 ### Gates that take a minute
 
 A person who is asked for twenty things begins with the one that is first, and the short ones among them wait as long

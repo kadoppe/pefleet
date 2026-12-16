@@ -1,5 +1,5 @@
 as_of: 1797130000
-queue: {"name":"PROJECT","home":"DIR/home","call":"pefleet","problem":null}
+queue: {"name":"PROJECT","home":"DIR/home","call":"pefleet","problem":null,"sandbox":null}
 daemon: {"pid":42,"version":"0.7.0","since":1797128000}
 slots: {"limit":1,"taken":1}
 resources:

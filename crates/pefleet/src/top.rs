@@ -84,6 +84,8 @@ pub struct Wishes {
     pub ascii: bool,
     /// In the colors that the person has chosen for the terminal
     pub scheme: bool,
+    /// Say that this is a sandbox, also if there is nothing else to show
+    pub sandbox: bool,
 }
 
 /// Shows the person what has changed in a directory between two commits, such as `main...branch`, while the terminal is
@@ -202,6 +204,7 @@ fn show(
             chosen: person.chosen.as_ref(),
             colors: depth != Depth::Plain,
             signs,
+            sandbox: wishes.sandbox || object::is_in_sandbox(&seen.object),
         };
         let Picture { grid, mut choices } = draw(&seen.object, &look, &person.pages);
         if screen.show(grid).is_err() {

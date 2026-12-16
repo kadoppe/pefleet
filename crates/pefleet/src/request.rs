@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::drivers::git::Repo;
 use crate::drivers::program::{self, Program};
 use crate::files;
+use crate::sandbox;
 use crate::settings::Settings;
 
 /// The words that declare completion, and ask for a person. The request never has the finished line in it
@@ -370,7 +371,11 @@ impl Requests<'_> {
         let own = || settings.cwd.join(&settings.home);
         let home = settings.given_home().map_or_else(own, Path::to_path_buf);
         let named = format!("PEFLEET_HOME={} pefleet card", in_double_quotes(&home));
-        ["pefleet card".into(), named]
+        // Workers do not get the variable, and without it the card would be with those of the real queues.
+        let sandbox = settings.sandbox().map_or_else(String::new, |sandbox| {
+            format!("{}={} ", sandbox::NAME, in_double_quotes(sandbox.dir()))
+        });
+        ["pefleet card", &named].map(|command| format!("{sandbox}{command}"))
     }
 
     /// How the worker of a goal calls `card` where it is. In another repository than that of the queue, it has to name the
