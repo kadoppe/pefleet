@@ -20,6 +20,16 @@ fn cards(dir: &Path) -> Vec<(PathBuf, Value)> {
 
 #[test]
 fn a_yes_asks_the_reviewer_again_after_a_push() {
+    asks_alice(false);
+}
+
+/// The question was a 20 already, and pefleet does not pass on a second one before a 0.
+#[test]
+fn the_person_hears_that_github_refuses() {
+    asks_alice(true);
+}
+
+fn asks_alice(refused: bool) {
     play_on_one_terminal(|s| {
         s.repository();
         s.set("PEFLEET_WATCH_SECS", "0");
@@ -64,6 +74,9 @@ fn a_yes_asks_the_reviewer_again_after_a_push() {
         let calls = || fs::read_to_string(s.stage.stub.join("gh-calls.log")).unwrap();
         assert!(!calls().contains("mutation"));
 
+        if refused {
+            write(&s.stage.stub.join("gh-again"), "U_alice");
+        }
         card["answers"] = json!([{"answer": "yes", "text": "", "at": 5, "via": "inbox"}]);
         write(&file, &card.to_string());
         s.run("tick");
@@ -72,8 +85,14 @@ fn a_yes_asks_the_reviewer_again_after_a_push() {
         assert_eq!(asked, 1, "{}", s.log());
         assert!(cards(&dir).is_empty());
         let closed = cards(&dir.join("closed"));
-        let report = "Asked alice for another review of #1.";
+        let report = if refused {
+            "GitHub did not let me ask alice."
+        } else {
+            "Asked alice for another review of #1."
+        };
         assert!(closed[0].1.to_string().contains(report), "{closed:?}");
         assert_eq!(s.status("a"), "gate");
+        let told = "WATCH a: github/ask-again: GitHub did not let me ask alice again on #1.";
+        assert_eq!(s.log().contains(told), refused, "{}", s.log());
     });
 }

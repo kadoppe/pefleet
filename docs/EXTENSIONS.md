@@ -309,7 +309,7 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 { "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
 ```
 
-A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up), with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
+A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up), with the last gate the goal passed. Three watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
 The [table above](#exit-codes) says what its exit codes mean.
 
@@ -439,11 +439,11 @@ After a push, a review can be left behind: alice has approved an older commit, o
 
 Name it last, because an errand of the others leads to another commit. Like them, it needs the `prs.json` of `github/pr`.
 
-- **Whom it finds:** people who may push to the repository, if their last review that is more than a comment is for another commit than the newest one, and nobody has asked them since. A review that was dismissed counts too. Bots, teams and you do not. Nor does an approval if only the base branch was merged in since.
+- **Whom it finds:** people who may push to the repository, if their last review that is more than a comment is for another commit than the newest one, and nobody has asked them since. A review that was dismissed counts too. Bots, teams and you do not. Nor does an approval if only the base branch was merged in since. This needs the commits in your repository, and nothing is fetched for it. So after "Update branch" on GitHub, you are asked.
 - **When it asks:** once the checks have passed, as `github/ci` sees them, and not at the first look at a new commit. So it can take two intervals of `PEFLEET_WATCH_SECS` after a push. If a check fails that nobody will repair, there is no question, unless you name that check in `PEFLEET_GITHUB_CI_IGNORE`.
-- **The question is about one commit.** It is closed when there is another one, and a new one comes later. An answer to the old one asks nobody. It is also closed if nobody is left to ask. If you answer with a text, nobody is asked either.
-- **Nobody is asked twice about the same commit,** even if somebody takes the request back.
+- **The question is about one commit.** It shows the subjects of the commits since the review. It is closed when there is another one, and a new one comes later. An answer to the old one asks nobody. It is also closed if nobody is left to ask. If you answer with a text, nobody is asked either.
+- **Nobody is asked twice while the commit is the same,** even if somebody takes the request back. After another commit, or if the pull request was closed, it begins anew.
 - **A request holds up [the merge with `github/merge`](OPERATING.md#merging-what-you-have-allowed)** until that person has answered, also if their old approval still stands. If you take the request back on GitHub, it can go on.
 - With `PEFLEET_GITHUB_ASK_AGAIN=1`, it asks them without asking you. The exception is somebody with a thread on the pull request that is not resolved and that nobody has answered: that is still a question for you. The default is `0`, and a project cannot set it.
 
-The login needs the permission to ask for reviews. If GitHub refuses, you are told once, and have to ask there yourself. As with every watcher, nothing happens while the worker is busy or gone, [unless you have allowed a new one](#if-the-worker-is-gone). Your answer waits until then.
+The login needs the permission to ask for reviews. If GitHub refuses, the closed question in `inbox` says so, you are told once at a later look, and you have to ask there yourself. As with every watcher, nothing happens while the worker is busy or gone, [unless you have allowed a new one](#if-the-worker-is-gone). Your answer waits until then.

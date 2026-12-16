@@ -568,7 +568,7 @@ test_github_ask_again_waits_for_the_checks() {
   left_behind; push more; change_pull 12 '.mergeable = "CONFLICTING"'; twice; answers 0
   change_pull 12 '.mergeable = "UNKNOWN"'; set_checks 12 "$(check_run a FAILURE)"; again; answers 0; set_checks 12 "$(check_run a "")"; again; answers 0
   ng grep -q -- '--from' "$STUB/cards.log"
-  PEFLEET_GITHUB_CI_IGNORE='^a$'; export PEFLEET_GITHUB_CI_IGNORE; again; answers 20
+  PEFLEET_GITHUB_CI_IGNORE='^a$'; export PEFLEET_GITHUB_CI_IGNORE; again; answers 20; has "$(shown unsure)" "Apart from those that PEFLEET_GITHUB_CI_IGNORE leaves out"
   PEFLEET_GITHUB_CI_IGNORE='('; again; answers 20; card_says no; again; push other; again; again; answers 1 "github/ci is broken"
 }
 
@@ -577,7 +577,7 @@ test_github_ask_again_about_several_people() {
   reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")"; push more; twice; answers 20
   eq "Ask alice and bob again to review #12?" "$(shown title)"
   # One more at the same commit, and one less, with the same card
-  reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")" "$(said_by carol APPROVED "$OLD")"; again; answers 20; eq "Ask alice and 2 others again to review #12?" "$(shown title)"
+  reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")" "$(said_by carol APPROVED "$OLD")"; again; answers 20; eq "Ask alice and 2 others again to review #12?" "$(shown title)"; has "$(shown unsure)" "not looked at again"
   reviewed 12 "$(said_by "a$long" APPROVED "$OLD")" "$(said_by "b$long" APPROVED "$OLD")"; again; answers 20; eq "Ask a$long and 1 other again to review #12?" "$(shown title)"
   eq false "$(jq .closed "$(the_card)")"
   reviewed 12 "$(said_by alice APPROVED "$(tip pefleet/a)")"; again; answers 0; closed ""; requests ""
@@ -617,14 +617,42 @@ test_github_ask_again_if_the_queue_cannot_be_read_or_the_goal_is_done() {
 }
 
 test_github_ask_again_if_an_answer_gets_lost() {
-  left_behind_and_asked; card_says yes; echo odd > "$STUB/gh-again"; again; answers 30 "there are errors"; echo lost > "$STUB/gh-again"; again; answers 30 "unexpected EOF"; requests "alice alice"
-  again; answers 0; requests "alice alice"; closed "alice was asked or has answered already."
+  left_behind_and_asked; card_says yes; echo odd > "$STUB/gh-again"; again; answers 30 "there are errors"; echo limit > "$STUB/gh-again"; again; answers 30; echo lost > "$STUB/gh-again"; again; answers 30 "unexpected EOF"; requests "alice alice alice"
+  again; answers 0; requests "alice alice alice"; closed "alice was asked or has answered already."
 }
 
 test_github_ask_again_if_github_refuses() {
   left_behind; reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob APPROVED "$OLD")"; push more; twice; answers 20; card_says yes; echo U_alice > "$STUB/gh-again"
-  again; answers 20; eq "GitHub did not let me ask alice again on #12. Ask there yourself" "$OUT"; requests "alice bob"
-  closed "Asked bob for another review of #12. GitHub did not let me ask alice."; again; answers 0; requests "alice bob"
+  # pefleet passes on a 20 only after a 0, and the question was one.
+  again; answers 0; requests "alice bob"; closed "Asked bob for another review of #12. GitHub did not let me ask alice."
+  again; answers 20; eq "GitHub did not let me ask alice again on #12. Ask there yourself" "$OUT"; again; answers 0; requests "alice bob"
+}
+
+# alice was asked, and then GitHub had no time for bob
+half_answered() {
+  left_behind; reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob APPROVED "$OLD")"; push more; twice; answers 20
+  card_says yes; echo "${1:-limit} U_bob" > "$STUB/gh-again"; again; answers 30 "cannot ask GitHub"; requests "alice bob"
+}
+test_github_ask_again_after_half_an_answer() {
+  half_answered; again; answers 30; requests "alice bob bob"; rm "$STUB/gh-again"; again; answers 0; closed "Asked alice and bob for another review of #12."
+  push other; reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob APPROVED "$OLD")"; twice; answers 20; hasnt "$(shown about)" "Your last answer"
+  # The first one is refused, and the second one has to wait.
+  card_says yes; echo U_alice > "$STUB/gh-again"; mv "$STUB/gh-users.json" "$T/users"; again; answers 30; mv "$T/users" "$STUB/gh-users.json"; again; answers 0
+  closed "Asked bob for another review of #12. GitHub did not let me ask alice."; again; answers 20 "did not let me ask alice"
+}
+test_github_ask_again_says_who_was_asked_before_it_was_too_late() {
+  half_answered odd; local now="Asked alice for another review of #12, and then nobody else"; cp -R "$STUB" "$T/was"; cp "$S/ask-again.json" "$T/notes"
+  as_before() { cp -R "$T/was/." "$STUB/"; cp "$T/notes" "$S/ask-again.json"; }
+  card_says text stop; again; answers 0; closed "$now: I understand only y and n. Ask on GitHub, or wait for another commit on #12."
+  as_before; change_pull 12 '.state = "MERGED"'; again; answers 0; closed "$now, because #12 is not open any more."
+  as_before; push other; again; answers 0; closed "$now: #12 has other commits than the question. There will be a new one."; again; hasnt "$(shown about)" "Your last answer"
+  as_before; STATUS="done"; again; answers 0; closed "$now, because the goal is done."; requests "alice bob"
+}
+
+test_github_ask_again_if_the_goal_has_begun_again() {
+  left_behind_and_asked; local old; old=$(the_card); export BASE; BASE=$(tip pefleet/a); sed "s/ask12-[0-9a-f]*/ask12-00000000/" "$S/ask-again.json" > "$T/notes"
+  mv "$T/notes" "$S/ask-again.json"; mv "$old" "$STUB/cards/ask12-00000000.json"; twice; answers 20
+  eq "true 1" "$(jq .closed "$STUB/cards/ask12-00000000.json") $(jq -s 'map(select(.closed == false)) | length' "$STUB"/cards/*.json)"
 }
 
 test_github_ask_again_goes_on_after_a_crash() {

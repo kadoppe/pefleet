@@ -29,13 +29,16 @@ later() { echo "$*"; exit 30; }
 #   number, name   its number, and the name of its card
 #   head           its commit at the last look
 #   handled        the IDs of those who were asked, or for whom the person has said no, at this commit
+#   sent, denied   the logins of those who were asked after the last answer, and of those whom GitHub refused then
+#   refused        those whom GitHub has refused and of whom the person has not heard yet
+#   ready          is the next look the one to say so?
 #   unused         the commit that the last answer was about, if it was too late
 #   card           what was asked, or null: {asked, head, people: [{id, login}], text}
 kept="$PEFLEET_GOAL_STATE/ask-again.json"; notes="{}"
 if [ -e "$kept" ]; then
   notes=$(jq -s -c 'def people: type == "array" and all(.[]; type == "object" and all(.id, .login; type == "string"));
     if length == 1 and (.[0] | type) == "object" and all(.[0][]; type == "object" and (.number | type) == "number"
-      and all(.name, .head, .unused; type == "string") and (.handled | type == "array" and all(.[]; type == "string"))
+      and all(.name, .head, .unused; type == "string") and all(.handled, .sent, .denied, .refused; type == "array" and all(.[]; type == "string")) and (.ready | type) == "boolean"
       and (.card | . == null or (type == "object" and (.asked | type) == "boolean" and (.head | type) == "string" and (.people | people) and (.text | type) == "object")))
     then .[0] else {} end' "$kept" 2>/dev/null)
   code=$?; [ "$code" -le 128 ] || broken "jq was killed"
@@ -53,6 +56,13 @@ name_of() {
   local hash
   hash=$(printf '%s\n' "${PEFLEET_GOAL_ID:-}" "${PEFLEET_GOAL_BASE:-}" "$url" | git hash-object --stdin) || exit 1
   name="ask$number-${hash:0:8}"
+}
+names='def names: if length == 1 then .[0] elif length <= 3 then "\(.[:-1] | join(", ")) and \(.[-1])" else "\(.[0]) and \(length - 1) others" end;'
+# The report that nobody was asked, with $1 behind it. An answer can take several looks, so somebody may have been asked.
+nobody() {
+  jq -r --arg n "#$number" --arg why "$1" "$names"'
+    (if .sent == [] then "Asked nobody" else "Asked \(.sent | names) for another review of \($n), and then nobody else" end) + $why
+    + (if .denied == [] then "" else " GitHub did not let me ask \(.denied | names)." end)' <<<"$entry" || exit 1
 }
 
 # --- The card -------------------------------------------------------------------------------------------------------
@@ -83,7 +93,7 @@ if [ "${PEFLEET_GOAL_STATUS:-}" = "done" ]; then
     [ -n "$url" ] || continue
     entry=$(jq -c --arg url "$url" '.[$url]' <<<"$notes") && number=$(jq -r .number <<<"$entry") || exit 1
     name_of; look
-    case "$state" in answered|taken) take; close "Asked nobody, because the goal is done."; note '.card = null' ;; esac
+    case "$state" in answered|taken) take; close "$(nobody ", because the goal is done.")"; note '.card = null' ;; esac
   done 3<<<"$urls"
   exit 0
 fi
@@ -160,61 +170,60 @@ may_ask() {
   [ "$checks" = fine ]
 }
 
-# Ask one person on GitHub. $1: ID, $2: login. 1 if GitHub refuses. The card has to be as it was: the person can write
-# "stop" at any moment.
-refusals=""
+# Ask one person on GitHub. $1: ID, $2: login. 1 if nobody knows what came of it. Then it is tried again at the next look.
+# The card has to be as it was: the person can write "stop" at any moment.
+trouble=""
 ask() {
   local before="$state" out
   [ "$SECONDS" -lt 40 ] || later "the rest of #$number comes at the next look"
   look; [ "$state" = "$before" ] || later "there is a newer answer about #$number"
-    out=$("$PEFLEET_GH" api graphql --hostname "$host" -f query='mutation again($pr: ID!, $user: ID!) {
+  out=$("$PEFLEET_GH" api graphql --hostname "$host" -f query='mutation again($pr: ID!, $user: ID!) {
     requestReviews(input: {pullRequestId: $pr, userIds: [$user], union: true}) { pullRequest { id } } }' -f pr="$(jq -r .id <<<"$pr")" -f user="$1" 2>"$err")
-  # An error without a type is trouble at GitHub, and no refusal.
+  # Every other error, such as one about too many calls, is trouble at GitHub, and no refusal.
   out=$(jq -s -r 'if length != 1 then "unknown" else .[0] end | if type != "object" then "unknown"
-    elif any(.errors[]?; (.type | type) == "string" and .type != "RATE_LIMITED") then "refused"
+    elif (.errors | type) == "array" and .errors != [] and all(.errors[]; .type | IN("FORBIDDEN", "INSUFFICIENT_SCOPES", "NOT_FOUND", "UNPROCESSABLE")) then "refused"
     elif .errors == null and (.data.requestReviews.pullRequest.id | type) == "string" then "asked" else "unknown" end' <<<"$out" 2>/dev/null)
   case "$out" in
-    asked|refused) note --arg id "$1" '.handled += [$id]' ;;
-    *) later "cannot ask GitHub: $(reason)" ;;
+    asked) note --arg id "$1" --arg login "$2" '.handled += [$id] | .sent += [$login]' ;;
+    refused) note --arg id "$1" --arg login "$2" '.handled += [$id] | .denied += [$login] | .refused += [$login] | .ready = false' ;;
+    *) trouble="cannot ask GitHub: $(reason)"; return 1 ;;
   esac
-  [ "$out" = asked ] || { refusals="$refusals$number $2"$'\n'; return 1; }
 }
 
-names='def names: if length == 1 then .[0] elif length <= 3 then "\(.[:-1] | join(", ")) and \(.[-1])" else "\(.[0]) and \(length - 1) others" end;'
-
-# Do what the person has answered
+# Do what the person has answered. 1 if that is not finished
 answer() {
-  local asked="" refused="" others="" id login all report fits=yes
+  local others="" id login all report unsure="" fits=yes
   take
   case "$(jq -r .fit <<<"$said")" in
     now) ;;
-    over) close "Asked nobody, because the goal is done."; note '.card = null'; exit 0 ;;
+    over) close "$(nobody ", because the goal is done.")"; note '.card = null'; exit 0 ;;
     *) later "the queue cannot be read now" ;;
   esac
   # Only what they have read counts.
   is --argjson entry "$entry" --arg head "$head" '(.card | {title, about, decide, recommend, unsure}) == $entry.card.text and $entry.card.head == $head' <<<"$said" || fits=no
   if [ "$fits" = no ]; then
-    report="Asked nobody, because the notes about this question are gone."
+    report=", because the notes about this question are gone."
     if is --arg head "$head" '.card != null and .card.head != $head' <<<"$entry"; then
-      report="Asked nobody: #$number has other commits than the question."; note '.unused = .card.head[:7]'
+      report=": #$number has other commits than the question."; note 'if .sent == [] then .unused = .card.head[:7] else . end'
     fi
     [ "$people" = "[]" ] || report="$report There will be a new one."
+    report=$(nobody "$report") || exit 1
   elif [ "$(jq -r .answer <<<"$said")" = yes ]; then
     all=$(jq -r '.card.people[] | "\(.id) \(.login)"' <<<"$entry") || exit 1
     while read -r id login <&4; do
       [ -n "$id" ] || continue
-      if ! is --arg id "$id" 'any(.[]; .id == $id)' <<<"$people"; then others="$others $login"
-      elif ask "$id" "$login"; then asked="$asked $login"
-      else refused="$refused $login"; fi
+      if is --arg id "$id" 'any(.[]; .id == $id)' <<<"$people"; then ask "$id" "$login" || unsure=yes
+      elif ! is --arg login "$login" 'any(.sent[], .denied[]; . == $login)' <<<"$entry"; then others="$others $login"; fi
     done 4<<<"$all"
-    report=$(jq -n -r --arg n "#$number" --arg asked "$asked" --arg refused "$refused" --arg others "$others" "$names"'
-      def some: split(" ") | map(select(. != ""));
-      ($others | some) as $o | [($asked | some | select(. != []) | "Asked \(names) for another review of \($n)."),
-        ($refused | some | select(. != []) | "GitHub did not let me ask \(names)."),
-        ($o | select(. != []) | "\(names) \(if length == 1 then "was" else "were" end) asked or \(if length == 1 then "has" else "have" end) answered already.")] | join(" ")') || exit 1
+    [ -z "$unsure" ] || return 1
+    report=$(jq -r --arg n "#$number" --arg others "$others" "$names"'
+      ($others | split(" ") | map(select(. != ""))) as $o | [(.sent | select(. != []) | "Asked \(names) for another review of \($n)."),
+        (.denied | select(. != []) | "GitHub did not let me ask \(names)."),
+        ($o | select(. != []) | "\(names) \(if length == 1 then "was" else "were" end) asked or \(if length == 1 then "has" else "have" end) answered already.")] | join(" ")' <<<"$entry") || exit 1
   else
-    report="Asked nobody. The next question comes with another commit on #$number."
-    [ "$(jq -r .answer <<<"$said")" = no ] || report="Asked nobody: I understand only y and n. Ask on GitHub, or wait for another commit on #$number."
+    report=". The next question comes with another commit on #$number."
+    [ "$(jq -r .answer <<<"$said")" = no ] || report=": I understand only y and n. Ask on GitHub, or wait for another commit on #$number."
+    report=$(nobody "$report") || exit 1
     note '.handled += [.card.people[].id]'
   fi
   close "$report"; note '.card = null'
@@ -238,7 +247,7 @@ write_card() {
   done 4<<<"$(jq -r '.[] | "\(.id) \(.commit)"' <<<"$people")"
   : >"$err"
   [ -z "$from" ] || git -c log.showSignature=false log -10 --first-parent --no-decorate --no-color --format='%h %s' "$from..$head" -- >"$err" || broken "git cannot list commits"
-  text=$(jq -c --argjson facts "$facts" --argjson entry "$entry" --rawfile commits "$err" --arg url "$url" --arg n "#$number" --arg head "${head:0:7}" "$names"'
+  text=$(jq -c --argjson facts "$facts" --argjson entry "$entry" --rawfile commits "$err" --arg url "$url" --arg n "#$number" --arg head "${head:0:7}" --arg checks "$checks" --arg ignored "${PEFLEET_GITHUB_CI_IGNORE:-}" "$names"'
     def commits: if . == 1 then "1 commit" else "\(.) commits" end;
     map(.login) as $logins | ($logins | names) as $who | map(select(.threads > 0)) as $open | map(select(.state == "CHANGES_REQUESTED").login) as $want
     | map(select(.state == "APPROVED").login) as $stands
@@ -263,9 +272,11 @@ write_card() {
         elif $open != [] then "No opinion: \($threads)"
         elif $stands != [] then "No opinion: the approval of \($stands | names) still stands on GitHub, but not for what came after it. Ask if they should see that before the merge."
         else "Yes. What \($who) said does not count any more, and nothing on GitHub asks for a new review." end),
-      unsure: ("No check has failed or is running, but no program has read whether the commits deal with the review." + (if $open != [] then " \($threads)" else "" end))}' <<<"$people") || exit 1
+      unsure: ((if $checks != "fine" then "The checks were not looked at again for this text, and no"
+        elif $ignored != "" then "Apart from those that PEFLEET_GITHUB_CI_IGNORE leaves out, no check has failed or is running, but no"
+        else "No check has failed or is running, but no" end) + " program has read whether the commits deal with the review." + (if $open != [] then " \($threads)" else "" end))}' <<<"$people") || exit 1
   before=$(jq -c .card <<<"$entry") || exit 1
-  note --argjson text "$text" --argjson people "$people" '.card = {asked: false, head, people: ($people | map({id, login})), text: $text}'
+  note --argjson text "$text" --argjson people "$people" '.card = {asked: false, head, people: ($people | map({id, login})), text: $text} | .sent = [] | .denied = []'
   if ! card "$name" --to github/ask-again --with "$PEFLEET_GOAL_ID" --from "$PEFLEET_GOAL_ID" - <<<"$text"; then
     local why; why=$(reason); look
     # They have answered the one before in this moment.
@@ -283,10 +294,20 @@ while IFS= read -r url <&3; do
   host=${url#*://}; host=${host%%/*}
   pr=$(jq -c --arg url "$url" 'map(select(.url == $url))[0]' <<<"$live") && entry=$(jq -c --arg url "$url" '.[$url]' <<<"$notes") || exit 1
   number=$(jq -n -r --argjson pr "$pr" --argjson entry "$entry" '$pr.number // $entry.number') || exit 1
-  name_of; look
+  name_of; mine="$name"; name=$(jq -r '.name? // ""' <<<"$entry") || exit 1
+  if [ "$name" != "$mine" ]; then
+    # The goal has begun again, and its old question is over.
+    if [[ "$name" =~ ^ask[0-9]+-[0-9a-f]{8}$ ]]; then
+      look
+      case "$state" in answered|taken) take; close "$(nobody ", because the goal has begun again.")" ;; open) close ;; esac
+    fi
+    [ "$entry" = null ] || { forget; entry=null; }
+    name="$mine"
+  fi
+  look
   if ! is '.state? == "OPEN"' <<<"$pr"; then
     case "$state" in
-      answered|taken) take; close "Asked nobody, because #$number is not open any more." ;;
+      answered|taken) [ "$entry" != null ] || entry='{"sent": [], "denied": []}'; take; close "$(nobody ", because #$number is not open any more.")" ;;
       open) close ;;
     esac
     forget; continue
@@ -294,10 +315,10 @@ while IFS= read -r url <&3; do
   head=$(jq -r .head <<<"$pr") || exit 1
   if is --arg head "$head" '.head? == $head' <<<"$entry"; then is_new=no; else
     is_new=yes
-    note -c --arg head "$head" --arg name "$name" --argjson number "$number" '{$number, $name, $head, handled: [], unused: (.unused? // ""), card: .card?}'
+    note -c --arg head "$head" --arg name "$name" --argjson number "$number" '{$number, $name, $head, handled: [], sent: (.sent? // []), denied: (.denied? // []), refused: (.refused? // []), ready: (.ready? // false), unused: (.unused? // ""), card: .card?}'
   fi
   left_behind; drop_handled
-  case "$state" in answered|taken) answer ;; esac
+  case "$state" in answered|taken) answer || continue ;; esac
   if [ "$state" = open ]; then
     # A yes to this card would be about something else.
     if [ "$people" = "[]" ] || ! is '.card != null and .card.head == .head' <<<"$entry"; then close; note '.card = null'; fi
@@ -312,7 +333,9 @@ while IFS= read -r url <&3; do
   else may_ask || continue; may=yes; fi
   if [ "$may$PEFLEET_GITHUB_ASK_AGAIN" = yes1 ]; then
     at_once=$(jq -r '.[] | select(.threads == 0) | "\(.id) \(.login)"' <<<"$people") || exit 1
-    while read -r id login <&4; do [ -z "$id" ] || ask "$id" "$login"; done 4<<<"$at_once"
+    unsure=""
+    while read -r id login <&4; do [ -z "$id" ] || ask "$id" "$login" || unsure=yes; done 4<<<"$at_once"
+    [ -z "$unsure" ] || continue
     drop_handled
     if [ "$people" = "[]" ]; then [ "$state" != open ] || { close; note '.card = null'; }; continue; fi
   fi
@@ -320,8 +343,17 @@ while IFS= read -r url <&3; do
   waits="$waits$number "
 done 3<<<"$all"
 
-[ -n "$refusals$waits" ] || exit 0
-jq -n -r --arg refusals "$refusals" --arg waits "$waits" "$names"'
-  ($refusals | split("\n")[] | select(. != "") | split(" ") | "GitHub did not let me ask \(.[1]) again on #\(.[0]). Ask there yourself"),
-  ($waits | split(" ") | map(select(. != "") | "#" + .) | select(. != []) | "The question whether to ask for another review of \(names) waits in pefleet inbox")' || exit 1
-exit 20
+if [ -n "$waits" ]; then
+  ! is 'any(.[]; .ready)' <<<"$notes" || { notes=$(jq -c 'map_values(.ready = false)' <<<"$notes") || exit 1; save; }
+  jq -n -r --arg waits "$waits" "$names"'($waits | split(" ") | map(select(. != "") | "#" + .) | "The question whether to ask for another review of \(names) waits in pefleet inbox")' || exit 1
+  exit 20
+fi
+[ -z "$trouble" ] || later "$trouble"
+# pefleet passes on a 20 only once until there was a 0, and the question was one. So what GitHub has refused comes a look later.
+is 'any(.[]; .refused != [])' <<<"$notes" || exit 0
+if is 'all(.[]; .refused == [] or .ready)' <<<"$notes"; then
+  jq -r '.[] | .number as $n | .refused[] | "GitHub did not let me ask \(.) again on #\($n). Ask there yourself"' <<<"$notes" || exit 1
+  notes=$(jq -c 'map_values(.refused = [] | .ready = false)' <<<"$notes") || exit 1; save
+  exit 20
+fi
+notes=$(jq -c 'map_values(.ready = (.refused != []))' <<<"$notes") || exit 1; save

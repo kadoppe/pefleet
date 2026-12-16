@@ -24,8 +24,8 @@
 # the pull request stays open), late (the answer does not arrive, and the pull request is merged only after the next look).
 #
 # The mutation `again` asks the user for a review whose ID is that of a user in $STUB/gh-users.json, [{id, login}]. What
-# $STUB/gh-again says: the ID of one whom GitHub refuses, lost (they are asked, and the answer does not arrive) or odd (GitHub
-# has trouble of its own).
+# $STUB/gh-again says: the ID of one whom GitHub refuses, lost (they are asked, and the answer does not arrive), odd (GitHub has
+# trouble of its own) or limit (too many calls). With an ID behind one of these three, it is only so for that one.
 #
 # Reviews are in $STUB/gh-reviews.json, as an array for all pull requests. api prints them in pages of two, and adds one. If it
 # is pending and there is a pending one already, or if $STUB/gh-refuses exists, it refuses. Whether the real one allows only
@@ -155,7 +155,9 @@ reviewing() {
     next_of "$url" behind
   else
     how=$(cat "$STUB/gh-again" 2>/dev/null)
+    case "$how" in *" $user") how="${how% *}" ;; *" "*) how="" ;; esac
     case "$how" in
+      limit) out='{"errors":[{"type":"RATE_LIMIT","code":"graphql_rate_limit","message":"API rate limit exceeded"}]}' ;;
       "$user") out='{"data":{"requestReviews":null},"errors":[{"type":"UNPROCESSABLE"}]}' ;;
       odd) out='{"data":null,"errors":[{"message":"Something went wrong"}]}' ;;
       *)
