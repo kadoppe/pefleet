@@ -1056,7 +1056,7 @@
         }
       ]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {"a": {"set": {"status": "park", "park_reason": "timed out (5 min, agent status: idle)", "parked_at": 10000}}},
     "do": [
       {"log": "PARK a: timed out (5 min, agent status: idle)"},
@@ -1079,7 +1079,7 @@
         }
       ]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "unknown", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "unknown", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {
       "a": {"set": {"status": "park", "park_reason": "timed out (0 min, agent status: unknown)", "parked_at": 10000}}
     },
@@ -1192,7 +1192,7 @@
         }
       ]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {"a": {"set": {"status": "park", "park_reason": "timed out (5 min, agent status: idle)", "parked_at": 10000}}},
     "do": [
       {"log": "PARK a: timed out (5 min, agent status: idle)"},

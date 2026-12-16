@@ -157,9 +157,7 @@ struct Outage {
 
 impl Engine {
     pub fn new(settings: Settings) -> Self {
-        let store = Store {
-            path: settings.queue.clone(),
-        };
+        let store = settings.store();
         let home = settings.home.clone();
         let number = number_of(&home).ok();
         Engine {
@@ -591,6 +589,22 @@ impl Engine {
     pub fn show(&self, title: &str, body: &str, trusted: bool) {
         let own = self.settings.notifier();
         let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
+        if let Some(sandbox) = self.settings.sandbox()
+            && !own
+                .as_ref()
+                .is_some_and(|own| sandbox.names(own.path.as_ref()))
+        {
+            // Nobody who only tries something wants to disturb the person.
+            let line = entry(&format!("{title}: {body}").replace(['\n', '\r'], " "));
+            let path = sandbox.notifications();
+            let file = OpenOptions::new().create(true).append(true).open(&path);
+            let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+            if let Err(error) = written {
+                let why = format!("cannot write {}: {error}", path.display());
+                self.warn_unheard(why, "Notifications of a sandbox go there");
+            }
+            return;
+        }
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
             let limits = self.settings.limits();
             if let Err(why) = drivers::notify(own.as_ref(), &*terminal, &limits, title, body) {

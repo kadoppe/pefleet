@@ -33,7 +33,7 @@ const LAYERS: &[&[&str]] = &[
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
     &[
-        "cards", "conf", "files", "place", "project", "queues", "settings",
+        "cards", "conf", "files", "place", "project", "queues", "sandbox", "settings",
     ],
     // Facts: find out what the kernel asks for, without judging it
     &["checks", "extension", "facts", "request", "space"],
@@ -45,6 +45,7 @@ const LAYERS: &[&[&str]] = &[
         "daemon",
         "engine",
         "follow",
+        "issue_check",
         "launch",
         "own",
         "preview",

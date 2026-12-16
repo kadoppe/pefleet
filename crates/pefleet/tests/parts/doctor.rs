@@ -25,7 +25,7 @@ const TRUST: &str = "pefleet cannot tell whether this is fine, so look yourself:
 
 /// A repository in `repo`, an empty queue, and an empty directory `bin`, which comes first in the PATH
 fn scene() -> Stage {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     repository(&stage.dir.join("repo"));
     put(&stage, &json!([]));
     fs::create_dir(stage.dir.join("bin")).unwrap();
@@ -931,6 +931,31 @@ fn the_tracker_for_issues() {
     );
 }
 
+/// It is there from the start, so without a tracker nobody should hear of it.
+#[test]
+fn the_check_of_issues() {
+    let stage = scene();
+    write(&stage.home().join("extensions/mine"), "");
+    script(&stage.home().join("extensions/mine"), "#!/bin/bash\n");
+    let check = |tracker: &'static str, name: &'static str| {
+        let people = ("PEFLEET_TRACKER_PEOPLE", "x:1");
+        let set = [
+            ("PEFLEET_TRACKER", tracker),
+            people,
+            ("PEFLEET_ISSUE_CHECK", name),
+        ];
+        says(&stage, 0, &set)
+    };
+    let why = "PEFLEET_ISSUE_CHECK is no/where, but there is no such extension";
+    let text = check("mine", "no/where");
+    assert!(later(&text).contains(why), "{text}");
+    assert!(!check("", "no/where").contains("ISSUE_CHECK"));
+    for name in ["0", "", "mine"] {
+        let text = check("mine", name);
+        assert!(!text.contains("ISSUE_CHECK"), "{name}: {text}");
+    }
+}
+
 #[test]
 fn the_shipped_extensions_say_what_they_are_and_need() {
     let mut seen = 0;
@@ -950,6 +975,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Watcher: ",
                 "# A condition for a gate: ",
                 "# Tracker: ",
+                "# Check of an issue: ",
                 "# Follower: ",
                 "# For a person: ",
             ];
@@ -1036,7 +1062,7 @@ fn a_missing_terminal_that_is_only_there_for_notifications() {
 
 #[test]
 fn init_names_it() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let out = run(&stage, "herdr", &["init"], "").out;
     assert!(
         out.ends_with(": PEFLEET_HOME=DIR/home pefleet doctor\n"),
@@ -1239,7 +1265,7 @@ fn a_repository_that_does_not_answer() {
 
 #[test]
 fn the_repository_of_the_queue_does_not_answer() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     repository(&stage.dir);
     put(&stage, &json!([]));
     let settings = [

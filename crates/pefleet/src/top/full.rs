@@ -67,6 +67,8 @@ pub struct Look<'a> {
     pub colors: bool,
     /// What the terminal cannot show. Who draws something that another character would not do for has to look at it.
     pub signs: Signs,
+    /// Is this only somebody's trial?
+    pub sandbox: bool,
 }
 
 impl Look<'_> {
@@ -344,6 +346,9 @@ fn head_of_one(grid: &mut Grid, object: &Value, look: &Look, x: usize) -> usize 
 fn head(grid: &mut Grid, object: &Value, look: &Look) {
     let mut x = grid.put(1, 0, "▓▒░", GREEN);
     x = grid.put(x, 0, " pefleet ", block(GREEN));
+    if look.sandbox {
+        x = grid.put(x, 0, " SANDBOX ", block(AMBER));
+    }
     x = grid.put(x, 0, "░▒▓ ", GREEN);
     let several = object["queues"].as_array();
     x = match several {

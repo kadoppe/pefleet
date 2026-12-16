@@ -2,11 +2,15 @@ name: Idea
 description: Something that pefleet could do, or do better
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Only the first field is needed. The others help whoever does the work, which can be an agent that knows nothing but this text.
   - type: textarea
     id: problem
     attributes:
       label: What do you want to do, and what is in the way today?
-      description: This is public, so leave out names of private projects.
+      description: Say what happened, how often, and where you saw it. Numbers and output help. This is public, so leave out names of private projects.
     validations:
       required: true
   - type: textarea
@@ -14,3 +18,23 @@ body:
     attributes:
       label: What could pefleet do about it?
       description: Leave this empty if you have no idea yet.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: How can somebody check that it is done? One point per line, such as "`pefleet list` shows how old a goal is".
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of scope
+      description: What is near, and should not be part of this?
+  - type: textarea
+    id: decided
+    attributes:
+      label: Already decided
+      description: What is settled and need not be discussed again, and why?
+  - type: textarea
+    id: open
+    attributes:
+      label: Open questions
+      description: What does a design have to answer first?

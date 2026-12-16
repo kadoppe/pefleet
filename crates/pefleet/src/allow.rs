@@ -207,6 +207,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         _ => return told("usage: allow [VERSION]"),
     };
     let settings = &engine.settings;
+    if let Some(sandbox) = settings.sandbox() {
+        sandbox.need("the project", &settings.cwd)?;
+        settings.need_repository_inside(&settings.git_for_project(), &settings.cwd)?;
+    }
     // What cannot be read is as good as nothing. Then everything is shown.
     let record = Allowed::read(&settings.home).unwrap_or_else(|why| {
         complain(&format!("pefleet: {why}"));

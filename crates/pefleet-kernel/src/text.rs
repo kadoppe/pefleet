@@ -3,6 +3,8 @@
 pub const STALL_IDLE: &str = "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format.";
 pub const STALL_WORKING: &str = "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format.";
 pub const CARRY_ON: &str = "Carry on from where you stopped.";
+/// After a usage limit has stopped the worker in the middle of its work
+pub const AFTER_LIMIT: &str = "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done.";
 
 /// Why a worker cannot go on that sits at a dialog
 pub const AT_DIALOG: &str = "the agent is waiting for an approval or an answer";
