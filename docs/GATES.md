@@ -24,6 +24,7 @@ pefleet reject search - < review.txt
 
 - Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
 - **With `--tell`, the gate opens at once,** and the text becomes a part of the request for the next step that has a worker. If another gate comes before that step, the text waits until that one has opened too. The answer names the step. If no such step follows, nobody would read the text, so pefleet refuses and approves nothing.
+- The text stands [near the end of the request](PIPELINES.md#what-a-worker-reads), as additional instructions, and counts over the goal, the step, the rules and feedback. It can also allow a push in a step without `push`, if it says so in so many words. Feedback from `reject` cannot.
 - The text is no condition, and nothing checks whether the worker has followed it. If you want to see the result before the goal goes on, use `reject`.
 - **Before a step that [lands the work](PIPELINES.md#landing-on-the-trunk), use `reject --to impl` if the code has to change.** With `--tell`, the worker would make the change while it lands, and `trunk/land` then parks the goal so that you look again. Until you have, no other goal lands.
 - `--prompt-file FILE` takes the text [from a file](REFERENCE.md#a-text-from-a-file).

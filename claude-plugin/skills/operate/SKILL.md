@@ -162,7 +162,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 ## Not without being told
 
 - approve a goal, `accept` one that a check has left to a person, or mark one as `done`
-- push, publish, or comment on or change a pull request. Merge only [what the person has named](#merge-what-the-person-has-named)
+- push, publish, or comment on or change a pull request. That includes telling a worker to, with `continue` or `approve --tell`: newer versions let such a text allow a push. Merge only [what the person has named](#merge-what-the-person-has-named)
 - answer a permission or trust dialog, or give workers more permissions
 - stop or close what you did not start: daemons, workers, sessions, other programs
 - remove goals or worktrees, or edit `queue.json`. If `pefleet help` lists `rm <id> [--keep]`, `rm` also closes the worker and removes its worktree

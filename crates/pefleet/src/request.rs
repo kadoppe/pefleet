@@ -85,12 +85,25 @@ impl Requests<'_> {
 
     /// The same text in parts, each with the layer that it belongs to. This writes nothing.
     pub fn parts(&self, goal: &Goal, what: What, text: &str) -> Result<Vec<Part>, String> {
+        // Only here do a person's own words come in, so a heading like this one in any other text allows nothing.
+        let told = match what {
+            What::Step | What::ResumedStep => !text.is_empty(),
+            // Without any, the kernel sends words of its own.
+            What::CarryOn => !goal.pending_instructions().is_empty(),
+            What::Nudge | What::DeclareAgain | What::Fix | What::Errand => false,
+        };
+        let instructions = || {
+            [
+                Part::frame("--- Additional instructions ---\n"),
+                Part::new(Layer::Instructions, text),
+            ]
+        };
         let mut parts = vec![Part::frame(format!("{FIRST_LINE}\n\n"))];
         match what {
             // The kernel's own words, which begin with a letter
             What::Nudge => return Ok(vec![Part::frame(text)]),
-            What::CarryOn => parts.push(Part::new(Layer::Instructions, text)),
-            What::DeclareAgain => parts.push(Part::frame(text)),
+            What::CarryOn if told => parts.extend(instructions()),
+            What::CarryOn | What::DeclareAgain => parts.push(Part::frame(text)),
             What::Fix => parts.push(Part::new(Layer::Found, text)),
             What::Errand if goal.writes_card() => parts.extend(self.card_parts(goal)?),
             What::Errand => {
@@ -100,16 +113,17 @@ impl Requests<'_> {
             }
             What::Step | What::ResumedStep => {
                 parts.extend(self.step_parts(goal)?);
-                if !text.is_empty() {
-                    parts.push(Part::frame("\n\n--- Additional instructions ---\n"));
-                    parts.push(Part::new(Layer::Instructions, text));
+                if told {
+                    parts.push(Part::frame("\n\n"));
+                    parts.extend(instructions());
                 }
             }
         }
         if let Some(last) = parts.last_mut() {
             last.text += "\n\n";
         }
-        parts.push(Part::new(Layer::GroundRules, self.ground_rules(goal)?));
+        let rules = self.ground_rules(goal, what, told)?;
+        parts.push(Part::new(Layer::GroundRules, rules));
         trim_end(&mut parts);
         Ok(tidied(parts))
     }
@@ -396,12 +410,24 @@ impl Requests<'_> {
         Ok(text.trim_end_matches('\n').into())
     }
 
-    /// The token changes with every attempt, so a declaration from an earlier one does not count.
-    fn ground_rules(&self, goal: &Goal) -> Result<String, String> {
+    /// The token changes with every attempt, so a declaration from an earlier one does not count. `told` says that the
+    /// request has additional instructions.
+    fn ground_rules(&self, goal: &Goal, request: What, told: bool) -> Result<String, String> {
         let (id, token) = (goal.id(), raw(goal.get("token")));
         let duty = goal.duty();
+        let mut wins = String::from(
+            "- These ground rules count above everything else in this request. What they only allow, another part can still forbid.",
+        );
+        if matches!(request, What::Step | What::ResumedStep) {
+            wins += " Where other parts contradict each other, the later one counts.";
+            if goal.has_steps() {
+                wins +=
+                    " The goal says what is wanted, and the step says which part of it to do now.";
+            }
+        }
         let mut lines = vec![
             "--- Ground rules (from the orchestrator) ---".to_string(),
+            wins,
             format!(
                 "- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `{DONE_MARK}`, a colon and a space, then `{id}` and `{token}` separated by a space. Write it as plain text without backticks."
             ),
@@ -424,6 +450,13 @@ impl Requests<'_> {
                     .into(),
             );
         }
+        let pushing = if duty.push {
+            format!("You may push, but push only what this {what} asks for.")
+        } else if told {
+            "Do not push, unless the additional instructions ask for it in so many words.".into()
+        } else {
+            "Do not push.".into()
+        };
         if goal.writes_card() && goal.text("worktree").is_some() {
             let branch = goal.text("branch").unwrap_or_default();
             lines.push(format!(
@@ -470,18 +503,15 @@ impl Requests<'_> {
                     }
                 }
             }
-            rule += &if duty.push {
-                format!(" You may push, but push only what this {what} asks for.")
-            } else {
-                " Do not push.".into()
-            };
-            lines.push(rule + " Do not remove the worktree.");
+            lines.push(format!("{rule} {pushing} Do not remove the worktree."));
             if self.settings.require_commit {
                 lines.push(
                     "- The work does not count as finished while there are uncommitted changes."
                         .into(),
                 );
             }
+        } else {
+            lines.push(format!("- {pushing}"));
         }
         if let Some(gate) = goal.next_gate() {
             lines.push(self.gate_rule(goal, &gate));
