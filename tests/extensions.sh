@@ -181,6 +181,74 @@ test_split_check_with_a_branch_named_like_a_directory() {
   OUT=$(cd "$WT/a" && PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BASE="" PEFLEET_GOAL_BRANCH=sub "$ROOT/extensions/split/check" 2>&1); RC=$?; answers 0
 }
 
+test_split_parts() {
+  goal_with_work
+  run_ext split/parts; answers 0; eq "" "$OUT" "without a split"
+  two_segments; run_ext split/parts; answers 0
+  eq "one pefleet/a-1 $BASE $(tip pefleet/a-1),two pefleet/a-2 $(tip pefleet/a-1) $(tip pefleet/a-2)" \
+    "$(jq -r '"\(.name) \(.branch) \(.from) \(.to)"' <<<"$OUT" | paste -sd , -)" "each part with its own change"
+  # The first one is merged, and later its branch is gone.
+  git merge -q --no-ff -m merge pefleet/a-1; run_ext split/parts; answers 0; eq two "$(jq -r .name <<<"$OUT")" "what is merged"
+  segments "$(segment one pefleet/a-9 main)" "$(segment two pefleet/a-2 main)"
+  run_ext split/parts; answers 0; eq two "$(jq -r .name <<<"$OUT")" "a branch that is gone"
+  segments "$(segment two pefleet/a-2 nowhere)"; run_ext split/parts; answers 1 "no branch nowhere"
+  segments '{"name": "x"}'; run_ext split/parts; answers 1 "does not say which parts"
+  echo '{' > "$S/segments.json"; run_ext split/parts; answers 1 "does not say which parts"
+}
+
+# A review of the goal a in crit, which is tests/fake-crit. $1: what the person does there, $2...: the files, or else the change
+review_in_crit() {
+  mkdir -p "$T/crit"; ln -sf "$ROOT/tests/fake-crit" "$T/crit/crit"; rm -f "$T/address"
+  printf '#!/bin/bash\n%s\n' "$1" > "$STUB/crit-person"; chmod +x "$STUB/crit-person"
+  local from="" to="" files=""
+  if [ $# -gt 1 ]; then files=$(printf '%s\n' "${@:2}"); else from=$BASE to=$(tip pefleet/a); fi
+  PATH="$T/crit:$PATH" PEFLEET_SHOW_FROM="$from" PEFLEET_SHOW_TO="$to" PEFLEET_SHOW_FILES="$files" PEFLEET_SHOW_ADDRESS="$T/address" \
+    run_ext review/crit
+}
+crit_has_ended() { within 5 no_server || fail "the server of crit still runs"; }
+no_server() { ! kill -0 "$(cat "$STUB/crit-server")" 2>/dev/null; }
+within() { local tries=0; until "${@:2}"; do [ "$tries" -lt $(($1 * 10)) ] || return 1; sleep 0.1; tries=$((tries + 1)); done; }
+
+test_review_in_crit() {
+  goal_with_work; review_in_crit "echo finish"; answers 0
+  eq "http://localhost:50195" "$(cat "$T/address")" "the address"; crit_has_ended
+  has "$(cat "$STUB/crit-calls.log")" "$WT/a: --no-ignore --range $BASE..$(tip pefleet/a)"
+  jq -n --arg commit "$(tip pefleet/a)" '[
+    {scope: "review", start_line: 0, end_line: 0, body: "Mostly fine", head_sha: $commit},
+    {scope: "file", path: "my notes.txt", start_line: 0, end_line: 0, body: "Needed?", head_sha: $commit},
+    {scope: "line", path: "one.txt", start_line: 2, end_line: 4, head_sha: $commit, body: "Too long.\r\nSplit it",
+     replies: [{author: "b", body: "I agree"}]},
+    {scope: "line", path: "one.txt", start_line: 7, end_line: 7, side: "old", quote: "old name", body: "Why?", head_sha: "3f2a"}]' \
+    > "$STUB/crit-comments.json"
+  review_in_crit "echo finish"; answers 10 "- In general: Mostly fine
+- my notes.txt: Needed?
+- one.txt:2-4: Too long.
+  Split it
+  Reply: I agree
+- one.txt:7 (in the old version) (in commit 3f2a): about \"old name\": Why?"; crit_has_ended
+  # These have comments too, but nobody has finished the review.
+  review_in_crit "echo stop"; answers 1 "crit was stopped before you finished the review"
+  review_in_crit "echo leave"; answers 1 "crit has ended without a decision"
+  # Without the line that names the session, comments could not be found.
+  echo '{"quiet": true}' > "$STUB/crit-config.json"; review_in_crit "echo finish"; answers 1 'has "quiet"'
+}
+
+test_review_in_crit_of_files() {
+  goal_with_work; echo plan > "$S/my design.md"
+  jq -n --arg path "$S/my design.md" '[{scope: "line", path: $path, start_line: 1, end_line: 1, body: "Which?"}]' > "$STUB/crit-comments.json"
+  review_in_crit "echo finish" "$S/my design.md"; answers 10 "- $S/my design.md:1: Which?"
+  has "$(cat "$STUB/crit-calls.log")" "--no-ignore $S/my design.md"; crit_has_ended
+}
+
+test_review_in_crit_that_nobody_needs_any_more() {
+  goal_with_work; review_in_crit "echo finish"; answers 0; crit_has_ended
+  printf '#!/bin/bash\nexec sleep 30\n' > "$STUB/crit-person"; rm "$T/address"
+  ( cd "$WT/a" && PATH="$T/crit:$PATH" PEFLEET_GOAL_STATE="$S" PEFLEET_SHOW_FROM="$BASE" PEFLEET_SHOW_TO="$(tip pefleet/a)" \
+    PEFLEET_SHOW_FILES="" PEFLEET_SHOW_ADDRESS="$T/address" exec "$ROOT/extensions/review/crit" ) > "$T/said" 2>&1 &
+  within 10 test -s "$T/address" || fail "there is no address"
+  kill $!; wait $!; RC=$?; OUT=$(cat "$T/said"); answers 1 "ended before you finished"; crit_has_ended
+}
+
 test_github_pr_check_after_a_merge() {
   goal_with_work; pull pefleet/a 1 MERGED; run_ext github/pr; answers 0
   ( cd "$WT/a" && git commit -q --allow-empty -m more ); run_ext github/pr; answers 10 "was merged without"

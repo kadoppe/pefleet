@@ -140,6 +140,12 @@ Rounds say `write_card` for such a goal, with `has_card` if nobody needs one any
 `tried_at` of a wish is when a round could first not reach the worker. `card_failed` says when and why there will be no card, until somebody asks again or the goal leaves the gate. If an errand has failed, its `commit` is there too, until a round has said with `card_left` where the branch is now.
 A wish that waits for room, or for another errand, loses its `tried_at`.
 
+## `questions.json`
+
+This file is about a question to the worker of a goal at a gate. `ask_worker` puts `question_wish` on the goal, with the `text` and the time in `at`. With a `stop`, it comes from `inbox` and counts only there.
+Rounds say `put_question` for such a goal. The wish becomes an errand with `"kind": "question"`, whose `text` is the question. All else is as with the card: `tried_at`, `commit`, and `question_failed`, which also has the `text`.
+`card_left` is for both. Its `kind` says which of the two failures is meant, and without it, it is the one of the card. A question goes before a card that is wished for at the same time.
+
 ## Refusals
 
 | `kind` | Meaning | Also given |

@@ -1,10 +1,11 @@
 #!/bin/bash
-# Stand-in for crit, a review tool, as far as examples/crit-adapter.sh uses it. It says what crit 0.25.1 says.
+# Stand-in for crit, a review tool, as far as extensions/review/crit uses it. It says what crit 0.25.1 says.
 # Calls go to $STUB/crit-calls.log, each with the directory in which it was made.
 # $STUB/crit-person is run in place of the person who looks at the review. The last line that it prints says how that ends:
 #   finish   "Finish review" in the browser. It is an approval if no comment is open
 #   stop     somebody has stopped the server, for example with crit stop
 #   leave    crit itself is told to end, as with Ctrl-C
+# If crit gets SIGTERM before that, it ends the server that it has started.
 # The open comments are in $STUB/crit-comments.json, in the form of "crit comments --json".
 # $STUB/crit-config.json is the configuration. $STUB/crit-server has the PID of the server while there is one.
 echo "$PWD: $*" >> "$STUB/crit-calls.log"
@@ -13,9 +14,9 @@ session=2a8eebe2edaa
 server() { cat "$STUB/crit-server" 2>/dev/null; }
 runs() { kill -0 "$(server)" 2>/dev/null; }
 start() {
-  sleep 60 >/dev/null 2>&1 &
-  echo $! > "$STUB/crit-server"
-  echo "Started crit daemon at http://localhost:50195 (session $session, PID $!)" >&2
+  # In a group of its own, as the real one is, so that whoever ends the group of crit does not end it
+  ( set -m; sleep 60 >/dev/null 2>&1 & echo $! > "$STUB/crit-server" )
+  echo "Started crit daemon at http://localhost:50195 (session $session, PID $(server))" >&2
 }
 known() {  # known <range>: both ends are commits
   local commit
@@ -53,11 +54,19 @@ case "$1" in
       *) echo "unknown: $*" >&2; exit 1 ;;
     esac ;;
   --no-ignore)
-    [ "$2" = --range ] || { echo "unknown: $*" >&2; exit 1; }
-    known "$3"
-    cat "$STUB/crit-stories/$3" > "$STUB/crit-shown" 2>/dev/null
-    if runs; then echo "Connected to crit daemon at http://localhost:50195 (session $session)" >&2; else start; fi
-    case "$("$STUB/crit-person" | tail -n 1)" in
+    if [ "$2" = --range ]; then
+      known "$3"
+      cat "$STUB/crit-stories/$3" > "$STUB/crit-shown" 2>/dev/null
+    else
+      for file in "${@:2}"; do [ -f "$file" ] || { echo "no such file: $file" >&2; exit 1; }; done
+    fi
+    own=""
+    if runs; then echo "Connected to crit daemon at http://localhost:50195 (session $session)" >&2; else start; own=1; fi
+    trap 'kill "$person" 2>/dev/null; [ -z "$own" ] || kill "$(server)"; echo "approved: false" >&2; exit 0' TERM
+    "$STUB/crit-person" > "$STUB/crit-end" & person=$!
+    wait "$person"
+    trap - TERM
+    case "$(tail -n 1 "$STUB/crit-end")" in
       finish)
         if [ "$(jq length "$comments")" = 0 ]; then
           kill "$(server)"

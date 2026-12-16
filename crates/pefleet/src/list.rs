@@ -6,7 +6,7 @@ use pefleet_kernel::follow::{self, Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, one_line, waiting_for};
 use pefleet_kernel::waits::{Wait, in_words};
-use pefleet_kernel::{AtGate, ForPerson, ForWhat, Goal, Queue, Status, Time};
+use pefleet_kernel::{AtGate, ForPerson, ForWhat, Goal, Queue, Reading, Status, Time};
 
 use crate::drivers::Presence;
 use crate::facts;
@@ -204,8 +204,8 @@ fn note(
             if let Some(reason) = why_not_opened(goal) {
                 note += &format!(" ({reason})");
             }
-            for card in card_notes(goal, now) {
-                note += &format!("; {card}");
+            for note_of_errand in reading_notes(goal, now) {
+                note += &format!("; {note_of_errand}");
             }
             for watch in watch_notes(settings, queue, goal, now) {
                 note += &format!("; {watch}");
@@ -465,27 +465,32 @@ fn why_not_opened(goal: &Goal) -> Option<String> {
     (reason != goal.warned() && Some(&reason) != goal.look_again().as_ref()).then_some(reason)
 }
 
-/// What there is to say about the card that somebody has asked the worker for
-fn card_notes(goal: &Goal, now: Time) -> Vec<String> {
-    if goal.writes_card() {
-        let note = match goal.errand_launching() {
-            true => "a new worker starts to write the card",
-            false => "its worker writes the card",
-        };
-        let mut notes = vec![note.to_string()];
+/// What there is to say about the card and the answer that somebody has asked the worker for
+fn reading_notes(goal: &Goal, now: Time) -> Vec<String> {
+    let current = match (goal.reading(), goal.errand_launching()) {
+        (None, _) => None,
+        (Some(Reading::Card), true) => Some("a new worker starts to write the card"),
+        (Some(Reading::Card), false) => Some("its worker writes the card"),
+        (Some(Reading::Question), true) => Some("a new worker starts to answer a question"),
+        (Some(Reading::Question), false) => Some("its worker answers a question"),
+    };
+    let mut notes: Vec<String> = current.into_iter().map(String::from).collect();
+    if current.is_some() {
         notes.extend(starts_again(goal, now));
         notes.extend(dialog(goal, now));
         notes.extend(goal.usage_limit().map(|limit| limit.in_words(now)));
-        return notes;
+    }
+    if goal.question_wished().is_some() {
+        notes.push("its worker was asked a question".into());
+    } else if let Some((_, why)) = goal.question_failure() {
+        notes.push(format!("its worker gave no answer: {why}"));
     }
     if goal.card_wished().is_some() {
-        return vec!["a card was asked for".into()];
+        notes.push("a card was asked for".into());
+    } else if let Some((_, why)) = goal.card_failure().filter(|_| !goal.writes_card()) {
+        notes.push(format!("its worker wrote no card: {why}"));
     }
-    let failure = goal.card_failure();
-    failure
-        .map(|(_, why)| format!("its worker wrote no card: {why}"))
-        .into_iter()
-        .collect()
+    notes
 }
 
 /// What there is to say about a goal that watchers look after

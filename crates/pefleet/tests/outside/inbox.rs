@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
-use crate::common::{root, write};
+use crate::common::{read, root, script, write};
 use crate::follow::{at_gate, at_gate_watched_by, says};
 use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbox, under_test};
 
@@ -147,13 +148,17 @@ pub fn answer_in_the_file(s: &Scene) {
 
 /// The worker does exactly what its request says, with texts of its own, and needs no permission for it.
 fn do_as_the_request_says(s: &Scene, tip: &str) -> String {
-    let command = card_command(s);
-    // It may run what begins like this, and nothing else.
+    may_call(s, &card_command(s));
+    write_as_the_request_says(s, tip)
+}
+
+/// The worker may run what begins like this, and nothing else.
+#[track_caller]
+fn may_call(s: &Scene, command: &str) {
     let (allowed, _) = command.trim().split_once(" --goal ").unwrap();
     let launch = format!("--allowedTools=Bash({allowed}:*)");
     let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
     assert!(calls.contains(&launch), "no {launch} in\n{calls}");
-    write_as_the_request_says(s, tip)
 }
 
 fn card_command(s: &Scene) -> String {
@@ -165,12 +170,99 @@ fn card_command(s: &Scene) -> String {
 
 /// The same on every terminal
 pub fn write_as_the_request_says(s: &Scene, tip: &str) -> String {
+    write_with(s, tip, "")
+}
+
+/// `before` is what the shell of the worker does first.
+fn write_with(s: &Scene, tip: &str, before: &str) -> String {
     let command = card_command(s).replace("SHA", tip).replace(
         "title: the question, on one line of at most 100 characters",
         &format!("title: {TITLE}"),
     );
     // A worker does not get the variable. The request has to say it.
-    s.run_script(&format!("unset PEFLEET_SANDBOX\n{command}"), &[])
+    s.run_script(&format!("unset PEFLEET_SANDBOX\n{before}\n{command}"), &[])
+}
+
+/// An older pefleet, which does not know the form of the card that the request asks for, and `PATH`s with it and with the
+/// one under test
+struct Installed {
+    older: String,
+    own: String,
+    rest: String,
+}
+
+impl Installed {
+    fn new(s: &Scene) -> Installed {
+        let dir = |name: &str| s.stage.dir.join(name);
+        let older = "#!/bin/bash\necho \"$*\" >> \"$STUB/older-calls\"\necho 'pefleet: the card is not JSON' >&2\nexit 1";
+        for name in ["older", "own"] {
+            fs::create_dir(dir(name)).unwrap();
+        }
+        script(&dir("older/pefleet"), older);
+        symlink(under_test(), dir("own/pefleet")).unwrap();
+        let text = |name| dir(name).to_str().unwrap().to_string();
+        Installed {
+            older: text("older"),
+            own: text("own"),
+            rest: format!(
+                "{}:{}",
+                s.stage.agents().display(),
+                s.stage.path_without_pefleet()
+            ),
+        }
+    }
+
+    fn path(&self, dirs: &[&String]) -> String {
+        let dirs = dirs.iter().map(|dir| format!("{dir}:"));
+        dirs.collect::<String>() + &self.rest
+    }
+}
+
+/// The terminal and the shell of the worker decide what comes first in its `PATH`, and pefleet does not see that.
+#[test]
+fn a_worker_reaches_the_pefleet_that_asks_it_whatever_else_is_installed() {
+    for order in ["none", "older", "older own", "own older"] {
+        play_on_one_terminal(|s| {
+            let installed = Installed::new(s);
+            let dirs = order.split_whitespace().filter(|_| order != "none");
+            let dirs = dirs.map(|name| match name {
+                "own" => &installed.own,
+                _ => &installed.older,
+            });
+            s.set("PATH", &installed.path(&dirs.collect::<Vec<_>>()));
+            let tip = worker_before_gate(s);
+            may_call(s, &card_command(s));
+            let older = &installed.older;
+            let said = write_with(s, &tip, &format!("export PATH='{older}':\"$PATH\""));
+            assert!(said.contains("is ready for the gate look"), "{said}");
+            let calls = s.stage.stub.join("older-calls");
+            assert!(!calls.exists(), "{order}: {}", read(&calls));
+        });
+    }
+}
+
+#[test]
+fn the_request_stays_short_if_only_this_pefleet_is_in_the_path() {
+    play_on_one_terminal(|s| {
+        let installed = Installed::new(s);
+        s.set("PATH", &installed.path(&[&installed.own]));
+        worker_before_gate(s);
+        let command = card_command(s);
+        assert!(command.contains(" pefleet card --goal "), "{command}");
+        may_call(s, &command);
+
+        // Another one is installed while the worker lives. It has the permission for the path from its start.
+        s.finish("search");
+        s.run("tick");
+        s.set("PATH", &installed.path(&[&installed.older, &installed.own]));
+        s.behave("search", "working");
+        s.run("reject search 'Again'");
+        s.run("tick");
+        assert_eq!(s.opened(), 1);
+        let command = card_command(s);
+        assert!(command.contains("/pefleet card --goal "), "{command}");
+        may_call(s, &command);
+    });
 }
 
 #[test]
@@ -356,12 +448,12 @@ fn view_with_question(s: &Scene) -> (Pty, Daemon) {
 }
 
 /// Send this in one piece.
-fn send(view: &mut Pty, keys: &str) {
+pub fn send(view: &mut Pty, keys: &str) {
     view.keys.write_all(keys.as_bytes()).unwrap();
 }
 
 /// Send this once a person could have seen what the keys are for now.
-fn send_later(view: &mut Pty, keys: &str) {
+pub fn send_later(view: &mut Pty, keys: &str) {
     thread::sleep(Duration::from_millis(500));
     send(view, keys);
 }
@@ -651,6 +743,14 @@ fn a_worker_may_still_write_its_card_if_the_home_is_named_in_another_way() {
     for named_first in [true, false] {
         play_outside_of_a_sandbox(|s| {
             s.repository();
+            s.set(
+                "PATH",
+                &format!(
+                    "{}:{}",
+                    s.stage.agents().display(),
+                    s.stage.path_without_pefleet()
+                ),
+            );
             let home = s.dir().join(".pefleet");
             let name = |named: bool| if named { home.to_str().unwrap() } else { "" };
             s.set("PEFLEET_HOME", name(named_first));
@@ -671,7 +771,8 @@ fn a_worker_may_still_write_its_card_if_the_home_is_named_in_another_way() {
                 .lines()
                 .find(|line| line.contains("pefleet card --goal "));
             let (command, _) = line.unwrap().split_once(" --goal ").unwrap();
-            assert_eq!(command == "pefleet card", named_first);
+            assert!(command.ends_with("/pefleet card"), "{command}");
+            assert_eq!(!command.contains("PEFLEET_HOME="), named_first);
             let calls = fs::read_to_string(s.stage.stub.join("calls.log")).unwrap();
             assert!(
                 calls.contains(&format!("--allowedTools=Bash({command}:*)")),

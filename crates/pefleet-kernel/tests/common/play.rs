@@ -526,8 +526,17 @@ impl Player {
                 }
                 _ => {}
             }
-            let blocked = !self.queue.card_blockers(goal, &self.config).is_empty();
+            let blocked = !self.queue.reading_blockers(goal, &self.config).is_empty();
             let asking = goal.asks_conditions() || goal.has_errand();
+            if goal.question_wished().is_some() && !asking && !blocked {
+                can.push(Event::PutQuestion {
+                    goal: id.clone(),
+                    seen: seen.clone(),
+                    facts: facts.clone(),
+                    token: token.clone(),
+                    sender: 1,
+                });
+            }
             if goal.card_wished().is_some() && !asking && !blocked {
                 can.push(Event::WriteCard {
                     goal: id.clone(),
@@ -687,12 +696,19 @@ impl Player {
                 facts,
             });
         }
-        let left = self.queue.goals().iter().find(|goal| goal.card_left_work());
-        if let Some((goal, seen)) = left.map(|goal| (goal.id().to_string(), goal.stamp()))
+        let kinds = |goal: &Goal| Reading::ALL.into_iter().find(|it| goal.has_left_work(*it));
+        let mut left = self.queue.goals().iter();
+        let left = left.find_map(|goal| Some((goal.id().to_string(), goal.stamp(), kinds(goal)?)));
+        if let Some((goal, seen, kind)) = left
             && self.rng.chance(90)
         {
             let commit = self.commit();
-            return Some(Event::CardLeft { goal, seen, commit });
+            return Some(Event::CardLeft {
+                goal,
+                seen,
+                kind,
+                commit,
+            });
         }
         let goal = self.any_goal()?;
         let (seen, token, facts) = (goal.stamp(), self.token(), Facts::default());
@@ -728,6 +744,13 @@ impl Player {
                     arrived: None,
                 }
             }
+            _ if goal.question_wished().is_some() && self.rng.chance(60) => Event::PutQuestion {
+                goal: id,
+                seen,
+                facts,
+                token,
+                sender: 1,
+            },
             _ if goal.card_wished().is_some() && self.rng.chance(60) => Event::WriteCard {
                 goal: id,
                 seen,
@@ -831,6 +854,28 @@ impl Player {
                 goal: id,
                 seen: Some(goal.stamp()),
                 again: self.rng.chance(50),
+            });
+        }
+        if matches!(goal.status(), Status::Gate { .. }) && self.rng.chance(15) {
+            let is_verdict = self.rng.chance(30);
+            let stop = Stop {
+                gate: goal.cur_step()?.name(),
+                since: goal.get("gate_since").clone(),
+                commit: None,
+            };
+            let by = match is_verdict {
+                true => Origin {
+                    source: "inbox".into(),
+                    via: "verdict:x.json".into(),
+                },
+                false => by,
+            };
+            return Some(Event::AskWorker {
+                goal: id,
+                seen: (!is_verdict).then(|| goal.stamp()),
+                text: "why is it like that?".into(),
+                by,
+                stop: is_verdict.then_some(stop),
             });
         }
         Some(match goal.status() {
@@ -1171,6 +1216,7 @@ impl Player {
         | Event::Look { facts, .. }
         | Event::WatchAnswered { facts, .. }
         | Event::WriteCard { facts, .. }
+        | Event::PutQuestion { facts, .. }
         | Event::StartCheck { facts, .. }
         | Event::AskConditions { facts, .. }
         | Event::CheckAnswered { facts, .. }
@@ -1182,8 +1228,10 @@ impl Player {
             Need::Worker if self.good => facts.worker = Some(Worker::Idle),
             // At a gate, the worker waits for long, and gets lost more often than while it works.
             Need::Worker
-                if matches!(event_kind, "look" | "watch_answered" | "write_card")
-                    && self.rng.chance(40) =>
+                if matches!(
+                    event_kind,
+                    "look" | "watch_answered" | "write_card" | "put_question"
+                ) && self.rng.chance(40) =>
             {
                 facts.worker = Some(Worker::Gone);
             }

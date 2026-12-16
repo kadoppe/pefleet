@@ -185,6 +185,8 @@ A `git pull` would do this in one step, and a daemon that runs would use program
 
 For a whole team, copy the files into `.pefleet-project/extensions/`, also those that you have written yourself, and commit them. Copy only the files: the `.git` of a clone would make a submodule out of it, and `allow` refuses that. Delete them from your own `.pefleet`, because [yours win](TEAM.md#what-wins). Then everybody sees each change with [`pefleet allow`](TEAM.md#sharing-with-a-team) before it counts.
 
+A [review tool](GATES.md#connecting-another-tool), in which a person comments on the work at a gate, is an extension too, with variables and exit codes of its own.
+
 ## Examples to read
 
 These come with pefleet, in [`extensions/`](../extensions). Read them in this order:
@@ -326,7 +328,7 @@ echo "Your branch conflicts with origin/main. Merge origin/main into it and reso
 exit 10
 ```
 
-While the worker is on an errand from a watcher (one for [a card](OPERATING.md#asking-the-worker-for-a-card) changes nothing, so it needs no commit, runs no `watch_checks` and holds no resources):
+While the worker is on an errand from a watcher (one for [a card](OPERATING.md#asking-the-worker-for-a-card) or [a question](GATES.md#asking-the-worker-something) changes nothing, so it needs no commit, runs no `watch_checks` and holds no resources):
 
 - The goal stays at its gate, or done. `list` shows the errand.
 - The errand is complete under the same conditions as a step: a declaration, everything committed, and the right branch. Then the `watch_checks` run, with one chance to fix each. The worker may push and switch branches if an earlier step was allowed to. [What a worker reads](PIPELINES.md#what-a-worker-reads) says what else is in the request. The timeout is that of the goal.

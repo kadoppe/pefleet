@@ -39,6 +39,8 @@ use serde_json::Value;
 
 /// The check of issues that comes with pefleet
 pub const ISSUE_CHECK: &str = "issue/form";
+/// The extension that knows the parts of a goal that was split, so that a person can review each by itself
+pub const REVIEW_PARTS: &str = "split/parts";
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
@@ -51,6 +53,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_CARD_LANGUAGE", ""),
     ("PEFLEET_CARD_CHECK", ""),
+    ("PEFLEET_REVIEW_TOOL", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_MIN_FREE_GB", "5"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -174,7 +177,19 @@ fn lasting(executable: &Path, dir: &Path) -> PathBuf {
     let found = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&found).map(|place| place.join("pefleet"));
     let mut paths = called.into_iter().chain(found).map(|path| dir.join(path));
-    paths.find(same).unwrap_or_else(|| executable.into())
+    let path = paths.find(same).unwrap_or_else(|| executable.into());
+    // A worker has the permission for one spelling of it, however the next process is called.
+    Some(logical(&path)).filter(same).unwrap_or(path)
+}
+
+/// What the name `pefleet` leads to in the `PATH`
+#[derive(Debug, PartialEq, Eq)]
+pub enum ByName {
+    /// Only to this pefleet
+    This,
+    /// Also or only to another one, such as this
+    Another(PathBuf),
+    Nothing,
 }
 
 pub struct Loaded {
@@ -793,6 +808,18 @@ impl Settings {
         format!("cd {} && {env}{place}pefleet", quoted(&self.cwd))
     }
 
+    /// What somebody finds who calls `pefleet`. Workers can have the same directories in another order, because the
+    /// terminal and the files of their shell have a say in it. So another one counts wherever it is. What only they have
+    /// in their `PATH`, nobody can know here.
+    pub fn by_name(&self) -> ByName {
+        let mut found = Program::new("pefleet").all().peekable();
+        if found.peek().is_none() {
+            return ByName::Nothing;
+        }
+        let another = found.find(|path| !is_same(path, &self.executable));
+        another.map_or(ByName::This, ByName::Another)
+    }
+
     /// `PEFLEET_HOME` as it was given, absolute
     pub fn given_home(&self) -> Option<&Path> {
         self.given_home.as_deref()
@@ -832,6 +859,11 @@ impl Settings {
     /// The extension that looks at the text of a card before it is stored. Empty if there is none
     pub fn card_check(&self) -> String {
         Values(&self.values).text("PEFLEET_CARD_CHECK")
+    }
+
+    /// The extension that opens the review tool of the person. Empty if there is none
+    pub fn review_tool(&self) -> String {
+        Values(&self.values).text("PEFLEET_REVIEW_TOOL")
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a

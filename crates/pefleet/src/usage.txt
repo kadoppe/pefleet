@@ -4,8 +4,8 @@ Usage: pefleet <command> [arguments]
   init                     create an empty queue.json
   add <id> <prompt> [...]  add a goal. Options:
                              --prompt-file FILE  read the prompt from a file, in place of <prompt>. With - as FILE,
-                                                 read the standard input. adopt, change, approve, reject and
-                                                 continue have this option too, for the text that they take
+                                                 read the standard input. adopt, change, approve, ask, reject
+                                                 and continue have this option too, for the text that they take
                              --after a,b@STEP    wait for goal a, and for b to reach STEP
                              --resources r,s     never run together with goals that use r or s
                              --steps-file JSON   steps and gates
@@ -87,7 +87,8 @@ Usage: pefleet <command> [arguments]
   inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
                            card, and answer there. A yes or no at a gate goes to pefleet, and the rest to the agent.
                            Gates at which a follower says that somebody else has the next move are only counted, and
-                           h shows them. Without a terminal, it is printed once
+                           h shows them. r opens a gate in your review tool, if PEFLEET_REVIEW_TOOL names one. Without
+                           a terminal, it is printed once
   card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
@@ -111,6 +112,16 @@ Usage: pefleet <command> [arguments]
   card --ask ID | --ask --all
                            have the worker of a goal at a gate write the card that is missing there, or those of all
                            such goals. Needs a daemon. At most PEFLEET_MAX_ERRANDS workers write at the same time
+  card --goal ID --answer FILE
+                           for the worker of a goal, when somebody has asked it something: what it answers. At most
+                           4000 characters
+  review <id> [--part NAME] [--base REF] [--again] [--wait]
+                           open a goal at a gate in the review tool of the person, see PEFLEET_REVIEW_TOOL, and print
+                           the address. If it is open, print that of the open one. What the person finishes there sends
+                           the goal back, or approves nothing. --part opens one part of a split goal. --base compares
+                           with another commit. --again ends the open review first. --wait stays until it ends
+  review <id> --end [--part NAME]
+                           end the open reviews of a goal
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
@@ -119,6 +130,9 @@ Usage: pefleet <command> [arguments]
                            end as soon as the person has answered one of these cards. Needs no queue
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
+  ask <id> <question>      ask the worker of a goal at a gate something. It answers and changes nothing, and the goal
+                           stays at its gate. Needs a daemon
+  ask <id>                 show what was asked and answered at the gate where the goal is
   accept <id>              accept a parked goal that has met its conditions since, and move on
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
