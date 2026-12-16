@@ -90,6 +90,7 @@ Other requests have fewer layers:
 | Request | Between the opening and the ground rules |
 |---|---|
 | [Errand](EXTENSIONS.md#watching-goals-that-wait) | What an errand is, the goal as a quotation if the worker may not know it, what the watcher found as a quotation, and the rules: `all.md`, and that with the name of the **gate** |
+| [A question](GATES.md#asking-the-worker-something) | That this is an errand that changes nothing, the goal as a quotation if the worker may not know it, the question as a quotation, how to answer, and the same rules as for an errand |
 | [Errand for a card](OPERATING.md#asking-the-worker-for-a-card) | The same, with how to write the card in place of what a watcher found. It forbids every change, whatever the rules say |
 | A [check](EXTENSIONS.md#checks) asks for a fix | What the check said. No rules: the worker has had them with the step |
 | `continue`, if the worker has the step already | Your text as additional instructions, or "Carry on from where you stopped." No rules either |
@@ -129,7 +130,7 @@ A prompt file is read when the step starts, so an edit of your own files applies
 
 The same placeholders count in the `note` of a gate, so it can say where a file of the goal is. They are replaced when pefleet shows the note, also in notifications and for other programs, and `queue.json` keeps the note as you wrote it. A request with a placeholder that has no value is not sent, but a note shows such a placeholder as it is. It also shows `{{target}}` as it is if the goal has no worktree. The notes of the shipped pipelines use this: those of `full-pr` and `full-trunk` name the file with the design, and those of `full-trunk` and `quick-trunk` the branch that the work goes to.
 
-Rules are text added to the request for each step, and to errands. [What a worker reads](#what-a-worker-reads) says what counts if they contradict something. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
+Rules are text added to the request for each step, and to errands. [What a worker reads](#what-a-worker-reads) says what counts if they contradict something. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team). What only the agent that looks after the queue has to know does not belong into a rule, but into [its notes](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue).
 
 ### Notes of the worker
 

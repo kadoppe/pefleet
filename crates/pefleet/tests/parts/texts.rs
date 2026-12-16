@@ -1846,6 +1846,10 @@ fn what_a_worker_is_sent() {
     let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
     let mut of_new = nowhere.clone();
     of_new["errand"] = card.clone();
+    let question = json!({"key": "question:t", "kind": "question", "watcher": "pefleet", "text": "Do we need this?\nOr that?", "at": 5});
+    let asked = json!({"step": 3, "status": "gate", "errand": question, "attempts": {"impl": 1}});
+    let mut asked_new = nowhere.clone();
+    asked_new["errand"] = question.clone();
     let before_questions = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "design", "prompt": "Think"},
         {"name": "decisions", "type": "gate", "only_if_asked": true, "note": "answer what is open"},
         {"name": "impl", "prompt": "Build"}, {"name": "review", "type": "gate"}]});
@@ -1913,6 +1917,18 @@ fn what_a_worker_is_sent() {
         (
             "an errand for the card, for a new worker without a worktree",
             of_new,
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for a question",
+            scene.goal(asked),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for a question, for a new worker without a worktree",
+            asked_new,
             What::Errand,
             "",
         ),

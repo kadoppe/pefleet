@@ -109,6 +109,14 @@ Keep the long part in a file that the worker can read, and let the text only nam
 
 `add`, `adopt`, `change`, `approve`, `reject` and `continue` refuse a single text of more than 100,000 bytes at once. They do not add up what else will be in the request, because rules can change and feedback comes later.
 
+## A review that does not open
+
+`inbox` says under REVIEW what is wrong with a review that you have opened with `r`.
+
+- **"has given no address":** the tool runs, but has not said where. The text names the file with what the tool has written. `pefleet review ID --end` ends it.
+- **"has ended without a result":** the text has the last lines of what the tool has written. `pefleet doctor` says whether a program is missing that the tool needs.
+- **"the process that waited for it is gone":** it was killed, or the machine was started again. A server of the tool can still run. crit has kept your comments: open the review again, finish it, and then use `crit stop` if the server stays.
+
 ## Stall detection
 
 pefleet measures how long a running worker has been silent. It uses the newest timestamp in the **transcript**, the session file that Claude Code writes, including those of subagents. `list` shows this time under QUIET.
@@ -147,7 +155,7 @@ Workers stand still while the machine is asleep. So that time does not count for
 
 - A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.
 - The first agent in a repository stops at the folder trust confirmation of Claude Code, and the goal is parked. In our runs, confirming it once covered all later worktrees of that repository.
-- There is no adapter for a real review tool.
+- The only review tool that pefleet comes with is the one for [crit](GATES.md#crit).
 - Nobody is reminded about a goal that has waited for a person for a long time, except by `wait --timeout-min`, and there is no limit to that wait.
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.

@@ -17,9 +17,13 @@ A worker gets only the text that you write. It does not know this conversation, 
 4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
 
+## For this skill
+
+**If `STATE/orchestrator.md` exists, read all of it before you add a goal, and again after your context was compacted.** The person has written there the little that pefleet and the skills cannot know: what they have decided before, and the traps of this machine and this project. Workers do not get it. Put what one of them needs into its brief, and leave out what is private. Change the file only after a yes to the exact words.
+
 ## 1. Does it fit?
 
-- **Look for what has been decided before:** the instructions for agents in the repository, its documents about plans, its issues, `pefleet list`, and what the person has said. You are looking for priorities, and for work that was stopped on purpose.
+- **Look for what has been decided before:** `STATE/orchestrator.md`, the instructions for agents in the repository, its documents about plans, its issues, `pefleet list`, and what the person has said. You are looking for priorities, and for work that was stopped on purpose.
 - **If the wish contradicts a decision, say so before you add anything, also if the wish is the person's own.** They may have forgotten it. Quote the decision, say where it is, and ask what counts now.
 - **Is pefleet the right tool?** It is, for work that keeps an agent busy for a while, for several pieces at once, and for work that should stop for a review. It is not for one small change, for a question, or for something that needs the person all the time. Say so then, and offer to do it directly.
 

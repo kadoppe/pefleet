@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pefleet_kernel::cards::ANSWER;
 use pefleet_kernel::json::{alt, get, items, order, text as raw, truthy};
 use pefleet_kernel::queue::Step;
 use pefleet_kernel::{Goal, What};
@@ -40,6 +41,8 @@ pub enum Layer {
     Instructions,
     /// What a check or a watcher has found
     Found,
+    /// What somebody asks about the work
+    Question,
     GroundRules,
 }
 
@@ -114,6 +117,7 @@ impl Requests<'_> {
             What::CarryOn | What::DeclareAgain => parts.push(Part::frame(text)),
             What::Fix => parts.push(Part::new(Layer::Found, text)),
             What::Errand if goal.writes_card() => parts.extend(self.card_parts(goal)?),
+            What::Errand if goal.answers_question() => parts.extend(self.question_parts(goal)?),
             What::Errand => {
                 let watcher = raw(get(goal.get("errand"), "watcher"));
                 let new_worker = *goal.get("new_worker") == true;
@@ -292,6 +296,27 @@ impl Requests<'_> {
         parts.push(Part::frame(format!(
             "\n--- The card ---\nAfter a yes, {then}.{note} Write the card from which the person decides. {} If the command refuses the card, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.\n",
             self.card_form(goal)
+        )));
+        parts.extend(self.rules(goal, &goal.duty().name)?);
+        trim_end(&mut parts);
+        Ok(parts)
+    }
+
+    /// The errand to answer a question of whoever decides at the gate where the goal waits. The question is no instruction,
+    /// so it is not in the layer that counts above the others.
+    fn question_parts(&self, goal: &Goal) -> Result<Vec<Part>, String> {
+        let mut parts = vec![Part::frame(format!(
+            "This is an errand, not a step of the goal. The goal waits for a person at the gate `{}`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.\n",
+            goal.step_name()
+        ))];
+        parts.extend(self.context(goal, *goal.get("new_worker") == true, "answer")?);
+        parts.push(Part::frame("\n--- The question ---\n"));
+        let question = goal.question().unwrap_or_default();
+        parts.push(Part::new(Layer::Question, quoted(question)));
+        parts.push(Part::frame(format!(
+            "\n--- Your answer ---\nLook at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most {ANSWER} characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.\n\n{} --goal {} --answer - <<'ANSWER'\nyour answer\nANSWER\n\nYou may run this command without being asked, but only as it is here, with nothing before or after it. If it refuses the answer, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.\n",
+            self.card_command(goal),
+            goal.id()
         )));
         parts.extend(self.rules(goal, &goal.duty().name)?);
         trim_end(&mut parts);
@@ -487,7 +512,7 @@ impl Requests<'_> {
         } else {
             "Do not push.".into()
         };
-        if goal.writes_card() && goal.text("worktree").is_some() {
+        if goal.only_reads() && goal.text("worktree").is_some() {
             let branch = goal.text("branch").unwrap_or_default();
             lines.push(format!(
                 "- The working directory is a git worktree used only for this goal (branch {branch}). Change nothing in it. Do not commit, do not push, do not switch branches, and do not remove the worktree."
@@ -728,10 +753,10 @@ CARD
     }
 }
 
-/// Does this request ask for notes? Whoever writes a card changes no file, and the other requests go on with one that has
+/// Does this request ask for notes? Whoever only reads changes no file, and the other requests go on with one that has
 /// asked already.
 fn asks_for_notes(goal: &Goal, what: What) -> bool {
-    matches!(what, What::Step | What::ResumedStep | What::Errand) && !goal.writes_card()
+    matches!(what, What::Step | What::ResumedStep | What::Errand) && !goal.only_reads()
 }
 
 /// What comes after a yes at the gate that is the step at this position

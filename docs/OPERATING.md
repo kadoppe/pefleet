@@ -43,6 +43,25 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 
 If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
 
+### Notes for the agent that looks after the queue
+
+Some things only this agent has to know, and neither pefleet nor its skills can know them. Write them into `$PEFLEET_HOME/orchestrator.md`, a text file of any form. Without it, nothing is different.
+
+The [skill](#skills-for-claude-code) `operate` reads it when the agent takes over the queue, and again after its context was compacted, and `add-goals` reads it before it adds a goal. pefleet never reads it and puts it into no request to a worker. It only says where the file is, in `pefleet check` and when a [`wait`](#letting-an-agent-look-after-the-queue) of Claude Code ends.
+
+**Keep it short.** The agent reads all of it again after each compaction, and a short file costs little. So write down only what nothing else tells the agent:
+
+| It belongs into | What |
+|---|---|
+| `orchestrator.md` | What you have decided before, such as work that you have stopped on purpose or what you want to see at a gate. Traps of this machine and this project that the agent meets, such as a check that fails without a reason |
+| [`rules/`](PIPELINES.md#prompt-files-and-rules) | What workers have to know: how to work on the code, and traps that they meet in their worktrees. If both need it, it belongs here too |
+| Neither | What pefleet shows itself: the state of goals, what has happened, and what waits. And what is a rule for every queue, because the skills have those |
+
+- **It gives no permission.** With the skills, the agent takes answers, priorities and prohibitions from it, but approves, pushes or merges nothing because of it. Say that in the session. The reason is that a worker without permission checks could write into the file too.
+- **Nothing gets in without you.** The agent may propose a sentence, and changes the file only after your yes to the exact words.
+- **Put no secrets in it.** The agent sends what it reads to its model.
+- **A project cannot bring such a file,** because this agent may approve and push, and takes what is in there for your words. If you make it a link to a file of the repository, or set `PEFLEET_HOME` to a directory that git tracks, others can write it all the same.
+
 ### Skills for Claude Code
 
 This repository has a plugin for Claude Code with five skills. They tell the agent you talk to how to work with pefleet:
@@ -273,10 +292,11 @@ With a [follower](#who-has-the-next-move), a gate is in the list only if the nex
 - **On a wide terminal,** from 100 columns on, the list is beside the text. On a narrower one, it is above. Below 60 columns or 16 lines, there is only the list, and enter opens the text. At least 40 columns and 8 lines are needed.
 - **The order:** first [quick decisions](PIPELINES.md#quick-decisions), because each takes only a minute. Then, under NEEDS YOU FIRST, what holds up other goals, what you have made [urgent](REFERENCE.md#commands), a worker at a dialog, and questions that something waits for. The rest is under NEEDS YOU. Within each group, the oldest comes first. `new` is what has come since you started the view and you have not chosen yet. It does not move the text that you are reading. If the list is longer than the screen, its first line is still the title of the group that the entries below it belong to, and what is answered or closed makes room first. The last line says how many entries are missing.
 - **The names:** with several queues, the name of the project comes before that of the goal, as in `web/search`. Where there is no room for it, the list has `…/search`, and the text of the entry the whole name. [Several queues](REPORTS.md#several-queues) says where the name comes from.
-- **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), `h` what is hidden, and `q` leaves.
+- **The keys** are those of vim: `j` and `k`, or up and down, choose, `g` and `G` go to the first and the last one. Space and `b` scroll the text, Ctrl-D and Ctrl-U do so by half a page. `d` shows [the diff of the goal](REPORTS.md#the-diff-of-a-goal), `r` opens it in your [review tool](GATES.md#reviewing-in-a-tool-of-your-own), `h` shows what is hidden, and `q` leaves.
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. [Ask for a new card](#asking-the-worker-for-a-card) before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
 - **A gate is listed all the same** as long as the follower has not answered about it, and if pefleet itself has something for you: a watcher asks for you, its errand has not helped, or you have to [look again](PIPELINES.md#back-to-the-gate). So is one that waits for its worker if the worker has got no errand for three times `PEFLEET_WATCH_SECS` (15 minutes), for example because it is at a dialog, or because no watcher of the gate sees a problem. NEXT MOVE in the text has what the follower has said. If that changes while you look, the goal leaves the list, and the last lines say so. It is `new` when it comes back.
 - **If the follower is broken,** or has said nothing for more than three times `PEFLEET_WATCH_SECS`, what it has said last still counts, and a line with `!` at the top says so. Look with `h` then.
+- **REVIEW** is there as soon as you have opened a goal in your [review tool](GATES.md#reviewing-in-a-tool-of-your-own), above the text of the card. It has the address, says whether the work has changed since, and later what came of the review.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. If it has the name of a goal beside its own, it goes when that goal is done or no longer in the queue. One with an answer stays until an agent has read that.
 - **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate. A queue with which you only try something belongs into a [sandbox](REFERENCE.md#trying-things-in-a-sandbox), so that it is not listed here.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
@@ -284,14 +304,15 @@ With a [follower](#who-has-the-next-move), a gate is in the list only if the nex
 
 #### Answering
 
-What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) goes to pefleet, and no agent is needed for that. If a card says that a program such as `github/comments` acts on your answer, that [program](EXTENSIONS.md#asking-a-person) reads it, and no agent looks at it before.
+What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) and a question with `?` go to pefleet, and no agent is needed for them. If a card says that a program such as `github/comments` acts on your answer, that [program](EXTENSIONS.md#asking-a-person) reads it, and no agent looks at it before.
 
 | Key | What it does |
 |---|---|
 | `y`, `n` | Yes or no. At a gate, `n` asks what has to change |
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
-| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
+| `?` | Ask the worker of a goal at a gate [something](GATES.md#asking-the-worker-something). It answers and changes nothing, and the goal stays at its gate |
+| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
 
@@ -307,7 +328,7 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 ##### Yes and no at a gate
 
-`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and the gate stays shut.
+`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and `?` a question to the worker. With both, the gate stays shut.
 
 At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommendations of the worker. `a` and `n` do the same: your text goes to the worker, which puts the answers into its result. Below your text, it gets the questions and recommendations of the card once more.
 
@@ -319,6 +340,8 @@ At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommend
 - git does not answer within 5 seconds
 - no daemon is running, because then nobody would apply the answer
 
+Comments that wait in a [review](GATES.md#reviewing-in-a-tool-of-your-own) go along with `n`, and then you need no text of your own. If you press `y` instead, nobody gets them, and the question says so.
+
 A no needs only the same gate and a daemon, because sending work back is right also if there is more of it by now.
 
 - If the work changes while you read, `y` stops working until you have looked again: press `d` for the diff, or choose the entry anew with `j`, `k`, `g` or `G`.
@@ -328,7 +351,8 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 **Who has answered.** An answer is an agreement between you and your agents, and no lock. No command of pefleet gives one, and `inbox` takes none in a terminal that an agent has opened. But every program of your user can write into the directory of the cards and that of the verdicts, as it can also run `pefleet approve`.
 
-- The view says "Answered in another inbox ... Not here" for each answer that it has not taken itself, also after you have started it again.
+- A review that you have finished with comments is an answer of yours too, also if an agent has opened it: only whoever sits in the tool can finish it there.
+- The view says "Answered in another inbox ... Not here" for each other answer that it has not taken itself, also after you have started it again.
 - If the worker of a goal has written a card, the card says so. Whoever writes one can avoid that.
 - If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without. Only before a [gate for questions](GATES.md#gates-for-questions), such as `decisions` in the `full-` pipelines, they are parked: take a pipeline without that gate.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
@@ -709,15 +733,17 @@ $ pefleet wait
 This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.
 ```
 
-- **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
+- **Between two calls**, nothing gets lost, except for what is over after a long gap. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
+- **After a long gap**, it does not tell all of the past. If there are more than 20 events and the oldest is more than a day old, the call begins with the event `left_out`: how many older ones are left out, since when, and where the log is that has them all. Then comes what waits for a person now, as in the first call. Of the rest, it tells once what may still be true: for example, an errand that failed, what a watcher or a follower has found, if that still holds, and errors and warnings about goals that are still in the queue and were not done after them. What the queue does not know about, such as a refused verdict, is told too. If no daemon runs, a later call says so as always, also if one had said it before the gap, unless this one tells its end with `run_finished`. `--json` leaves out the same, so a program that needs every `done` has to call more often. Nothing can be set here.
 - **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and whether [little disk space](#when-little-disk-space-is-left) is left or a [usage limit](#when-the-agents-have-reached-their-usage-limit) is reached, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **After an update of pefleet**, the next call for each queue begins with the event `updated`. `wait.json` has the version that was there at the last call. A `wait` that runs during the update is still the old program and does not notice. If it ends after a newer one, the event comes once more.
 - **Your own commands** do not end it, if the agent is Claude Code. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Subagents belong to their session, and so does a program that the agent itself has started and that gives commands. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, which Claude Code gives to every command, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
 - **If nobody waits**, `add`, `approve`, `reject`, `continue` and `accept` say so on the standard error, in one line with the command, as long as a goal is not done. An agent whose context was compacted may have forgotten that it looks after the queue. Only an agent whose session pefleet knows gets this line, so a person in a terminal does not. It is a hint and changes nothing. `wait --card` does not count, because it tells nothing about goals.
+- **If there are [notes](#notes-for-the-agent-that-looks-after-the-queue) for the agent**, each call of an agent whose session pefleet knows ends with a line on the standard error that says where they are. `--json` and `--card` leave it out.
 - **Two at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. If no new goal starts because of little disk space or a usage limit, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
-- It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new. What came into the old one after the last call is not looked up.
+- It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new, and can be a long gap too. What came into the old one after the last call is not looked up.
 - An error that lasts is in the log again after each round, and so ends every call.
 
 For other programs, `wait --json` prints one JSON object per line and event:
@@ -745,6 +771,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `next` | A [follower](#who-has-the-next-move) says that the next move at a gate is yours. The text begins with `you`, `merge` or `over` |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |
 | `errand_failed` | An errand has failed |
+| `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |
@@ -752,6 +779,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `answer` | The person [has answered a card](#reading-an-answer). The text has the command that reads it. `goal` is `null` for a question that is about none |
 | `closed` | Only with `--card`: the card is not open any more |
 | `updated` | This is the first call since [pefleet was updated](INSTALL.md#updating). The text says how to update the [skills](#skills-for-claude-code) too. `goal` is `null` |
+| `left_out` | Nobody has called `wait` for long, so older events are not told one by one. `at` is the time of the oldest of them, and `goal` is `null`. The events after it say what still matters. It comes first, or right after `updated` |
 | `no_daemon` | No daemon is running |
 | `timeout` | Nothing happened within the limit. It always comes alone |
 

@@ -25,7 +25,7 @@ use crate::scratch::Scratch;
 use crate::settings::{ByName, Settings};
 use crate::{
     allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, queue_check,
-    space, stop, tracker,
+    reviews, space, stop, tracker,
 };
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
@@ -211,6 +211,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     look_at_issue_check(engine, probe, &mut report);
     look_at_follower(engine, probe, queue.as_ref(), &mut report);
     look_at_card_check(engine, probe, &mut report);
+    look_at_review_tool(engine, probe, &mut report);
 
     // If goals use the terminal too, its own trouble has been said.
     let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
@@ -656,6 +657,22 @@ fn look_at_card_check(engine: &Engine, probe: &Probe, report: &mut Report) {
         Err(why) => {
             let repair =
                 "set PEFLEET_CARD_CHECK to an extension that can run, or leave it empty".into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
+    }
+}
+
+/// The tool in which the person reviews goals, if there is one. No goal stops without it.
+fn look_at_review_tool(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    if settings.review_tool().is_empty() {
+        return;
+    }
+    match reviews::tool(settings) {
+        Ok(tool) => look_at_needs(settings, probe, &tool.path, &settings.review_tool(), report),
+        Err(why) => {
+            let repair =
+                "set PEFLEET_REVIEW_TOOL to an extension that can run, or leave it empty".into();
             report.add(Scope::Later, Obstacle { why, repair });
         }
     }

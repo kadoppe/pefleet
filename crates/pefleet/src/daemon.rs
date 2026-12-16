@@ -245,22 +245,13 @@ pub fn start(given: &Given, home: &Path, log: &Path) -> Result<Started, String> 
     let cannot_write = |error| failed(format!("cannot write {}: {error}", log.display()));
     let (out, begin) = open_log(log).map_err(cannot_write)?;
     let err = out.try_clone().map_err(cannot_write)?;
-    keep_our_files();
-    let mut command = Command::new(&given.executable);
-    // It finds the path that lasts by the name that it was called with, as we do.
-    if let Some(name) = std::env::args_os().next() {
-        command.arg0(name);
-    }
+    let mut command = in_background(given);
     command
         .arg("run")
-        .env_clear()
-        .envs(&given.environment)
-        .current_dir(&given.dir)
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
-    before_fork();
-    let mut child = apart(&mut command).spawn().map_err(|error| {
+    let mut child = command.spawn().map_err(|error| {
         failed(format!(
             "cannot run {}: {error}",
             given.executable.display()
@@ -296,6 +287,24 @@ pub fn start(given: &Given, home: &Path, log: &Path) -> Result<Started, String> 
     end(&mut child);
     let limit = START_LIMIT.as_secs();
     Err(words(format!("it was not ready within {limit}s")))
+}
+
+/// This pefleet in a session of its own, so that it lives on without the terminal. It gets what `given` was started with. The
+/// caller adds the command and the three standard files.
+pub fn in_background(given: &Given) -> Command {
+    keep_our_files();
+    let mut command = Command::new(&given.executable);
+    // It finds the path that lasts by the name that it was called with, as we do.
+    if let Some(name) = std::env::args_os().next() {
+        command.arg0(name);
+    }
+    command
+        .env_clear()
+        .envs(&given.environment)
+        .current_dir(&given.dir);
+    before_fork();
+    apart(&mut command);
+    command
 }
 
 /// The log for the output of the daemon, and where that begins. Lines without a time belong to the entry before

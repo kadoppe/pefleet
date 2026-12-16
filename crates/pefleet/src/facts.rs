@@ -10,7 +10,7 @@ use pefleet_kernel::cards::{Asks, Card, Fit};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{
-    Facts, Goal, Need, Queue, Record, Said, Screen, Time, Transcript, Worker as State,
+    Facts, Goal, Need, Queue, Reading, Record, Said, Screen, Time, Transcript, Worker as State,
 };
 
 use crate::cards::{Cards, Place as CardPlace};
@@ -407,6 +407,20 @@ fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
     })
 }
 
+/// The same for the answer to a question
+fn unmet_answer(settings: &Settings, goal: &Goal) -> Vec<String> {
+    let found = || {
+        let home = CardPlace::of(settings)?.home.unwrap_or_default();
+        Cards::of(settings.given.as_ref())?.talk(&home, goal)
+    };
+    let errand = text(get(goal.get("errand"), "key"));
+    match found() {
+        Ok(Some(talk)) if talk.answer_to(&errand).is_some() => Vec::new(),
+        Ok(_) => vec!["there is no answer to the question yet".into()],
+        Err(why) => vec![why],
+    }
+}
+
 /// What the worker has said about the gate after its step. If nobody can read it, it has said nothing.
 fn asks(settings: &Settings, goal: &Goal) -> Asks {
     let kept = || {
@@ -419,8 +433,10 @@ fn asks(settings: &Settings, goal: &Goal) -> Asks {
 
 /// The completion conditions that are not met. `None` if git does not answer.
 fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String> {
-    if goal.writes_card() {
-        return Ok(unmet_card(settings, goal));
+    match goal.reading() {
+        Some(Reading::Card) => return Ok(unmet_card(settings, goal)),
+        Some(Reading::Question) => return Ok(Some(unmet_answer(settings, goal))),
+        None => {}
     }
     let git = settings.git_for_questions();
     let requests = Requests {
@@ -472,23 +488,34 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String
 /// A file that is longer counts by its size and its time. Nobody reads it before they decide.
 const LONGEST: u64 = 4 << 20;
 
+/// The files that the last work step of a goal had to write: how the step names each, and where it is. They need not exist.
+pub fn artifact_files(settings: &Settings, goal: &Goal) -> Vec<(String, PathBuf)> {
+    // To look for the last work step before a place that does not exist could take for ever.
+    if goal.step_idx() > goal.step_count() {
+        return Vec::new();
+    }
+    let last = goal.agent_idxs_before(goal.step_idx() + 1).pop();
+    let step = last.and_then(|at| goal.step(at));
+    let (Some(step), Ok(state)) = (step, files::goal_state_path(settings, goal.id())) else {
+        return Vec::new();
+    };
+    let dir = alt(goal.get("workdir"), goal.get("cwd"));
+    let dir = Path::new(dir.as_str().unwrap_or("."));
+    let all = items(get(step.get("done_when"), "artifacts")).iter();
+    all.map(|path| {
+        let named = text(path);
+        let path = named
+            .replace("{{state}}", &state.to_string_lossy())
+            .replace("{{id}}", goal.id());
+        (named, dir.join(path))
+    })
+    .collect()
+}
+
 /// A fingerprint of the files that the last work step of a goal had to write, such as a design. They need not be on its
 /// branch, so a commit does not say whether they are still the same. Empty if there are none. Changes nothing, also if the
 /// goal has no directory of its own yet.
 pub fn artifacts(settings: &Settings, goal: &Goal) -> String {
-    // To look for the last work step before a place that does not exist could take for ever.
-    if goal.step_idx() > goal.step_count() {
-        return String::new();
-    }
-    let last = goal.agent_idxs_before(goal.step_idx() + 1).pop();
-    let Some(step) = last.and_then(|at| goal.step(at)) else {
-        return String::new();
-    };
-    let Ok(state) = files::goal_state_path(settings, goal.id()) else {
-        return String::new();
-    };
-    let dir = alt(goal.get("workdir"), goal.get("cwd"));
-    let dir = Path::new(dir.as_str().unwrap_or("."));
     let content = |path: &Path| {
         // Not a pipe, for which this would wait
         let about = fs::metadata(path).ok().filter(|about| about.is_file())?;
@@ -497,16 +524,10 @@ pub fn artifacts(settings: &Settings, goal: &Goal) -> String {
         }
         Some(fingerprint(&fs::read(path).ok()?))
     };
-    let all = items(get(step.get("done_when"), "artifacts")).iter();
-    let all: Vec<String> = all
-        .map(|path| {
-            let named = text(path);
-            let path = named
-                .replace("{{state}}", &state.to_string_lossy())
-                .replace("{{id}}", goal.id());
-            // Not the whole path, because several can lead to the same directory.
-            format!("{named}\n{}", content(&dir.join(path)).unwrap_or_default())
-        })
+    // Not the whole path, because several can lead to the same directory.
+    let all: Vec<String> = artifact_files(settings, goal)
+        .iter()
+        .map(|(named, path)| format!("{named}\n{}", content(path).unwrap_or_default()))
         .collect();
     match all.is_empty() {
         true => String::new(),

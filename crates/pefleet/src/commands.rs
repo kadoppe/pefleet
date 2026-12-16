@@ -32,9 +32,9 @@ use crate::sandbox::Sandbox;
 use crate::screen;
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
-    history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
-    queues, rounds, sent, state, stop, tidy, times, tokens, top, wait,
+    adopt, allow, answer, ask, author, card, cards, change, conf, daemon, doctor, facts, files,
+    focus, history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
+    queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -61,7 +61,7 @@ const ALONE: &[&str] = &[
 ];
 
 /// The commands after which something is going to happen that somebody has to hear of
-const MOVES_GOALS: &[&str] = &["add", "approve", "reject", "continue", "accept"];
+const MOVES_GOALS: &[&str] = &["add", "approve", "ask", "reject", "continue", "accept"];
 
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
 /// is about all of them.
@@ -117,6 +117,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "inbox",
         "rm",
         "preview",
+        "review",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
@@ -179,6 +180,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
+        "ask" => ask::run(engine, rest, by_cli()),
         "ask-person" => ask_person(engine, rest),
         "done" => mark(engine, command, rest, "usage: done <id>", |goal| {
             Event::Finish { goal }
@@ -214,6 +216,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             adopt::run(engine, rest)
         }
         "card" => card::run(engine, rest),
+        "review" => review::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
         "tidy" => clean_up(engine, rest),
@@ -377,6 +380,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 Say::Reject(text) => answer::Say::Reject(text),
                 Say::Option(number) => answer::Say::Option(number),
                 Say::Text(text) => answer::Say::Text(text),
+                Say::Ask(text) => answer::Say::Ask(text),
                 Say::Back => answer::Say::Back,
             };
             answer::give(&places, entry, say, &via)
@@ -386,8 +390,23 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             let editor = set("VISUAL").or_else(|| set("EDITOR"));
             answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
         };
+        let open = |entry: &Value, order: &top::inbox::Order, on_terminal: bool| {
+            let which = review::Which {
+                part: order.part.as_deref(),
+                again: order.again,
+                ..review::Which::default()
+            };
+            let opened = review::open(&places, entry, &which, !order.is_chosen, on_terminal)?;
+            Ok(match opened {
+                review::Opened::Said(text) => top::inbox::Opened::Said(text),
+                review::Opened::Parts(parts, why) => top::inbox::Opened::Parts(parts, why),
+                review::Opened::Older(question) => top::inbox::Opened::Older(question),
+                review::Opened::NeedsTerminal => top::inbox::Opened::NeedsTerminal,
+            })
+        };
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
             give: &give,
+            open: &open,
             edit: &edit,
         });
         let _open = answering.and_then(|_| places.cards.hold_open());
@@ -751,6 +770,12 @@ fn check(engine: &Engine) -> Done {
     say(&format!("OK: {}", engine.settings.home.display()));
     if let Some(sandbox) = engine.settings.sandbox() {
         say(&format!("SANDBOX {}", sandbox.dir().display()));
+    }
+    if let Some(notes) = files::notes(&engine.settings) {
+        say(&format!(
+            "Notes for whoever looks after this queue: {}",
+            notes.display()
+        ));
     }
     for line in files::own_beside_project(&engine.settings) {
         say(&line);
@@ -1150,6 +1175,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     };
     // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
     let text = text_from(&engine.settings, told_here, from_file, "text")?.unwrap_or_default();
+    let left = comments_left(engine, &id);
     change(
         engine,
         &Event::Approve {
@@ -1160,7 +1186,28 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
             stop: None,
             commit,
         },
-    )
+    )?;
+    say_left(left);
+    Ok(())
+}
+
+/// What a person has written in a review that waits at this gate. A decision by command does not have it.
+fn comments_left(engine: &Engine, id: &str) -> Option<String> {
+    let queue = engine.store.read().ok()?;
+    let goal = queue.goal(id)?;
+    let mut all = reviews::of_goal(&engine.settings, id);
+    all.retain(|review| reviews::is_at(goal, review.record.at()));
+    let wait = reviews::with_comments(&all);
+    let files = wait.iter().map(|it| it.said().display().to_string());
+    let files = files.collect::<Vec<_>>().join(" and ");
+    let how_much = || reviews::how_much(&wait);
+    (!wait.is_empty()).then(|| format!("nobody gets the {}: {files}", how_much()))
+}
+
+fn say_left(left: Option<String>) {
+    if let Some(left) = left {
+        complain(&format!("pefleet: {left}"));
+    }
 }
 
 /// The working tree is left alone. The worker addresses the feedback on top of its earlier results.
@@ -1193,6 +1240,7 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     let Some(feedback) = text_from(settings, written, from_file, "feedback")? else {
         return told(REJECT_USAGE);
     };
+    let left = comments_left(engine, id);
     change_and_warn(
         engine,
         id,
@@ -1204,7 +1252,9 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
             stop: None,
             commit: tip_if_known(engine, id),
         },
-    )
+    )?;
+    say_left(left);
+    Ok(())
 }
 
 /// Where the branch of a goal is, or nothing. These commands also have to work if git or the goal is broken.
@@ -1340,6 +1390,7 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     }
     files::remove_goal_state(&engine.settings, id);
     files::remove_reports(&engine.settings, id);
+    files::remove_reviews(&engine.settings, id);
     drop(lock);
     if let Some(notes) = files::left_behind(&engine.settings, id) {
         return told(format!("cannot delete {}", notes.display()));
@@ -1414,6 +1465,7 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
         && lock.read().is_ok_and(|queue| queue.goal(&id).is_none())
     {
         files::remove_reports(&engine.settings, &id);
+        files::remove_reviews(&engine.settings, &id);
     }
     match stopped() {
         true => Err(interrupted()),
