@@ -376,7 +376,7 @@ impl Engine {
         };
         let config = &self.settings.kernel;
         let is_new = goal.get("card_wish").get("tried_at").is_none();
-        if is_new && config.max_errands > 0 && !queue.card_blockers(goal, config).is_empty() {
+        if is_new && config.max_errands > 0 && !queue.reading_blockers(goal, config).is_empty() {
             // Nothing can come of it, so nobody has to ask git in every round.
             return Ok(());
         }

@@ -591,14 +591,17 @@ impl Goal {
     pub fn has_errand(&self) -> bool {
         !self.get("errand").is_null()
     }
-    /// Does the worker write the card for the gate at which the goal is? Such an errand only reads the work, so for most
-    /// rules the goal is at its gate as without one.
+    /// Does the worker write the card for the gate at which the goal is?
     pub fn writes_card(&self) -> bool {
         is_about_card(self.get("errand"))
     }
+    /// Is the worker on an errand that only reads the work? For most rules, the goal is at its gate then as without one.
+    pub fn only_reads(&self) -> bool {
+        only_reads(self.get("errand"))
+    }
     /// Is the worker on an errand that can change the work?
     pub fn has_repair(&self) -> bool {
-        self.has_errand() && !self.writes_card()
+        self.has_errand() && !self.only_reads()
     }
     /// Since when somebody wants a card for this gate that no worker has been asked for so far
     pub fn card_wished(&self) -> Option<Time> {
@@ -873,8 +876,12 @@ impl Goal {
 
 /// Is this errand, or this entry of `errands`, about a card? The name of its watcher does not say so, because a program can
 /// have the same one.
-pub(crate) fn is_about_card(errand: &Value) -> bool {
+fn is_about_card(errand: &Value) -> bool {
     get(errand, "kind") == CARD
+}
+/// Does this errand, or this entry of `errands`, leave the work as it is? Then it needs no resources and no checks.
+pub(crate) fn only_reads(errand: &Value) -> bool {
+    is_about_card(errand)
 }
 pub(crate) const CARD: &str = "card";
 

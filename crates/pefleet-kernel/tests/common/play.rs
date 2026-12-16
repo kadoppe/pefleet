@@ -526,7 +526,7 @@ impl Player {
                 }
                 _ => {}
             }
-            let blocked = !self.queue.card_blockers(goal, &self.config).is_empty();
+            let blocked = !self.queue.reading_blockers(goal, &self.config).is_empty();
             let asking = goal.asks_conditions() || goal.has_errand();
             if goal.card_wished().is_some() && !asking && !blocked {
                 can.push(Event::WriteCard {

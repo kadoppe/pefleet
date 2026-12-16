@@ -305,7 +305,7 @@ impl Goal {
     pub fn duty(&self) -> Duty {
         let none = json!([]);
         let gate = self.watch_gate();
-        if self.writes_card() {
+        if self.only_reads() {
             // It only reads, so there is nothing to check or to push.
             return Duty {
                 name: gate
@@ -621,7 +621,7 @@ impl Goal {
         self.set("started_at", at);
         self.set("nudges", 0);
         self.del(&["idle_since", "nudged_at", "command_wait", "check_state"]);
-        if self.writes_card() {
+        if self.only_reads() {
             // The work stays as it is, so what checks and watchers have found is still true.
             return self.del(&["card_wish", "card_failed"]);
         }
@@ -889,8 +889,8 @@ impl Queue {
         self.goals().iter().filter(|g| g.has_errand()).count()
     }
 
-    /// What keeps an errand for a card from starting now. It needs no resources, because it only reads.
-    pub fn card_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
+    /// What keeps an errand that only reads from starting now. It needs no resources.
+    pub fn reading_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
         let mut blockers = self.busy_blockers(goal, config);
         // A new worker would meet it, and so would the one that is there.
         blockers.extend(self.limit_for(goal, config).map(|_| USAGE_LIMIT));

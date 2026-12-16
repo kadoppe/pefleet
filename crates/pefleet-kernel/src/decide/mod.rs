@@ -462,7 +462,7 @@ impl Work<'_> {
     fn give_up(&mut self, id: &str, reason: &str, by_check: bool) {
         let now = self.now;
         self.update(id, Goal::cancel_check);
-        if self.goal(id).writes_card() {
+        if self.goal(id).only_reads() {
             let began = crate::json::get(self.goal(id).get("errand"), "commit").clone();
             self.update(id, |g| g.end_errand("failed", Some(reason), now));
             self.card_failed(id, reason);
@@ -550,7 +550,7 @@ impl Work<'_> {
     /// has said so.
     fn complete(&mut self, id: &str, nothing_open: Option<&str>, commit: &str) {
         let now = self.now;
-        if self.goal(id).writes_card() {
+        if self.goal(id).only_reads() {
             return self.card_written(id, commit);
         }
         if self.goal(id).has_errand() {

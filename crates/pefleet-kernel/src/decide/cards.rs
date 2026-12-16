@@ -74,7 +74,7 @@ impl Work<'_> {
             self.card_failed(id, NO_ERRANDS);
             return Ok(());
         }
-        if !self.queue.card_blockers(goal, self.config).is_empty() {
+        if !self.queue.reading_blockers(goal, self.config).is_empty() {
             // From now on, it waits for something else than its worker.
             if !get(goal.get("card_wish"), "tried_at").is_null() {
                 self.update(id, |g| g.del_in("card_wish", "tried_at"));
