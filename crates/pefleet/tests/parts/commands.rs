@@ -3,7 +3,7 @@
 
 use crate::common;
 
-use common::{Stage, executable, outcome, put, read, root, run, write};
+use common::{Stage, executable, outcome, put, read, repository, root, run, write};
 use pefleet_kernel::problems::unknown_keys;
 use serde_json::{Value, json};
 
@@ -97,11 +97,15 @@ fn mistakes_in_the_arguments_are_explained() {
     assert_eq!(read(&stage.queue()), before);
 }
 
-/// The prompt that a goal has in the queue
-fn prompt(stage: &Stage, id: &str) -> Value {
+fn goal(stage: &Stage, id: &str) -> Value {
     let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
     let mut goals = queue["goals"].as_array().unwrap().iter();
-    goals.find(|goal| goal["id"] == id).unwrap()["prompt"].clone()
+    goals.find(|goal| goal["id"] == id).unwrap().clone()
+}
+
+/// The prompt that a goal has in the queue
+fn prompt(stage: &Stage, id: &str) -> Value {
+    goal(stage, id)["prompt"].clone()
 }
 
 #[test]
@@ -145,6 +149,22 @@ fn a_prompt_comes_from_a_file_or_the_standard_input() {
     let change = ["change", "other", "--prompt-file", "DIR/notes/brief.md"];
     assert_eq!(ask(&stage, &change).0, Some(0));
     assert_eq!(prompt(&stage, "other"), wanted);
+}
+
+#[test]
+fn feedback_comes_from_the_standard_input() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "gate", "step": 1,
+            "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}]}]),
+    );
+    let before = read(&stage.queue());
+    assert_eq!(ask(&stage, &["reject", "a", ""]).0, Some(1));
+    assert_eq!(read(&stage.queue()), before);
+    let outcome = run(&stage, "herdr", &["reject", "a", "-"], "one\ntwo\n");
+    assert_eq!(outcome.code, Some(0), "{}", outcome.err);
+    assert_eq!(goal(&stage, "a")["feedback"][0]["text"], "one\ntwo");
 }
 
 #[test]
@@ -699,6 +719,36 @@ fn the_steps_that_come_with_pefleet_have_only_known_keys() {
     for steps in all {
         assert_eq!(unknown_keys(&steps), [""; 0], "{steps}");
     }
+}
+
+#[test]
+fn the_pipelines_that_come_with_pefleet_can_be_used() {
+    let stage = Stage::new();
+    repository(&stage.dir);
+    put(&stage, &json!([]));
+    let mut count = 0;
+    for file in std::fs::read_dir(root().join("pipelines")).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|kind| kind != "json") {
+            continue;
+        }
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        let (code, said) = ask(&stage, &["add", name, "x", "--pipeline", name]);
+        assert_eq!(code, Some(0), "{name}: {said}");
+        let steps: Value = serde_json::from_str(&read(&file)).unwrap();
+        assert_eq!(goal(&stage, name)["steps"], steps, "{name}");
+        count += 1;
+    }
+    assert!(count >= 4);
+    let (code, said) = ask(&stage, &["check"]);
+    assert_eq!(code, Some(0), "{said}");
+
+    // Those of full-pr are in a test in `outside/gates.rs`.
+    let quick = goal(&stage, "quick-pr")["steps"].clone();
+    let last = quick.as_array().unwrap().last().unwrap();
+    assert_eq!(last["name"], "await-review");
+    assert_eq!(last["watch"], json!(["github/conflicts", "github/ci"]));
+    assert_eq!(last["watch_checks"], json!(["github/pr"]));
 }
 
 #[test]

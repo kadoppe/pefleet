@@ -45,6 +45,7 @@
       "goals": [
         {"id": "Upper"},
         {"id": "a-name-of-more-than-29-letters"},
+        {"id": "a-name-that-has-29-characters"},
         {"id": "twice"},
         {"id": "twice"},
         {"id": "branch-1", "branch": "two words"},
