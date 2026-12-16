@@ -356,12 +356,12 @@ fn view_with_question(s: &Scene) -> (Pty, Daemon) {
 }
 
 /// Send this in one piece.
-fn send(view: &mut Pty, keys: &str) {
+pub fn send(view: &mut Pty, keys: &str) {
     view.keys.write_all(keys.as_bytes()).unwrap();
 }
 
 /// Send this once a person could have seen what the keys are for now.
-fn send_later(view: &mut Pty, keys: &str) {
+pub fn send_later(view: &mut Pty, keys: &str) {
     thread::sleep(Duration::from_millis(500));
     send(view, keys);
 }

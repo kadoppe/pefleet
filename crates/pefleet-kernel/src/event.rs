@@ -5,7 +5,7 @@ use crate::disk::Room;
 use crate::effect::What;
 use crate::follow::{self, Move};
 use crate::json::Map;
-use crate::queue::Stamp;
+use crate::queue::{Reading, Stamp};
 use crate::status::{Time, Token};
 use crate::usage::Answers;
 use serde::{Deserialize, Serialize};
@@ -222,10 +222,22 @@ pub enum Event {
         sender: u32,
     },
 
-    /// Where the branch is after an errand for a card that has failed
+    /// There may be room to ask the worker what somebody wants to know about its work.
+    PutQuestion {
+        goal: String,
+        seen: Stamp,
+        facts: Facts,
+        token: Token,
+        /// The PID of the caller
+        sender: u32,
+    },
+
+    /// Where the branch is after an errand that only reads has failed
     CardLeft {
         goal: String,
         seen: Stamp,
+        #[serde(default)]
+        kind: Reading,
         commit: String,
     },
 
@@ -288,6 +300,17 @@ pub enum Event {
         /// Also if there is one about older work
         #[serde(default)]
         again: bool,
+    },
+    /// Somebody wants the worker of a goal at a gate to say something about its work, and to change nothing. A command needs
+    /// `seen`, unless there is no such goal. A verdict needs `stop`.
+    AskWorker {
+        goal: String,
+        #[serde(default)]
+        seen: Option<Stamp>,
+        text: String,
+        by: Origin,
+        #[serde(default)]
+        stop: Option<Stop>,
     },
     Finish {
         goal: String,
@@ -418,7 +441,9 @@ impl Event {
     /// named here, because nobody hears again of what follows from a command of their own.
     pub(crate) fn is_command(&self) -> bool {
         match self {
-            Event::Approve { by, .. } | Event::Reject { by, .. } => by.kind() == By::Person,
+            Event::Approve { by, .. } | Event::Reject { by, .. } | Event::AskWorker { by, .. } => {
+                by.kind() == By::Person
+            }
             // With a stamp, this is a round that cleans up.
             Event::Clean { seen, .. } => seen.is_none(),
             Event::Continue { .. }
@@ -452,6 +477,7 @@ impl Event {
             | Event::Look { .. }
             | Event::WriteCard { .. }
             | Event::CardLeft { .. }
+            | Event::PutQuestion { .. }
             | Event::WatchAnswered { .. }
             | Event::AskConditions { .. }
             | Event::ConditionsAnswered { .. }
@@ -726,12 +752,14 @@ impl Event {
             | Event::Look { .. }
             | Event::WriteCard { .. }
             | Event::CardLeft { .. }
+            | Event::PutQuestion { .. }
             | Event::AskConditions { .. }
             | Event::Approve { .. }
             | Event::Reject { .. }
             | Event::Continue { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
+            | Event::AskWorker { .. }
             | Event::AskCard { .. }
             | Event::Finish { .. }
             | Event::Reset { .. }

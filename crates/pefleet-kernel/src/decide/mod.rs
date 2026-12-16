@@ -1,6 +1,5 @@
 //! What each event does to the queue, and what has to be done after that.
 
-mod cards;
 mod change;
 mod check;
 mod conditions;
@@ -10,6 +9,7 @@ mod goals;
 mod launch;
 mod limit;
 mod person;
+mod reading;
 mod round;
 mod themes;
 mod watch;
@@ -165,18 +165,37 @@ pub fn decide(
             sender,
         } => {
             work.unmoved(goal, seen)?;
-            work.write_card(&cards::Turn {
+            let turn = reading::Turn {
                 id: goal,
-                has_card: *has_card,
-                unknown: unknown.as_deref(),
+                facts,
+                token,
+                sender: *sender,
+            };
+            work.write_card(&turn, *has_card, unknown.as_deref())?
+        }
+        Event::PutQuestion {
+            goal,
+            seen,
+            facts,
+            token,
+            sender,
+        } => {
+            work.unmoved(goal, seen)?;
+            work.put_question(&reading::Turn {
+                id: goal,
                 facts,
                 token,
                 sender: *sender,
             })?
         }
-        Event::CardLeft { goal, seen, commit } => {
+        Event::CardLeft {
+            goal,
+            seen,
+            kind,
+            commit,
+        } => {
             work.unmoved(goal, seen)?;
-            work.card_left(goal, commit)?;
+            work.reading_left(goal, *kind, commit)?;
         }
         Event::AskConditions {
             goal,
@@ -240,6 +259,18 @@ pub fn decide(
         Event::AskCard { goal, seen, again } => {
             work.unmoved_for_person(goal, seen.as_ref())?;
             work.ask_card(goal, *again)?
+        }
+        Event::AskWorker {
+            goal,
+            seen,
+            text,
+            by,
+            stop,
+        } => {
+            if by.kind() == By::Person {
+                work.unmoved_for_person(goal, seen.as_ref())?;
+            }
+            work.ask_worker(goal, text, by, stop.as_ref())?
         }
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal, commit } => work.reset(goal, commit)?,
@@ -462,14 +493,15 @@ impl Work<'_> {
     fn give_up(&mut self, id: &str, reason: &str, by_check: bool) {
         let now = self.now;
         self.update(id, Goal::cancel_check);
-        if self.goal(id).writes_card() {
+        if let Some(reading) = self.goal(id).reading() {
             let began = crate::json::get(self.goal(id).get("errand"), "commit").clone();
+            // Before the errand ends, because the question is there
+            self.reading_failed(id, reading, reason);
             self.update(id, |g| g.end_errand("failed", Some(reason), now));
-            self.card_failed(id, reason);
             // Whoever fails can have changed something all the same. Nobody has asked git here, so the round does that.
             if began != "" {
                 self.update(id, |g| {
-                    g.object("card_failed")
+                    g.object(reading.failed())
                         .insert("commit".into(), began.clone());
                 });
             }
@@ -550,8 +582,8 @@ impl Work<'_> {
     /// has said so.
     fn complete(&mut self, id: &str, nothing_open: Option<&str>, commit: &str) {
         let now = self.now;
-        if self.goal(id).writes_card() {
-            return self.card_written(id, commit);
+        if let Some(reading) = self.goal(id).reading() {
+            return self.reading_done(id, reading, commit);
         }
         if self.goal(id).has_errand() {
             // The goal stays at its gate, now with the commit that contains the fix.

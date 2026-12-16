@@ -11,7 +11,7 @@ use super::Say;
 use super::entries::{
     Entries, Entry, FOR_OTHERS, FOR_WORKER, entries, how_many, pages, problems, queue_names,
 };
-use super::reader::{Mode, Reader};
+use super::reader::{Mode, Reader, Writes};
 use crate::screen::{Grid, Style, columns};
 
 /// From this width on, the text is beside the list, and not below it.
@@ -63,7 +63,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     format!("Answer {n}, \"{option}\", to \"{title}\"?")
                 }
                 // Neither of the two is asked about.
-                Say::Text(_) | Say::Reject(_) | Say::Back => String::new(),
+                Say::Text(_) | Say::Reject(_) | Say::Ask(_) | Say::Back => String::new(),
             };
             say(
                 &format!("{changed}{question}"),
@@ -77,11 +77,14 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 "" => String::new(),
                 comments => format!(" with {comments}"),
             };
-            let title = match held.rejects {
-                true if entry.asks() => {
+            let title = match held.writes {
+                Writes::Ask => {
+                    format!("Ask the worker of {}. It changes nothing", entry.name)
+                }
+                Writes::Reject if entry.asks() => {
                     format!("Your answer for the worker of {}{along}", entry.name)
                 }
-                true => {
+                Writes::Reject => {
                     let back_to = text_of(&held.value["verdict"], "back_to");
                     let ask = match along.is_empty() {
                         true => "What has to change?",
@@ -89,7 +92,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     };
                     format!("Send {} back to {back_to}{along}. {ask}", entry.name)
                 }
-                false => {
+                Writes::Answer => {
                     let to = entry.program().unwrap_or("the agent");
                     format!("To {to}, about \"{}\"", entry.title())
                 }
@@ -336,6 +339,7 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
         let pick = pick.filter(|pick| !pick.is_empty());
         help.extend(pick.map(|pick| (2, (*pick, "pick"))));
         help.extend(entry.offers("text").then_some((2, ("a", "write"))));
+        help.extend(entry.offers("ask").then_some((4, ("?", "ask"))));
         help.extend(entry.offers("back").then_some((2, ("u", "take back"))));
         help.extend(entry.can_be_reviewed().then_some((3, ("r", "review"))));
     }

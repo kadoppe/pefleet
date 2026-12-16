@@ -1,5 +1,5 @@
 //! What an answer of the person in `inbox` does. It goes into the card, where an agent finds it. Only a yes or no at a gate
-//! goes to pefleet, as a verdict that the next round applies. The view only says which key was pressed, and everything that
+//! goes to pefleet, as a verdict that the next round applies, and so does a question for the worker. The view only says which key was pressed, and everything that
 //! can be in the way is looked at here, at that moment.
 
 use std::fs;
@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::Goal;
-use pefleet_kernel::cards::{Answer, Card, Fit, Kind};
+use pefleet_kernel::cards::{ANSWER, Answer, Card, Fit, Kind};
 use serde_json::Value;
 
 use crate::cards::{Cards, Locked, id};
@@ -41,6 +41,8 @@ pub enum Say<'a> {
     /// From 1 on
     Option(usize),
     Text(&'a str),
+    /// For the worker of a goal at a gate, which answers and changes nothing
+    Ask(&'a str),
     /// Take the last answer back.
     Back,
 }
@@ -61,6 +63,7 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
     match say {
         Say::Yes => gate()?.approve(),
         Say::Reject(feedback) => gate()?.reject(feedback),
+        Say::Ask(question) => gate()?.ask(question),
         // It stands above what an agent has still to read.
         Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
         say => into_card(&places.cards, entry, say, via),
@@ -210,6 +213,9 @@ impl<'a> AtGate<'a> {
             true if goal.writes_card() => Err(
                 "Its worker is on the errand for the card, which has to end first. Nothing was approved.",
             ),
+            true if goal.answers_question() => Err(
+                "Its worker is answering a question, and that has to end first. Nothing was approved.",
+            ),
             true => Err(
                 "Its worker is on an errand, which can still change the work. Nothing was approved.",
             ),
@@ -274,6 +280,25 @@ impl<'a> AtGate<'a> {
         };
         self.goal()?;
         self.put(Err(back), reviewed.as_ref())
+    }
+
+    /// An answer about other work than that on the screen is still one, so only the stop has to be the same.
+    fn ask(&self, question: &str) -> Result<Value, String> {
+        let question = question.trim();
+        if question.is_empty() {
+            return Err("Nothing is written yet.".into());
+        }
+        if question.chars().count() > ANSWER {
+            return Err(format!("The question has more than {ANSWER} characters."));
+        }
+        let _locked = lock(self.cards)?;
+        let goal = self.goal()?;
+        if goal.answers_question() || goal.question_wished().is_some() {
+            return Err(
+                "Its worker has another question to answer first. Nothing was asked.".into(),
+            );
+        }
+        self.put(Err(Back::Question(question)), None)
     }
 
     fn put(
@@ -382,7 +407,7 @@ fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value,
         }
         Say::Yes => (Kind::Yes, None, ""),
         Say::No => (Kind::No, None, ""),
-        Say::Reject(_) => return Err("It is not at a gate.".into()),
+        Say::Reject(_) | Say::Ask(_) => return Err("It is not at a gate.".into()),
         Say::Option(number) => {
             let options = &card.text.options;
             let option = number.checked_sub(1).and_then(|at| options.get(at));

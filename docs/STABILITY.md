@@ -62,6 +62,7 @@ These can still change. They get the promise once they have proved themselves.
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, and the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`
 - [Quick decisions](PIPELINES.md#quick-decisions): the key `quick_decision` of a gate in a pipeline
 - [Gates for questions](GATES.md#gates-for-questions): the key `only_if_asked` of a gate in a pipeline, and `card --nothing-open`
+- [Asking the worker something](GATES.md#asking-the-worker-something): the command `ask` and what it prints, `?` in `inbox`, and `card --answer`. Also the files with which `inbox` passes on a question
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker)
@@ -112,8 +113,10 @@ One point for each command, with a line for each key or event, in alphabetical o
 - `wait --json`
   - the event `answer`
   - the event `closed`
+  - the event `left_out`
   - the event `next`
   - the event `opened`
+  - the event `reply`
   - the event `updated`
   - the key `quick_decision`
 

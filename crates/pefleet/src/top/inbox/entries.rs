@@ -59,10 +59,18 @@ impl Entry<'_> {
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
+            (_, "gate") if self.is_asked() => "asked…",
             (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
             (_, "park") => "parked",
             (_, why) => why,
         }
+    }
+
+    /// Has its worker a question that it has not answered yet?
+    fn is_asked(&self) -> bool {
+        let question = &self.value["question"];
+        let given = &self.value["answered"]["given"];
+        given["answer"] == "ask" || (question.is_object() && question["state"] != "failed")
     }
 
     /// What has become of the card that its worker was asked for, and whether that has failed. Nothing if a card is there
@@ -387,6 +395,7 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             pages.put(0, LOCKED, INK);
         }
     }
+    put_talk(&mut pages, value, now);
     let waiting = words(value, "holds_up").into_iter();
     let waiting: Vec<String> = waiting.map(|goal| entry.other(goal)).collect();
     pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
@@ -534,7 +543,7 @@ fn in_short(given: &Value) -> String {
             let between = if text.is_empty() { "" } else { "\n" };
             format!("{text}{between}With {}", text_of(given, "review"))
         }
-        ("text", _) => text.into(),
+        ("text" | "ask", _) => text.into(),
         (answer, _) if given["review"].is_string() => {
             let between = if text.is_empty() { "" } else { ": " };
             format!("{answer}, with {}{between}{text}", text_of(given, "review"))
@@ -544,10 +553,65 @@ fn in_short(given: &Value) -> String {
     }
 }
 
+/// What the worker was asked at this gate, the latest first. It speaks for itself here, as in a card that it has written.
+fn put_talk(pages: &mut Pages, value: &Value, now: i64) {
+    let question = &value["question"];
+    let said = list(value, "talk").iter().rev();
+    // The worker can still change what it says on this errand.
+    let is_over =
+        |said: &&Value| !question["errand"].is_string() || said["errand"] != question["errand"];
+    let said: Vec<&Value> = said.filter(is_over).collect();
+    if !question.is_object() && said.is_empty() {
+        return;
+    }
+    pages.heading("YOU ASKED");
+    let mut is_first = true;
+    let mut ask = |pages: &mut Pages, text: &str| {
+        if !is_first {
+            pages.rows.push(Vec::new());
+        }
+        is_first = false;
+        pages.put(2, text, INK);
+    };
+    if question.is_object() {
+        ask(pages, text_of(question, "text"));
+        let lasts = number(question, "since").map_or("a moment".into(), |since| ago(now - since));
+        let why = text_of(question, "why");
+        match (text_of(question, "state"), text_of(question, "start")) {
+            ("failed", _) => pages.warn(2, &format!("No answer: {why}")),
+            ("asked", "") => pages.put(
+                2,
+                &format!("{lasts} ago. Its worker gets it as soon as it is free and there is room for an errand."),
+                MID,
+            ),
+            ("asked", start) => pages.warn(
+                2,
+                &format!("{lasts} ago, but no daemon is running. Start one: {start}"),
+            ),
+            ("starting", _) => pages.put(2, "A new worker is starting to answer it.", MID),
+            _ => pages.put(
+                2,
+                &format!("Its worker has been answering it for {lasts}."),
+                MID,
+            ),
+        }
+    }
+    for said in said {
+        ask(pages, text_of(said, "question"));
+        let lasts = ago(now - number(said, "answered_at").unwrap_or(now));
+        pages.put(2, &format!("Its worker said {lasts} ago:"), MID);
+        pages.put(4, text_of(said, "answer"), INK);
+    }
+}
+
 /// A yes or no at this gate that pefleet has not applied
 fn put_refused(pages: &mut Pages, refused: &Value, now: i64) {
     let given = &refused["given"];
-    pages.part("THIS ANSWER DID NOT COUNT", &in_short(given), INK);
+    let title = match text_of(given, "answer") {
+        "ask" => "THIS QUESTION WAS NOT ASKED",
+        _ => "THIS ANSWER DID NOT COUNT",
+    };
+    pages.part(title, &in_short(given), INK);
     let at = ago(now - number(given, "at").unwrap_or(now));
     pages.warn(2, &format!("{at} ago: {}", text_of(refused, "why")));
 }
@@ -567,7 +631,11 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     let answered = &entry.value["answered"];
     let given = &answered["given"];
     let before = |value: &Value| ago(now - value.as_i64().unwrap_or(now));
-    pages.part("YOUR ANSWER", &in_short(given), INK);
+    let title = match text_of(given, "answer") {
+        "ask" => "YOUR QUESTION FOR ITS WORKER",
+        _ => "YOUR ANSWER",
+    };
+    pages.part(title, &in_short(given), INK);
     let at = before(&given["at"]);
     let from = text_of(&entry.value["card"], "from");
     let can_take_back = matches!(reading, Reading::Open(..)) && entry.offers("back");

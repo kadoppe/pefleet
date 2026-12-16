@@ -5,7 +5,7 @@ use super::{Done, Work};
 use crate::effect::{Kind, Need, Refusal, What};
 use crate::event::{Answer, By, CheckResult, Facts, Origin, Stop};
 use crate::json::{self, get};
-use crate::queue::{Check, Goal, Stamp};
+use crate::queue::{Check, Goal, Reading, Stamp};
 use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
@@ -20,7 +20,7 @@ const NOT_SO: &str = "conditions and followers cannot approve or reject like a p
 impl Work<'_> {
     /// Is the goal stopped where a verdict from outside says? Checked so that a verdict does not count for a
     /// later visit to the same gate.
-    fn at_stop(&self, id: &str, stop: Option<&Stop>) -> Done {
+    pub(super) fn at_stop(&self, id: &str, stop: Option<&Stop>) -> Done {
         let Some(goal) = self.queue.goal(id) else {
             return Err(Refusal::no(format!("unknown goal: {id}")));
         };
@@ -90,9 +90,10 @@ impl Work<'_> {
         };
         if goal.has_errand() {
             let watcher = json::text(get(goal.get("errand"), "watcher"));
-            let what = match goal.writes_card() {
-                true => "is writing the card for this gate".into(),
-                false => {
+            let what = match goal.reading() {
+                Some(Reading::Card) => "is writing the card for this gate".into(),
+                Some(Reading::Question) => "is answering a question about the work".into(),
+                None => {
                     format!("is on an errand from {watcher}, which may still change the result")
                 }
             };
@@ -587,7 +588,7 @@ impl Work<'_> {
                 "look",
             ]);
             g.del_in("adopted", "note");
-            g.forget_card();
+            g.forget_readings();
             if status == "done" {
                 g.del(&["urgent_at"]);
                 g.drop_instructions(None);

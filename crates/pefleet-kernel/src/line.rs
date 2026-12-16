@@ -69,7 +69,7 @@ impl Goal {
         }
     }
 
-    pub(crate) fn has_stuck_check(&self) -> bool {
+    pub fn has_stuck_check(&self) -> bool {
         self.running_check().is_some_and(|check| check.stuck)
     }
 

@@ -27,7 +27,7 @@ use crate::engine::now;
 use crate::reviews::{self, How, Outlook, Review};
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, in_words, next_move};
-use crate::verdicts::{At, Fate, Files, Own};
+use crate::verdicts::{At, Does, Fate, Files, Own};
 use crate::{daemon, facts, files, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
@@ -174,6 +174,7 @@ impl Watcher {
             home: &self.home,
             has_daemon,
             files: Files::of(&settings.verdicts),
+            cards: &self.cards,
         };
         // The questions whose goal is over, and whether it has left the queue. Without the queue, nobody knows.
         let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
@@ -269,6 +270,7 @@ struct Gates<'a> {
     home: &'a str,
     has_daemon: bool,
     files: Files<'a>,
+    cards: &'a Cards,
 }
 
 impl Gates<'_> {
@@ -356,8 +358,10 @@ fn of_queue(
         let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
         let needs = goal.for_person().filter(|needs| {
             // If somebody else has the next move, also during an errand, so that nothing is missing in the count. During one
-            // for the card, the person still has to decide, and sees that it is on its way.
-            needs.is_now() || elsewhere.is_some() || needs.errand == Some(OnErrand::Card)
+            // that only reads, the person still has to decide, and sees that something is on its way.
+            needs.is_now()
+                || elsewhere.is_some()
+                || matches!(needs.errand, Some(OnErrand::Card | OnErrand::Question))
         });
         let needs = needs.map(|needs| in_words(settings, queue, goal, &needs));
         // Also while a yes or no waits to be applied, so that the person can take it back
@@ -412,6 +416,9 @@ fn of_queue(
             add_answer(&mut entry, card, now);
         }
         if entry["needs_person"]["why"] == "gate" {
+            entry["question"] = question(settings, goal, gates.has_daemon);
+            let talk = gates.cards.talk(gates.home, goal).ok().flatten();
+            entry["talk"] = json!(talk.map(|talk| talk.said).unwrap_or_default());
             add_verdict(&mut entry, settings, goal, work, gates, rank);
         }
         entries.push(entry);
@@ -434,6 +441,28 @@ fn card_errand(settings: &Settings, goal: &Goal, has_daemon: bool) -> Value {
     }
     match goal.card_failure() {
         Some((at, why)) => json!({"state": "failed", "since": at, "why": why}),
+        None => Value::Null,
+    }
+}
+
+/// How it is with the question that has no answer yet, or that has got none. `null` without one
+fn question(settings: &Settings, goal: &Goal, has_daemon: bool) -> Value {
+    let Some(text) = goal.question() else {
+        return Value::Null;
+    };
+    if goal.answers_question() {
+        let state = match goal.errand_launching() {
+            true => "starting",
+            false => "answering",
+        };
+        return json!({"state": state, "text": text, "since": goal.get("errand")["at"], "errand": goal.get("errand")["key"]});
+    }
+    if let Some(at) = goal.question_wished() {
+        let start = (!has_daemon).then(|| settings.command("start"));
+        return json!({"state": "asked", "text": text, "since": at, "start": start});
+    }
+    match goal.question_failure() {
+        Some((at, why)) => json!({"state": "failed", "text": text, "since": at, "why": why}),
         None => Value::Null,
     }
 }
@@ -518,6 +547,9 @@ fn add_verdict(
         _ if goal.writes_card() => Some(
             "Its worker is on the errand for the card. You can say yes when that has ended.".into(),
         ),
+        _ if goal.answers_question() => {
+            Some("Its worker is answering a question. You can say yes when that has ended.".into())
+        }
         _ if since.is_none() => Some(format!(
             "Nobody knows since when it waits, so this works only with: {approve}"
         )),
@@ -537,6 +569,16 @@ fn add_verdict(
         (_, None) => Some("There is no step before this gate that could do it again."),
         _ => None,
     };
+    let not_ask = match since {
+        None => Some("Nobody knows since when it waits, so this works only with a command."),
+        _ if settings.kernel.max_errands == 0 => {
+            Some("PEFLEET_MAX_ERRANDS is 0, so no worker gets an errand.")
+        }
+        _ if goal.answers_question() || goal.question_wished().is_some() => {
+            Some("Its worker has another question to answer first.")
+        }
+        _ => None,
+    };
     if !entry["keys"].is_object() {
         entry["keys"] =
             json!({"yes": false, "no": false, "options": [], "text": false, "back": false});
@@ -549,6 +591,7 @@ fn add_verdict(
     let waiting = at.and_then(|at| gates.files.waiting(at));
     entry["keys"]["yes"] = (waiting.is_none() && not_yes.is_none()).into();
     entry["keys"]["no"] = (waiting.is_none() && not_no.is_none()).into();
+    entry["keys"]["ask"] = (waiting.is_none() && not_ask.is_none()).into();
     let asks = goal
         .cur_step()
         .is_some_and(|gate| goal.stops_for_questions(&gate));
@@ -567,25 +610,33 @@ fn add_verdict(
         "back_to": back_to,
         "not_yes": not_yes,
         "not_no": not_no,
+        "not_ask": not_ask,
     });
     if let Some(at) = at
         && !settings.review_tool().is_empty()
     {
+        // After a question, the person still has to decide, and can review for that.
         let answer = waiting.as_ref().map(|(own, _)| own);
+        let answer = answer.filter(|own| own.does != Does::Asks);
         entry["review"] = review(settings, at, work.map(|work| &work.outlook), answer);
     }
     if let Some((own, fate)) = waiting {
         let can_go_back = fate == Fate::Waiting;
         let start = (!gates.has_daemon).then(|| settings.command("start"));
         entry["keys"]["back"] = can_go_back.into();
-        entry["rank"] = ANSWERED.into();
-        entry["since"] = own.at.into();
+        // After a question, the person still has to decide.
+        if own.does != Does::Asks {
+            entry["rank"] = ANSWERED.into();
+            entry["since"] = own.at.into();
+        }
         entry["answered"] = json!({
             "state": if can_go_back { "to_apply" } else { "applying" },
             "given": given_at_gate(&own),
             "start": start,
         });
-    } else if let Some((own, Fate::Ignored(why))) = at.and_then(|at| gates.files.ignored(at)) {
+    } else if let Some((own, Fate::Ignored(why))) = at.and_then(|at| gates.files.ignored(at))
+        && !(own.does == Does::Asks && was_asked(entry, &own.text))
+    {
         // It needs the person again, also if an agent has an answer for later.
         let answered = entry["answered"]["given"]["at"].as_i64();
         if answered.is_none_or(|at| at <= own.at) {
@@ -651,12 +702,25 @@ fn review(settings: &Settings, at: At, outlook: Option<&Outlook>, answer: Option
     })
 }
 
-/// A yes or no at a gate as the view has it, like [`given`]
+/// Was the worker asked the same at this stop all the same? Then nobody has to hear that it did not count. Times would not
+/// tell, because another question can have come in between, and the person has to hear of that.
+fn was_asked(entry: &Value, text: &str) -> bool {
+    let is_it = |asked: &Value| {
+        asked
+            .as_str()
+            .is_some_and(|asked| asked.trim() == text.trim())
+    };
+    let said = entry["talk"].as_array().into_iter().flatten();
+    is_it(&entry["question"]["text"]) || said.into_iter().any(|said| is_it(&said["question"]))
+}
+
+/// An answer at a gate as the view has it, like [`given`]. A question is no kind of answer to a card.
 pub fn given_at_gate(own: &Own) -> Value {
-    let answer = match own.approves {
-        true => Kind::Yes,
-        false if own.answers => Kind::Text,
-        false => Kind::No,
+    let answer = match own.does {
+        Does::Approves => json!(Kind::Yes),
+        Does::Answers => json!(Kind::Text),
+        Does::Rejects => json!(Kind::No),
+        Does::Asks => "ask".into(),
     };
     let mut given =
         json!({"answer": answer, "option": null, "text": own.text, "at": own.at, "via": ""});

@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::event::{By, Origin};
 use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
-use crate::queue::{Duty, Goal, Queue, Step, minutes, object_at};
+use crate::queue::{Duty, Goal, Queue, Reading, Step, minutes, object_at};
 use crate::sleeps::Sleeps;
 use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
@@ -305,7 +305,7 @@ impl Goal {
     pub fn duty(&self) -> Duty {
         let none = json!([]);
         let gate = self.watch_gate();
-        if self.writes_card() {
+        if self.only_reads() {
             // It only reads, so there is nothing to check or to push.
             return Duty {
                 name: gate
@@ -621,13 +621,15 @@ impl Goal {
         self.set("started_at", at);
         self.set("nudges", 0);
         self.del(&["idle_since", "nudged_at", "command_wait", "check_state"]);
-        if self.writes_card() {
+        // Every other wish waits for this errand now, and not for a worker that is busy.
+        for other in Reading::ALL {
+            self.del_in(other.wish(), "tried_at");
+        }
+        if let Some(reading) = self.reading() {
             // The work stays as it is, so what checks and watchers have found is still true.
-            return self.del(&["card_wish", "card_failed"]);
+            return self.forget(reading);
         }
         self.drop_warnings(&gate);
-        // A wish for a card waits for this errand now, and not for a worker that is busy.
-        self.del_in("card_wish", "tried_at");
         self.del(&["errand_wait"]);
         self.del_in("watching", &text(&watcher));
     }
@@ -728,12 +730,18 @@ impl Goal {
     /// What the watchers found is about one stop.
     pub(crate) fn leave_stop(&mut self) {
         self.del(&["watching", "watched_at", "errand_wait", "next_move"]);
-        self.forget_card();
+        self.forget_readings();
     }
 
-    /// Nobody needs a card for this stop any more.
-    pub(crate) fn forget_card(&mut self) {
-        self.del(&["card_wish", "card_failed"]);
+    /// Nobody needs a card or an answer for this stop any more.
+    pub(crate) fn forget_readings(&mut self) {
+        for reading in Reading::ALL {
+            self.forget(reading);
+        }
+    }
+    /// What was asked for is there, or on its way.
+    pub(crate) fn forget(&mut self, reading: Reading) {
+        self.del(&[reading.wish(), reading.failed()]);
     }
 
     /// Wait for the turn to resume. `kept` is what the goal held until now, `taken` what it cannot have.
@@ -889,8 +897,8 @@ impl Queue {
         self.goals().iter().filter(|g| g.has_errand()).count()
     }
 
-    /// What keeps an errand for a card from starting now. It needs no resources, because it only reads.
-    pub fn card_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
+    /// What keeps an errand that only reads from starting now. It needs no resources.
+    pub fn reading_blockers(&self, goal: &Goal, config: &Config) -> Vec<&'static str> {
         let mut blockers = self.busy_blockers(goal, config);
         // A new worker would meet it, and so would the one that is there.
         blockers.extend(self.limit_for(goal, config).map(|_| USAGE_LIMIT));
@@ -1074,7 +1082,7 @@ impl Queue {
             g.push("approvals", approval);
             g.del(&["gate_since", "released", "conditions", "look", "next_move"]);
             g.del_in("adopted", "note");
-            g.forget_card();
+            g.forget_readings();
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -1273,10 +1281,10 @@ impl Queue {
         // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
         let left = |g: &&Goal| g.check_run().is_some() && !g.is_active() && !g.has_errand();
         let checks = self.goals().iter().filter(left).count();
-        // An errand for a card begins, or a person hears why not.
+        // An errand for it begins, or a person hears why not.
         let wishes = self.goals().iter();
         let wishes = wishes
-            .filter(|g| g.card_wished().is_some() && !g.has_errand())
+            .filter(|g| Reading::ALL.iter().any(|it| g.wished(*it).is_some()) && !g.has_errand())
             .count();
         names.sort();
         let groups = names.chunk_by(|a, b| a == b);
@@ -1298,7 +1306,7 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals, errands, also those for a card that have not begun, checks and conditions that get on without a person, also parked goals that go back to their
+    /// Goals, errands, also those that only read and have not begun, checks and conditions that get on without a person, also parked goals that go back to their
     /// gate
     pub busy: usize,
     /// The other goals at a gate, and the other parked ones

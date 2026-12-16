@@ -235,6 +235,25 @@ fn comments_that_cannot_be_sent_at_once_wait_for_the_person() {
 }
 
 #[test]
+fn a_question_that_waits_for_the_worker_is_no_answer_to_a_review() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &usual_gate());
+        s.run("review a");
+        finish(s, &tip(s), "10\n- one\n");
+        wait_for_end(s, "comments");
+        let since = s.goal("a")["gate_since"].clone();
+        let question = json!({"goal": "a", "gate": "look", "since": since, "verdict": "ask",
+            "feedback": "Why?", "source": "inbox"});
+        let file = format!("verdicts/inbox-a-{since}.json");
+        write(&s.home().join(file), &question.to_string());
+        let shown = s.run("inbox");
+        assert!(shown.contains("YOUR QUESTION FOR ITS WORKER"), "{shown}");
+        assert!(shown.contains("1 line from your review in x"), "{shown}");
+        assert!(!shown.contains("not in your answer"), "{shown}");
+    });
+}
+
+#[test]
 fn a_review_that_nobody_needs_ends_with_its_tool() {
     play_on_one_terminal(|s| {
         at_gate(s, &usual_gate());
