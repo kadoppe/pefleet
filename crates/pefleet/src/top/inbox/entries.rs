@@ -105,6 +105,11 @@ impl Entry<'_> {
         self.value["review"]["offers"] == true
     }
 
+    /// Does a yes open the review that the gate needs, because nobody has finished one of this work?
+    pub fn opens_review_first(&self) -> bool {
+        self.value["verdict"]["review_first"] == true && self.can_be_reviewed()
+    }
+
     /// Is the person still reviewing it?
     pub fn is_in_review(&self) -> bool {
         list(&self.value["review"], "list")
@@ -418,10 +423,20 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
 fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     let review = &entry.value["review"];
     let all = list(review, "list");
-    if all.is_empty() {
+    let first = &entry.value["verdict"]["review_first"];
+    if all.is_empty() && first.is_null() {
         return;
     }
     pages.heading("REVIEW");
+    if !first.is_null() {
+        let text = match reading {
+            Reading::Open(..) if entry.opens_review_first() => {
+                "This gate needs a finished review of the work as it is now. y opens it."
+            }
+            _ => text_of(&entry.value["verdict"], "not_yes"),
+        };
+        pages.put(2, text, Style::bold(INK));
+    }
     for one in all {
         let tool = text_of(one, "tool");
         let part = text_of(one, "part");

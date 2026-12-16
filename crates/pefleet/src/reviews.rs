@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Stop;
-use pefleet_kernel::review::{Change, Finished, Look, Part, Reviews};
+use pefleet_kernel::review::{Change, Finished, Look, Missing, Part, Reviews, State};
 use pefleet_kernel::{Goal, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Value};
@@ -226,13 +226,19 @@ pub struct Outlook {
     tips: BTreeMap<String, String>,
     /// The fingerprint of its files
     files: String,
+    /// What the kernel has to know if the gate needs a finished review. Also without a review tool
+    known: Option<Reviews>,
 }
 
 impl Outlook {
-    /// This asks git. Nobody needs it without a review tool.
+    /// This asks git. Without a review tool, only a gate that needs a review needs it.
     pub fn of(settings: &Settings, goal: &Goal) -> Outlook {
+        let known = needed(settings, goal);
         if settings.review_tool().is_empty() {
-            return Outlook::default();
+            return Outlook {
+                known,
+                ..Outlook::default()
+            };
         }
         let shown = goal
             .wants_look()
@@ -241,6 +247,7 @@ impl Outlook {
             offers: matches!(shown, Some(Ok(Some(_)))),
             tips: BTreeMap::new(),
             files: facts::artifacts(settings, goal),
+            known,
         };
         let Some(dir) = goal.text("repo").or(goal.text("worktree")) else {
             return outlook;
@@ -259,6 +266,18 @@ impl Outlook {
             }
         }
         outlook
+    }
+
+    /// Why a yes does not count yet, and whether the person can open what is missing in their review tool. `tip` is where the
+    /// branch is.
+    pub fn missing(&self, settings: &Settings, goal: &Goal, tip: &str) -> Option<(Missing, bool)> {
+        let known = self.known.as_ref()?;
+        let missing = goal.review_missing(&settings.kernel, known, tip)?;
+        // Without a base, the tool could only show files, and that does not open the gate.
+        let can_open = known.has_tool
+            && known.change == Change::Some
+            && matches!(missing.state, State::Open | State::Again);
+        Some((missing, can_open))
     }
 
     /// Is the work another one by now than this review shows? `None` if nobody knows
@@ -533,6 +552,27 @@ pub fn to_show(reviews: &[Review]) -> Vec<&Review> {
         wait.contains(&&*review.dir) || is_last && !review.ended(How::Left)
     });
     shown.map(|(_, review)| review).collect()
+}
+
+/// The same as [`known`], if the goal is at a gate that needs a finished review. Nobody else has to wait for git.
+pub fn needed(settings: &Settings, goal: &Goal) -> Option<Reviews> {
+    let is_needed = goal.needs_review(&settings.kernel);
+    is_needed.then(|| known(settings, goal))
+}
+
+/// Has the person finished a review of this goal at its present stop, without comments that wait? Whether it was about
+/// the work as it is now takes git, so nobody should decide anything with this.
+pub fn has_finished(settings: &Settings, goal: &Goal) -> bool {
+    let mut all = of_goal(settings, goal.id());
+    all.retain(|review| is_at(goal, review.record.at()));
+    with_comments(&all).is_empty() && all.iter().any(|review| review.ended(How::Nothing))
+}
+
+/// Has one ended at this stop since then?
+pub fn has_ended_since(settings: &Settings, goal: &Goal, then: Time) -> bool {
+    let all = of_goal(settings, goal.id()).into_iter();
+    let mut ended = all.filter_map(|review| review.record.ended);
+    ended.any(|ended| ended.at >= then)
 }
 
 /// What is known about the reviews at the present stop of a goal, for the kernel, which judges it

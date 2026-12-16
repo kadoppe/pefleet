@@ -672,3 +672,200 @@ fn another_base_is_another_review_and_what_is_no_address_is_not_shown() {
         s.run("review a --end");
     });
 }
+
+fn gate_with_review() -> Value {
+    json!({"name": "look", "type": "gate", "needs_review": true})
+}
+
+/// The only goal as `state` has it
+fn in_state(s: &Scene) -> Value {
+    let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+    state["goals"][0].clone()
+}
+
+#[test]
+fn a_gate_that_needs_a_review_opens_only_after_one_of_this_commit() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        assert!(s.run("gates").contains(r#""needs_review":true"#));
+        let commands = |s: &Scene| in_state(s)["commands"].to_string();
+        assert!(commands(s).contains("review a"), "{}", commands(s));
+        let said = s.refused("approve a");
+        assert!(said.contains("nobody has finished one of"), "{said}");
+        assert!(
+            said.contains("pefleet approve a --without-review"),
+            "{said}"
+        );
+        // An open one is not enough.
+        s.run("review a");
+        s.refused("approve a");
+        s.run("review a --end");
+        s.refused("approve a");
+
+        let seen = tip(s);
+        finish(s, &seen, "0\n");
+        let said = s.run("review a --wait");
+        assert!(said.contains("pefleet approve a does"), "{said}");
+        assert!(commands(s).contains("approve a"), "{}", commands(s));
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+        let said = s.refused("approve a");
+        let words = format!(
+            "the review in x was of {}, and the branch is at {}",
+            &seen[..7],
+            &tip(s)[..7]
+        );
+        assert!(said.contains(&words), "{said}");
+
+        // With another base, it does not show the whole change.
+        finish(s, &tip(s), "0\n");
+        s.run("review a --base pefleet/a~1 --wait");
+        s.refused("approve a");
+        finish(s, &tip(s), "10\n- one\n");
+        s.run("review a --wait");
+        let said = s.refused("approve a");
+        assert!(
+            said.contains("comments that nobody has dealt with"),
+            "{said}"
+        );
+        finish(s, &tip(s), "0\n");
+        s.run("review a --wait");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+        assert_eq!(
+            s.goal("a")["approvals"][0]["reviewed"],
+            json!({"tool": "x", "commit": tip(s)})
+        );
+    });
+}
+
+#[test]
+fn the_setting_counts_for_goals_that_wait_already_and_has_one_way_around() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &usual_gate());
+        s.set("PEFLEET_NEEDS_REVIEW", "1");
+        s.set("PEFLEET_REVIEW_TOOL", "");
+        let said = s.refused("approve a");
+        assert!(said.contains("once PEFLEET_REVIEW_TOOL names"), "{said}");
+        // What the person would have said in `inbox` before
+        let since = s.goal("a")["gate_since"].clone();
+        let verdict = |source: &str, name: &str| {
+            let verdict = json!({"goal": "a", "gate": "look", "since": since, "verdict": "approve",
+                "source": source, "commit": tip(s)});
+            fs::create_dir_all(s.home().join("verdicts")).unwrap();
+            write(
+                &s.home().join(format!("verdicts/{name}.json")),
+                &verdict.to_string(),
+            );
+            s.run("tick");
+        };
+        verdict("inbox", "one");
+        assert_eq!(s.status("a"), "gate");
+        assert!(
+            s.log()
+                .contains("VERDICT ignored: one.json (a needs a finished review"),
+            "{}",
+            s.log()
+        );
+        s.run("approve a --without-review");
+        let line = format!(
+            "APPROVE a: approved 2/2 look without a review at {}",
+            &tip(s)[..7]
+        );
+        assert!(s.log().contains(&line), "{}", s.log());
+        assert_eq!(s.goal("a")["approvals"][0]["without_review"], true);
+    });
+}
+
+#[test]
+fn a_goal_without_a_change_and_the_review_of_another_program_need_no_tool() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        let since = s.goal("a")["gate_since"].clone();
+        let verdict = json!({"goal": "a", "gate": "look", "since": since, "verdict": "approve",
+            "source": "web", "commit": tip(s)});
+        fs::create_dir_all(s.home().join("verdicts")).unwrap();
+        write(&s.home().join("verdicts/web.json"), &verdict.to_string());
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+    });
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        s.git("-C ../repo.worktrees/a reset -q --hard main");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn without_anything_to_compare_with_the_review_of_any_base_counts() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        // As for a goal that began at a tag
+        s.edit("a", "target", Value::Null);
+        let said = s.refused("approve a");
+        assert!(said.contains("pefleet review a --base REF"), "{said}");
+        finish(s, &tip(s), "0\n");
+        s.run("review a --base main --wait");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_yes_in_inbox_opens_the_review_that_is_missing_and_approves_after_it() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y opens it");
+        press(&mut view, "y");
+        view.wait_until_it_shows("http://localhost:5");
+        assert_eq!((verdicts(s), shown(s).len()), (0, 1));
+        finish(s, &tip(s), "0\n");
+        view.wait_until_it_shows("without a comment. Approve it? y");
+        press(&mut view, "y");
+        view.wait_until_it_shows("Approve it at");
+        press(&mut view, "\r");
+        s.wait_until("it is approved", || s.status("a") == "done");
+        assert_eq!(s.goal("a")["approvals"][0]["reviewed"]["tool"], "x");
+    });
+}
+
+#[test]
+fn every_part_of_a_split_goal_has_to_be_reviewed_or_the_whole() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &gate_with_review());
+        for (name, from) in [("a-1", "main"), ("a-2", "pefleet/a-1")] {
+            s.git(&format!("checkout -q -b pefleet/{name} {from}"));
+            write(&s.dir().join(format!("{name}.txt")), name);
+            s.git("add .");
+            s.git(&format!("commit -q -m {name}"));
+        }
+        s.git("checkout -q main");
+        let part = |name: &str, base: &str| json!({"name": name, "branch": format!("pefleet/{name}"), "base": base, "releasable_why": "w"});
+        let segments = json!({"segments": [part("a-1", "main"), part("a-2", "pefleet/a-1")]});
+        write(
+            &s.goal_dir("a").join("segments.json"),
+            &segments.to_string(),
+        );
+        let review = |name: &str, said: &str| {
+            finish(s, s.tip(&format!("pefleet/{name}")).trim(), said);
+            s.run(&format!("review a --part {name} --wait"));
+        };
+        review("a-1", "0\n");
+        let said = s.refused("approve a");
+        assert!(
+            said.contains("these parts have no finished review: a-2."),
+            "{said}"
+        );
+        review("a-2", "10\n- no\n");
+        let said = s.refused("approve a");
+        assert!(
+            said.contains("comments that nobody has dealt with"),
+            "{said}"
+        );
+        review("a-2", "0\n");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+    });
+}

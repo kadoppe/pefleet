@@ -821,6 +821,7 @@ fn gates(engine: &Engine) -> Done {
             },
             "hold": *of_step("hold") == true,
             "quick_decision": goal.needs_quick_decision(),
+            "needs_review": goal.needs_review(&engine.settings.kernel),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
@@ -1188,10 +1189,8 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     };
     // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
     let text = text_from(&engine.settings, told.here, told.from_file, "text")?.unwrap_or_default();
-    let reviews = queue.goal(&id).and_then(|goal| {
-        let is_needed = goal.needs_review(&engine.settings.kernel);
-        is_needed.then(|| reviews::known(&engine.settings, goal))
-    });
+    let goal = queue.goal(&id);
+    let reviews = goal.and_then(|goal| reviews::needed(&engine.settings, goal));
     let left = comments_left(engine, &id);
     change(
         engine,

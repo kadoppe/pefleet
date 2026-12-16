@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use pefleet_kernel::Goal;
 use pefleet_kernel::cards::{ANSWER, Answer, Card, Fit, Kind};
+use pefleet_kernel::review::Reviews;
 use serde_json::Value;
 
 use crate::cards::{Cards, Locked, id};
@@ -225,7 +226,7 @@ impl<'a> AtGate<'a> {
         let goal = self.goal()?;
         no_errand(&goal)?;
         // Not under the lock, because git can take long.
-        let (tip, files) = self.work(&goal)?;
+        let (tip, files, reviews) = self.work(&goal)?;
         let seen = |key: &str| self.entry[key].as_str();
         if seen("commit") != Some(&tip) || seen("files") != Some(&files) {
             return Err(
@@ -237,6 +238,11 @@ impl<'a> AtGate<'a> {
         let commit = Some(tip.as_str()).filter(|tip| !tip.is_empty());
         if commit.is_none() && goal.text("branch").is_some() {
             return Err("git does not find its branch. Nothing was approved.".into());
+        }
+        let config = &self.settings.kernel;
+        let missing = reviews.and_then(|known| goal.review_missing(config, &known, &tip));
+        if let Some(missing) = missing {
+            return Err(format!("{}. Nothing was approved.", missing.text));
         }
         let _locked = lock(self.cards)?;
         let goal = self.goal()?;
@@ -323,13 +329,17 @@ impl<'a> AtGate<'a> {
         Ok(Value::Null)
     }
 
-    /// The commit of the branch and the fingerprint of the files, as they are now
-    fn work(&self, goal: &Goal) -> Result<(String, String), String> {
+    /// The commit of the branch, the fingerprint of the files, and what is known about reviews if the gate needs one, as they
+    /// are now
+    fn work(&self, goal: &Goal) -> Result<(String, String, Option<Reviews>), String> {
         let (to, answer) = mpsc::channel();
         let (settings, goal) = (self.settings.clone(), goal.clone());
         let look = move || {
             let tip = facts::hear_branch_tip(&settings, &goal);
-            let _ = to.send(tip.map(|tip| (tip, facts::artifacts(&settings, &goal))));
+            let _ = to.send(tip.map(|tip| {
+                let files = facts::artifacts(&settings, &goal);
+                (tip, files, reviews::needed(&settings, &goal))
+            }));
         };
         // Signals are for the thread that has the terminal.
         stop::without_signals(|| thread::spawn(look));

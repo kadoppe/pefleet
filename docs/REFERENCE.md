@@ -33,7 +33,7 @@
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `wait --card NAME [--card NAME]... [--timeout-min N]` | End as soon as the person [has answered](OPERATING.md#reading-an-answer) one of these cards. Needs no queue |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
-| `approve <id> [--tell TEXT]` | Approve a gate. Refused during an errand. The worker gets the text [with its next step](GATES.md#approving-and-rejecting). It can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
+| `approve <id> [--tell TEXT] [--without-review]` | Approve a gate. Refused during an errand, and at a gate that [needs a review](GATES.md#gates-that-need-a-review) as long as there is none, unless you use `--without-review`. The worker gets the text [with its next step](GATES.md#approving-and-rejecting). It can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
@@ -99,7 +99,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 | `change` | `--prompt TEXT` |
 | `reject` | `<feedback>` |
 | `continue` | `[text]` |
-| `approve` | `--tell TEXT` |
+| `approve` | `--tell TEXT`, `--without-review` |
 
 - A relative path starts in the directory where you call pefleet. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
 - The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
@@ -185,7 +185,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `usage_limit` | The [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) that the worker has met with the request in `token`: since when the goal waits (`since`), the time of the agent's record (`at`), the end if the agent has said one (`until`), when the worker is told to carry on (`again_at`, absent once it was told), how many tries have failed (`tries`), and `over` if another goal has shown that the limit is over. `agent` stands for the program and its arguments without naming them |
 | `new_worker` | `true` from the moment an errand needs a new worker until a request has arrived there |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix, and `told` what you have been notified of, with what `note` is about at the end. `its directory` is no watcher: its `note` says that the directory of the goal is gone |
-| `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves) or a [follower](OPERATING.md#gates-that-open-after-the-merge), also the commit and what they said |
+| `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves) or a [follower](OPERATING.md#gates-that-open-after-the-merge), also the commit and what they said. At a gate that [needs a review](GATES.md#gates-that-need-a-review), an approval has `reviewed` or `without_review` |
 | `instructions` | What you have said with `continue` or `approve --tell`, with the step that it is for. Without `delivered_at`, no worker has it yet as far as pefleet knows, and the next request for this step has it |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
@@ -305,6 +305,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
 | `PEFLEET_CARD_CHECK` | empty | The extension that looks at [the text of a card](OPERATING.md#a-checker-for-the-text-of-cards) before it is stored, such as `card/english`. None comes with pefleet. Empty means that nobody looks. A project cannot set it |
+| `PEFLEET_NEEDS_REVIEW` | `0` | With `1`, only a [finished review](GATES.md#gates-that-need-a-review) opens the gates at which you look at a change. A gate can say otherwise for itself. A project cannot set it |
 | `PEFLEET_REVIEW_TOOL` | empty | The extension in which you [review a goal](GATES.md#reviewing-in-a-tool-of-your-own) at a gate, such as `review/crit`. Empty means that `inbox` offers none. A project cannot set it |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
 | `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |

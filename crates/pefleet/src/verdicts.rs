@@ -144,9 +144,8 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         }
         if let Event::Approve { goal, reviews, .. } = &mut event
             && let Some(goal) = queue.goal(goal)
-            && goal.needs_review(&engine.settings.kernel)
+            && let Some(known) = reviews::needed(&engine.settings, goal)
         {
-            let known = reviews::known(&engine.settings, goal);
             if known.change == Change::Silent {
                 engine.log(&format!(
                     "WARN the verdict {name} has to wait: git does not answer"

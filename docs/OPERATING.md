@@ -329,7 +329,7 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 ##### Yes and no at a gate
 
-`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and `?` a question to the worker. With both, the gate stays shut.
+`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and `?` a question to the worker. With both, the gate stays shut. If the gate [needs a review](GATES.md#gates-that-need-a-review), `y` opens that until you have finished it.
 
 At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommendations of the worker. `a` and `n` do the same: your text goes to the worker, which puts the answers into its result. Below your text, it gets the questions and recommendations of the card once more.
 

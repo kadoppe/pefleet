@@ -12,7 +12,8 @@ fn ask(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
     (outcome.code, outcome.out + &outcome.err)
 }
 
-const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
+const APPROVE_USAGE: &str =
+    "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const CONTINUE_USAGE: &str = "usage: continue <id> [extra instructions | --prompt-file FILE]";
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
@@ -392,7 +393,10 @@ fn words_that_a_command_would_ignore_are_refused() {
         let words: Vec<&str> = words.split(' ').collect();
         let (code, said) = ask(&stage, &words);
         let (only, options) = match words[0] {
-            "approve" => (" but its options", " [--tell TEXT | --prompt-file FILE]"),
+            "approve" => (
+                " but its options",
+                " [--tell TEXT | --prompt-file FILE] [--without-review]",
+            ),
             "rm" => (" but its options", " [--keep]"),
             _ => ("", ""),
         };

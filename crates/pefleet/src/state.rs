@@ -9,6 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pefleet_kernel::follow::Next;
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::limit::UsageLimit;
 use pefleet_kernel::past::{Past, Stay};
@@ -22,7 +23,7 @@ use crate::engine;
 use crate::history;
 use crate::settings::Settings;
 use crate::store::Store;
-use crate::{daemon, facts, list};
+use crate::{daemon, facts, list, reviews};
 
 /// What a program wants to know besides how things are now
 pub struct Ask {
@@ -450,6 +451,14 @@ pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config
     // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
     let needs = goal.for_person().filter(|needs| needs.errand.is_none());
     let words = match needs.map(|needs| needs.why) {
+        // Once there is a review, `approve` says whether it was of this work.
+        Some(ForWhat::Gate)
+            if goal.needs_review(config)
+                && may_have_to_look(goal, config)
+                && !reviews::has_finished(settings, goal) =>
+        {
+            vec!["review"]
+        }
         Some(ForWhat::Gate) => vec!["approve"],
         Some(ForWhat::Park | ForWhat::Ready) if goal.check_run().is_some() => vec![],
         Some(why @ (ForWhat::Park | ForWhat::Ready)) => {
@@ -467,6 +476,18 @@ pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config
     words
         .map(|word| settings.command(&format!("{word} {id}")))
         .collect()
+}
+
+/// Has the goal come to its gate with another commit than it has started from, and is that not merged yet? As far as the
+/// queue knows
+fn may_have_to_look(goal: &Goal, config: &Config) -> bool {
+    let next = goal.next_move(config).and_then(|known| known.next);
+    if next == Some(Next::Over) {
+        return false;
+    }
+    let reached = get(goal.get("reached"), &goal.step_name());
+    let commit = get(reached, "commit").as_str().unwrap_or_default();
+    !commit.is_empty() && goal.text("base_commit") != Some(commit)
 }
 
 /// The program and its arguments that show what the goal has changed. `null` if the queue does not say where that is

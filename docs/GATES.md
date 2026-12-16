@@ -252,6 +252,40 @@ Without `inbox`, use `pefleet review search`. It prints the address of the revie
 
 `pefleet review ID` opens a review at every gate.
 
+### Gates that need a review
+
+`y` and `pefleet approve` also open a gate if you have not looked at the change at all. If you want that only a finished review opens it, say so in one place or in both:
+
+| Where | What it does |
+|---|---|
+| `"needs_review": true` at a gate of a [pipeline](PIPELINES.md) | This gate needs a review |
+| `PEFLEET_NEEDS_REVIEW=1` in `pefleet.conf` | All gates need one at which you look at a change, also those of goals that are in the queue already. Restart the daemon. A project cannot set this |
+| `"needs_review": false` at a gate | This gate needs none, whatever the setting says |
+
+The setting leaves out [quick decisions](PIPELINES.md#quick-decisions), [gates for questions](#gates-for-questions), and a gate after another one at which you have seen the same work. A gate cannot have `needs_review` together with `quick_decision`, `only_if_asked` or `approve_if`.
+
+At such a gate:
+
+- **`y` in `inbox` opens the review** until you have finished one, as `r` does. After that, it approves. Finishing a review still approves nothing by itself.
+- **`pefleet approve` is refused,** and says why and what to do.
+- **The review counts only for the commit that you have seen.** If the branch has moved since, you have to look again. A review counts only for the present stop at the gate.
+- **It must have no comments that wait.** Send them back with `n`, or finish another review without any.
+- For a split goal, review the whole, or each of its parts. A review with `--base` counts only if pefleet does not know with what to compare the branch, for example because the goal began at a tag.
+- **You can reject from everywhere,** as always.
+- **A goal that has changed nothing needs no review,** and neither does one whose branch is merged or gone.
+- **[Conditions](#gates-that-open-by-themselves) do not open it.** With the setting, gates with `approve_if` wait for you, unless they have `"needs_review": false`. If a [follower](OPERATING.md#gates-that-open-after-the-merge) says that everything is merged, the gate still opens, because whoever has merged it has decided about it.
+- **A [verdict](#gate-verdicts-from-other-tools) of another program is the review** if it names its `source` and the `commit`. Otherwise it is ignored.
+
+If you are in a hurry, go on without the review:
+
+```bash
+pefleet approve search --without-review
+```
+
+The log then says `approved 3/4 await-review without a review at 3f2a9c1`, and the goal keeps `"without_review": true` in its `approvals`. After a review, they have its tool and commit in `reviewed`.
+
+This is against a slip, yours or that of the agent that looks after your queue. It does not stop a worker that wants to get around it. `pefleet done` asks for no review either, but says that the gate needed one. If `PEFLEET_REVIEW_TOOL` is empty, the rule stays on, and `doctor` warns you.
+
 ### crit
 
 `review/crit` is for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It comes with pefleet, was written for crit 0.25.1 and needs `jq`.
@@ -345,7 +379,7 @@ A review tool can approve or reject a gate by writing a file. This is for tools 
    ```
 
    ```json
-   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
+   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"needs_review":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
    [What these keys mean](#the-keys-of-gates) is below.
@@ -391,6 +425,7 @@ For a tool that you work in yourself, such as one that shows a change on your ow
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
 | `quick_decision` | `true` if the gate needs only a [quick decision](PIPELINES.md#quick-decisions). As with any gate, `errand`, `conditions` and `next_move` say whether it is up to you at the moment |
+| `needs_review` | `true` if only a [finished review](#gates-that-need-a-review) opens the gate. If the goal has changed nothing, it opens without one all the same |
 | `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
 | `branch`, `worktree` | Where the work is. `worktree` is `null` if the goal has none, and `branch` if none is known |
 | `commit` | Where the goal arrived, or where an errand that succeeded has left it. `null` if that is not known |

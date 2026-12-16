@@ -208,7 +208,10 @@ fn in_words(review: &Review) -> String {
             format!("Sent back with {}.", reviews::how_much(&[review]))
         }
         How::Comments => format!("{} wait for your no. {why}.", reviews::how_much(&[review])),
-        How::Nothing => format!("You have no comments in {tool}. That approves nothing yet."),
+        How::Nothing => format!(
+            "You have no comments in {tool}. That approves nothing yet: y in pefleet inbox or pefleet approve {} does.",
+            review.record.goal
+        ),
         How::Broken => format!("{tool} has ended without a result: {why}."),
         How::Left => format!("The review in {tool} was ended: {why}."),
     }
