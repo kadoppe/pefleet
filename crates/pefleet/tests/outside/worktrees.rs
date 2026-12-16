@@ -1153,7 +1153,11 @@ fn a_split_goal_on_a_branch_that_the_queue_does_not_know_waits_for_a_person() {
 
             // What the reason says is enough.
             let place = s.worktree("a");
-            s.git(&format!("-C {} switch -q pefleet/a", place.display()));
+            let safely = "--no-guess --no-overwrite-ignore";
+            s.git(&format!(
+                "-C {} switch -q {safely} pefleet/a",
+                place.display()
+            ));
             s.behave("a", "working");
             s.run("continue a");
             s.run("tick");

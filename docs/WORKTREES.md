@@ -35,11 +35,11 @@ pefleet switches only if nothing is uncommitted, and only from a branch that the
 **If the reason says that no step of the goal is known to have ended there,** the branch may still be one of the goal. pefleet writes these branches down since 0.13.0, in `other_branches`, so it does not know those of a goal that was split before. Nor does it know a segment on which the worker has stopped before its step ended. See that nobody else uses the worktree and that everything in it is committed, and switch it yourself:
 
 ```bash
-git -C <worktree> switch <branch of the goal>
+git -C <worktree> switch --no-guess --no-overwrite-ignore <branch of the goal>
 pefleet continue <goal ID>
 ```
 
-The request does not name such a branch among the others of the goal. The shipped `impl.md` tells the worker to look into `segments.json`, which has all segments. If yours does not, name the branch in a text for `continue`.
+With `--no-overwrite-ignore`, git refuses instead of replacing a file that it ignores there and that the branch of the goal has too. The request does not name such a branch among the others of the goal. The shipped `impl.md` tells the worker to look into `segments.json`, which has all segments. If yours does not, or the goal goes back to another step, name the branch in a text for `continue`.
 
 ### Cleaning up
 
