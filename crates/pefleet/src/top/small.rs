@@ -642,6 +642,10 @@ fn head(grid: &mut Grid, view: &View) {
             facts.push((text(resource, "name").into(), holders, AMBER.into()));
         }
     }
+    let focus = words(object, "focus").join(", ");
+    if !focus.is_empty() {
+        facts.push(("focus".into(), focus, CYAN.into()));
+    }
     let long = |(name, value, _): &(String, String, Style)| {
         columns(name) + usize::from(!value.is_empty()) + columns(value)
     };

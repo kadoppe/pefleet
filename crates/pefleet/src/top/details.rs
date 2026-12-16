@@ -150,6 +150,18 @@ fn long(secs: i64) -> String {
     }
 }
 
+/// The number of a place, such as `1st` or `12th`
+fn nth(place: i64) -> String {
+    let end = match (place % 100, place % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{place}{end}")
+}
+
 /// What a person can copy into a shell for a program with its arguments
 fn typed(words: &[&str]) -> String {
     let quoted = words.iter().map(|word| {
@@ -229,6 +241,11 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
     let mut why = need.map_or(Vec::new(), |need| wrapped(&need.why));
 
     let mut rest = Vec::new();
+    if let Some(theme) = goal["theme"].as_str() {
+        let place = number(goal, "focus_place").map(nth);
+        let place = place.map_or(String::new(), |nth| format!(", {nth} in focus"));
+        rest.extend(about("THEME", vec![format!("{theme}{place}")], INK));
+    }
     let waits = list(goal, "waits_for").iter().map(|wait| {
         let goals = words(wait, "goals").join(", ");
         let resource = text(wait, "resource");

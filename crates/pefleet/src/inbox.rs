@@ -377,6 +377,7 @@ fn of_queue(
         let mut entry = json!({
             "name": id,
             "goal": id,
+            "theme": goal.theme(),
             "first_line": first_line,
             "can_have_card": Stop::of(goal).is_some() && needs["why"] != "dialog" && elsewhere.is_none(),
             "rank": match elsewhere {

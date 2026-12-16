@@ -55,6 +55,9 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         ] {
             assert!(shown.contains(what), "no {what:?} in\n{shown}");
         }
+        s.run("change search --theme tags");
+        let shown = s.run("inbox");
+        assert!(shown.contains("search · theme tags · at look"), "{shown}");
 
         write_card(s, TITLE);
         let tip = s.tip("pefleet/search").trim().to_string();
@@ -70,7 +73,7 @@ fn a_gate_is_listed_without_a_card_gets_its_text_from_one_and_leaves_with_the_an
         );
         let shown = s.run("inbox");
         assert!(
-            shown.contains(&format!("\n{TITLE}\nsearch · at look for ")),
+            shown.contains(&format!("\n{TITLE}\nsearch · theme tags · at look for ")),
             "{shown}"
         );
         assert!(!shown.contains("No card."), "{shown}");

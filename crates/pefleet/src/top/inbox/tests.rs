@@ -827,6 +827,17 @@ fn in_a_terminal_of_an_agent_nothing_can_be_answered() {
 }
 
 #[test]
+fn the_theme_of_a_goal_is_behind_its_name() {
+    let mut view = View::new((140, 40));
+    assert!(!view.text().contains("theme"));
+    view.entries(0)[0]["theme"] = "inbox".into();
+    assert!(
+        view.text()
+            .contains("web/search · theme inbox · at await-review for 2h00 · 3f2a9c1")
+    );
+}
+
+#[test]
 fn a_question_of_a_worker_says_so() {
     let mut view = View::new((140, 40));
     view.entries(0)[0]["card"]["worker"] = "filter".into();

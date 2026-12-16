@@ -261,6 +261,7 @@ pub fn object(
         "slots": {"limit": config.max_parallel, "taken": unreadable.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
         "order": order,
+        "focus": queue.focus(),
         "bottleneck": waits.bottleneck(now),
         "disk": queue.shortage().map(|shortage| json!({"path": shortage.path, "limit": shortage.limit,
             "needed": shortage.needed(), "since": shortage.since, "text": shortage.in_words()})),
@@ -392,6 +393,8 @@ fn about(
     json!({
         "goal": goal.id(),
         "from": get(goal.get("from"), "url"),
+        "theme": goal.theme(),
+        "focus_place": queue.place_in_focus(goal),
         "status": goal.get("status"),
         "step": step.map(|step| step.name()),
         "steps": steps.collect::<Vec<_>>(),

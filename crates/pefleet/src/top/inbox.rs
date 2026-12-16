@@ -633,6 +633,8 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         "watch" => "a watcher has found something".into(),
         _ => "a check does not end".into(),
     };
+    let theme = entry.value["theme"].as_str();
+    let theme = theme.map(|theme| format!(" · theme {theme}"));
     let card = &entry.value["card"];
     let by = card.is_object().then(|| {
         let session = if card["by"].is_null() {
@@ -649,8 +651,9 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         commit => format!(" · {commit}"),
     };
     format!(
-        "{}{} · {how}{commit}{}",
+        "{}{}{} · {how}{commit}{}",
         entry.name,
+        theme.unwrap_or_default(),
         with.unwrap_or_default(),
         by.unwrap_or_default()
     )
