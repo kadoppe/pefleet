@@ -267,7 +267,7 @@ There is no version if nothing is in `changelog.d/`, or if there was one on the 
 - `RELEASE_HOLD` is set.
 - People have to do something after the update. Read that section, and [start the workflow by hand](#starting-it-by-hand) with `read`. No night releases it before that.
 - The newest [real run](#real-runs-at-night) of this commit said no. It asks only at the beginning, so a no that comes later stops nothing.
-- CI is not green, also after one repetition.
+- CI is not green. If something in it has failed, all of it is repeated once. [Jobs without a machine](#if-github-has-no-machine) do not count as that.
 - A release is unfinished.
 
 ### Before and after
@@ -299,6 +299,24 @@ gh variable delete RELEASE_HOLD
 ```
 
 The workflow reads it at the beginning and once more before the landing. While it is set, each run that has something to release fails, and its summary has your reason.
+
+### If GitHub has no machine
+
+Sometimes GitHub finds no machine for a job within about 15 minutes, mostly on macOS. The run then counts as failed, although nothing is wrong with the code. The workflow "Missing machines" looks at each run of "Daily release" and of CI on `main` that has failed. If that was the only reason, it waits 10 minutes and runs these jobs again, and does so after each of the first three attempts. It goes on with the same run, so what was built and tested stays as it is. If a daily release has begun anew meanwhile, also as a rehearsal, it leaves the older one alone.
+
+If any job has started and failed, it repeats nothing. Only the daily release repeats a run of CI after such a failure, once and as a whole.
+
+- **GitHub can still send its mail about the first attempt.** Wait before you act on it. If "Missing machines" fails too, its error says which jobs got no machine in the end. Then click on "Re-run failed jobs" in the run that it names, or wait for the next night.
+- **To switch it off,** set the variable `REPEAT_LIMIT` to 0. Another number, up to 99, is that of the attempts after which it tries again. What is waiting already goes on, unless you cancel that run of "Missing machines". With 0, the daily release still repeats CI once, whatever the reason was.
+
+```bash
+gh variable set REPEAT_LIMIT --body 0
+gh variable delete REPEAT_LIMIT
+```
+
+- **To see what it makes of a run,** which changes nothing: `LOOK=true GITHUB_REPOSITORY=owner/name packaging/repeat.sh <ID>`. The ID is the number in the address of the run. `gh workflow run machines.yml -f run=<ID>` does the same on GitHub, and with `-f look=false`, it does what it would have done by itself.
+
+GitHub does not document how it marks such a job. `packaging/repeat.sh` knows the text that it shows. If that changes, nothing is repeated any more, and the script needs the new one.
 
 ### If it stops
 
