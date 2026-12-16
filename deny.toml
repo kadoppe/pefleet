@@ -6,6 +6,8 @@ yanked = "deny"
 # A fault that breaks the promises of Rust concerns pefleet however deep it is. That a package is no longer maintained
 # only does if pefleet uses it directly, which is the default.
 unsound = "all"
+# Once there is a version without the fault, an advisory in `ignore` is reported again
+patched = "deny"
 # Say why, and until when:
 # { id = "RUSTSEC-0000-0000", reason = "pefleet never calls the function", expiry = "2027-01-31" }
 ignore = []

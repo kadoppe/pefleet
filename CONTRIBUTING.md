@@ -200,9 +200,11 @@ cargo install --locked cargo-deny   # once
 cargo deny --all-features --locked check
 ```
 
+It needs a newer Rust than pefleet. If yours is too old, take an executable from [its releases](https://github.com/EmbarkStudios/cargo-deny/releases) and not the older version that cargo suggests: `deny.toml` needs 0.22.1 or later.
+
 **If it reports an advisory,** read it, and find out whether pefleet uses the part that it is about. `cargo tree -i <package>` shows what brings the package in.
 
-1. If there is a version without the fault, update to it with `cargo update -p <package>`, in a change of its own. If people who use pefleet are affected, the change also needs a file in `changelog.d/`.
+1. If there is a version without the fault, update to it with `cargo update -p <package>`, in a change of its own. If that does not reach it, the requirement in `Cargo.toml` has to change, or the package that brings it in. If people who use pefleet are affected, the change also needs a file in `changelog.d/`.
 2. If there is none and pefleet is affected, avoid the part or replace the dependency. Until that is done, treat it as a vulnerability of pefleet: do not describe in public how to use it, and follow [SECURITY.md](SECURITY.md).
 3. If there is none and pefleet is not affected, add the advisory to `ignore` in `deny.toml`, with the reason and a date on which it is reported again.
 
