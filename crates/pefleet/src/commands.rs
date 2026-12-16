@@ -752,6 +752,12 @@ fn check(engine: &Engine) -> Done {
     if let Some(sandbox) = engine.settings.sandbox() {
         say(&format!("SANDBOX {}", sandbox.dir().display()));
     }
+    if let Some(notes) = files::notes(&engine.settings) {
+        say(&format!(
+            "Notes for whoever looks after this queue: {}",
+            notes.display()
+        ));
+    }
     for line in files::own_beside_project(&engine.settings) {
         say(&line);
     }

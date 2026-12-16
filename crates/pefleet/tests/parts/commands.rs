@@ -711,6 +711,22 @@ fn a_byte_order_mark_is_ignored() {
     );
 }
 
+/// So that a person sees that the name is right
+#[test]
+fn check_names_the_notes_for_whoever_looks_after_the_queue() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let notes = stage.home().join("orchestrator.md");
+    std::fs::create_dir(&notes).unwrap();
+    let without = "OK: DIR/home\nSANDBOX DIR\n";
+    assert_eq!(ask(&stage, &["check"]), (Some(0), without.into()));
+    std::fs::remove_dir(&notes).unwrap();
+    write(&notes, "Ask before noon.\n");
+    let with =
+        format!("{without}Notes for whoever looks after this queue: DIR/home/orchestrator.md\n");
+    assert_eq!(ask(&stage, &["check"]), (Some(0), with));
+}
+
 /// Whoever reads that nothing has opened does not look any further.
 #[test]
 fn opened_does_not_pass_over_what_it_cannot_read() {

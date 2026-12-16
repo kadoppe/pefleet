@@ -30,6 +30,7 @@ use crate::cards::{self, Cards, Place};
 use crate::daemon;
 use crate::drivers::Harness;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
+use crate::files;
 use crate::flock;
 
 const POSITION: &str = "wait.json";
@@ -89,6 +90,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
             position.save(&file)?;
             // Only now is it true. It is for whoever looks at the output, so it is not among the events.
             complain(FIRST);
+            name_notes(engine, json);
             return Ok(());
         }
         // If this process is stopped before anything happens, the next one goes on from here.
@@ -122,9 +124,25 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         if !events.is_empty() {
             // In this order: if this process is stopped in between, the next one tells it again.
             print(&events, json)?;
-            return Ok(position.save(&file)?);
+            position.save(&file)?;
+            name_notes(engine, json);
+            return Ok(());
         }
         sleep(PAUSE);
+    }
+}
+
+/// Remind an agent of the notes of the person. It goes on working here after its context was compacted, and may have
+/// forgotten them. It is no event, because nothing has happened.
+fn name_notes(engine: &Engine, json: bool) {
+    if json || engine.asker().is_none() {
+        return;
+    }
+    if let Some(notes) = files::notes(&engine.settings) {
+        complain(&format!(
+            "Notes for whoever looks after this queue are in {}. If you look after it and your context was compacted since you read them, read them again.",
+            notes.display()
+        ));
     }
 }
 

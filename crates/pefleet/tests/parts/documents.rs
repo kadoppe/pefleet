@@ -6,6 +6,7 @@ use crate::common;
 use std::collections::BTreeMap;
 
 use common::{read, root, run_git};
+use pefleet::files::NOTES;
 
 /// Links to this repository on GitHub that end in an anchor lead to the README
 const README_ON_GITHUB: &str = "https://github.com/kadoppe/pefleet#";
@@ -216,6 +217,23 @@ fn the_skills_begin_in_the_same_way() {
     assert!(count >= 5, "only {count} skills found");
     let groups: Vec<_> = sections.values().collect();
     assert!(groups.len() == 1, "not the same in all skills: {groups:?}");
+}
+
+/// People get the skills and pefleet separately, so the skills name the file themselves. After a compaction, only the
+/// beginning of a skill is left.
+#[test]
+fn the_skills_and_the_documentation_name_the_notes_as_pefleet_does() {
+    for (skill, next) in [
+        ("operate", "\n## Not without being told\n"),
+        ("add-goals", "\n## 1. Does it fit?\n"),
+    ] {
+        let text = read(&root().join(format!("claude-plugin/skills/{skill}/SKILL.md")));
+        let (start, _) = text.split_once(next).unwrap();
+        let name = format!("**If `STATE/{NOTES}` exists, read ");
+        assert!(start.contains(&name), "{skill} does not name {NOTES}");
+    }
+    let operating = read(&root().join("docs/OPERATING.md"));
+    assert!(operating.contains(&format!("`$PEFLEET_HOME/{NOTES}`")));
 }
 
 /// Two skills say it before the first worker starts.

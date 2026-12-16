@@ -43,6 +43,25 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 
 If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
 
+### Notes for the agent that looks after the queue
+
+Some things only this agent has to know, and neither pefleet nor its skills can know them. Write them into `$PEFLEET_HOME/orchestrator.md`, a text file of any form. Without it, nothing is different.
+
+The [skill](#skills-for-claude-code) `operate` reads it when the agent takes over the queue, and again after its context was compacted, and `add-goals` reads it before it adds a goal. pefleet never reads it and puts it into no request to a worker. It only says where the file is, in `pefleet check` and at the end of each `wait` of an agent.
+
+**Keep it short.** The agent reads all of it again after each compaction, and a short file costs little. So write down only what nothing else tells the agent:
+
+| It belongs into | What |
+|---|---|
+| `orchestrator.md` | What you have decided before, such as work that you have stopped on purpose or what you want to see at a gate. Traps of this machine and this project that the agent meets, such as a check that fails without a reason |
+| [`rules/`](PIPELINES.md#prompt-files-and-rules) | What workers have to know: how to work on the code, and traps that they meet in their worktrees. If both need it, it belongs here too |
+| Neither | What pefleet shows itself: the state of goals, what has happened, and what waits. And what is a rule for every queue, because the skills have those |
+
+- **It gives no permission.** With the skills, the agent takes answers, priorities and prohibitions from it, but approves, pushes or merges nothing because of it. Say that in the session. The reason is that a worker without permission checks could write into the file too.
+- **Only you write it.** The agent may propose a sentence.
+- **Put no secrets in it.** The agent sends what it reads to its model.
+- **A project cannot bring such a file,** because this agent may approve and push, and takes what is in there for your words. If you make it a link to a file of the repository, others can write it all the same.
+
 ### Skills for Claude Code
 
 This repository has a plugin for Claude Code with five skills. They tell the agent you talk to how to work with pefleet:
@@ -711,6 +730,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 - **After an update of pefleet**, the next call for each queue begins with the event `updated`. `wait.json` has the version that was there at the last call. A `wait` that runs during the update is still the old program and does not notice. If it ends after a newer one, the event comes once more.
 - **Your own commands** do not end it, if the agent is Claude Code. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Subagents belong to their session, and so does a program that the agent itself has started and that gives commands. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, which Claude Code gives to every command, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
 - **If nobody waits**, `add`, `approve`, `reject`, `continue` and `accept` say so on the standard error, in one line with the command, as long as a goal is not done. An agent whose context was compacted may have forgotten that it looks after the queue. Only an agent whose session pefleet knows gets this line, so a person in a terminal does not. It is a hint and changes nothing. `wait --card` does not count, because it tells nothing about goals.
+- **If there are [notes](#notes-for-the-agent-that-looks-after-the-queue) for the agent**, each call of an agent whose session pefleet knows ends with a line on the standard error that says where they are. `--json` and `--card` leave it out.
 - **Two at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. If no new goal starts because of little disk space or a usage limit, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
