@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 pub(super) struct Turn<'a> {
     pub id: &'a str,
     pub has_card: bool,
+    pub unknown: Option<&'a str>,
     pub facts: &'a Facts,
     pub token: &'a str,
     pub sender: u32,
@@ -74,6 +75,14 @@ impl Work<'_> {
             return Ok(());
         }
         if !self.queue.card_blockers(goal, self.config).is_empty() {
+            // From now on, it waits for something else than its worker.
+            if !get(goal.get("card_wish"), "tried_at").is_null() {
+                self.update(id, |g| g.del_in("card_wish", "tried_at"));
+            }
+            return Ok(());
+        }
+        if let Some(why) = turn.unknown {
+            self.put_card_off(id, why);
             return Ok(());
         }
         let mut new_worker = false;
@@ -189,12 +198,28 @@ impl Work<'_> {
         let began = began.as_str().unwrap_or_default().to_string();
         self.update(id, |g| g.end_errand("done", None, now));
         self.log(format!("ERRAND {id}: done"));
-        if began == commit {
+        self.compare(id, &began, commit);
+    }
+
+    /// The same after an errand that has failed. This is asked once.
+    pub fn card_left(&mut self, id: &str, commit: &str) -> Done {
+        let began = get(self.goal(id).get("card_failed"), "commit");
+        let Some(began) = began.as_str().map(String::from) else {
+            return Err(stale(id));
+        };
+        self.update(id, |g| g.del_in("card_failed", "commit"));
+        self.compare(id, &began, commit);
+        Ok(())
+    }
+
+    fn compare(&mut self, id: &str, began: &str, commit: &str) {
+        // Empty without a branch, and if git did not say
+        if began == commit || began.is_empty() || commit.is_empty() {
             return;
         }
         // Nobody can tell who it was. It can be a commit of the person.
         let why = format!(
-            "its branch has moved from {began} to {commit} while its worker wrote the card, which should change nothing. Look at what is new before you approve"
+            "its branch has moved from {began} to {commit} while its worker was to write the card, which should change nothing. Look at what is new before you approve"
         );
         self.log(format!("WARN {id}: {why}"));
         self.notify(format!("pefleet: the work of {id} has changed"), why);

@@ -127,8 +127,9 @@ Then `launched_at` of its `errand` is `null`. It is the time at which the worker
 ## `card-errands.json`
 
 This file is about the card that the worker of a goal at a gate writes because somebody has asked for it. `ask_card` puts `card_wish` on the goal, with the time in `at`, and `again` if a card about older work is to be replaced too.
-Rounds say `write_card` for such a goal, with `has_card` if nobody needs one any more. If the worker is free, the wish becomes an errand with `"kind": "card"`. Its `commit` is where the branch was then.
-`tried_at` of a wish is when a round could first not reach the worker. `card_failed` says when and why there will be no card, until somebody asks again or the goal leaves the gate.
+Rounds say `write_card` for such a goal, with `has_card` if nobody needs one any more, and `unknown` with the reason if nobody can tell. If the worker is free, the wish becomes an errand with `"kind": "card"`. Its `commit` is where the branch was then.
+`tried_at` of a wish is when a round could first not reach the worker. `card_failed` says when and why there will be no card, until somebody asks again or the goal leaves the gate. If an errand has failed, its `commit` is there too, until a round has said with `card_left` where the branch is now.
+A wish that waits for room, or for another errand, loses its `tried_at`.
 
 ## Refusals
 

@@ -1419,6 +1419,11 @@
       "event": {"type": "write_card", "has_card": false, "facts": {}, "token": "t2", "sender": 77},
       "states": ["pending", "waiting", "launching", "running", "gate", "gate, conditions due", "gate+errand", "gate+errand, launching", "park", "done", "done+errand", "running, check queued", "running, check later", "running, check running", "gate+errand, check queued", "gate+errand, check running", "waiting, check cancelled", "gate, check cancelled", "park, check cancelled", "park, check of accept", "done, check cancelled"],
       "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "card_left", "commit": "abc"},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate, conditions due", "gate+errand", "gate+errand, launching", "park", "done", "done+errand", "running, check queued", "running, check later", "running, check running", "gate+errand, check queued", "gate+errand, check running", "waiting, check cancelled", "gate, check cancelled", "park, check cancelled", "park, check of accept", "done, check cancelled"],
+      "refuse": {"kind": "stale"}
     }
   ]
 }

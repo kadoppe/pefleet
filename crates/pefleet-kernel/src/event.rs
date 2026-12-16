@@ -209,10 +209,20 @@ pub enum Event {
         seen: Stamp,
         /// Is there a card by now that nobody wants to be replaced?
         has_card: bool,
+        /// Why nobody can tell that now
+        #[serde(default)]
+        unknown: Option<String>,
         facts: Facts,
         token: Token,
         /// The PID of the caller
         sender: u32,
+    },
+
+    /// Where the branch is after an errand for a card that has failed
+    CardLeft {
+        goal: String,
+        seen: Stamp,
+        commit: String,
     },
 
     // --- People ---
@@ -427,6 +437,7 @@ impl Event {
             | Event::CheckOver { .. }
             | Event::Look { .. }
             | Event::WriteCard { .. }
+            | Event::CardLeft { .. }
             | Event::WatchAnswered { .. }
             | Event::AskConditions { .. }
             | Event::ConditionsAnswered { .. }
@@ -678,6 +689,7 @@ impl Event {
             | Event::StartCheck { .. }
             | Event::Look { .. }
             | Event::WriteCard { .. }
+            | Event::CardLeft { .. }
             | Event::AskConditions { .. }
             | Event::Approve { .. }
             | Event::Reject { .. }

@@ -206,7 +206,7 @@
     },
     "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "def"}, "token": "t3"},
     "change": {"a": {"set": {"errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card", "result": "done", "ended_at": 10000}]}, "unset": ["errand", "nudges"]}},
-    "do": [{"log": "ERRAND a: done"}, {"log": "WARN a: its branch has moved from abc to def while its worker wrote the card, which should change nothing. Look at what is new before you approve"}, {"notify": {"title": "pefleet: the work of a has changed", "body": "its branch has moved from abc to def while its worker wrote the card, which should change nothing. Look at what is new before you approve"}}]
+    "do": [{"log": "ERRAND a: done"}, {"log": "WARN a: its branch has moved from abc to def while its worker was to write the card, which should change nothing. Look at what is new before you approve"}, {"notify": {"title": "pefleet: the work of a has changed", "body": "its branch has moved from abc to def while its worker was to write the card, which should change nothing. Look at what is new before you approve"}}]
   },
   {
     "name": "a second declaration without a card: the errand has failed, and no watcher gets a note",
@@ -217,7 +217,7 @@
       ]
     },
     "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": ["there is no card for the gate look"], "commit": "abc"}, "token": "t3"},
-    "change": {"a": {"set": {"errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card", "result": "failed", "ended_at": 10000, "why": "declared completion without meeting the conditions: there is no card for the gate look "}], "card_failed": {"at": 10000, "why": "declared completion without meeting the conditions: there is no card for the gate look "}}, "unset": ["errand", "nudges"]}},
+    "change": {"a": {"set": {"errands": [{"key": "card:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "card", "result": "failed", "ended_at": 10000, "why": "declared completion without meeting the conditions: there is no card for the gate look "}], "card_failed": {"at": 10000, "why": "declared completion without meeting the conditions: there is no card for the gate look ", "commit": "abc"}}, "unset": ["errand", "nudges"]}},
     "do": [{"log": "ERRAND a: failed: no card: declared completion without meeting the conditions: there is no card for the gate look "}, {"notify": {"title": "pefleet: no card for a", "body": "declared completion without meeting the conditions: there is no card for the gate look "}}]
   },
   {
@@ -242,5 +242,55 @@
     "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
     "change": {"a": {"set": {"status": "waiting", "step": 2, "reserved": false, "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}], "reached": {"look": {"at": 1000, "commit": "abc"}, "two": {"at": 10000, "commit": "abc"}}}, "unset": ["gate_since", "card_wish", "watched_at"]}},
     "do": [{"log": "APPROVE a: approved 2/3 look"}, {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}]
+  },
+  {
+    "name": "nobody can tell whether there is a card: the next round tries again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000}}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {}, "token": "t2", "sender": 77, "unknown": "git does not answer"},
+    "change": {"a": {"set": {"card_wish": {"at": 9000, "tried_at": 10000}}}},
+    "do": []
+  },
+  {
+    "name": "the wish waits for room now and not for a busy worker, so that time begins anew",
+    "config": {"max_errands": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_wish": {"at": 9000, "tried_at": 2000}},
+        {"id": "b", "prompt": "do b", "status": "gate", "step": 0, "steps": [{"name": "look", "type": "gate"}], "token": "t9", "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990}, "errands": [{"key": "k"}]}
+      ]
+    },
+    "event": {"type": "write_card", "goal": "a", "has_card": false, "facts": {"worker": "idle", "record": "none", "commit": "abc"}, "token": "t2", "sender": 77},
+    "do": [],
+    "change": {"a": {"set": {"card_wish": {"at": 9000}}}}
+  },
+  {
+    "name": "an errand has failed, and the branch has moved: a person hears of it once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_failed": {"at": 9000, "why": "x", "commit": "abc"}}
+      ]
+    },
+    "event": {"type": "card_left", "goal": "a", "commit": "def"},
+    "change": {"a": {"set": {"card_failed": {"at": 9000, "why": "x"}}}},
+    "do": [{"log": "WARN a: its branch has moved from abc to def while its worker was to write the card, which should change nothing. Look at what is new before you approve"}, {"notify": {"title": "pefleet: the work of a has changed", "body": "its branch has moved from abc to def while its worker was to write the card, which should change nothing. Look at what is new before you approve"}}]
+  },
+  {
+    "name": "an errand has failed, and the work is as it was",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "card_failed": {"at": 9000, "why": "x", "commit": "abc"}}
+      ]
+    },
+    "event": {"type": "card_left", "goal": "a", "commit": "abc"},
+    "change": {"a": {"set": {"card_failed": {"at": 9000, "why": "x"}}}},
+    "do": []
   }
 ]

@@ -303,9 +303,11 @@ impl Move {
             gate: goal.step(index).is_some_and(|step| step.is_gate()),
             quick_decision: to.as_ref().is_some_and(|to| to.state == State::Gate)
                 && goal.needs_quick_decision(),
-            resources: match on_errand || goal.keeps_at_gate() {
-                true => goal.needs_after_work(),
-                false => goal.needs(),
+            resources: match on_errand {
+                // It takes none for the card, so it has only what its gate keeps.
+                true if goal.writes_card() && !goal.keeps_at_gate() => Vec::new(),
+                false if !goal.keeps_at_gate() => goal.needs(),
+                _ => goal.needs_after_work(),
             },
             state: to.map(|to| to.state),
             commit: arrival(was, goal, now),

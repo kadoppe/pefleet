@@ -1091,6 +1091,7 @@ const EVENTS: &[&str] = &[
     "ask_person",
     "ask_card",
     "write_card",
+    "card_left",
     "approve",
     "reject",
     "continue",

@@ -26,7 +26,7 @@ use pefleet::drivers::{
     StartError, Status, Terminal, Worker,
 };
 use pefleet::engine::{Engine, Failure, Fault};
-use pefleet::settings::Settings;
+use pefleet::settings::{Given, Settings};
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
 
@@ -1255,6 +1255,13 @@ fn a_crash_while_the_errand_for_a_card_is_sent() {
         );
     }
     let mut engine = engine(&stage);
+    // Where the cards are
+    engine.settings.given = Some(Given {
+        environment: [("HOME".into(), stage.dir.to_path_buf().into())].into(),
+        executable: "pefleet".into(),
+        arguments: Vec::new(),
+        dir: stage.dir.to_path_buf(),
+    });
     engine.tick();
     engine.tick();
     assert_eq!(goal(&stage, "b")["status"], "gate", "{}", log(&stage));

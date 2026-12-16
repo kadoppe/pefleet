@@ -2,7 +2,7 @@
 //! what came of it. It changes nothing in the queue, unless somebody asks for the card that a goal at a gate does not have:
 //! then its worker writes one.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 
 use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, from_lines, is_name, is_program};
 use pefleet_kernel::follow::Turn;
@@ -85,6 +85,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return Ok(());
     }
     if wish.ask || wish.all {
+        engine.settings.stop.get_or_insert_with(stop::listen);
         return match (wish.all, &wish.words[..]) {
             _ if !wish.ask || words.len() != 2 => told(USAGE),
             (true, []) => ask(engine, None),
@@ -177,7 +178,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
     // At its gate, the goal has such an errand only as long as its worker writes the card.
     let worker = worker.or_else(|| {
-        let is_worker = is_ahead || (about.is_asked && me.is_none());
+        // Somebody at a terminal is a person.
+        let is_nobody = me.is_none() && !std::io::stderr().is_terminal();
+        let is_worker = is_ahead || (about.is_asked && is_nobody);
         wish.goal.filter(|_| is_worker).map(String::from)
     });
     let is_errand = about.is_asked && worker.as_deref() == wish.goal;
@@ -224,7 +227,8 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         .is_none_or(|before| !before.answers.is_empty());
     if let Some(before) = before {
         // Whoever has written that one has looked at the work for the person. This one is only the word of its author.
-        if is_errand && before.worker != card.worker && is_still_right(&before, &card, &queue) {
+        let is_of_other = before.worker != card.worker || before.by != card.by;
+        if is_errand && is_of_other && is_still_right(&before, &card, &queue) {
             return told(format!(
                 "somebody who has looked at the work has written a card for {name} in the meantime. Leave that one, and declare completion"
             ));
@@ -609,6 +613,9 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
     let (mut asked, mut under_way, mut failed) = (0, 0, 0);
     let mut old = Vec::new();
     for goal in goals {
+        if engine.settings.stopped() {
+            return Err(Failure::Exit(stop::exit_code()));
+        }
         let is_enough = id.is_none() || goal.wants_new_card();
         if goal.writes_card() || (goal.card_wished().is_some() && is_enough) {
             under_way += 1;
@@ -637,6 +644,10 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
             seen: Some(goal.stamp()),
             again: id.is_some(),
         };
+        if engine.settings.stopped() {
+            // git or the terminal has ended with the same signal, so nobody knows anything about this goal.
+            return Err(Failure::Exit(stop::exit_code()));
+        }
         let done = match why_not {
             Some(why) => told(format!("{}: {why}", goal.id())),
             None => change(engine, &event),

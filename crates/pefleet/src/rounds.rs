@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process;
 
 use pefleet_kernel::cards;
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
 use pefleet_kernel::text::one_line;
@@ -314,7 +315,13 @@ impl Engine {
         let mut wanted: Vec<&Goal> = wanted.collect();
         wanted.sort_by_key(|goal| {
             let holds_up = !waits.holds_up(goal.id()).is_empty();
-            (cards::rank(goal, holds_up), goal.int("gate_since"))
+            let elsewhere = match goal.waits_elsewhere(&self.settings.kernel, now()) {
+                None => 0,
+                Some(Turn::Worker) => 2,
+                Some(_) => 1,
+            };
+            let rank = cards::rank(goal, holds_up);
+            (elsewhere, rank, goal.int("gate_since"))
         });
         let start = now();
         let limit = self.settings.tick.as_secs_f64();
@@ -330,6 +337,27 @@ impl Engine {
                 self.end(&what, contain(|| self.give_up_errand(id)));
             }
         }
+        self.each(Goal::card_left_work, "comparing its work", |id| {
+            self.compare_work(id)
+        });
+    }
+
+    /// Has an errand for a card that has failed changed the work? If git does not answer, the next round asks again.
+    fn compare_work(&self, id: &str) -> Chain<()> {
+        let queue = self.read()?;
+        let Some(goal) = queue.goal(id).filter(|goal| goal.card_left_work()) else {
+            return Ok(());
+        };
+        let Ok(commit) = facts::commit_of_work(&self.settings, goal) else {
+            return Ok(());
+        };
+        let seen = goal.stamp();
+        self.answer(queue, id, &|_| Event::CardLeft {
+            goal: id.into(),
+            seen: seen.clone(),
+            commit: commit.clone(),
+        })?;
+        Ok(())
     }
 
     fn write_card(&self, id: &str) -> Chain<()> {
@@ -341,18 +369,31 @@ impl Engine {
         let Some(goal) = queue.goal(id).filter(due) else {
             return Ok(());
         };
-        let has_card = match facts::card_of(&self.settings, goal) {
-            Ok(FoundCard::Missing) => false,
-            Ok(FoundCard::Changed) => !goal.wants_new_card(),
-            Ok(FoundCard::Fits | FoundCard::Answered) => true,
-            // The kernel asks git itself, and gives up if that does not answer for long.
-            Err(_) => false,
+        let config = &self.settings.kernel;
+        let is_new = goal.get("card_wish").get("tried_at").is_none();
+        if is_new && config.max_errands > 0 && !queue.card_blockers(goal, config).is_empty() {
+            // Nothing can come of it, so nobody has to ask git in every round.
+            return Ok(());
+        }
+        let (has_card, unknown) = match facts::card_of(&self.settings, goal) {
+            Ok(FoundCard::Missing) => (false, None),
+            Ok(FoundCard::Changed) => (!goal.wants_new_card(), None),
+            Ok(FoundCard::Fits | FoundCard::Answered) => (true, None),
+            Err(why) => (false, Some(why)),
         };
         let seen = goal.stamp();
+        // A person can have said yes since the round began, also in this moment. With the errand, that would wait for a
+        // card that nobody needs any more.
+        verdicts::apply(self);
+        let queue = self.read()?;
+        if queue.goal(id).map(Goal::stamp) != Some(seen.clone()) {
+            return Ok(());
+        }
         self.answer(queue, id, &|known| Event::WriteCard {
             goal: id.into(),
             seen: seen.clone(),
             has_card,
+            unknown: unknown.clone(),
             facts: known.facts.clone(),
             token: known.token.clone(),
             sender: process::id(),

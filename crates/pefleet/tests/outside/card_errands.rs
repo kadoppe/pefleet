@@ -409,6 +409,80 @@ fn a_rejection_does_not_wait_for_the_card() {
     });
 }
 
+#[test]
+fn a_commit_is_announced_once_also_if_the_errand_fails() {
+    play_on_one_terminal(|s| {
+        asked(s);
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        s.worker_exits("search");
+        // git has no answer in the round in which the errand fails.
+        s.before_git("refs/heads/pefleet/search", 1, "kill -KILL $$");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["failed"], "{}", s.log());
+        s.run("tick");
+        s.run("tick");
+        let log = s.log();
+        assert_eq!(log.matches("its branch has moved from").count(), 1, "{log}");
+        assert!(s.run("list").contains("its worker wrote no card: "));
+    });
+}
+
+#[test]
+fn a_yes_in_the_middle_of_a_round_comes_before_the_errand() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        // While the round looks whether there is a card
+        let (from, to) = (s.dir().join("yes.json"), s.home().join("verdicts"));
+        fs::create_dir_all(&to).unwrap();
+        write_card(s, "Is it old?");
+        s.run(&format!("card --goal search --commit {} card.json", tip(s)));
+        s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
+        s.run("card --ask search");
+        let verdict = json!({"goal": "search", "gate": "look", "since": s.goal("search")["gate_since"],
+            "verdict": "approve", "source": "inbox", "commit": tip(s)});
+        write(&from, &verdict.to_string());
+        let action = format!("cp '{}' '{}/yes.json'", from.display(), to.display());
+        s.before_git("refs/heads/pefleet/search", 1, &action);
+        s.run("tick");
+        assert_eq!(s.step("search"), "3/3 again", "{}", s.log());
+        assert!(!s.log().contains("ERRAND"), "{}", s.log());
+    });
+}
+
+#[test]
+fn without_an_answer_of_git_nobody_writes_a_second_card() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.run("card --ask search");
+        write_card(s, "Read and tried");
+        s.run(&format!("card --goal search --commit {} card.json", tip(s)));
+        s.before_git("refs/heads/pefleet/search", 1, "kill -KILL $$");
+        s.run("tick");
+        assert!(s.goal("search")["card_wish"]["tried_at"].is_number());
+        assert!(!s.log().contains("ERRAND"), "{}", s.log());
+        s.run("tick");
+        assert!(s.goal("search")["card_wish"].is_null(), "{}", s.log());
+        assert!(!s.log().contains("ERRAND"), "{}", s.log());
+    });
+}
+
+#[test]
+fn the_worker_does_not_replace_a_card_without_a_session() {
+    play_on_one_terminal(|s| {
+        asked(s);
+        // It has no session, so nobody can tell who it was.
+        write_card(s, "Read and tried");
+        let write_it = format!("card --goal search --commit {} card.json", tip(s));
+        s.run(&write_it);
+        s.transcript("search");
+        s.set("CLAUDE_CODE_SESSION_ID", "search");
+        write_card(s, TITLE);
+        let refused = s.refused(&write_it);
+        assert!(refused.contains("Leave that one"), "{refused}");
+        assert!(s.run("inbox").contains("Read and tried"));
+    });
+}
+
 /// A gate that a follower gives to somebody else can have a card too, and stays where it was.
 #[test]
 fn a_follower_keeps_its_word_while_the_card_is_written() {

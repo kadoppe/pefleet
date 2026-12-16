@@ -512,6 +512,7 @@ impl Player {
                     goal: id.clone(),
                     seen: seen.clone(),
                     has_card: false,
+                    unknown: None,
                     facts: facts.clone(),
                     token: token.clone(),
                     sender: 1,
@@ -637,6 +638,13 @@ impl Player {
                 facts,
             });
         }
+        let left = self.queue.goals().iter().find(|goal| goal.card_left_work());
+        if let Some((goal, seen)) = left.map(|goal| (goal.id().to_string(), goal.stamp()))
+            && self.rng.chance(90)
+        {
+            let commit = self.commit();
+            return Some(Event::CardLeft { goal, seen, commit });
+        }
         let goal = self.any_goal()?;
         let (seen, token, facts) = (goal.stamp(), self.token(), Facts::default());
         let id = goal.id().to_string();
@@ -675,6 +683,7 @@ impl Player {
                 goal: id,
                 seen,
                 has_card: self.rng.chance(10),
+                unknown: self.rng.chance(10).then(|| "git does not answer".into()),
                 facts,
                 token,
                 sender: 1,

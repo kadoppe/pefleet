@@ -425,7 +425,7 @@ fn card_notes(goal: &Goal, now: Time) -> Vec<String> {
     }
     let failure = goal.card_failure();
     failure
-        .map(|(_, why)| format!("no card: {why}"))
+        .map(|(_, why)| format!("its worker wrote no card: {why}"))
         .into_iter()
         .collect()
 }

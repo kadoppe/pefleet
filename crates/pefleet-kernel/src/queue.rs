@@ -243,7 +243,11 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("commit", Type::Text),
 ];
 const CARD_WISH_KEYS: &[(&str, Type)] = &[("at", Type::Number), ("tried_at", Type::Number)];
-const CARD_FAILED_KEYS: &[(&str, Type)] = &[("at", Type::Number), ("why", Type::Text)];
+const CARD_FAILED_KEYS: &[(&str, Type)] = &[
+    ("at", Type::Number),
+    ("why", Type::Text),
+    ("commit", Type::Text),
+];
 const CHECK_RUN_KEYS: &[(&str, Type)] = &[
     ("phase", Type::Text),
     ("index", Type::Position),
@@ -586,6 +590,10 @@ impl Goal {
     /// Is a card about older work to be replaced too?
     pub fn wants_new_card(&self) -> bool {
         *get(self.get("card_wish"), "again") == true
+    }
+    /// Is it still open whether an errand for the card that has failed has changed the work?
+    pub fn card_left_work(&self) -> bool {
+        self.card_failure().is_some() && !get(self.get("card_failed"), "commit").is_null()
     }
     /// When and why the worker has written no card although somebody wanted one, unless it is asked for again
     pub fn card_failure(&self) -> Option<(Time, &str)> {

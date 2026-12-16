@@ -655,6 +655,8 @@ impl Goal {
             return self.del(&["card_wish", "card_failed"]);
         }
         self.drop_warnings(&gate);
+        // A wish for a card waits for this errand now, and not for a worker that is busy.
+        self.del_in("card_wish", "tried_at");
         self.del(&["errand_wait"]);
         self.del_in("watching", &text(&watcher));
     }

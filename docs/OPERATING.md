@@ -376,7 +376,7 @@ The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says th
 - **If the worker is gone,** the command says so. With `PEFLEET_ERRAND_NEW_WORKER=1`, [a new one starts](EXTENSIONS.md#if-the-worker-is-gone) and reads the goal, its notes and the work, unless there are uncommitted changes.
 - **A worker without [the permission for `pefleet card`](#writing-a-card) can stop at a dialog,** for example one that an older pefleet has started, or one that you have taken over. You are told, and if nobody answers the dialog, the errand fails. This is another reason to try one goal first.
 - **If it fails,** you are notified with the reason, and nothing is tried again until somebody asks again. If the worker is only busy, or the terminal or git gives no answer, the next rounds try again until the timeout of the goal.
-- **pefleet does not prevent a commit,** but it notices one: if the branch has moved while the worker wrote the card, you are notified. It can be a commit of yours.
+- **pefleet does not prevent a commit,** but it notices one: if the branch has moved when the errand ends, also when it has failed, you are notified. It can be a commit of yours.
 - **A card that somebody else has written meanwhile stays.** The worker cannot replace it, as long as it is about the work as it is now.
 - Not for a parked goal, and a worker cannot ask.
 

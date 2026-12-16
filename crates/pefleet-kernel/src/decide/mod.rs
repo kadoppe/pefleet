@@ -152,6 +152,7 @@ pub fn decide(
             goal,
             seen,
             has_card,
+            unknown,
             facts,
             token,
             sender,
@@ -160,10 +161,15 @@ pub fn decide(
             work.write_card(&cards::Turn {
                 id: goal,
                 has_card: *has_card,
+                unknown: unknown.as_deref(),
                 facts,
                 token,
                 sender: *sender,
             })?
+        }
+        Event::CardLeft { goal, seen, commit } => {
+            work.unmoved(goal, seen)?;
+            work.card_left(goal, commit)?;
         }
         Event::AskConditions {
             goal,
@@ -445,8 +451,17 @@ impl Work<'_> {
         let now = self.now;
         self.update(id, Goal::cancel_check);
         if self.goal(id).writes_card() {
+            let began = crate::json::get(self.goal(id).get("errand"), "commit").clone();
             self.update(id, |g| g.end_errand("failed", Some(reason), now));
-            return self.card_failed(id, reason);
+            self.card_failed(id, reason);
+            // Whoever fails can have changed something all the same. Nobody has asked git here, so the round does that.
+            if began != "" {
+                self.update(id, |g| {
+                    g.object("card_failed")
+                        .insert("commit".into(), began.clone());
+                });
+            }
+            return;
         }
         if self.goal(id).has_errand() {
             self.update(id, |g| {
