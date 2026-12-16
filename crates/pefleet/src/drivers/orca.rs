@@ -56,6 +56,7 @@ const NOT_FOR_WORKERS: &[&str] = &[
     "HERDR_TAB_ID",
     "HERDR_WORKSPACE_ID",
     "PEFLEET_HOME",
+    "PEFLEET_SANDBOX",
     "REX_BLOCK",
     "TMUX",
     "TMUX_PANE",
@@ -75,6 +76,8 @@ const NOT_FOR_ORCA: &[&str] = &[
     "ORCA_ENVIRONMENT",
     "ORCA_PAIRING_CODE",
     "ORCA_REMOTE_PAIRING",
+    // A server that this starts would pass it on to places that are none of the sandbox.
+    "PEFLEET_SANDBOX",
 ];
 
 /// More than anybody has. Without it, Orca lists 200.
@@ -695,16 +698,20 @@ impl Terminal for Orca {
         why.map(|why| format!("workers in Orca {why}"))
     }
 
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         if let Some(why) = self.refuses(opening.launch) {
-            return Err(why);
+            return Err(why.into());
         }
         // An agent can be there without anybody knowing its terminal: the answer to the last attempt was lost, or the
         // goal was removed and added again.
         let goal = goal(&opening.old);
-        let found = self.agent_of(goal).map_err(|NoAnswer| NO_PROCESSES)?;
+        let found = self.agent_of(goal);
+        let found = found.map_err(|NoAnswer| StartError::Passing {
+            why: NO_PROCESSES.into(),
+            may_run: false,
+        })?;
         if let Some(Found { pid, .. }) = found {
-            return Err(still_runs(pid));
+            return Err(still_runs(pid).into());
         }
         let (agent, launch) = self.reports.prepare(goal, &opening.launch.kind)?;
         let line = self.line(opening.dir, &agent, &launch, &opening.launch.args);
@@ -729,7 +736,7 @@ impl Terminal for Orca {
     }
 
     /// The shell starts the agent. Wait until both the hooks and the list say that it accepts input.
-    fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
+    fn wait_for_input(&self, worker: &Worker) -> Result<(), StartError> {
         let mut silent = 0;
         self.reports
             .wait_until_ready(self.ready_secs, self.second, || {
@@ -740,19 +747,25 @@ impl Terminal for Orca {
                         return Ok(NOTHING_SEEN);
                     }
                     Ok(Some(Whereabouts::Lost(pid))) => {
-                        return Err(format!(
-                            "Orca has lost the terminal of the agent (PID {pid})"
-                        ));
+                        return Err(
+                            format!("Orca has lost the terminal of the agent (PID {pid})").into(),
+                        );
                     }
                     Ok(Some(Whereabouts::Here(spot))) => Some(spot),
                     Ok(None) => None,
-                    Err(NoAnswer) => return Err(format!("cannot start the agent: {SILENT}")),
+                    Err(NoAnswer) => {
+                        let why = format!("cannot start the agent: {SILENT}");
+                        return Err(StartError::Passing { why, may_run: true });
+                    }
                 };
                 silent = 0;
                 let Some(spot) = spot else {
                     let handle = worker.place.pane().unwrap_or_default();
                     let words = self.last_lines_of(handle);
-                    return Err(format!("cannot start the agent: {words}"));
+                    return Err(StartError::Ended {
+                        why: format!("cannot start the agent: {words}"),
+                        at_once: false,
+                    });
                 };
                 Ok(self.look(&spot))
             })

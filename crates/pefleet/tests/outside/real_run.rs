@@ -66,8 +66,10 @@ fn open_in_herdr(s: &Scene) -> Vec<String> {
 fn nothing_else_is_left(s: &Scene) {
     assert_eq!(s.closed(), s.opened(), "places of workers");
     assert_eq!(open_in_herdr(s), [""; 0]);
-    let notes = s.stage.dir.join("state-home/pefleet/queues");
-    assert_eq!(fs::read_dir(notes).map_or(0, Iterator::count), 0);
+    // What queues share: that of the script is in its own sandbox, and that of the person was never there.
+    for shared in ["state-home", "state", "notifications.log"] {
+        assert!(!s.stage.dir.join(shared).exists(), "{shared}");
+    }
     assert!(!place(s).join("repo.worktrees").join(GOAL).exists());
     assert!(!place(s).join("lock").exists());
     let home = place(s).join("repo/.pefleet");

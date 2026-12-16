@@ -155,7 +155,7 @@ pub fn named(settings: &Settings, setting: &str, name: &str) -> Result<PathBuf, 
 /// How an extension for the whole queue has ended
 pub struct Said {
     pub end: End,
-    /// Its standard output, if it came to its own end
+    /// Its standard output, whatever its exit code. Empty if it did not end by itself
     pub out: Vec<u8>,
     /// The last lines of its standard error, or that there is nothing
     pub err: String,
@@ -386,14 +386,26 @@ fn environment(
         ("PWD", dir.into()),
     ]
     .map(|(name, value)| (name.to_string(), value));
-    let settings = settings.values().clone().into_iter();
-    let all = settings.chain(about).chain(request);
+    let values = settings.values().clone().into_iter();
+    let all = values.chain(about).chain(request);
     let mut all: Vec<_> = all
         .map(|(name, value)| (name.into(), Some(value)))
         .collect();
-    // Not a setting: `pefleet.sh` marks its daemon with this.
-    all.push(("PEFLEET_SNAPSHOT".into(), None));
+    all.extend(not_set(settings));
     all
+}
+
+/// What is no setting, and so comes after them
+fn not_set(settings: &Settings) -> [(OsString, Option<OsString>); 2] {
+    [
+        // This pefleet, for an extension that calls it. `PATH` may have another one.
+        (
+            "PEFLEET_PROGRAM".into(),
+            Some(settings.executable.clone().into()),
+        ),
+        // `pefleet.sh` marks its daemon with this.
+        ("PEFLEET_SNAPSHOT".into(), None),
+    ]
 }
 
 /// All settings, for a program that is about no goal. A worker or another extension can have called pefleet, and what
@@ -407,7 +419,7 @@ pub fn environment_without_goal(settings: &Settings) -> Vec<(OsString, Option<Os
         let value = (!about_goal(name)).then(|| value.clone());
         (name.into(), value)
     });
-    all.chain([("PEFLEET_SNAPSHOT".into(), None)]).collect()
+    all.chain(not_set(settings)).collect()
 }
 
 /// What the output says, short enough for a request

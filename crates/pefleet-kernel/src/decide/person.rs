@@ -90,6 +90,12 @@ impl Work<'_> {
         };
         if goal.has_errand() {
             let watcher = json::text(get(goal.get("errand"), "watcher"));
+            let what = match goal.writes_card() {
+                true => "is writing the card for this gate".into(),
+                false => {
+                    format!("is on an errand from {watcher}, which may still change the result")
+                }
+            };
             return Err(Refusal {
                 // A verdict from outside is kept until the errand has ended.
                 kind: match by.kind() {
@@ -97,7 +103,7 @@ impl Work<'_> {
                     By::Person | By::Conditions | By::Follower => Kind::No,
                 },
                 text: format!(
-                    "the worker of {id} is on an errand from {watcher}, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
+                    "the worker of {id} {what}. Approve when it has ended (see list), or reject to cancel it"
                 ),
             });
         }
@@ -221,6 +227,7 @@ impl Work<'_> {
                 self.reply(format!(
                     "{id}: the next round resumes it with your feedback (use run or tick if no daemon is running)"
                 ));
+                self.reply_limit(id);
             }
             By::Verdict(file) => {
                 let source = &by.source;
@@ -259,14 +266,28 @@ impl Work<'_> {
         )))
     }
 
-    /// Resume a parked goal at the step where it stopped, with a new token. The message is kept in the queue until a
+    /// Resume a parked goal at the step where it stopped, with a new token. Also one that waits for the end of a usage
+    /// limit, because a person can know better than the agent when that is. The message is kept in the queue until a
     /// worker has been given it: there may be none now, or the request may not arrive.
     pub fn resume(&mut self, id: &str, message: &str, alive: bool, token: &str) -> Done {
-        let goal = &self.parked(id)?.clone();
+        let limit = self.waiting_for_reset(id)?;
+        if let Some(limit) = limit.clone().filter(|_| self.goal(id).has_errand()) {
+            return self.try_errand(id, limit, message);
+        }
+        let goal = &match limit {
+            Some(_) => self.goal(id).clone(),
+            None => self.parked(id)?.clone(),
+        };
         self.not_checked(goal)?;
         let now = self.now;
         if !alive {
-            self.update(id, |g| g.instruct(g.step_idx(), message, now));
+            self.update(id, |g| {
+                g.instruct(g.step_idx(), message, now);
+                // As for a parked goal, this says later that the step has begun.
+                if limit.is_some() {
+                    g.set("parked_at", now);
+                }
+            });
             // The next round starts a new worker. At the first step, that equals a fresh start.
             if goal.step_idx() == 0 {
                 self.mark(id, "pending")?;
@@ -286,6 +307,7 @@ impl Work<'_> {
             if !self.goal(id).pending_instructions().is_empty() {
                 self.reply(format!("{id}: the new worker gets your text"));
             }
+            self.reply_limit(id);
             return Ok(());
         }
         self.resources_free(goal)?;
@@ -303,9 +325,12 @@ impl Work<'_> {
         let whole = !prompted || !goal.pending_feedback().is_empty();
         self.update(id, |g| g.set("status", "launching"));
         if whole {
-            return self.start_step(id, token, What::ResumedStep);
+            self.start_step(id, token, What::ResumedStep)?;
+            self.try_limit(id, limit);
+            return Ok(());
         }
         self.use_token(id, token)?;
+        self.try_limit(id, limit);
         self.update(id, |g| {
             g.set("nudges", 0);
             g.del(&[
@@ -516,6 +541,7 @@ impl Work<'_> {
                     let shortage = queue.shortage();
                     shortage.map_or(String::new(), |shortage| shortage.in_words())
                 }
+                Wait::UsageLimit => self.held_by_limit(goal.id()).unwrap_or_default(),
                 Wait::Slot if self.config.max_parallel > 0 => {
                     "only one urgent goal at a time goes beyond the limit".into()
                 }
@@ -562,6 +588,7 @@ impl Work<'_> {
                 "look",
             ]);
             g.del_in("adopted", "note");
+            g.forget_card();
             if status == "done" {
                 g.del(&["urgent_at"]);
                 g.drop_instructions(None);

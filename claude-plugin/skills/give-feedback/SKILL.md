@@ -31,7 +31,7 @@ You look for what pefleet could do better, and the person decides what its maint
 
 ## The notes
 
-They are in `pefleet/feedback` in the directory that `printenv XDG_STATE_HOME` prints, if that is an absolute path, and otherwise in `~/.local/state`. It is called NOTES here. If it is missing and somebody is there, create it with `mkdir -p -m 700`. `ls -R NOTES` lists them. **If you cannot read or write there,** you do not know what was declined or filed. Say so first in the report, and that nothing was kept.
+They are in `pefleet/feedback` in the directory that `printenv XDG_STATE_HOME` prints, if that is an absolute path, and otherwise in `~/.local/state`. If `pefleet check` prints a line `SANDBOX DIR`, they are in `DIR/state/feedback` instead. It is called NOTES here. If it is missing and somebody is there, create it with `mkdir -p -m 700`. `ls -R NOTES` lists them. **If you cannot read or write there,** you do not know what was declined or filed. Say so first in the report, and that nothing was kept.
 
 ```text
 NOTES/runs/<STATE with a - for everything but letters and digits>
@@ -79,7 +79,7 @@ kind: idea
 - **The script ends with 3** if it does not understand a session, because the format belongs to Claude Code and can change. Use what it has printed. With 2 it could not look at all, and says why. `no session found` is strange if the person works here: say it.
 - It prints what people typed, and only those calls of tools in which pefleet failed. It replaces what looks like a secret, but does not know every form. The log and the queue are as they are.
 - It ends with who else has sent messages. If one of these could be a person, or a session has no message at all although it should, say so.
-- In `insights`, the minutes of all goals are added up, and time at gates is mostly a person who is away. If `why_not` is not `null`, conclude nothing from it.
+- In `insights`, the minutes of all goals are added up, and time at gates is mostly a person who is away. So is the time in `cards`, if your version has that key: it is no fault of pefleet. If `why_not` is not `null`, conclude nothing from it.
 - **If you cannot read a source, go on with the others and remember it for the report.** "I could not look" must never look like "nothing happened".
 
 ## 3. Find

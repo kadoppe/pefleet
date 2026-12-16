@@ -31,6 +31,7 @@ fn settings_without_a_file() {
     // The only thing here that no default can say
     let of_goals = start.dir.join(".pefleet/goals/{{id}}");
     let kernel = pefleet_kernel::Config {
+        agent: settings.kernel.agent.clone(),
         goal_state: of_goals.to_str().unwrap().into(),
         ..pefleet_kernel::Config::default()
     };
@@ -39,6 +40,21 @@ fn settings_without_a_file() {
     assert!(loaded.environment.is_empty());
     // With this, pefleet.sh marked its daemon. Checks must not see it.
     assert!(!settings.values().contains_key("PEFLEET_SNAPSHOT"));
+}
+
+/// The limit of one model says nothing about another one. The arguments themselves stay out of the queue.
+#[test]
+fn agents_with_other_arguments_are_others() {
+    let agent = |values: &[(&str, &str)]| {
+        let start = Start::new(values);
+        start.load().settings.kernel.agent
+    };
+    let plain = agent(&[]);
+    assert_eq!(plain, agent(&[("PEFLEET_MAX_PARALLEL", "7")]));
+    assert_ne!(plain, agent(&[("PEFLEET_AGENT_KIND", "other")]));
+    let secret = agent(&[("PEFLEET_AGENT_ARGS", "--model secret")]);
+    assert_ne!(plain, secret);
+    assert!(!secret.contains("secret"), "{secret}");
 }
 
 #[test]
@@ -276,4 +292,13 @@ fn shipped_files_are_found_from_the_executable() {
     }
     assert_eq!(files::shipped(&build), dir.join("repository"));
     assert_eq!(files::shipped(Path::new("/no/such/file")), Path::new("/"));
+}
+
+#[test]
+fn a_relative_directory_for_verdicts_is_that_of_the_queue_wherever_it_is_used() {
+    let start = Start::new(&[]);
+    let set = [("PEFLEET_VERDICT_DIR".into(), "answers".into())];
+    let mut settings = Settings::from_values("/some/queue".into(), set.into()).unwrap();
+    settings.look_from(&start.given);
+    assert_eq!(settings.verdicts, Path::new("/some/queue/answers"));
 }

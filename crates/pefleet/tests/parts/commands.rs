@@ -36,7 +36,7 @@ fn mistakes_in_the_arguments_are_explained() {
             &["approve", "a", "--tell", ""],
             "the text is empty, so nothing was approved",
         ),
-        (&["rm", ""], "usage: rm <id>"),
+        (&["rm", ""], "usage: rm <id> [--keep]"),
         (&["done"], "usage: done <id>"),
         (&["reset", "--force"], "usage: reset <id>"),
         (&["continue", "--force"], CONTINUE_USAGE),
@@ -369,13 +369,13 @@ fn words_that_a_command_would_ignore_are_refused() {
         (
             "approve a but rename it",
             Some(
-                "reject a 'but rename it'. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell 'but rename it'",
+                "reject a 'but rename it'. To approve, and tell the worker this for its next step: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet approve a --tell 'but rename it'",
             ),
         ),
         (
             "approve a b",
             Some(
-                "reject a b. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell b",
+                "reject a b. To approve, and tell the worker this for its next step: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet approve a --tell b",
             ),
         ),
         // Nobody would get the text then.
@@ -387,11 +387,13 @@ fn words_that_a_command_would_ignore_are_refused() {
         ("approve nobody x", None),
         ("rm a b", None),
         ("rm gone a", None),
+        ("rm a --keep b", None),
     ] {
         let words: Vec<&str> = words.split(' ').collect();
         let (code, said) = ask(&stage, &words);
         let (only, options) = match words[0] {
             "approve" => (" but its options", " [--tell TEXT | --prompt-file FILE]"),
+            "rm" => (" but its options", " [--keep]"),
             _ => ("", ""),
         };
         let start = format!(
@@ -505,7 +507,7 @@ fn a_goal_with_an_odd_id_can_be_removed() {
         &stage,
         &json!([{"id": "-x", "prompt": "x", "status": "pending"}]),
     );
-    let refused = (Some(1), "pefleet: usage: rm <id>\n".to_string());
+    let refused = (Some(1), "pefleet: usage: rm <id> [--keep]\n".to_string());
     assert_eq!(ask(&stage, &["rm", "-y"]), refused);
     assert_eq!(ask(&stage, &["rm", "-x"]).0, Some(0));
 }
@@ -703,7 +705,10 @@ fn the_steps_that_come_with_pefleet_have_only_known_keys() {
 fn a_byte_order_mark_is_ignored() {
     let stage = Stage::new();
     write(&stage.queue(), "\u{feff}{\"goals\": []}");
-    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK: DIR/home\n".into()));
+    assert_eq!(
+        ask(&stage, &["check"]),
+        (Some(0), "OK: DIR/home\nSANDBOX DIR\n".into())
+    );
 }
 
 /// Whoever reads that nothing has opened does not look any further.

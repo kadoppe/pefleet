@@ -18,7 +18,7 @@ pefleet changes fast, and most of it can change with any version. This page is t
 | [Settings](REFERENCE.md#settings) | Their names, also of the documented ones that a shipped extension reads, and what their values mean. A default can change. Of a setting for something under [Not yet](#not-yet), only the name stays. `PEFLEET_GITHUB_RETRY_SECS` and those that begin with `PEFLEET_GITHUB_MERGE` are not promised at all. One for a single terminal or agent can lose its effect if that program changes |
 | [Updating](INSTALL.md#updating) | A newer pefleet goes on with the queue of an older one from 0.4.0 on, whatever state its goals are in. Two things can happen: a goal that was just being given a request can end up parked, and an errand that was just being sent can be given up. Stop the daemon and start it again, and the workers stay. From a version that did not have this page yet, you may have to do more: the [changelog](../CHANGELOG.md) says it at the beginning of each version. The way back to an older version is not promised |
 
-**And one thing that a new version does not do:** delete, push or land by default what the version before has left alone. Such a thing begins switched off.
+**And one thing that a new version does not do:** delete, push or land by default what the version before has left alone. Such a thing begins switched off. The only exception is `rm`: in versions after 0.13.0, it also [closes the worker and removes the worktree](WORKTREES.md#removing-a-goal) that pefleet has made for the goal, with the files that git ignores, but never the branch, nor a worktree in which it finds other work that is only there, and `rm ID --keep` does what `rm` did before.
 
 ### Commands
 
@@ -44,6 +44,17 @@ Each takes the ID of one goal, where it is about a goal.
 - **A repair** of something that did not do what its page says.
 - **A change that another program or a security hole leaves no choice about.** Then the section of that version in the [changelog](../CHANGELOG.md) begins with what you have to do.
 
+## Which number goes up
+
+The headings in the [changelog](../CHANGELOG.md) decide it:
+
+| What the version brings | Example |
+|---|---|
+| Only something under "Fixed" | 0.14.0 → 0.14.1 |
+| Anything under "What you have to do", "Added" or "Changed" | 0.14.1 → 0.15.0 |
+
+So the number in the middle goes up often, and that alone does not mean that you have to do something. If you do, the section of the version begins with "What you have to do". A person decides when the first number goes up, and 1.0 [removes nothing](#what-you-can-rely-on) of what is promised here.
+
 ## Not yet
 
 These can still change. They get the promise once they have proved themselves.
@@ -54,8 +65,11 @@ These can still change. They get the promise once they have proved themselves.
 - The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker), and the key `from` in `gates` and of a goal in `state`
 - `card` and `inbox`, the [form of a card](OPERATING.md#writing-a-card), what `card --take` [prints](OPERATING.md#reading-an-answer), `wait --card`, and the events `answer` and `closed` of `wait`
+- [A checker for the text of cards](OPERATING.md#a-checker-for-the-text-of-cards): what it gets and answers, and what pefleet makes of it. Only the name of the setting `PEFLEET_CARD_CHECK` stays
+- [Questions of programs](EXTENSIONS.md#asking-a-person): `card` with `--to`, `--with` and `--state`, what they print, the key `yes` of a card, and the variable `PEFLEET_PROGRAM`, also its name
 - [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, what pefleet makes of it, the key `next_move` in `gates` and of a goal in `state`, and the event `next` of `wait`. Also when a gate [opens after the merge](OPERATING.md#gates-that-open-after-the-merge). Only the names of the settings `PEFLEET_FOLLOW` and `PEFLEET_FOLLOW_APPROVES` stay
 - [Merging what you have allowed](OPERATING.md#merging-what-you-have-allowed): `github/mergeable` and `github/merge`, what they print, when they say yes, `PEFLEET_MERGE_ALLOWED`, the files `before-merge.md` and `after-merge.md`, and the settings that begin with `PEFLEET_GITHUB_MERGE`, also their names
+- [Usage limits](OPERATING.md#when-the-agents-have-reached-their-usage-limit): the key `usage_limit` of `state` and of a goal in it, and the kind `usage_limit` in `waits_for`
 - The JSON of `insights`, `issues`, `opened` and `times --tokens`
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain
 - The setting [`PEFLEET_GITHUB_RETRY_SECS`](EXTENSIONS.md#shipped-watchers), also its name

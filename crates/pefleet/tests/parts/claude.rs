@@ -9,8 +9,10 @@ use std::time::Duration;
 use common::{DAY, Session, Temp, script, time, usage, write};
 use pefleet::drivers::claude::ClaudeCode;
 use pefleet::drivers::program::Program;
-use pefleet::drivers::{Act, Background, Call, Found, Harness, LaunchSpec, Mark, Request, Tokens};
-use serde_json::json;
+use pefleet::drivers::{
+    Act, Background, Call, Found, Harness, LaunchSpec, Mark, Request, Said, Tokens,
+};
+use serde_json::{Value, json};
 
 fn claude(projects: &Path) -> ClaudeCode {
     ClaudeCode {
@@ -41,10 +43,26 @@ fn names(ids: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn arguments_of_the_goal_come_last() {
-    let spec = claude(Path::new("/")).launch(Some(" --model  opus"));
+    let spec = claude(Path::new("/")).launch(Some(" --model  opus"), &[]);
     let args = ["--verbose", "--model", "opus"].map(String::from).into();
     let kind = "claude".into();
     assert_eq!(spec, LaunchSpec { kind, args });
+}
+
+#[test]
+fn a_worker_may_run_the_commands_of_pefleet_and_only_claude_code_is_told_so() {
+    let mut agent = claude(Path::new("/"));
+    let allowed = ["pefleet card".to_string()];
+    let spec = agent.launch(Some("--allowedTools Edit"), &allowed);
+    let args = [
+        "--verbose",
+        "--allowedTools",
+        "Edit",
+        "--allowedTools=Bash(pefleet card:*)",
+    ];
+    assert_eq!(spec.args, args);
+    agent.kind = "other".into();
+    assert_eq!(agent.launch(None, &allowed).args, ["--verbose"]);
 }
 
 #[test]
@@ -235,6 +253,94 @@ fn a_request_of_a_subagent_is_not_one_of_the_worker() {
         write(&file, &asked.text());
         assert!(claude.awaits_model(&file), "{mark}");
     }
+}
+
+#[test]
+fn what_the_model_has_said_last() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let said = |session: &Session| {
+        write(&file, &session.text());
+        claude.said(&file)
+    };
+    let before = || Session::new(1, "0a1b").says(2, "working");
+    let limit = |until: Option<i64>| {
+        let until = until.map(|until| DAY + until);
+        Some(Said::Limit { at: DAY + 4, until })
+    };
+    let met = || before().asks(3).meets_limit(4, Some(900));
+    // One of its signs is enough, and the rest can be missing.
+    let without = |keys: &[&str]| {
+        let mut session = met();
+        let record = session.0.last_mut().unwrap().as_object_mut().unwrap();
+        keys.iter().for_each(|key| drop(record.remove(*key)));
+        session
+    };
+    let with = |key: &str, value: Value| {
+        let mut session = met();
+        session.0.last_mut().unwrap()[key] = value;
+        session
+    };
+
+    assert_eq!(said(&Session::new(1, "0a1b")), None);
+    let answer = Some(Said::Answer { at: DAY + 2 });
+    assert_eq!(said(&before()), answer);
+    assert_eq!(said(&before().asks(3)), answer);
+    assert_eq!(
+        said(
+            &before()
+                .calls(3, "t1", "Read", json!({}))
+                .answers(5, "t1", json!({}))
+        ),
+        Some(Said::Answer { at: DAY + 3 })
+    );
+
+    assert_eq!(said(&met()), limit(Some(900)));
+    assert_eq!(said(&without(&["error"])), limit(Some(900)));
+    assert_eq!(said(&without(&["apiErrorStatus"])), limit(Some(900)));
+    assert_eq!(said(&without(&["quotaLimits"])), limit(None));
+    let allowed = json!({"status": "allowed", "resetsAt": DAY + 900});
+    assert_eq!(said(&with("quotaLimits", allowed)), limit(None));
+    let words = json!({"status": "rejected", "resetsAt": "tomorrow"});
+    assert_eq!(said(&with("quotaLimits", words)), limit(None));
+
+    // Not a limit, or not one that can be told from others
+    assert_eq!(said(&without(&["error", "apiErrorStatus"])), None);
+    assert_eq!(said(&without(&["timestamp"])), None);
+    let mut broken = with("apiErrorStatus", json!(529));
+    broken.0.last_mut().unwrap()["error"] = json!("server_error");
+    assert_eq!(said(&broken), None);
+
+    // What follows and asks for nothing
+    let books = met()
+        .has(json!({"type": "file-history-snapshot"}))
+        .has(json!({"type": "system", "subtype": "local_command", "timestamp": "2026-12-13T00:00:06.000Z"}))
+        .notifies(7, "b1");
+    assert_eq!(said(&books), limit(Some(900)));
+    let again = json!({"type": "user", "timestamp": "2026-12-13T00:00:08.000Z",
+        "message": {"role": "user", "content": "go on"}});
+    let asked = || met().has(again.clone());
+    assert_eq!(said(&asked()), None);
+    assert_eq!(
+        said(&asked().says(9, "yes")),
+        Some(Said::Answer { at: DAY + 9 })
+    );
+    // Claude Code has written this one, and no model.
+    let own = json!({"type": "assistant", "timestamp": "2026-12-13T00:00:09.000Z",
+        "message": {"role": "assistant", "model": "<synthetic>", "content": "No response requested."}});
+    assert_eq!(said(&asked().has(own)), None);
+
+    for mark in [json!({"isSidechain": true}), json!({"agentId": "g1"})] {
+        let mut of_subagent = met();
+        let record = of_subagent.0.last_mut().unwrap().as_object_mut().unwrap();
+        record.extend(mark.as_object().unwrap().clone());
+        assert_eq!(said(&of_subagent), answer, "{mark}");
+    }
+    let cut = met().text() + r#"{"type": "user", "mess"#;
+    write(&file, &cut);
+    assert_eq!(claude.said(&file), limit(Some(900)));
+    assert_eq!(claude.said(&t.join("gone.jsonl")), None);
 }
 
 #[test]

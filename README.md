@@ -10,6 +10,7 @@ pefleet runs several coding agents in parallel from a queue of goals. You write 
 - **Give each goal the steps it needs.** Begin a large change with a design, and a small repair [with the code](docs/PIPELINES.md#shipped-pipelines-and-checks). [Compose your own pipelines](docs/PIPELINES.md#steps-and-gates) in JSON, with [checks](docs/EXTENSIONS.md#checks) in any language, say for an investigation that ends with a report. Prompts, terminals, limits and notifications can be changed too.
 - **You can queue a whole plan.** A goal can [wait for another one](docs/CONCEPTS.md#dependencies-and-resources), or only until that one reaches a step, and start from its branch before that is merged. Goals that name the same resource take turns.
 - **You decide where to look.** Put gates between the steps. [Approve, or send the work back](docs/GATES.md#approving-and-rejecting) to the same worker with a sentence. Other goals can go on meanwhile.
+- **What you have to decide is written down.** Before a gate, the worker is asked to write a [card](docs/OPERATING.md#writing-a-card): what it is about, what to decide, what it recommends, and what it is unsure of. You can answer all of them in one place, [`pefleet inbox`](docs/OPERATING.md#everything-that-needs-you-in-one-place), and a yes that you give there at a gate counts only for the commit that you have seen.
 - **What you approved is what lands.** If the worker then changes more than files with conflicts, the shipped pipelines that [land on the trunk](docs/PIPELINES.md#landing-on-the-trunk) ask again and show the difference.
 - **No LLM runs the process.** Programs decide what starts next and when a step is complete. Only the agents use [tokens](docs/REPORTS.md#tokens).
 
@@ -25,7 +26,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 
 ## Before you run it
 
-**Agents run with whatever permissions you configure.** pefleet adds no sandbox. A worktree keeps goals out of each other's files, but it does not restrict what an agent can do on your machine.
+**Agents run with whatever permissions you configure.** pefleet does not confine them. A worktree keeps goals out of each other's files, but it does not restrict what an agent can do on your machine.
 
 **pefleet never answers a permission dialog.** When an agent asks for an approval, a folder trust confirmation or an answer, pefleet notifies you and leaves the dialog to you. If nobody answers, the goal is [parked](docs/OPERATING.md#a-worker-at-a-dialog). Work that should run unattended has to be allowed in the agent's own settings beforehand.
 

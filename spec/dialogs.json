@@ -5,7 +5,7 @@
     "queue": {
       "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "idle_since": 9990}]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {"a": {"set": {"dialog_since": 10000}, "unset": ["idle_since"]}},
     "do": [
       {"log": "DIALOG a: the agent is waiting for an approval or an answer (parked if this lasts longer than 3m00s)"},
@@ -23,7 +23,7 @@
     "queue": {
       "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "do": []
   },
   {
@@ -32,7 +32,7 @@
     "queue": {
       "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9820}]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "do": []
   },
   {
@@ -261,7 +261,7 @@
         }
       ]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {
       "a": {"set": {"status": "park", "park_reason": "timed out (10 min, agent status: blocked)", "parked_at": 10000}, "unset": ["dialog_since"]}
     },
@@ -274,7 +274,7 @@
     "name": "after the deadline, a dialog is not told as well",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "timeout_min": 10}]},
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {"a": {"set": {"status": "park", "park_reason": "timed out (10 min, agent status: blocked)", "parked_at": 10000}}},
     "do": [
       {"log": "PARK a: timed out (10 min, agent status: blocked)"},
@@ -286,7 +286,7 @@
     "config": {"dialog_secs": 0},
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0}]},
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {"a": {"set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000}}},
     "do": [
       {"log": "PARK a: the agent is waiting for an approval or an answer"},
@@ -409,7 +409,7 @@
         }
       ]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {"a": {"set": {"dialog_since": 10000}}},
     "do": [
       {"log": "DIALOG a: the agent is waiting for an approval or an answer (the errand fails if this lasts longer than 3m00s)"},

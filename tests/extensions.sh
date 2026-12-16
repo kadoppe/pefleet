@@ -727,10 +727,10 @@ test_follow_github_if_the_question_or_a_tool_is_broken() {
 
 # --- Merging what a person has allowed ----------------------------------------------
 # Run github/mergeable or github/merge, as `pefleet extension run` would for the goal a. $1: which one, $2: --json or nothing.
-# ALLOWED is the permission. The standard error goes to ERR
+# ALLOWED is the permission, and MERGE_INTO the branch that the goal goes into. The standard error goes to ERR
 run_merge() {
   OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_DIR="$ROOT" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_STEP=await-review \
-    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_TARGET="${TARGET-main}" PEFLEET_GOAL_REPO="$T/repo" PEFLEET_GOAL_WORKTREE="$WT/a" \
+    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_TARGET="${MERGE_INTO-main}" PEFLEET_GOAL_REPO="$T/repo" PEFLEET_GOAL_WORKTREE="$WT/a" \
     PEFLEET_MERGE_ALLOWED="${ALLOWED:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/github/$1" ${2:+"$2"} 2>"$T/err"); RC=$?
   ERR=$(cat "$T/err"); ng grep -q EVIL <<<"$OUT$ERR"
 }
@@ -760,7 +760,7 @@ test_github_mergeable_passes_on_what_the_follower_says() {
   change_pull 12 '.moves = {mergeable: "CONFLICTING"}'; run_merge mergeable; answers 30 "#12 conflicts with its base"
   change_pull 12 '.moves = {isInMergeQueue: true}'; run_merge mergeable; answers 30 "#12 merges by itself"
   change_pull 12 '.moves = {} | .errors = [null]'; run_merge mergeable; answers 30 "cannot tell now, because https://github.invalid/o/r/pull/12 cannot be read"
-  change_pull 12 'del(.errors)'; TARGET="" run_merge mergeable; answers 20 "has not noted which branch"
+  change_pull 12 'del(.errors)'; MERGE_INTO="" run_merge mergeable; answers 20 "has not noted which branch"
   rm "$S/prs.json"; run_merge mergeable; answers 20 "there is nothing to merge"; eq 0 "$(gh_calls "query mergeable(")"
 }
 

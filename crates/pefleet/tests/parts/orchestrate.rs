@@ -17,7 +17,7 @@ struct Scene(Stage);
 
 impl Scene {
     fn new() -> Self {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         let repo = stage.dir.join("repo");
         repository(&repo);
         run_git(&repo, &["worktree", "add", "-q", "--detach", "../linked"]);
@@ -107,7 +107,7 @@ fn pefleet_becomes_the_agent() {
 
 #[test]
 fn another_place_and_another_name() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     put(&stage, &json!([]));
     let mut command = stage.command(executable(), "herdr");
     command.arg("orchestrate");

@@ -305,6 +305,44 @@ fn what_a_daily_run_may_call_is_what_the_skill_calls() {
     assert!(allowed.contains("\"Edit(~/.local/state/pefleet/feedback/**)\""));
 }
 
+/// What only agents have to know, so no other page says it. Everything else in that section is a pointer.
+const FOR_AGENTS_ONLY: [&str; 2] = [
+    "- Write the output of a test run to a file and read that. Do not run the tests again to see more of it.",
+    "- Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.",
+];
+
+/// Every agent reads CLAUDE.md at the start, and CONTRIBUTING.md only if a link leads there. So the one says what to do,
+/// and the other how and why, and nobody has to change both. Whether a line repeats a short detail, or links to the wrong
+/// section, is for a review to see.
+#[test]
+fn what_agents_read_first_only_points_to_the_details() {
+    const LONGEST: usize = 120;
+    let text = read(&root().join("CLAUDE.md"));
+    let (_, section) = text.split_once("\n## While you work\n").unwrap();
+    let (section, _) = section.split_once("\n## ").unwrap();
+    let lines: Vec<_> = section.lines().filter(|line| !line.is_empty()).collect();
+    assert!(lines.len() > 5, "only {lines:?} found");
+    for line in &lines {
+        assert!(line.starts_with("- "), "not a point of its own: {line}");
+        let targets = between(&without_code(line), "](", ')');
+        let leads = targets.iter().any(|to| to.starts_with("CONTRIBUTING.md#"));
+        assert!(
+            leads || FOR_AGENTS_ONLY.contains(line),
+            "put the details into CONTRIBUTING.md and link to the section: {line}"
+        );
+        // What a person reads, without where the links lead
+        let hidden: usize = targets.iter().map(|to| to.chars().count() + 2).sum();
+        let length = line.chars().count() - hidden;
+        assert!(
+            length <= LONGEST,
+            "{length} characters instead of {LONGEST}. Details belong in CONTRIBUTING.md: {line}"
+        );
+    }
+    for line in FOR_AGENTS_ONLY {
+        assert!(lines.contains(&line), "no longer in CLAUDE.md: {line}");
+    }
+}
+
 /// The table in the README is the only list of the pages.
 #[test]
 fn the_readme_leads_to_every_page_in_docs() {

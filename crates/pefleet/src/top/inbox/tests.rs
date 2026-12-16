@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
-use super::{Act, Look, Mode, Reader, Say, draw, entries, in_words, queue_names};
+use super::{Act, Look, Mode, Reader, Say, WIDE, draw, entries, in_words, queue_names, title};
 use crate::screen::{Grid, Key};
 
 /// Two queues and a question that belongs to none, all of them made up
@@ -61,6 +61,7 @@ impl View {
 
     fn draw(&mut self) -> Grid {
         let look = Look {
+            sandbox: false,
             size: self.size,
             now: self.now,
             clock: "23:41",
@@ -83,7 +84,8 @@ impl View {
     fn act(&mut self, key: Key) -> Act {
         let objects: Vec<&Value> = self.objects.iter().collect();
         let names = queue_names(&objects);
-        self.reader.press(key, &entries(&objects, &names), true)
+        let entries = self.reader.divide(entries(&objects, &names));
+        self.reader.press(key, &entries, true)
     }
 
     /// Press these, look at the picture after each, and carry out what they lead to. Returns what was answered: the name
@@ -107,7 +109,8 @@ impl View {
             if let Act::Give(back) = self.act(key) {
                 let objects: Vec<&Value> = self.objects.iter().collect();
                 let names = queue_names(&objects);
-                self.reader.give(&entries(&objects, &names), back, &give);
+                let entries = self.reader.divide(entries(&objects, &names));
+                self.reader.give(&entries.shown, back, &give);
             }
             self.draw();
         }
@@ -249,7 +252,7 @@ fn a_text_without_enough_room_can_be_read_to_its_end() {
         text = view.press(Key::Char(' '));
     }
     assert!(
-        text.contains("Or say yes or no in the chat of \"web\": search"),
+        text.contains("Answer here, or in the chat of \"web\": search"),
         "{text}"
     );
     assert!(!text.contains("Let search include tags?"), "{text}");
@@ -275,6 +278,190 @@ fn a_list_without_enough_room_says_how_many_are_missing() {
     }
     assert_eq!(view.chosen(), "web/typo-19");
     assert!(view.text().contains("more above"));
+}
+
+/// A view with so many entries of each rank and nothing else. Their names begin with the rank.
+fn of_ranks(size: (usize, usize), ranks: &[(i64, usize)]) -> View {
+    let mut view = View::new(size);
+    view.objects.truncate(1);
+    let one = view.entries(0)[1].clone();
+    view.entries(0).clear();
+    for (rank, many) in ranks {
+        for n in 0..*many {
+            let mut entry = one.clone();
+            entry["name"] = format!("r{rank}-{n}").into();
+            entry["rank"] = (*rank).into();
+            entry["since"] = (NOW - 100).into();
+            view.entries(0).push(entry);
+        }
+    }
+    view
+}
+
+/// What the list shows, without the first line, the keys and the text beside it: the titles, the ranks of the entries
+/// with the place of the chosen one among them, and the last line if it counts what is missing
+fn listed(view: &mut View) -> (Vec<String>, Option<String>) {
+    let text = view.text();
+    // Beside the text, there is a line of air above the list.
+    let top = if view.size.0 >= WIDE { 2 } else { 1 };
+    let lines = text.lines().skip(top).take(view.size.1 - top - 1);
+    let lines = lines.map(|line| line.split('│').next().unwrap().trim_end().to_string());
+    let mut lines: Vec<String> = lines.take_while(|line| !line.starts_with('─')).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let is_count = |line: &mut String| line.contains(" more ");
+    let count = lines.pop_if(is_count);
+    (lines, count)
+}
+
+/// Go down and up again through the whole list. At each entry, look whether the list says what it has to.
+fn walk(view: &mut View, ranks: &[(i64, usize)]) {
+    let all: Vec<i64> = ranks
+        .iter()
+        .flat_map(|(rank, many)| vec![*rank; *many])
+        .collect();
+    let last = all.len() - 1;
+    view.draw();
+    for at in (0..=last).chain((0..last).rev()) {
+        if at > view.reader.at {
+            view.press(Key::Down);
+        } else if at < view.reader.at {
+            view.press(Key::Up);
+        }
+        let (lines, count) = listed(view);
+        let shown = format!("{:?}, at {at}:\n{}\n{count:?}", view.size, lines.join("\n"));
+        let (mut under, mut titles, mut entries, mut chosen) = ("", Vec::new(), Vec::new(), None);
+        for line in lines.iter().filter(|line| !line.is_empty()) {
+            let rank = line
+                .trim_start_matches(['▌', ' '])
+                .strip_prefix('r')
+                .and_then(|rest| rest.split('-').next()?.parse::<i64>().ok());
+            match rank {
+                None => {
+                    under = line.trim();
+                    titles.push(under);
+                }
+                Some(rank) => {
+                    assert_eq!(under, title(rank), "{shown}");
+                    if line.starts_with('▌') {
+                        chosen = Some(entries.len());
+                    }
+                    entries.push(rank);
+                }
+            }
+        }
+        let chosen = chosen.unwrap_or_else(|| panic!("nothing is chosen in {shown}"));
+        assert_eq!(lines[0].trim(), title(entries[0]), "{shown}");
+        assert!(lines[1].contains(&format!("r{}-", entries[0])), "{shown}");
+        let mut once = titles.clone();
+        once.dedup();
+        assert_eq!(once, titles, "{shown}");
+        let above = at - chosen;
+        let below = all.len() - above - entries.len();
+        assert_eq!(all[above..above + entries.len()], entries, "{shown}");
+        let expected = match (above, below) {
+            (0, 0) => None,
+            (0, below) => Some(format!(" {below} more below")),
+            (above, 0) => Some(format!(" {above} more above")),
+            (above, below) => Some(format!(" {above} more above, {below} below")),
+        };
+        assert_eq!(count, expected, "{shown}");
+        // What needs nothing from the person is only there if they have gone to it, or all that needs them is there too.
+        if all[at] < 3 && entries.iter().any(|rank| *rank >= 3) {
+            assert_eq!(above, 0, "{shown}");
+        }
+    }
+}
+
+#[test]
+fn a_list_keeps_its_titles_however_long_it_is() {
+    // 24 lines without the first one and the keys are 22.
+    let fits = [(1, 2), (2, 7), (3, 5), (4, 1)];
+    let mut view = of_ranks((50, 24), &fits);
+    let (lines, count) = listed(&mut view);
+    assert_eq!((lines.len(), count), (22, None));
+    walk(&mut view, &fits);
+
+    let too_long = [(1, 2), (2, 7), (3, 5), (4, 2)];
+    let mut view = of_ranks((50, 24), &too_long);
+    let (lines, count) = listed(&mut view);
+    assert!(lines.contains(&" YOU HAVE ANSWERED".into()), "{lines:?}");
+    assert_eq!(count.as_deref(), Some(" 2 more below"));
+    walk(&mut view, &too_long);
+
+    // Several screens. Alone, above the text and beside it, also in the smallest terminals
+    let long = [(0, 1), (1, 6), (2, 27), (3, 12), (4, 13), (5, 2), (6, 1)];
+    for size in [
+        (50, 24),
+        (80, 24),
+        (140, 67),
+        (140, 24),
+        (100, 16),
+        (60, 16),
+        (40, 8),
+    ] {
+        let mut view = of_ranks(size, &long);
+        view.reader.shows_all = true;
+        walk(&mut view, &long);
+    }
+}
+
+#[test]
+fn the_last_one_that_needs_the_person_comes_before_what_is_closed() {
+    let mut view = of_ranks((140, 67), &[(2, 34), (3, 12), (4, 30)]);
+    view.draw();
+    for _ in 0..33 {
+        view.press(Key::Down);
+    }
+    let (lines, _) = listed(&mut view);
+    let many = |rank: &str| lines.iter().filter(|line| line.contains(rank)).count();
+    assert_eq!(many("r2-"), 34, "{lines:?}");
+}
+
+#[test]
+fn far_below_what_needs_the_person_the_next_entries_are_in_view_too() {
+    let mut view = of_ranks((50, 24), &[(2, 3), (4, 40)]);
+    view.draw();
+    view.say("Gkkkkkkkkkkkkkkk", None);
+    let (lines, _) = listed(&mut view);
+    let chosen = lines.iter().position(|line| line.starts_with('▌')).unwrap();
+    assert!(chosen + 5 < lines.len(), "{lines:?}");
+}
+
+#[test]
+fn the_list_stays_at_its_end_when_the_last_entry_goes_while_somebody_writes_about_it() {
+    let mut view = of_ranks((140, 24), &[(2, 30)]);
+    view.draw();
+    view.say("Gn", None);
+    assert!(matches!(view.reader.mode, Mode::Write(..)));
+    let chosen = view.reader.chosen.clone().unwrap();
+    let name = chosen.split('\n').nth(2).unwrap().to_string();
+    view.entries(0).retain(|entry| entry["name"] != *name);
+    let text = view.text();
+    assert!(
+        text.contains("more above") && !text.contains(" below"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_long_list_fits_into_every_height_also_below_a_question() {
+    for height in 1..50 {
+        for keys in ["y", "GG", "jjjn"] {
+            let mut view = of_ranks((140, 40), &[(1, 3), (2, 9), (3, 9)]);
+            view.draw();
+            view.say(keys, None);
+            // The terminal gets smaller while the question is there.
+            for width in [40, 60, 100] {
+                view.size = (width, height);
+                let text = view.text();
+                // With room for only one of the two, the question is below the text, and there is no list.
+                let has_list = height >= 8 && (!view.reader.open || width >= 60 && height >= 16);
+                assert_eq!(text.contains('▌'), has_list, "{width}x{height}:\n{text}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -355,6 +542,45 @@ fn a_worker_at_a_dialog_needs_no_card() {
 }
 
 #[test]
+fn a_card_that_was_asked_for_says_how_far_it_is() {
+    let errand = |state: &str| json!({"state": state, "since": NOW - 300, "why": "git broke"});
+    let begun = "No card yet. The worker has been writing it for 5m.";
+    for (state, said, kind) in [
+        ("asked", "No card yet. It was asked for 5m ago", "card…"),
+        ("starting", "No card yet. A new worker is starting", "card…"),
+        ("writing", begun, "card…"),
+        (
+            "failed",
+            "No card. The worker was asked for one, but: git broke",
+            "gate",
+        ),
+    ] {
+        let mut objects = objects();
+        let entry = objects[0]["entries"][1].as_object_mut().unwrap();
+        assert!(entry["card"].is_null() && entry["needs_person"]["why"] == "gate");
+        entry.insert("card_errand".into(), errand(state));
+        let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
+        assert!(text.contains(said), "no {said:?} in\n{text}");
+
+        let mut view = View::new((140, 40));
+        view.objects = objects;
+        let text = view.text();
+        let line = text.lines().find(|line| line.contains("help-typo"));
+        assert!(line.is_some_and(|line| line.contains(kind)), "{text}");
+
+        // One that is about older work is still there to read. One that is right says it all.
+        let entry = &mut view.entries(0)[0];
+        entry["card_errand"] = errand(state);
+        for (fit, says) in [("changed", true), ("now", false)] {
+            view.entries(0)[0]["fit"] = fit.into();
+            let text = in_words(&view.objects.iter().collect::<Vec<_>>(), NOW);
+            assert_eq!(text.contains("No new card"), says, "{text}");
+            assert!(text.contains("Let search include tags?"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn as_text_it_has_everything_and_steers_no_terminal() {
     let mut objects = objects();
     let card = &mut objects[0]["entries"][0]["card"];
@@ -432,6 +658,184 @@ fn quick_decisions_have_a_group_of_their_own_at_the_top() {
     assert!(text.contains("1 needs you, a quick decision"), "{text}");
 }
 
+/// Let the next move be that of somebody else. The rank is the one that the caller gives for that.
+fn goes_to(entry: &mut Value, who: &str) {
+    entry["rank"] = if who == "worker" { 6 } else { 5 }.into();
+    entry["can_have_card"] = false.into();
+    entry["next"] = json!({"who": who, "text": "#15 waits for a review by bob", "url": "https://example.com/pull/15",
+        "since": NOW - 7500, "at": NOW});
+}
+
+#[test]
+fn what_waits_for_somebody_else_is_counted_and_one_key_shows_it() {
+    let mut view = View::new((140, 40));
+    let mut other = view.entries(0)[1].clone();
+    other["name"] = "tags".into();
+    goes_to(&mut other, "others");
+    let mut broken = other.clone();
+    broken["name"] = "export".into();
+    goes_to(&mut broken, "worker");
+    view.entries(0).extend([broken, other]);
+    let text = view.text();
+    let count = "4 need you, 2 first · hidden: 1 waits for others, 1 for a worker ";
+    assert!(text.contains(count), "{text}");
+    assert!(
+        !text.contains("web/tags") && !text.contains("web/export"),
+        "{text}"
+    );
+    assert!(text.contains("h hidden"), "{text}");
+
+    // Nobody can answer in a terminal of an agent, but look.
+    view.reader.can_answer = false;
+    assert_eq!(view.act(Key::Char('h')), Act::Again);
+    let text = view.text();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("no {what} in\n{text}"))
+    };
+    at("4 need you, 2 first · not yours: 1 waits for others, 1 for a worker ");
+    at("h hide");
+    assert!(at(" NEEDS YOU ") < at("WAIT FOR OTHERS"), "{text}");
+    assert!(
+        at("WAIT FOR OTHERS") < at("WAIT FOR THEIR WORKER"),
+        "{text}"
+    );
+    let row = |name: &str| text.lines().find(|line| line.contains(name)).unwrap();
+    assert!(row("web/tags").contains(" others "), "{text}");
+    assert!(row("web/export").contains(" worker "), "{text}");
+    assert!(!text.contains(" new"), "{text}");
+    view.say("G", None);
+    let text = view.text();
+    assert!(text.contains("NEXT MOVE"), "{text}");
+    assert!(text.contains("review by bob, for 2h05"), "{text}");
+    assert!(text.contains("https://example.com/pull/15"), "{text}");
+    assert!(!text.contains("DECIDE"), "{text}");
+
+    // The chosen one goes, and nobody has to hear why.
+    view.say("h", None);
+    let text = view.text();
+    assert!(!text.contains("web/export"), "{text}");
+    assert!(!text.contains("waits for its worker now"), "{text}");
+}
+
+#[test]
+fn the_count_of_what_is_hidden_fits_into_the_top_line() {
+    for (width, expected) in [
+        (
+            140,
+            "4 need you, 2 first · hidden: 25 wait for others, 3 for workers ",
+        ),
+        (
+            80,
+            " 4 need you · hidden: 25 wait for others, 3 for workers ",
+        ),
+        (50, " 4 need you · 28 hidden "),
+        (40, " 4 need you +28 "),
+    ] {
+        let mut view = View::new((width, 20));
+        for n in 0..28 {
+            let mut other = view.entries(0)[1].clone();
+            other["name"] = format!("other-{n}").into();
+            goes_to(&mut other, if n < 25 { "others" } else { "worker" });
+            view.entries(0).push(other);
+        }
+        let text = view.text();
+        let first = text.lines().next().unwrap();
+        assert!(first.contains(expected), "{first}");
+    }
+    let mut view = View::new((40, 10));
+    view.objects.truncate(1);
+    goes_to(&mut view.entries(0)[0], "others");
+    goes_to(&mut view.entries(0)[1], "worker");
+    assert!(view.text().contains("pefleet inbox   2 hidden "));
+    let mut view = View::new((100, 30));
+    view.objects.truncate(1);
+    goes_to(&mut view.entries(0)[0], "worker");
+    goes_to(&mut view.entries(0)[1], "worker");
+    let text = view.text();
+    assert!(
+        text.contains("nothing needs you · hidden: 2 wait for workers "),
+        "{text}"
+    );
+    assert!(
+        text.contains("h shows 2 that wait for somebody else."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_chosen_entry_that_goes_to_others_says_so_and_is_new_when_it_comes_back() {
+    let mut view = View::new((140, 40));
+    assert_eq!(view.chosen(), "web/search");
+    let before = view.entries(0)[0].clone();
+    goes_to(&mut view.entries(0)[0], "others");
+    let text = view.text();
+    assert!(
+        text.contains("web/search waits for others now. h shows it."),
+        "{text}"
+    );
+    assert_eq!(view.chosen(), "api/import");
+    view.entries(0)[0] = before;
+    assert!(view.text().contains("web/search new"));
+
+    // What the person writes goes to the agent all the same.
+    view.say("k", None);
+    assert_eq!(view.chosen(), "web/search");
+    view.say("ah", None);
+    goes_to(&mut view.entries(0)[0], "others");
+    view.entries(0)[0]["card"]["title"] = "Still here".into();
+    let text = view.text();
+    assert!(text.contains("Still here"), "{text}");
+    assert_eq!(view.chosen(), "web/search");
+    assert_eq!(view.say("\r", None), [own("search", "Text(\"h\")")]);
+    // The queue does not know of the answer yet, and u must not mean another entry.
+    assert_eq!(view.chosen(), "web/search");
+    view.say("k", None);
+    assert!(!view.text().contains("web/search"));
+}
+
+#[test]
+fn the_first_word_about_a_listed_gate_makes_it_no_news() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    let typo = &mut view.entries(0)[1];
+    typo["next"] = json!({"who": "person", "text": "alice wants changes on #12", "url": null, "since": NOW, "at": NOW});
+    let text = view.text();
+    assert!(!text.contains("web/help-typo new"), "{text}");
+    view.say("G", None);
+    let text = view.text();
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("no {what} in\n{text}"))
+    };
+    assert!(at("alice wants changes on #12, for 0s") < at("DECIDE"));
+}
+
+#[test]
+fn doubts_about_what_is_hidden_stand_beside_the_other_problems() {
+    let mut view = View::new((140, 40));
+    view.objects[1]["follower"] = "the follower is broken: exit code 3".into();
+    let text = view.text();
+    let line = "! api: no daemon is running   api: the follower is broken: exit code 3";
+    assert!(text.contains(line), "{text}");
+}
+
+#[test]
+fn as_text_what_is_hidden_has_a_line_each() {
+    let mut objects = objects();
+    goes_to(&mut objects[0]["entries"][0], "others");
+    goes_to(&mut objects[0]["entries"][1], "worker");
+    let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
+    assert!(
+        text.starts_with("2 need you, 1 first · hidden: 1 waits for others, 1 for a worker\n"),
+        "{text}"
+    );
+    let end = "\nNot yours at the moment:
+web/search \"Let search include tags?\" · others: #15 waits for a review by bob · https://example.com/pull/15
+web/help-typo · worker: #15 waits for a review by bob · https://example.com/pull/15\n";
+    assert!(text.ends_with(end), "{text}");
+}
+
 fn own(name: &str, answer: &str) -> (String, String) {
     (name.into(), answer.into())
 }
@@ -457,8 +861,8 @@ fn the_keys_of_vim_move_and_those_that_answer_are_others() {
     assert_eq!(view.text(), top);
     assert_eq!(view.act(Key::Char('d')), Act::Diff);
     assert_eq!(view.act(Key::Char('q')), Act::Leave);
-    // At a gate, yes and no are not for the agent.
-    assert_eq!(view.say("y\rn\r1\ru", None), []);
+    // No options, and nothing to take back
+    assert_eq!(view.say("1\ru", None), []);
     let text = view.press(Key::Char('\u{ff4a}'));
     assert!(text.contains("without an input method"), "{text}");
 }
@@ -716,4 +1120,295 @@ fn a_text_that_was_taken_back_can_be_written_better() {
     assert_eq!(view.say("u", None).len(), 1);
     view.say("a", None);
     assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "long"));
+}
+
+/// Give the work of the first goal at a gate another commit.
+fn new_commit(view: &mut View) {
+    view.entries(0)[0]["commit"] = "b".repeat(40).into();
+}
+
+#[test]
+fn at_a_gate_yes_names_the_commit_and_what_comes_next() {
+    let mut view = View::new((140, 40));
+    assert!(view.text().contains("for 2h00 \u{b7} 3f2a9c1 \u{b7} by"));
+    let text = view.press(Key::Char('y'));
+    assert!(
+        text.contains("Approve web/search at 3f2a9c1? Next: land."),
+        "{text}"
+    );
+    assert_eq!(view.say("\r", None), [own("search", "Yes")]);
+    assert!(view.text().contains("Approved with the next round."));
+    view.say("G", None);
+    assert_eq!(view.chosen(), "web/help-typo");
+    let text = view.press(Key::Char('y'));
+    let question =
+        "Nobody has looked at web/help-typo for you. Approve it at 77aa001? Then it is done.";
+    assert!(text.contains(question), "{text}");
+    assert_eq!(view.say("\r", None), [own("help-typo", "Yes")]);
+}
+
+#[test]
+fn at_a_gate_no_needs_a_text_which_is_not_the_one_for_the_agent() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    view.say("afor the agent\x1b", None);
+    let text = view.press(Key::Char('n'));
+    assert!(
+        text.contains("Send web/search back to impl. What has to change?")
+            && !text.contains("for the agent"),
+        "{text}"
+    );
+    view.say("all\x1b", None);
+    // A new commit does not matter here, but another stop does.
+    new_commit(&mut view);
+    let sent = own("search", "Reject(\"all\")");
+    assert_eq!(
+        view.say("n\r", Some("Not now.")),
+        std::slice::from_ref(&sent)
+    );
+    assert!(view.text().contains("Not now."));
+    assert_eq!(view.say("\r", None), [sent]);
+    assert_eq!(
+        view.say("a\r", None),
+        [own("search", "Text(\"for the agent\")")]
+    );
+
+    view.say("nsomething", None);
+    view.entries(0)[0]["needs_person"]["since"] = (NOW - 5).into();
+    assert_eq!(view.say("\r", None), []);
+    assert!(view.text().contains("so nothing was sent"));
+    view.say("\x1bn", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text().is_empty()));
+}
+
+#[test]
+fn work_that_changes_while_somebody_reads_gets_no_yes_until_they_look_again() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    view.say("y", None);
+    new_commit(&mut view);
+    assert!(view.text().contains("Nothing was approved."));
+    assert_eq!(view.say("\ry\r", None), []);
+    let text = view.text();
+    assert!(
+        text.contains("! The work has changed while you were reading")
+            && !text.contains("y yes")
+            && text.contains("n no"),
+        "{text}"
+    );
+    // While git is silent, nobody knows. After that, it is still the other commit.
+    let commit = view.entries(0)[0]["commit"].take();
+    view.draw();
+    view.entries(0)[0]["commit"] = commit;
+    assert_eq!(view.say("y\r", None), []);
+    assert_eq!(view.say("jky\r", None), [own("search", "Yes")]);
+    // A design is on no branch.
+    view.entries(0)[0]["files"] = "other".into();
+    view.draw();
+    assert_eq!(view.say("y\r", None), []);
+    // Also if there is nothing else in the list
+    view.entries(0).truncate(1);
+    view.entries(1).clear();
+    view.entries(2).clear();
+    view.draw();
+    assert_eq!(view.say("ky\r", None), [own("search", "Yes")]);
+}
+
+#[test]
+fn a_question_about_a_gate_ends_at_the_next_one() {
+    let mut view = View::new((140, 40));
+    view.say("Gy", None);
+    assert!(matches!(view.reader.mode, Mode::Ask(..)));
+    view.entries(0)[1]["needs_person"]["since"] = (NOW - 5).into();
+    let text = view.text();
+    assert!(text.contains("It is not at this gate any more."), "{text}");
+    assert_eq!(view.say("\r", None), []);
+}
+
+#[test]
+fn a_gate_says_what_became_of_the_answer_and_why_there_is_no_yes() {
+    let mut view = View::new((140, 40));
+    let given = json!({"answer": "no", "option": null, "text": "Faster", "at": NOW - 8, "via": ""});
+    let before = view.entries(0)[0].clone();
+    let entry = &mut view.entries(0)[0];
+    entry["keys"] = json!({"yes": false, "no": false, "options": [], "text": true, "back": true});
+    entry["answered"] = json!({"state": "to_apply", "given": given, "start": null});
+    let text = view.text();
+    for what in [
+        "no: Faster",
+        "8s ago. The next round applies it.",
+        "Answered in another inbox. Not here.",
+        "u take back",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    assert_eq!(view.say("y\rn\r", None), []);
+    assert!(matches!(view.reader.mode, Mode::Look));
+    assert_eq!(view.say("u", None), [own("search", "Back")]);
+    view.say("n", None);
+    view.entries(0)[0]["answered"]["start"] = "pefleet start".into();
+    let text = view.text();
+    assert!(
+        text.contains("! No daemon is running, so nobody applies this: pefleet start"),
+        "{text}"
+    );
+
+    view.entries(0)[0] = before;
+    let entry = &mut view.entries(0)[0];
+    entry["refused"] = json!({"given": given, "why": "the work has changed since"});
+    entry["keys"]["yes"] = false.into();
+    entry["verdict"]["not_yes"] = "git has not answered.".into();
+    let text = view.press(Key::Char('y'));
+    for what in [
+        "THIS ANSWER DID NOT COUNT",
+        "! 8s ago: the work has changed since",
+        "git has not answered.",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    // What was taken back is there again.
+    view.say("n", None);
+    assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text() == "Faster"));
+}
+
+#[test]
+fn a_question_ends_when_another_step_comes_next() {
+    let mut view = View::new((140, 40));
+    view.draw();
+    view.say("y", None);
+    view.entries(0)[0]["verdict"]["next"] = "publish".into();
+    assert!(view.text().contains("Another step comes next by now."));
+    assert_eq!(view.say("\r", None), []);
+}
+
+#[test]
+fn work_that_changes_while_its_goal_is_out_of_the_list_is_noticed() {
+    let mut view = View::new((140, 40));
+    view.entries(0).truncate(1);
+    view.entries(1).clear();
+    view.entries(2).clear();
+    view.draw();
+    // An errand makes another commit.
+    let entry = view.entries(0).remove(0);
+    view.draw();
+    view.entries(0).push(entry);
+    new_commit(&mut view);
+    assert!(view.text().contains("changed while you were reading"));
+    assert_eq!(view.say("y\r", None), []);
+}
+
+/// The question is for a program and ends with a goal, and yes stands for the second option.
+fn for_a_program(size: (usize, usize)) -> View {
+    let mut view = View::at_question(size);
+    let options = json!(["Leave it", "Delete it"]);
+    let card = &mut view.question()["card"];
+    card["options"] = options.clone();
+    card["to"] = "team/thread".into();
+    card["with"] = "search".into();
+    view.question()["keys"] = json!({"yes": false, "no": false, "text": true, "back": false,
+        "options": options, "yes_is": 2});
+    view
+}
+
+#[test]
+fn yes_can_stand_for_an_option() {
+    let mut view = for_a_program((140, 40));
+    let text = view.text();
+    for what in [
+        "y as 2   1-2 pick   a write",
+        "release-0-12 \u{b7} search \u{b7} open for",
+        "team/thread acts on your answer. No agent reads it before.",
+    ] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    assert!(!text.contains("in the chat of"), "{text}");
+    let text = view.press(Key::Char('y'));
+    assert!(text.contains("Answer 2, \"Delete it\", to"), "{text}");
+    let sent = view.say("\r", None);
+    assert_eq!(sent, [own("release-0-12", "Option(2)")]);
+    let text = view.press(Key::Char('a'));
+    assert!(text.contains("To team/thread, about"), "{text}");
+    view.say("\x1b", None);
+    // Without it, or with one that is not there, y is no key.
+    for number in [json!(null), json!(0), json!(3)] {
+        view.question()["keys"]["yes_is"] = number;
+        assert!(!view.text().contains("y as"));
+        assert_eq!(view.say("y\r", None), []);
+    }
+}
+
+#[test]
+fn while_a_program_has_not_read_an_answer_it_says_what_to_expect() {
+    let mut view = for_a_program((140, 40));
+    let mut text = |waits: i64, reader: Value, with: Value| {
+        let entry = view.question();
+        entry["card"]["with"] = with;
+        entry["keys"] = json!({"back": true});
+        entry["reader"] = reader;
+        let given =
+            json!({"answer": "option", "option": 2, "text": "Delete it", "at": NOW - waits});
+        entry["answered"] = json!({"state": "waiting", "given": given});
+        // Without the line ends and the list beside it
+        let text = view.text();
+        let lines = text
+            .lines()
+            .map(|line| line.rsplit('\u{2502}').next().unwrap().trim());
+        lines.collect::<Vec<_>>().join(" ")
+    };
+    let known = json!({"every": 300, "start": null});
+    let back = "u takes it back until then.";
+    for (waits, reader, with, expected) in [
+        (
+            899,
+            known.clone(),
+            json!("search"),
+            format!("team/thread reads this within about 5m. {back}"),
+        ),
+        (
+            899,
+            json!({"every": null, "start": null}),
+            json!("search"),
+            format!("team/thread reads this itself. {back}"),
+        ),
+        // Of a queue that is not known here
+        (
+            0,
+            Value::Null,
+            json!("search"),
+            format!("team/thread reads this itself. {back}"),
+        ),
+        (
+            900,
+            known.clone(),
+            json!("search"),
+            "Nobody has read this for 15m. Does search have its worker?".into(),
+        ),
+        (
+            900,
+            known,
+            Value::Null,
+            "Nobody has read this for 15m. Does team/thread still run?".into(),
+        ),
+        // It looks once in an hour.
+        (
+            900,
+            json!({"every": 3600, "start": null}),
+            json!("search"),
+            format!("within about 1h00. {back}"),
+        ),
+        (
+            0,
+            json!({"every": 300, "start": "pefleet start"}),
+            json!("search"),
+            "! Nobody reads this: no daemon is running. Start it with: pefleet start".into(),
+        ),
+    ] {
+        let shown = text(waits, reader, with);
+        assert!(shown.contains(&expected), "no {expected:?} in\n{shown}");
+    }
+    // No daemon helps when the goal has left the queue.
+    view.question()["with_is_gone"] = true.into();
+    let shown = view.text();
+    assert!(shown.contains("may never read it"), "{shown}");
+    assert!(!shown.contains("pefleet start"), "{shown}");
 }

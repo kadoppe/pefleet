@@ -18,7 +18,10 @@ const SOON: Duration = Duration::from_millis(5);
 fn store(dir: &Temp) -> Store {
     let path = dir.join("queue.json");
     write(&path, EMPTY);
-    Store { path }
+    Store {
+        path,
+        refuses: None,
+    }
 }
 
 fn names(dir: &Temp) -> Vec<String> {
@@ -140,6 +143,7 @@ fn a_directory_that_cannot_be_written_is_no_reason_to_wait() {
     let dir = Temp::new();
     let store = Store {
         path: dir.join("missing/queue.json"),
+        refuses: None,
     };
     let why = store.lock().err().unwrap();
     assert!(why.contains("No such file or directory"), "{why}");
@@ -187,6 +191,7 @@ fn many_processes_add_to_one_queue_at_the_same_time() {
         }
         let queue = Store {
             path: stage.queue(),
+            refuses: None,
         };
         assert_eq!(queue.read().unwrap().goals().len(), 16);
         assert!(!stage.home().join("queue.json.lock").exists());

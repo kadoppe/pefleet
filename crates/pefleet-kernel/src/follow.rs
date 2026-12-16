@@ -3,8 +3,8 @@
 //! what the queue keeps of it. The rules are in `decide/follow.rs`.
 
 use crate::config::Config;
-use crate::json::{self, get, int};
-use crate::queue::{Goal, Queue};
+use crate::json::{self, get, int, items};
+use crate::queue::{Goal, Queue, is_about_card};
 use crate::rules::strings;
 use crate::status::{Status, Time};
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,19 @@ impl Next {
     pub(crate) fn tells(self) -> bool {
         matches!(self, Next::You | Next::Merge | Next::Over)
     }
+}
+
+/// Who has the next move at a gate, as far as anybody can tell
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turn {
+    Person,
+    /// Only the merge is missing.
+    Merge,
+    Others,
+    Worker,
+    /// The follower has not answered yet about this stop.
+    Unknown,
 }
 
 /// What the follower says about one goal
@@ -140,6 +153,59 @@ impl Goal {
             at: int(get(record, "at")),
             held: text("held").filter(|_| config.follow_approves),
         })
+    }
+
+    /// Who has the next move. `None` without a follower, and for a goal that is not at a gate whose conditions have
+    /// answered. An errand for a card does not change it.
+    pub fn turn(&self, config: &Config) -> Option<Turn> {
+        let at_gate = matches!(self.status(), Status::Gate { .. }) && !self.asks_conditions();
+        if !config.follows || !at_gate {
+            return None;
+        }
+        if self.has_repair() {
+            return Some(Turn::Worker);
+        }
+        if !self.is_followed() {
+            return Some(Turn::Person);
+        }
+        let Some(known) = self.next_move(config) else {
+            return Some(Turn::Unknown);
+        };
+        Some(match known.next {
+            None | Some(Next::You | Next::Over) => Turn::Person,
+            Some(Next::Merge) => Turn::Merge,
+            Some(Next::Others) => Turn::Others,
+            Some(Next::Worker) => Turn::Worker,
+        })
+    }
+
+    /// Who else has the next move at the gate, `Others` or `Worker`. `None` if that is not sure, and also if pefleet
+    /// itself has something for a person, which the follower does not know: a watcher has asked for them, its errand has
+    /// not helped, or a later step wants somebody to look again. An errand goes before these.
+    pub fn waits_elsewhere(&self, config: &Config, now: Time) -> Option<Turn> {
+        let turn = self.turn(config)?;
+        if turn == Turn::Worker && !self.has_repair() && !self.may_get_errand(config, now) {
+            return None;
+        }
+        let watching = self.get("watching").as_object();
+        let mut found = watching.into_iter().flat_map(|found| found.values());
+        let has_note = found.any(|about| !get(about, "note").is_null());
+        let needs_person = !self.has_repair() && (has_note || self.look_again().is_some());
+        (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
+    }
+
+    /// Can it still be that a watcher sends the worker what the follower has seen? Not if that has not happened for long.
+    /// The worker can be at a dialog, its terminal can be silent, no daemon may run, or the watchers see it differently.
+    fn may_get_errand(&self, config: &Config, now: Time) -> bool {
+        let moved = self.next_move(config).map(|known| known.since);
+        let errands = items(self.get("errands")).iter();
+        let errands = errands.filter(|errand| !is_about_card(errand));
+        let ended = errands.filter_map(|errand| get(errand, "ended_at").as_i64());
+        // It is set with each look, and an errand that waits for a resource stays there only as long as somebody looks.
+        let waited = *self.get("errand_wait") == true;
+        let waited = waited.then(|| self.int("watched_at"));
+        let last = moved.into_iter().chain(ended).chain(waited).max();
+        last.is_some_and(|last| now - last <= 3 * config.watch_secs)
     }
 
     /// The news that a person has heard of at this stop

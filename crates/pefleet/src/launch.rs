@@ -1,6 +1,8 @@
 //! Creating the worker of a goal if there is none, and giving it the current step.
 
 use std::path::{Path, PathBuf};
+use std::slice;
+use std::time::Duration;
 
 use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Event, Fact, Goal, Queue, Stamp};
@@ -9,11 +11,13 @@ use serde_json::{Value, json};
 use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout};
 use crate::drivers::{
-    self, Harness, NoAnswer, Opening, Predecessor, Presence, Reached, WorkspaceSpec,
+    self, Build, Harness, NoAnswer, Opening, Predecessor, Presence, Probe, Reached, StartError,
+    WorkspaceSpec,
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
 use crate::files;
+use crate::request::Requests;
 use crate::settings::Settings;
 
 impl Engine {
@@ -23,6 +27,8 @@ impl Engine {
     ///
     /// If this process has to end, a step also waits for the next daemon. An errand does not, because nobody could
     /// approve the gate until then.
+    ///
+    /// A start that may work in a moment leaves the goal in `launching` too, with a record that a later round goes by.
     pub fn launch(&self, queue: Queue, id: &str) -> Chain<Queue> {
         let for_errand = queue.goal(id).is_some_and(Goal::errand_launching);
         let result = contain(|| self.launch_goal(queue, id));
@@ -45,7 +51,7 @@ impl Engine {
         answer
     }
 
-    fn put_off(&self, id: &str) -> Chain<Queue> {
+    pub(crate) fn put_off(&self, id: &str) -> Chain<Queue> {
         let queue = self.read_goal_at_last(id)?;
         let Some(seen) = launching(&queue, id) else {
             return Ok(queue);
@@ -65,10 +71,16 @@ impl Engine {
     }
 
     fn failed(&self, queue: Queue, id: &str, seen: &Stamp, reason: &str) -> Chain<Queue> {
+        let failure = Failed::for_good(reason);
+        self.not_launched(queue, id, seen, &failure)
+    }
+
+    fn not_launched(&self, queue: Queue, id: &str, seen: &Stamp, how: &Failed) -> Chain<Queue> {
         self.answer(queue, id, &|_| Event::LaunchFailed {
             goal: id.into(),
             seen: seen.clone(),
-            reason: reason.into(),
+            reason: how.why.clone(),
+            may_pass: how.may_pass,
         })
     }
 
@@ -81,15 +93,28 @@ impl Engine {
             let why = format!("the working directory does not exist: {}", cwd.display());
             return self.failed(queue, id, &seen, &why);
         }
+        // Also if somebody has written the goal into the queue by hand
+        if let Err(why) = self.need_inside(goal, &cwd) {
+            return self.failed(queue, id, &seen, &why);
+        }
         // Before the worktree and its setup, which can take long
         if let Some(why) = facts::without_terminal(&self.settings, goal) {
             return self.failed(queue, id, &seen, &why);
         }
+        let first = goal.failed_start();
         match facts::presence(&self.settings, goal) {
             Presence::Alive { .. } => match facts::intruder(&self.settings, goal) {
                 Ok(None) => {
-                    let name = Handle::of(goal).name;
+                    let handle = Handle::of(goal);
+                    let name = &handle.name;
                     self.log(&format!("INFO {id}: reusing the existing agent {name}"));
+                    // It has come after its start had failed, and can be at its beginning.
+                    if first.is_some()
+                        && let Some(terminal) = facts::terminal(&self.settings, goal)
+                        && let Err(error) = terminal.wait_for_input(&handle.worker())
+                    {
+                        return self.failed(queue, id, &seen, &error.why());
+                    }
                 }
                 Ok(Some(why)) => {
                     let why = facts::then_continue(&self.settings, goal, &why);
@@ -98,10 +123,16 @@ impl Engine {
                 Err(NoAnswer) => return self.failed(queue, id, &seen, facts::NO_ANSWER),
             },
             // There may be a worker, and a second one must not start beside it.
-            Presence::NoAnswer => return self.failed(queue, id, &seen, facts::NO_ANSWER),
+            Presence::NoAnswer => {
+                let why = match first {
+                    Some(_) => drivers::may_run_after(facts::NO_ANSWER),
+                    None => facts::NO_ANSWER.into(),
+                };
+                return self.failed(queue, id, &seen, &why);
+            }
             Presence::Gone => match self.new_worker(queue, id, &mut seen, cwd)? {
                 (next, None) => queue = next,
-                (next, Some(why)) => return self.failed(next, id, &seen, &why),
+                (next, Some(how)) => return self.not_launched(next, id, &seen, &how),
             },
         }
         self.answer(queue, id, &|known| Event::Launched {
@@ -111,6 +142,21 @@ impl Engine {
         })
     }
 
+    /// Fails if the goal would leave the sandbox, if there is one.
+    fn need_inside(&self, goal: &Goal, cwd: &Path) -> Result<(), String> {
+        let settings = &self.settings;
+        let Some(sandbox) = settings.sandbox() else {
+            return Ok(());
+        };
+        sandbox.need("the directory of the goal", cwd)?;
+        for key in ["worktree", "workdir"] {
+            if let Some(dir) = goal.text(key) {
+                sandbox.need(&format!("the {key} of the goal"), &settings.cwd.join(dir))?;
+            }
+        }
+        settings.need_repository_inside(&settings.git_for_questions(), cwd)
+    }
+
     /// Prepare the place of a worker and start it. Returns the reason if that does not work.
     fn new_worker(
         &self,
@@ -118,7 +164,7 @@ impl Engine {
         id: &str,
         seen: &mut Stamp,
         cwd: PathBuf,
-    ) -> Chain<(Queue, Option<String>)> {
+    ) -> Chain<(Queue, Option<Failed>)> {
         let settings = &self.settings;
         let spec = spec(settings, &queue, goal_in(&queue, id)?, cwd);
         let workspace = settings.workspace();
@@ -127,7 +173,7 @@ impl Engine {
             Ok(prepared) => prepared,
             // It may have been cut off, which says nothing about the goal.
             Err(_) if settings.stopped() => return Err(Halt::Stopped),
-            Err(why) => return Ok((queue, Some(why))),
+            Err(why) => return Ok((queue, Some(Failed::for_good(&why)))),
         };
         if let Some(made) = &prepared.worktree {
             let fact = Fact::Worktree {
@@ -139,53 +185,106 @@ impl Engine {
             queue = self.learn(id, seen, fact)?;
             let (next, failure) = self.set_up(queue, id, seen, &prepared.dir)?;
             queue = next;
-            if failure.is_some() {
-                return Ok((queue, failure));
+            if let Some(why) = failure {
+                return Ok((queue, Some(Failed::for_good(&why))));
             }
         }
         let backend = facts::backend(settings, goal_in(&queue, id)?).to_string();
         let Some(terminal) = settings.terminal(&backend) else {
             let why = format!("there is no terminal called {backend}");
-            return Ok((queue, Some(why)));
+            return Ok((queue, Some(Failed::for_good(&why))));
         };
         let workdir = shown(&prepared.dir);
         queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
 
         // The setup can take long, and the arguments of the agent are in the queue.
         self.need_own_home_to_launch(id)?;
+        let build = settings.harness().build();
+        let label = format!("pefleet:{id}");
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
+        // At the gate, a person would have to allow this first, and the goal would stop before it gets there.
+        let git = settings.git_for_questions();
+        let requests = Requests {
+            settings,
+            git: &git,
+        };
+        let launch = |allowed: &[String]| {
+            let own_args = goal.text("agent_args");
+            settings.harness().launch(own_args, allowed)
+        };
+        // Without a permission, a goal may stop before its gate. With one that the terminal cannot pass on, it would not start.
+        let mut allowed = requests.card_commands().to_vec();
+        allowed.retain(|command| {
+            let refused = terminal.refuses(&launch(slice::from_ref(command)));
+            refused.is_none()
+        });
         let opening = Opening {
-            label: &format!("pefleet:{id}"),
+            label: &label,
             dir: &prepared.dir,
             old: old.worker(),
-            launch: &settings.harness().launch(goal.text("agent_args")),
+            launch: &launch(&allowed),
         };
         let checkout = prepared.worktree.as_ref().map(|made| Checkout {
             repo: &made.repo,
             worktree: &made.path,
         });
+        let pace = self.pace();
+        let is_first = goal_in(&queue, id)?.failed_start().is_none();
         let launched = self.hear(id, &mut queue, seen, |tell| {
-            delivery::launch(&*terminal, &opening, checkout.as_ref(), &self.pace(), tell)
+            let checkout = checkout.as_ref();
+            match is_first {
+                true => delivery::launch(&*terminal, &opening, checkout, &pace, tell),
+                // The first agent may have come after all.
+                false => delivery::launch_again(&*terminal, &opening, checkout, &pace, tell),
+            }
         })?;
         // Also after a failure: then a person may have to answer a dialog there.
         let place = Handle::of(goal_in(&queue, id)?).place;
         if let Some(command) = terminal.how_to_look(&place) {
             self.log(&format!("INFO {id}: to look at the worker: {command}"));
         }
-        Ok((queue, launched.err()))
+        let failure = launched.err().map(|error| {
+            let may_pass = is_first && self.may_pass(&error, build.as_ref());
+            let may_run = error.may_run();
+            let why = error.why();
+            let why = match (may_run, may_pass) {
+                // A person who takes the goal back now would get a second agent beside it.
+                (true, true) => format!("{why} (the agent may still be coming)"),
+                (true, false) => drivers::may_run_after(&why),
+                (false, _) => why,
+            };
+            Failed { why, may_pass }
+        });
+        Ok((queue, failure))
+    }
+
+    /// Can the same start work in a moment? `build` is the program of the agent from before.
+    fn may_pass(&self, error: &StartError, build: Option<&Build>) -> bool {
+        match error {
+            StartError::Passing { .. } => true,
+            StartError::Ended { .. } => {
+                let probe = Probe {
+                    scratch: &self.settings.home,
+                    limit: Duration::from_secs(10),
+                    stop: self.settings.stop,
+                };
+                self.settings.harness().is_in_flux(build, &probe)
+            }
+            StartError::Retry(_) | StartError::Final(_) => false,
+        }
     }
 
     /// Let a driver work, and write down each fact at the moment it becomes true, so that a crash later does
     /// not lose it. The driver cannot be told to end in between. If somebody else has changed the goal
     /// meanwhile, the rest of its facts are still written.
-    fn hear<T>(
+    fn hear<T, E>(
         &self,
         id: &str,
         queue: &mut Queue,
         seen: &mut Stamp,
-        work: impl FnOnce(drivers::Tell) -> Result<T, String>,
-    ) -> Chain<Result<T, String>> {
+        work: impl FnOnce(drivers::Tell) -> Result<T, E>,
+    ) -> Chain<Result<T, E>> {
         let mut halt = None;
         let result = work(&mut |fact| {
             let fact = match fact {
@@ -219,10 +318,26 @@ impl Engine {
     }
 }
 
+/// Why a worker did not start
+struct Failed {
+    why: String,
+    /// Can the same start work in a moment?
+    may_pass: bool,
+}
+
+impl Failed {
+    fn for_good(why: &str) -> Self {
+        Failed {
+            why: why.into(),
+            may_pass: false,
+        }
+    }
+}
+
 /// Why the agent of a goal cannot run in its terminal, if that is known before the launch
 pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let launch = settings.harness().launch(goal.text("agent_args"));
+    let launch = settings.harness().launch(goal.text("agent_args"), &[]);
     let why = terminal.refuses(&launch)?;
     Some(format!("{}: {why}", goal.id()))
 }

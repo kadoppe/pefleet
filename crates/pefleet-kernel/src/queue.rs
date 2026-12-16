@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::json::{self, Map, get, int, items, truthy};
 use crate::status::{
-    CheckRun, Conditions, Delivery, Errand, ParkedBy, Phase, Request, Status, Time,
+    CheckRun, Conditions, Delivery, Errand, FailedStart, ParkedBy, Phase, Request, Status, Time,
 };
 use crate::text::QUICK_DECISION;
 use serde::{Deserialize, Serialize};
@@ -239,6 +239,19 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("launched_at", Type::Number),
     ("sent_at", Type::Number),
     ("sender", Type::Number),
+    ("kind", Type::Text),
+    ("commit", Type::Text),
+];
+const CARD_WISH_KEYS: &[(&str, Type)] = &[("at", Type::Number), ("tried_at", Type::Number)];
+const CARD_FAILED_KEYS: &[(&str, Type)] = &[
+    ("at", Type::Number),
+    ("why", Type::Text),
+    ("commit", Type::Text),
+];
+const FAILED_START_KEYS: &[(&str, Type)] = &[
+    ("token", Type::Text),
+    ("again_at", Type::Number),
+    ("why", Type::Text),
 ];
 const CHECK_RUN_KEYS: &[(&str, Type)] = &[
     ("phase", Type::Text),
@@ -274,6 +287,15 @@ const REJECTED_BASES_KEYS: &[(&str, Type)] = &[
     ("goal", Type::Text),
     ("commit", Type::Text),
     ("at", Type::Number),
+];
+const USAGE_LIMIT_KEYS: &[(&str, Type)] = &[
+    ("token", Type::Text),
+    ("agent", Type::Text),
+    ("since", Type::Number),
+    ("at", Type::Number),
+    ("until", Type::Number),
+    ("again_at", Type::Number),
+    ("tries", Type::Number),
 ];
 const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
 const OPENED: &[(&str, Type)] = &[(
@@ -320,7 +342,10 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("prompted_step", Type::Number),
     ("command_wait", Type::Text),
     ("errand", Type::Keys(ERRAND_KEYS)),
+    ("failed_start", Type::Keys(FAILED_START_KEYS)),
     ("errands", Type::List(&[("key", Type::Text)])),
+    ("card_wish", Type::Keys(CARD_WISH_KEYS)),
+    ("card_failed", Type::Keys(CARD_FAILED_KEYS)),
     ("feedback", Type::List(&[("step", Type::Text)])),
     (
         "instructions",
@@ -348,6 +373,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("urgent_at", Type::Number),
     ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     ("other_branches", Type::Texts),
+    ("usage_limit", Type::Keys(USAGE_LIMIT_KEYS)),
     (
         "from",
         Type::Keys(&[("item", Type::Text), ("url", Type::Text)]),
@@ -563,6 +589,36 @@ impl Goal {
     pub fn has_errand(&self) -> bool {
         !self.get("errand").is_null()
     }
+    /// Does the worker write the card for the gate at which the goal is? Such an errand only reads the work, so for most
+    /// rules the goal is at its gate as without one.
+    pub fn writes_card(&self) -> bool {
+        is_about_card(self.get("errand"))
+    }
+    /// Is the worker on an errand that can change the work?
+    pub fn has_repair(&self) -> bool {
+        self.has_errand() && !self.writes_card()
+    }
+    /// Since when somebody wants a card for this gate that no worker has been asked for so far
+    pub fn card_wished(&self) -> Option<Time> {
+        let at = get(self.get("card_wish"), "at").as_i64();
+        at.filter(|_| matches!(self.status(), Status::Gate { .. }))
+    }
+    /// Is a card about older work to be replaced too?
+    pub fn wants_new_card(&self) -> bool {
+        *get(self.get("card_wish"), "again") == true
+    }
+    /// Is it still open whether an errand for the card that has failed has changed the work?
+    pub fn card_left_work(&self) -> bool {
+        self.card_failure().is_some() && !get(self.get("card_failed"), "commit").is_null()
+    }
+    /// When and why the worker has written no card although somebody wanted one, unless it is asked for again
+    pub fn card_failure(&self) -> Option<(Time, &str)> {
+        let failed = self.get("card_failed");
+        let is_over = self.card_wished().is_some() || self.writes_card();
+        let here = matches!(self.status(), Status::Gate { .. }) && !is_over;
+        let why = get(failed, "why").as_str().filter(|_| here)?;
+        Some((int(get(failed, "at")), why))
+    }
     /// Is the worker on an errand whose prompt has arrived?
     pub fn errand_sent(&self) -> bool {
         !get(self.get("errand"), "sent_at").is_null()
@@ -578,6 +634,25 @@ impl Goal {
     /// Is a worker being started, for a step or for an errand?
     pub fn is_launching(&self) -> bool {
         self.status() == Status::Launching || self.errand_launching()
+    }
+    /// The first attempt of the launch that is under way, if that has failed. A version that knows nothing of the record
+    /// can have left it behind, but every request has a new token.
+    pub fn failed_start(&self) -> Option<FailedStart> {
+        let record = self.get("failed_start");
+        let current = self.is_launching()
+            && record.is_object()
+            && json::same(get(record, "token"), self.get("token"));
+        current.then(|| FailedStart {
+            again_at: Some(get(record, "again_at"))
+                .filter(|at| at.is_number())
+                .map(int),
+            why: get(record, "why").as_str().unwrap_or_default().into(),
+        })
+    }
+    /// Is the goal launching, but nobody is at it, because it waits for the other attempt?
+    pub fn waits_to_start_again(&self) -> bool {
+        self.failed_start()
+            .is_some_and(|failed| failed.again_at.is_some())
     }
     /// Is an errand on its way to a worker that is there?
     pub fn errand_sending(&self) -> bool {
@@ -669,12 +744,14 @@ impl Goal {
     /// What the person at the current gate has to know: the above, which somebody has typed for this goal and is left as
     /// it is, and what the pipeline says
     pub fn gate_note(&self, config: &Config) -> Option<String> {
-        let step = self.cur_step();
-        let of_step = step.as_ref().map(|step| step.get("note"));
-        let of_step = of_step.filter(|note| json::truthy(note)).map(json::text);
-        let of_step = of_step.map(|note| self.fill_in(&note, config));
+        let of_step = self.cur_step().and_then(|step| self.note_of(&step, config));
         let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
+    }
+    /// What the pipeline says about one of the gates of this goal
+    pub fn note_of(&self, gate: &Step, config: &Config) -> Option<String> {
+        let note = Some(gate.get("note")).filter(|note| json::truthy(note));
+        note.map(|note| self.fill_in(&json::text(note), config))
     }
     /// Is the goal at a gate that its pipeline calls a quick decision? Not if a check of a later step wants somebody to look
     /// again: that is a review, whatever the gate was before. No rule depends on this, only what people see.
@@ -767,6 +844,11 @@ impl Goal {
     pub fn cur_step(&self) -> Option<Step<'_>> {
         self.step(self.step_idx())
     }
+    /// The gate that comes right after the current step. An errand is no step, so none comes after it.
+    pub fn next_gate(&self) -> Option<Step<'_>> {
+        let next = self.step(self.step_idx().checked_add(1)?);
+        next.filter(|step| step.is_gate() && !self.has_errand())
+    }
     /// The name of the current step, for a text or as a key
     pub fn step_name(&self) -> String {
         self.cur_step().map_or("null".into(), |s| s.name())
@@ -776,6 +858,13 @@ impl Goal {
         (0..=self.step_idx().min(self.step_count())).filter_map(|i| self.step(i))
     }
 }
+
+/// Is this errand, or this entry of `errands`, about a card? The name of its watcher does not say so, because a program can
+/// have the same one.
+pub(crate) fn is_about_card(errand: &Value) -> bool {
+    get(errand, "kind") == CARD
+}
+pub(crate) const CARD: &str = "card";
 
 pub(crate) fn object_at<'a>(map: &'a mut Map, key: &str) -> &'a mut Map {
     let value = map.entry(key).or_insert(Value::Null);

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::json::{alt, get, items, text};
+use pefleet_kernel::limit::UsageLimit;
 use pefleet_kernel::past::{Past, Stay};
 use pefleet_kernel::text::AT_DIALOG;
 use pefleet_kernel::times::{Move, present};
@@ -139,9 +140,7 @@ pub struct QueueFile {
 impl QueueFile {
     pub fn of(settings: &Settings) -> QueueFile {
         QueueFile {
-            store: Store {
-                path: settings.queue.clone(),
-            },
+            store: settings.store(),
             kept: Kept::new(Err(String::new())),
         }
     }
@@ -256,7 +255,8 @@ pub fn object(
     let acts = || work.iter().flat_map(|work| &work.acts);
     json!({
         "as_of": now,
-        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem},
+        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem,
+            "sandbox": settings.sandbox().map(|sandbox| sandbox.dir().to_string_lossy())},
         "daemon": daemon,
         "slots": {"limit": config.max_parallel, "taken": unreadable.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
@@ -264,6 +264,7 @@ pub fn object(
         "bottleneck": waits.bottleneck(now),
         "disk": queue.shortage().map(|shortage| json!({"path": shortage.path, "limit": shortage.limit,
             "needed": shortage.needed(), "since": shortage.since, "text": shortage.in_words()})),
+        "usage_limit": queue.longest_limit().map(|limit| about_limit(&limit, now)),
         "goals": goals,
         "pulse": {"every": PULSE, "counts": counts(acts(), now, PULSE)},
         "quiet_from": (config.stall_secs > 0).then_some(config.stall_secs / 2),
@@ -410,6 +411,7 @@ fn about(
         "record_at": last,
         "doing": doing(goal, work),
         "busy_with": busy_with(goal),
+        "usage_limit": goal.usage_limit().map(|limit| about_limit(&limit, now)),
         "activity": last.map(|_| counts(work.acts.iter(), now, MINUTE)),
         "times": times,
         "branch": known("branch"),
@@ -419,6 +421,11 @@ fn about(
         "commands": commands(settings, queue, goal, config),
         "diff": diff(goal),
     })
+}
+
+/// `again_at` is null once the worker was told to carry on.
+fn about_limit(limit: &UsageLimit, now: Time) -> Value {
+    json!({"since": limit.since, "until": limit.until, "again_at": limit.again_at, "text": limit.in_words(now)})
 }
 
 /// Who has the next move at the gate, as the follower has said last. `null` without one, before its first answer, and if
@@ -497,6 +504,11 @@ pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<V
     if goal.has_errand() && goal.at_dialog().is_none() {
         return None;
     }
+    need(settings, queue, goal)
+}
+
+/// The same as if there was no errand
+pub fn need(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
     let (why, since) = match (goal.for_person(), goal.status()) {
         (Some((ForPerson::Dialog, since)), _) => ("dialog", since),
         (Some((ForPerson::Gate, since)), _) => ("gate", since),

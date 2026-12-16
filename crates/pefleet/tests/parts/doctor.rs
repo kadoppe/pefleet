@@ -25,7 +25,7 @@ const TRUST: &str = "pefleet cannot tell whether this is fine, so look yourself:
 
 /// A repository in `repo`, an empty queue, and an empty directory `bin`, which comes first in the PATH
 fn scene() -> Stage {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     repository(&stage.dir.join("repo"));
     put(&stage, &json!([]));
     fs::create_dir(stage.dir.join("bin")).unwrap();
@@ -869,6 +869,24 @@ fn a_follower_that_may_open_gates_has_to_be_there() {
     assert!(!follower("follow/github", "1").contains(why));
 }
 
+#[test]
+fn the_checker_of_cards() {
+    let stage = scene();
+    let checker = |name: &'static str| says(&stage, 0, &[("PEFLEET_CARD_CHECK", name)]);
+    assert!(!checker("").contains("CARD_CHECK"));
+    let text = checker("card/none");
+    let why = "PEFLEET_CARD_CHECK is card/none, but there is no such extension";
+    assert!(later(&text).contains(why), "{text}");
+    write(&stage.home().join("extensions/mine"), "");
+    script(
+        &stage.home().join("extensions/mine"),
+        "#!/bin/bash\n# pefleet-needs: no-such-tool\n",
+    );
+    let text = checker("mine");
+    let why = "no-such-tool is not in the PATH (needed by mine)";
+    assert!(later(&text).contains(why), "{text}");
+}
+
 /// No goal that is here needs it, so it is only worth knowing.
 #[test]
 fn the_tracker_for_issues() {
@@ -1044,7 +1062,7 @@ fn a_missing_terminal_that_is_only_there_for_notifications() {
 
 #[test]
 fn init_names_it() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let out = run(&stage, "herdr", &["init"], "").out;
     assert!(
         out.ends_with(": PEFLEET_HOME=DIR/home pefleet doctor\n"),
@@ -1247,7 +1265,7 @@ fn a_repository_that_does_not_answer() {
 
 #[test]
 fn the_repository_of_the_queue_does_not_answer() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     repository(&stage.dir);
     put(&stage, &json!([]));
     let settings = [

@@ -3,7 +3,7 @@
 //! only the paths that a person types start where they are.
 //!
 //! `PEFLEET_HOME` switches this off, and outside of a repository there is nothing to find. Then everything starts
-//! at the current directory.
+//! at the current directory. In a [`Sandbox`], it is the same, and the queue is in there.
 
 use std::ffi::OsString;
 use std::fs;
@@ -15,6 +15,8 @@ use crate::drivers::Obstacle;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::program::{Program, quoted};
 use crate::project;
+use crate::sandbox::Sandbox;
+use crate::scratch::temp_dir;
 use crate::settings::{Given, Settings};
 
 const STATE: &str = ".pefleet";
@@ -62,6 +64,14 @@ pub fn find(given: &Given) -> Result<Place, String> {
         found: false,
     };
     place.limit(git::LIMIT);
+    // A sandbox has one place, so git is not called either.
+    if let Some(sandbox) = Sandbox::of(given)? {
+        let home = given.variable("PEFLEET_HOME");
+        place.home = home.map_or_else(|| sandbox.home(), |home| place.here.join(home));
+        sandbox.need("PEFLEET_HOME", &place.home)?;
+        place.given = Some(place.home.clone());
+        return Ok(place);
+    }
     // git is not called then, so a wrapper also works where git does not.
     if let Some(home) = given.variable("PEFLEET_HOME") {
         place.home = place.here.join(home);
@@ -259,7 +269,7 @@ impl Place {
     /// How long git may take for an answer. Only tests want another time.
     pub fn limit(&mut self, limit: Duration) {
         // Not in the home: this is about whether that can be used.
-        self.git = self.git.within(limit, &std::env::temp_dir());
+        self.git = self.git.within(limit, &temp_dir());
     }
 
     /// Fails if the repository brings the directory of the queue with it, or anything in there. `pefleet.conf` and
@@ -523,7 +533,7 @@ fn has_queue(state: &Path) -> bool {
 pub fn not_ignored(settings: &Settings, others: &[&Path]) -> Option<Obstacle> {
     // There may be no home yet for the answers.
     let git = settings.git_for_project();
-    let git = git.within(settings.git_limit, &std::env::temp_dir());
+    let git = git.within(settings.git_limit, &temp_dir());
     let repo = Repo {
         git: &git,
         dir: &settings.cwd,
