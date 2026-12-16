@@ -433,7 +433,7 @@ impl Witness {
                     *self.seen.entry("LETS ANOTHER PASS".into()).or_default() += 1;
                 }
             }
-            if begins && !matches!(event, Event::Approve { .. } | Event::Accept { .. }) {
+            if begins {
                 // A goal that has met a usage limit stands in the way until somebody has had an answer.
                 let mut limits = after.goals().iter().filter(|g| g.id() != goal.id());
                 let limits = limits.find(|g| is_limited(g));

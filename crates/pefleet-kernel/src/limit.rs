@@ -5,8 +5,7 @@
 //! answer since, so it ends with them, and no two records can disagree.
 
 use crate::config::Config;
-use crate::event::Said;
-use crate::json::{get, int};
+use crate::json::{get, int, items};
 use crate::queue::{Goal, Queue};
 use crate::status::{Status, Time, Token};
 use crate::text::fmt_secs;
@@ -24,6 +23,8 @@ const TRIES_MIN: [i64; 5] = [2, 4, 8, 16, 30];
 const LONGEST_SECS: i64 = 35 * 24 * 3600;
 /// An end that is later by no more than this is no news for a person.
 const SAME_END_SECS: i64 = 3600;
+/// An agent that tries again by itself counts no tries here.
+const TELL_AFTER_SECS: i64 = 30 * 60;
 const TELL_AGAIN_SECS: i64 = 24 * 3600;
 
 /// What a goal knows about the limit that its worker has met
@@ -51,6 +52,11 @@ pub struct UsageLimit {
     pub over: bool,
 }
 
+/// Is this time of a record later than now by more than clocks differ? Then it is from before the clock was set back.
+pub(crate) fn is_to_come(at: Time, now: Time) -> bool {
+    at > now + MARGIN_SECS
+}
+
 impl UsageLimit {
     /// The limit as the agent has just recorded it. An end that cannot be right is none.
     pub(crate) fn meet(&mut self, at: Time, until: Option<Time>, now: Time) {
@@ -61,6 +67,15 @@ impl UsageLimit {
         let reset = self.until.map_or(0, |until| until + MARGIN_SECS);
         self.again_at = Some(reset.max(now + wait));
         self.over = false;
+    }
+
+    /// Is it time to carry on? Also if the clock was set back, so that `again_at` is later than any limit explains.
+    pub(crate) fn is_due(&self, now: Time) -> bool {
+        let longest = now + TRIES_MIN[TRIES_MIN.len() - 1] * 60;
+        let latest = self
+            .until
+            .map_or(longest, |until| longest.max(until + MARGIN_SECS));
+        self.again_at.is_some_and(|at| at <= now || at > latest)
     }
 
     /// When it ends, if that is still to come
@@ -86,6 +101,12 @@ impl UsageLimit {
             }
         }
     }
+}
+
+/// Was a person told this about the kind of agent that the goal has met the limit with?
+fn is_about(told: &Value, goal: &Goal, limit: &UsageLimit) -> bool {
+    get(told, "agent") == &limit.agent
+        && get(told, "agent_args").as_str().unwrap_or_default() == goal.agent_args()
 }
 
 impl Goal {
@@ -159,11 +180,8 @@ impl Queue {
     /// again if it lasts longer than they know. Without an end, only once two tries have failed, because it can be over
     /// in a moment, and then once a day.
     pub(crate) fn tell_of_limit(&mut self, goal: &Goal, limit: &UsageLimit, now: Time) -> bool {
-        let known = crate::json::items(get(self.top(KEY), "told"));
-        let same = |told: &&Value| {
-            get(told, "agent") == &limit.agent
-                && get(told, "agent_args").as_str().unwrap_or_default() == goal.agent_args()
-        };
+        let known = items(get(self.top(KEY), "told"));
+        let same = |told: &&Value| is_about(told, goal, limit);
         let last = known.iter().find(same);
         let news = match (last, limit.end(now)) {
             (None, Some(_)) => true,
@@ -172,7 +190,8 @@ impl Queue {
                 // The clock can have been set back.
                 let lately =
                     |last: &Value| (0..TELL_AGAIN_SECS).contains(&(now - int(get(last, "at"))));
-                limit.tries >= 2 && !last.is_some_and(lately)
+                (limit.tries >= 2 || now - limit.since >= TELL_AFTER_SECS)
+                    && !last.is_some_and(lately)
             }
         };
         if !news {
@@ -188,17 +207,27 @@ impl Queue {
         true
     }
 
+    /// This limit is over, so a person has to hear of the next one.
+    pub(crate) fn forget_told(&mut self, goal: &Goal, limit: &UsageLimit) {
+        let known = items(get(self.top(KEY), "told"));
+        let others = known.iter().filter(|told| !is_about(told, goal, limit));
+        let others: Vec<Value> = others.cloned().collect();
+        if others.len() < known.len() {
+            let left = (!others.is_empty()).then(|| json!({"told": others}));
+            self.set_top(KEY, left);
+        }
+    }
+
+    /// Does another goal with the same arguments wait for the end of a limit?
+    pub(crate) fn waits_behind_limit(&self, goal: &Goal) -> bool {
+        let mut others = self.goals().iter().filter(|g| g.id() != goal.id());
+        others.any(|g| g.waits_for_reset().is_some() && g.agent_args() == goal.agent_args())
+    }
+
     /// Forget the limits of requests that are over.
     pub(crate) fn end_limits(&mut self) {
         let ended = self.goals.iter_mut();
         let ended = ended.filter(|g| !g.get(KEY).is_null() && g.usage_limit().is_none());
         ended.for_each(|g| g.del(&[KEY]));
-    }
-}
-
-impl Said {
-    /// Has the model answered after that?
-    pub(crate) fn is_answer_after(&self, then: Time) -> bool {
-        matches!(self, Said::Answer { at } if *at > then)
     }
 }

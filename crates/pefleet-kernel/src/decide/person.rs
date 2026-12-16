@@ -265,6 +265,9 @@ impl Work<'_> {
     /// worker has been given it: there may be none now, or the request may not arrive.
     pub fn resume(&mut self, id: &str, message: &str, alive: bool, token: &str) -> Done {
         let limit = self.waiting_for_reset(id)?;
+        if let Some(limit) = limit.clone().filter(|_| self.goal(id).has_errand()) {
+            return self.try_errand(id, limit, message);
+        }
         let goal = &match limit {
             Some(_) => self.goal(id).clone(),
             None => self.parked(id)?.clone(),
@@ -272,7 +275,13 @@ impl Work<'_> {
         self.not_checked(goal)?;
         let now = self.now;
         if !alive {
-            self.update(id, |g| g.instruct(g.step_idx(), message, now));
+            self.update(id, |g| {
+                g.instruct(g.step_idx(), message, now);
+                // As for a parked goal, this says later that the step has begun.
+                if limit.is_some() {
+                    g.set("parked_at", now);
+                }
+            });
             // The next round starts a new worker. At the first step, that equals a fresh start.
             if goal.step_idx() == 0 {
                 self.mark(id, "pending")?;

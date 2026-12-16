@@ -255,8 +255,14 @@ impl Work<'_> {
             // The worker can say so before the record of its agent does.
             let limit = look.goal.usage_limit();
             let is_trying = limit.is_some_and(|limit| limit.again_at.is_none());
-            if is_trying && *screen != Screen::Nothing {
-                self.limit_is_over(id);
+            let declared = match screen {
+                Screen::Human { .. } => true,
+                // With an agent in the background, the declaration can be from before the limit.
+                Screen::Done => is_trying && !look.agent_running()?,
+                Screen::Nothing => false,
+            };
+            if is_trying && declared {
+                self.limit_is_over(id, look.goal.time("started_at").unwrap_or(self.now));
             }
             match screen {
                 Screen::Human { human, .. } => return give_up(self, &human_decision(human)),

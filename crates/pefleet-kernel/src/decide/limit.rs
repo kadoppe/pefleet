@@ -1,9 +1,10 @@
 //! A worker has met a usage limit, or carries on after it.
 
-use super::{Work, round::Look};
+use super::{Done, Work, round::Look};
 use crate::effect::{Refusal, What};
 use crate::event::{Said, Worker};
-use crate::limit::UsageLimit;
+use crate::limit::{self, UsageLimit};
+use crate::status::Time;
 use crate::text;
 
 impl Work<'_> {
@@ -15,16 +16,18 @@ impl Work<'_> {
         if *look.worker()? == Worker::NoAnswer {
             return Ok(false);
         }
-        let answered = look.said()?;
-        if !answered.is_some_and(|said| said.is_answer_after(limit.at)) {
-            return Ok(false);
+        match look.said()? {
+            Some(Said::Answer { at }) if at > limit.at => {
+                self.limit_is_over(id, at);
+                Ok(true)
+            }
+            _ => Ok(false),
         }
-        self.limit_is_over(id);
-        Ok(true)
     }
 
-    /// The worker of this goal shows it. The others carry on when the round gets to them, and hold up nobody until then.
-    pub(super) fn limit_is_over(&mut self, id: &str) {
+    /// The worker of this goal has shown it at the time `shown`. The others carry on when the round gets to them, and hold
+    /// up nobody until then. For those that have met a limit after that, it proves nothing.
+    pub(super) fn limit_is_over(&mut self, id: &str, shown: Time) {
         let goal = self.goal(id).clone();
         let Some(limit) = goal.usage_limit() else {
             return;
@@ -40,14 +43,22 @@ impl Work<'_> {
         if limit.over {
             return;
         }
+        let mut is_over = true;
         for other in self.queue.behind_limit(&goal, &limit) {
-            self.update(&other, |g| {
-                if let Some(mut limit) = g.usage_limit() {
-                    limit.over = true;
-                    limit.again_at = limit.again_at.map(|_| now);
-                    g.set_usage_limit(&limit);
-                }
-            });
+            let Some(mut limit) = self.goal(&other).usage_limit() else {
+                continue;
+            };
+            if limit.at > shown {
+                is_over = false;
+                continue;
+            }
+            limit.over = true;
+            limit.again_at = limit.again_at.map(|_| now);
+            self.update(&other, |g| g.set_usage_limit(&limit));
+        }
+        // The next one is news again, also if it ends at the same time.
+        if is_over {
+            self.queue.forget_told(&goal, &limit);
         }
         self.log(format!("INFO {id}: the usage limit is over"));
     }
@@ -57,13 +68,15 @@ impl Work<'_> {
     pub(super) fn at_limit(&mut self, id: &str, look: &Look) -> Result<bool, Refusal> {
         let known = look.goal.usage_limit();
         let worker = look.worker()?;
-        if *worker == Worker::NoAnswer {
-            return Ok(known.is_some_and(|limit| limit.again_at.is_some()));
-        }
         let now = self.now;
-        let met = look.said()?;
+        // Without an answer of the terminal, nobody knows what the worker has met.
+        let met = match worker {
+            Worker::NoAnswer => None,
+            _ => look.said()?,
+        };
         if let Some(Said::Limit { at, until }) = met
             && known.as_ref().is_none_or(|known| at > known.at)
+            && !limit::is_to_come(at, now)
         {
             self.meet_limit(id, known, at, until);
             return Ok(true);
@@ -71,14 +84,16 @@ impl Work<'_> {
         let Some(mut limit) = known else {
             return Ok(false);
         };
-        let Some(again_at) = limit.again_at else {
+        if limit.again_at.is_none() {
             return Ok(false);
-        };
-        if again_at > now {
+        }
+        if !limit.is_due(now) {
             return Ok(true);
         }
         // If this process ends before the message is sent, the goal runs without one, and the rules about a stall help.
         limit.again_at = None;
+        // If the clock was set back, or else every answer would be older than the limit.
+        limit.at = limit.at.min(now);
         self.update(id, |g| {
             g.begin_again(now);
             g.set_usage_limit(&limit);
@@ -94,7 +109,8 @@ impl Work<'_> {
             ));
             self.send(id, What::Nudge, text::AFTER_LIMIT);
         }
-        // Otherwise it is at work already or at a dialog. The next round judges it like any other.
+        // Otherwise it is at work already or at a dialog, or the terminal does not answer. The next round judges it like any
+        // other, so its timeout counts again.
         Ok(true)
     }
 
@@ -142,7 +158,13 @@ impl Work<'_> {
     /// `known` is the limit of the goal itself, from before it got its new token.
     pub(super) fn try_limit(&mut self, id: &str, known: Option<UsageLimit>) {
         let goal = self.goal(id);
-        let Some(mut limit) = known.or_else(|| self.queue.limit_for(goal, self.config)) else {
+        // Its worker can have had answers after the other one met the limit, and these prove nothing.
+        let others = || {
+            let mut limit = self.queue.limit_for(goal, self.config)?;
+            limit.at = limit.at.max(self.now - 1);
+            Some(limit)
+        };
+        let Some(mut limit) = known.or_else(others) else {
             return;
         };
         limit.token = goal.text("token").unwrap_or_default().into();
@@ -171,16 +193,25 @@ impl Work<'_> {
         let Some(limit) = goal.usage_limit() else {
             return Ok(None);
         };
-        if goal.has_errand() {
-            return Err(Refusal::no(format!(
-                "{id} is on an errand, which goes on by itself after the usage limit. To try now, use continue on a goal that waits for it without an errand"
-            )));
-        }
         if limit.again_at.is_none() {
             return Err(Refusal::no(format!(
                 "{id} is not parked. It is trying already whether the usage limit is over"
             )));
         }
         Ok(Some(limit))
+    }
+    /// An errand has no request that could be given again, but its worker can be told to carry on now.
+    pub(super) fn try_errand(&mut self, id: &str, mut limit: UsageLimit, message: &str) -> Done {
+        if !message.is_empty() {
+            return Err(Refusal::no(format!(
+                "{id} is on an errand, so its worker cannot get your text. Use continue without one to find out now whether the usage limit is over"
+            )));
+        }
+        limit.again_at = Some(self.now);
+        self.update(id, |g| g.set_usage_limit(&limit));
+        self.reply(format!(
+            "{id}: the next round tells its worker to carry on (use run or tick if no daemon is running)"
+        ));
+        Ok(())
     }
 }

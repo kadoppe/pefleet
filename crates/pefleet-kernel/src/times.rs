@@ -379,9 +379,10 @@ impl Queue {
     /// How many goals have not started although their `after` is met. See [`Move::ready`].
     pub(crate) fn ready_to_start(&self) -> usize {
         // More slots would not help those that wait for room on a disk or for the end of a usage limit.
-        let is_short = self.shortage().is_some() || self.longest_limit().is_some();
+        let is_short = self.shortage().is_some();
         let ready = |goal: &&Goal| {
-            goal.status() == Status::Pending && self.unmet_after(goal).is_empty() && !is_short
+            let is_new = goal.status() == Status::Pending && self.unmet_after(goal).is_empty();
+            is_new && !is_short && !self.waits_behind_limit(goal)
         };
         self.goals().iter().filter(ready).count()
     }

@@ -136,7 +136,6 @@ fn without_an_end_the_tries_get_rarer_and_a_person_hears_of_it_if_it_lasts() {
     });
 }
 
-/// Nobody has looked for its worker if it waits only since the command has begun, and it must not get a second one.
 #[test]
 fn a_goal_that_waits_and_has_lost_its_worker_begins_again() {
     play_on_one_terminal(|s| {
@@ -152,5 +151,26 @@ fn a_goal_that_waits_and_has_lost_its_worker_begins_again() {
         s.run("continue a");
         assert_eq!(s.status("a"), "pending");
         assert_eq!(s.goal("a")["usage_limit"], Value::Null);
+    });
+}
+
+#[test]
+fn a_terminal_that_is_silent_at_the_reset_lets_no_goal_wait_for_ever() {
+    play_on_one_terminal(|s| {
+        s.run("add a A --timeout-min 1");
+        s.behave("a", "silent");
+        s.run("tick");
+        s.meets_limit("a", Some(36000));
+        s.run("tick");
+        s.terminal_answers(false);
+        s.run("tick");
+        assert!(s.goal("a")["usage_limit"]["again_at"].is_number());
+        s.limit_ends("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        let began = s.goal("a")["started_at"].as_i64().unwrap();
+        s.edit("a", "started_at", (began - 61).into());
+        s.run("tick");
+        assert_eq!(s.status("a"), "park", "{}", s.log());
     });
 }
