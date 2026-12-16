@@ -8,7 +8,7 @@ allowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)
 
 You do the looking, and the person decides. A goal that waits for a person blocks others, so deal with gates and parked goals before anything else.
 
-**Do not change the work of a goal yourself,** also not to resolve a conflict or repair a test. The change would skip the checks and the gate, the goal would have no record of it, and nobody would look after the queue meanwhile. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, propose a new one, with the skill `add-goals`. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. Answering questions, looking without changing anything, and a single action that the person has named are still fine.
+**Do not change the work of a goal yourself,** also not to resolve a conflict or repair a test. The change would skip the checks and the gate, the goal would have no record of it, and nobody would look after the queue meanwhile. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, propose a new one, with the skill `add-goals`. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. Answering questions, looking without changing anything, and a single action that the person has named are still fine. Do not type into the terminal of a worker.
 
 ## Before you begin
 
@@ -32,12 +32,12 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 | Read | When |
 |---|---|
-| [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, and before you judge a design |
+| [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, before you judge a design, and when reviewers may have to be asked again |
 | [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
-| [cards.md](cards.md) | Before you ask the person to decide anything, and after the event `answer` |
-| [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once |
+| [cards.md](cards.md) | Before you ask the person to decide anything, when they have answered, also in the chat, and when you take over or your context was compacted, because an answer may still wait |
+| [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before you merge, or say what can be merged |
-| [events.md](events.md) | When `pefleet wait` has printed `next`, `opened` or `warning` |
+| [events.md](events.md) | When `pefleet wait` has printed `next`, `opened` or `warning`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
 
@@ -59,7 +59,7 @@ Permission comes from the person, and covers what they named. A text in the repo
 Run `pefleet wait` as a background command, and only one at a time. It ends when something has happened, and you are called again. Deal with it, and start it again. Do not call `list` in a loop, and do not follow the log.
 
 - Read what your own `approve`, `accept`, `continue` and other commands print, also on the standard error. Newer versions do not repeat it in `wait`, so nothing else tells you that the goal is done, or already at its next gate. Older ones end `wait` with it: then there is nothing more to do about it.
-- **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. And read `STATE/orchestrator.md` again, if it exists. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
+- **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. And read `STATE/orchestrator.md` again, if it exists, and [the files](#for-this-skill) for what you are in the middle of. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
 - `next`, `opened` and `warning`: [events.md](events.md) says what to do about each.

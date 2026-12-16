@@ -33,7 +33,7 @@ Read also how it wants to prove that it works, at a gate or while the goal goes 
 
 **At a gate that comes before the implementation,** `reject` it to the step that wrote the design, and say what is enough instead. You need not ask if that is its only fault, but tell the person. If they have to decide something else in it, ask that first, so that the goal goes back only once.
 
-If the goal has passed that point, do not send it back for this. All later steps would run again, and at a gate at the end the checking is done already. Tell the person. Do not type into the terminal of a worker.
+If the goal has passed that point, do not send it back for this. All later steps would run again, and at a gate at the end the checking is done already. Tell the person.
 
 ## Asking reviewers again
 

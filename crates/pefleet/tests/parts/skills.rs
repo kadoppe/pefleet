@@ -282,8 +282,14 @@ fn the_skill_operate_says_when_to_read_each_file_next_to_it() {
     let rows = table.lines().take_while(|line| line.starts_with('|'));
     let mut named: Vec<_> = rows
         .map(|row| {
-            let name = row.strip_prefix("| [").and_then(|row| row.split_once(']'));
-            name.unwrap_or_else(|| panic!("no link to a file: {row}")).0
+            let link = row.strip_prefix("| [").and_then(|row| row.split_once("]("));
+            let (name, rest) = link.unwrap_or_else(|| panic!("no link to a file: {row}"));
+            let when = rest
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix(") | "));
+            let says = when.is_some_and(|when| when.len() > " |".len());
+            assert!(says, "another file, or not when to read it: {row}");
+            name
         })
         .collect();
     named.sort_unstable();
