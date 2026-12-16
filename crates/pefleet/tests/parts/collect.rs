@@ -321,22 +321,51 @@ fn a_version_is_prepared_as_a_whole() {
 #[test]
 fn a_version_that_cannot_be_prepared_changes_nothing() {
     let wrong = "### Removed\n\n- A.\n";
-    for (version, text, member, why) in [
-        ("0.10.0", wrong, "one", "the headings are"),
+    for (old, version, text, member, why) in [
+        ("0.9.0", "0.10.0", wrong, "one", "the headings are"),
         // Only the last step notices this
-        ("0.1.0", ADDED, "one", "a section \"## 0.1.0\" already"),
+        (
+            "0.1.0",
+            "0.1.0",
+            ADDED,
+            "one",
+            "a section \"## 0.1.0\" already",
+        ),
         // cargo fails
-        ("0.10.0", ADDED, "two", "two"),
-        ("v0.10.0", ADDED, "one", "without v"),
+        ("0.9.0", "0.10.0", ADDED, "two", "two"),
+        ("0.9.0", "v0.10.0", ADDED, "one", "without v"),
+        (
+            "0.9.0",
+            "0.8.10",
+            ADDED,
+            "one",
+            "0.8.10 is lower than 0.9.0",
+        ),
     ] {
-        let dir = workspace("0.9.0", "", &[("a.md", text)]);
-        let toml = cargo_toml("0.9.0").replace("\"one\"", &format!("\"{member}\""));
+        let dir = workspace(old, "", &[("a.md", text)]);
+        let toml = cargo_toml(old).replace("\"one\"", &format!("\"{member}\""));
         write(&dir.join("Cargo.toml"), &toml);
         let (good, said) = run(&dir, "prepare.sh", version);
         assert!(!good && said.contains(why), "{why}: {said}");
         assert_eq!(read(&dir.join("Cargo.toml")), toml);
-        assert_eq!(read(&dir.join("Cargo.lock")), cargo_lock("0.9.0"));
+        assert_eq!(read(&dir.join("Cargo.lock")), cargo_lock(old));
         assert_eq!(read(&dir.join("CHANGELOG.md")), format!("{TOP}{OLD}"));
         assert_eq!(read(&dir.join("changelog.d/a.md")), text);
     }
+}
+
+#[test]
+fn a_failure_after_the_files_are_collected_brings_them_back() {
+    let dir = workspace("0.9.0", "", &[("a.md", ADDED), ("b.md", FIXED)]);
+    let collect = dir.join("packaging/collect.sh");
+    let script = read(&collect) + "[ ! -e changelog.d/a.md ] && echo collected >&2\nexit 1\n";
+    write(&collect, &script);
+    let (good, said) = run(&dir, "prepare.sh", "0.10.0");
+    assert!(!good && said.contains("collected"), "{said}");
+    assert!(said.contains("are as before"), "{said}");
+    assert_eq!(read(&dir.join("Cargo.toml")), cargo_toml("0.9.0"));
+    assert_eq!(read(&dir.join("Cargo.lock")), cargo_lock("0.9.0"));
+    assert_eq!(read(&dir.join("CHANGELOG.md")), format!("{TOP}{OLD}"));
+    assert_eq!(read(&dir.join("changelog.d/a.md")), ADDED);
+    assert_eq!(read(&dir.join("changelog.d/b.md")), FIXED);
 }
