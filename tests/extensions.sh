@@ -23,7 +23,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 run_ext() {
   OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" \
     PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
-    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/$1" 2>&1); RC=$?
+    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 \
+    PEFLEET_PROGRAM="$ROOT/tests/fake-cards" PEFLEET_DIR="$ROOT" PEFLEET_HOME="$T/.pefleet" PEFLEET_GOAL_STATUS="${STATUS:-gate}" \
+    "$ROOT/extensions/$1" 2>&1); RC=$?
 }
 # What pefleet has made when a worker begins with the goal a: its branch from BASE, its worktree, and its state in S
 goal() {
@@ -312,7 +314,7 @@ test_github_screenshots_without_an_answer() {
 
 test_github_watchers_without_pull_requests() {
   local w bad; goal_with_work
-  for w in conflicts ci; do
+  for w in conflicts ci ask-again; do
     run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
     for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
     rm "$S/prs.json"
@@ -469,6 +471,200 @@ test_github_conflicts_with_unexpected_answers() {
   local open='"number":1,"state":"OPEN","headRefOid":"h","baseRefName":"main"'
   nonsense github/conflicts "{\"data\":{\"resource\":{$open,\"mergeable\":\"ODD\",\"baseRef\":{\"target\":{\"oid\":\"b\"}}}}}" \
     "{\"data\":{\"resource\":{$open,\"mergeable\":\"CONFLICTING\",\"baseRef\":null}}}"
+}
+
+# --- Asking for another review ------------------------------------------------------
+# A review of github/ask-again in the form of the API. $1: login, $2: state, $3: commit, $4: day
+said_by() { echo "{state: \"$2\", submittedAt: \"2026-01-0${4:-1}T00:00:00Z\", authorCanPushToRepository: true, author: {__typename: \"User\", login: \"$1\", id: \"U_$1\"}, commit: {oid: \"$3\"}}"; }
+# The reviews of pull request $1, and nothing else that differs. $2...: reviews
+reviewed() { local n="$1"; shift; change_pull "$n" ".behind = {reviews: {nodes: [$(IFS=,; echo "$*")]}}"; }
+# Commit something to the worktree of the goal, and push it to pull request 12. $1: subject
+push() { ( cd "$WT/a" && echo "$1" >> pushed.txt && git add . && git commit -qm "$1" ); change_pull 12 ".headRefOid = \"$(tip pefleet/a)\""; }
+# The base goes on, with the file $1
+on_main() { ( cd "$T/repo" && echo "$1 on main" > "$1" && git add "$1" && git commit -qm "$1" ); }
+again() { run_ext github/ask-again; ng grep -q EVIL <<<"$OUT"; }
+# Two looks, because the first one at a new commit asks nothing
+twice() { again; answers 0; again; }
+# The goal a with pull request 12, whose commit OLD has a review of alice. $1: its state
+left_behind() {
+  goal_with_work; pull pefleet/a 12; write_prs; OLD=$(tip pefleet/a); reviewed 12 "$(said_by alice "${1:-APPROVED}" "$OLD")"
+  jq -n '["alice", "bob", "carol", "dave"] | map({id: "U_\(.)", login: .})' > "$STUB/gh-users.json"
+}
+# The same, after a push and with a card
+left_behind_and_asked() { left_behind "${1:-}"; push "Fix the list"; twice; answers 20 "another review of #12 waits in pefleet inbox"; }
+# The only card, or that of pull request $1
+the_card() { echo "$STUB/cards/ask${1:-12}-"*.json; }
+shown() { jq -r ".card.$1" "$(the_card "${2:-}")"; }
+# $1: yes, no or text, $2: the text
+card_says() { local card; card=$(the_card); jq --arg a "$1" --arg t "${2:-}" '.answers += [{answer: $a, option: null, text: $t, at: 1, taken_at: null}]' "$card" > "$T/card" && mv "$T/card" "$card"; }
+closed() { eq "true|$1" "$(jq -r '"\(.closed)|\(.say)"' "$(the_card "${2:-}")")"; }
+requests() { eq "$1" "$(sed -n 's/.*query=mutation again(.* user=U_//p' "$STUB/gh-calls.log" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')" "who was asked"; }
+cards_written() { eq "$1" "$(grep -c -- '^ask.* --to .* - $' "$STUB/cards.log")" "cards written"; }
+
+test_github_covers_only_what_has_the_base_on_top() {
+  goal_with_work; cd "$WT/a" || exit 1; local a h t; a=$(tip pefleet/a)
+  covers() { "$ROOT/extensions/github/covers" "$@"; }
+  ok covers "$a" "$a" "$(tip main)"; ng covers "$a" "$(printf 'd%.0s' {1..40})" "$(tip main)"; ng covers "" "$a" "$a"
+  on_main base; t=$(tip main); git merge -q -m base main; h=$(tip pefleet/a); ok covers "$a" "$h" "$t"
+  # A base that has gone on since does not matter, and one from before the merge does.
+  on_main later; ok covers "$a" "$h" "$(tip main)"; ng covers "$a" "$h" "$BASE"
+  echo x >> one.txt; git commit -qam more; ng covers "$a" "$(tip pefleet/a)" "$t"
+  git commit -q --amend -m other; ng covers "$h^" "$h" "$t"; git checkout -q -b rewritten main; git commit -q --allow-empty -m x; ng covers "$a" "$(tip rewritten)" "$t"
+}
+
+test_github_covers_a_conflict_but_nothing_beside_it() {
+  goal_with_work; cd "$WT/a" || exit 1; local a t; a=$(tip pefleet/a)
+  on_main one.txt; t=$(tip main)
+  quiet git merge main; echo both > one.txt; git add .; git commit -qm merged; ok "$ROOT/extensions/github/covers" "$a" "$(tip pefleet/a)" "$t"
+  echo x >> ui/two.txt; git commit -q --amend -a -m merged; ng "$ROOT/extensions/github/covers" "$a" "$(tip pefleet/a)" "$t"
+}
+
+test_github_ask_again_after_a_yes() {
+  left_behind; again; answers 0; eq "" "$OUT"; again; answers 0; push "Fix the list"; twice
+  answers 20; eq "The question whether to ask for another review of #12 waits in pefleet inbox" "$OUT"; requests ""
+  eq "Ask alice again to review #12?" "$(shown title)"; has "$(shown about)" "alice approved ${OLD:0:7} on 2026-01-01, 1 commit ago."
+  ok grep -qE '^- [0-9a-f]{7,} Fix the list$' <<<"$(shown about)"; has "$(shown decide)" "github/mergeable says no to a merge until alice has answered"
+  eq "github/ask-again a" "$(jq -r '"\(.to) \(.with)"' "$(the_card)")"
+  again; answers 20; cards_written 1; requests ""
+  card_says yes; again; answers 0; requests alice; closed "Asked alice for another review of #12."
+  again; answers 0; requests alice; cards_written 1
+  # They have taken the request back.
+  change_pull 12 'del(.behind.reviewRequests)'; again; answers 0; requests alice; cards_written 1
+}
+
+test_github_ask_again_not_before_another_commit_after_a_no() {
+  left_behind_and_asked CHANGES_REQUESTED; has "$(shown about)" "alice wanted changes at ${OLD:0:7}"; has "$(shown recommend)" "what alice wanted"; hasnt "$(shown decide)" "mergeable"
+  card_says no; again; answers 0; closed "Asked nobody. The next question comes with another commit on #12."
+  twice; answers 0; requests ""; cards_written 1
+  push "Another one"; twice; answers 20; cards_written 2; has "$(shown about)" "2 commits ago"; hasnt "$(shown about)" "Your last answer"
+}
+
+test_github_ask_again_only_people_who_are_left_behind() {
+  left_behind; push more; local head filter; head=$(tip pefleet/a)
+  for filter in '.author.login = "ada"' '.author.__typename = "Bot"' '.authorCanPushToRepository = false' ".commit.oid = \"$head\"" '.author = null' '.author.login = "a sentence"'; do
+    reviewed 12 "$(said_by alice CHANGES_REQUESTED "$OLD")"; change_pull 12 ".behind.reviews.nodes[0] |= ($filter)"; twice; answers 0 ""; eq "" "$OUT"
+  done
+  reviewed 12 "$(said_by alice APPROVED "$OLD")"; change_pull 12 '.behind.author.login = "alice"'; twice; answers 0
+  change_pull 12 '.behind.author.login = "ada" | .behind.viewer = 1 | .behind.reviewRequests = {nodes: [{requestedReviewer: null}, {requestedReviewer: {}}, {requestedReviewer: {login: "alice"}}]}'; twice; answers 0
+  reviewed 12 "$(said_by alice APPROVED "$head" 2)" "$(said_by alice CHANGES_REQUESTED "$OLD" 1)"; twice; answers 0
+  ng grep -q -- '--from' "$STUB/cards.log"
+  # The last one counts, and one that was dismissed is one too. The name of a team may be missing.
+  reviewed 12 "$(said_by alice DISMISSED "$OLD" 2)" "$(said_by alice APPROVED "$OLD" 1)"; change_pull 12 '.unread = [["reviewRequests", "nodes", 0, "requestedReviewer"]]'
+  again; answers 20; has "$(shown about)" "that was dismissed"; has "$(shown recommend)" "Yes."
+  change_pull 12 '.unread = [["reviews"]]'; again; answers 30 "there are errors"
+}
+
+test_github_ask_again_not_if_only_the_base_was_brought_in() {
+  left_behind; on_main base; ( cd "$WT/a" && git merge -q -m base main ); change_pull 12 ".headRefOid = \"$(tip pefleet/a)\" | .baseTip = \"$(tip main)\""
+  twice; answers 0
+  # The commit at the base is not here, but the branch of the remote is
+  change_pull 12 '.baseTip = "c" * 40'; again; answers 20; card_says no; again; git update-ref refs/remotes/origin/main main; rm "$S/ask-again.json"; twice; answers 0
+  # Whoever wanted changes is still waiting for something.
+  reviewed 12 "$(said_by alice CHANGES_REQUESTED "$OLD")"; again; answers 20; has "$(shown about)" "only the base was brought in"
+}
+
+test_github_ask_again_waits_for_the_checks() {
+  left_behind; push more; change_pull 12 '.mergeable = "CONFLICTING"'; twice; answers 0
+  change_pull 12 '.mergeable = "UNKNOWN"'; set_checks 12 "$(check_run a FAILURE)"; again; answers 0; set_checks 12 "$(check_run a "")"; again; answers 0
+  ng grep -q -- '--from' "$STUB/cards.log"
+  PEFLEET_GITHUB_CI_IGNORE='^a$'; export PEFLEET_GITHUB_CI_IGNORE; again; answers 20
+  PEFLEET_GITHUB_CI_IGNORE='('; again; answers 20; card_says no; again; push other; again; again; answers 1 "github/ci is broken"
+}
+
+test_github_ask_again_about_several_people() {
+  left_behind; local long; long=$(printf 'l%.0s' {1..38})
+  reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")"; push more; twice; answers 20
+  eq "Ask alice and bob again to review #12?" "$(shown title)"
+  # One more at the same commit, and one less, with the same card
+  reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")" "$(said_by carol APPROVED "$OLD")"; again; answers 20; eq "Ask alice and 2 others again to review #12?" "$(shown title)"
+  reviewed 12 "$(said_by "a$long" APPROVED "$OLD")" "$(said_by "b$long" APPROVED "$OLD")"; again; answers 20; eq "Ask a$long and 1 other again to review #12?" "$(shown title)"
+  eq false "$(jq .closed "$(the_card)")"
+  reviewed 12 "$(said_by alice APPROVED "$(tip pefleet/a)")"; again; answers 0; closed ""; requests ""
+}
+
+test_github_ask_again_fits_into_a_card() {
+  left_behind; local i many=(); for i in {10..22}; do many+=("$(said_by "$(printf 'l%.0s' {1..37})$i" CHANGES_REQUESTED "$OLD")"); done
+  reviewed 12 "${many[@]}"; for i in {1..12}; do push "EVIL$i $(printf 'x%.0s' {1..200})"$'\033'; done
+  change_pull 12 '.behind.reviewThreads = {nodes: [.behind.reviews.nodes[].author.login | {isResolved: false, start: {nodes: [{author: {login: .}}]}, end: {nodes: [{author: {login: .}}]}}]}'
+  twice; answers 20; has "$(shown about)" "And 5 more."; eq 10 "$(grep -c '^- .* EVIL' <<<"$(shown about)")"; has "$(shown about)" "12 commits ago"
+}
+
+test_github_ask_again_about_a_branch_that_was_rewritten() {
+  left_behind; ( cd "$WT/a" && git commit -q --amend -m rewritten ); change_pull 12 ".headRefOid = \"$(tip pefleet/a)\""; twice; answers 20
+  has "$(shown about)" "The branch was rewritten since then."; hasnt "$(shown about)" "Commits since"
+  change_pull 12 '.headRefOid = "d" * 40'; again; answers 0; again; has "$(shown about)" "an unknown number of commits ago"
+}
+
+test_github_ask_again_about_another_commit_with_another_card() {
+  left_behind_and_asked; push "Another one"; set_checks 12 "$(check_run a "")"; again; answers 0; closed ""; again; answers 0; cards_written 1
+  set_checks 12; again; answers 20; cards_written 2
+  # Too late: nobody has read the answer before the next push.
+  local was; was=$(tip pefleet/a); card_says yes; push "One more"; again; answers 0; requests ""; closed "Asked nobody: #12 has other commits than the question. There will be a new one."
+  again; answers 20; has "$(shown about)" "Your last answer was about ${was:0:7}, so it was not used."; card_says yes; again; requests alice
+}
+
+test_github_ask_again_understands_only_yes_and_no() {
+  left_behind_and_asked; card_says text "yes, but only bob"; again; answers 0; requests ""; closed "Asked nobody: I understand only y and n. Ask on GitHub, or wait for another commit on #12."
+  again; answers 0; push more; twice; answers 20; card_says yes; touch "$STUB/cards-stop"; again; answers 30 "newer answer"; requests ""; again; answers 0; requests ""
+}
+
+test_github_ask_again_if_the_queue_cannot_be_read_or_the_goal_is_done() {
+  left_behind_and_asked; card_says yes; echo null > "$STUB/cards-fit"; again; answers 30; requests ""
+  echo '"over"' > "$STUB/cards-fit"; again; answers 0; requests ""; closed "Asked nobody, because the goal is done."; rm "$STUB/cards-fit"
+  push more; twice; answers 20; card_says yes; rm "$STUB/gh-calls.log"; STATUS="done"; again; answers 0; eq 0 "$(gh_calls .)"; closed "Asked nobody, because the goal is done."
+  PEFLEET_GITHUB_ASK_AGAIN=1; export PEFLEET_GITHUB_ASK_AGAIN; again; answers 0; eq 0 "$(gh_calls .)"
+}
+
+test_github_ask_again_if_an_answer_gets_lost() {
+  left_behind_and_asked; card_says yes; echo odd > "$STUB/gh-again"; again; answers 30 "there are errors"; echo lost > "$STUB/gh-again"; again; answers 30 "unexpected EOF"; requests "alice alice"
+  again; answers 0; requests "alice alice"; closed "alice was asked or has answered already."
+}
+
+test_github_ask_again_if_github_refuses() {
+  left_behind; reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob APPROVED "$OLD")"; push more; twice; answers 20; card_says yes; echo U_alice > "$STUB/gh-again"
+  again; answers 20; eq "GitHub did not let me ask alice again on #12. Ask there yourself" "$OUT"; requests "alice bob"
+  closed "Asked bob for another review of #12. GitHub did not let me ask alice."; again; answers 0; requests "alice bob"
+}
+
+test_github_ask_again_goes_on_after_a_crash() {
+  left_behind_and_asked
+  # Before the card was there, and after it
+  rm "$(the_card)"; jq '.[].card.asked = false' "$S/ask-again.json" > "$T/x" && cp "$T/x" "$S/ask-again.json"; again; answers 20; eq false "$(jq .closed "$(the_card)")"
+  cp "$T/x" "$S/ask-again.json"; again; answers 20; eq true "$(jq '.[].card.asked' "$S/ask-again.json")"
+  # Without the notes, there is still only one card, and a yes to it counts for nothing.
+  local bad; for bad in '' '[]' '{"x": {"card": 1}}'; do echo "$bad" > "$S/ask-again.json"; twice; answers 20; ok test -e "$(the_card)"; done
+  rm "$S/ask-again.json"; card_says yes; again; answers 0; requests ""; closed "Asked nobody, because the notes about this question are gone. There will be a new one."
+  # Somebody has closed it.
+  again; answers 20; quiet "$ROOT/tests/fake-cards" card --close "$(basename "$(the_card)" .json)"; again; answers 0; again; answers 0; requests ""
+  touch "$STUB/cards-down"; again; answers 1 "the cards are locked"
+}
+
+test_github_ask_again_without_a_card() {
+  left_behind; PEFLEET_GITHUB_ASK_AGAIN=yes; export PEFLEET_GITHUB_ASK_AGAIN; again; answers 1 "has to be 0 or 1"; PEFLEET_GITHUB_ASK_AGAIN=1
+  push more; set_checks 12 "$(check_run a "")"; twice; answers 0; requests ""; set_checks 12; again; answers 0; requests alice
+  change_pull 12 'del(.behind.reviewRequests)'; again; answers 0; requests alice; ng grep -q -- '--from' "$STUB/cards.log"
+  # Whoever waits for an answer on GitHub is not asked unseen.
+  reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")" "$(said_by carol APPROVED "$OLD")"; push other
+  change_pull 12 'def thread($r; $a; $b): {isResolved: $r, start: {nodes: [{author: {login: $a}}]}, end: {nodes: [{author: {login: $b}}]}};
+    .behind.reviewThreads = {nodes: [thread(false; "bob"; "bob"), thread(true; "carol"; "carol"), thread(false; "carol"; "ada"), {isResolved: false, start: {nodes: []}, end: {nodes: []}}]}'
+  twice; answers 20; requests "alice alice carol"; eq "Ask bob again to review #12?" "$(shown title)"; has "$(shown unsure)" "1 thread of bob has no answer yet."
+  # Switched on while there is a card
+  change_pull 12 'del(.behind.reviewThreads)'; again; answers 0; requests "alice alice carol bob"; closed ""
+}
+
+test_github_ask_again_about_several_pull_requests() {
+  goal_with_work; local n old; old=$(tip pefleet/a); git branch pefleet/a-1 pefleet/a; pull pefleet/a-1 11; pull pefleet/a 12; write_prs
+  echo '[{"id": "U_alice", "login": "alice"}]' > "$STUB/gh-users.json"
+  push more; for n in 11 12; do change_pull "$n" ".headRefOid = \"$(tip pefleet/a)\""; reviewed "$n" "$(said_by alice APPROVED "$old")"; done
+  twice; answers 20 "another review of #11 and #12 waits"; cards_written 2
+  # Merged, and then gone from the list
+  change_pull 11 '.state = "MERGED"'; again; answers 20 "review of #12 waits"; closed "" 11
+  card_says yes; echo '[]' > "$S/prs.json"; again; answers 0; closed "Asked nobody, because #12 is not open any more."; requests ""; eq '{}' "$(cat "$S/ask-again.json")"
+}
+
+test_github_ask_again_with_unexpected_answers() {
+  goal_with_work; pull pefleet/a 1; write_prs
+  nonsense github/ask-again '{"data":{"viewer":{"login":"ada"},"resource":{"number":1,"state":"OPEN","id":"x","headRefOid":"h"}}}' '{"data":{"resource":{"number":1,"state":"MERGED"}},"errors":[{"message":"x"}]}'
 }
 
 # --- Who has the next move ----------------------------------------------------------
