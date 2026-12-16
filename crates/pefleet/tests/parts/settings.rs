@@ -91,6 +91,46 @@ fn defaults_that_a_stage_replaces() {
     }
 }
 
+/// Each of them is read from its own variable, and none is the default.
+#[test]
+fn settings_reach_the_part_that_uses_them() {
+    let settings = Start::new(&[
+        ("PEFLEET_PARK_HOLDS", "0"),
+        ("PEFLEET_MAX_ERRANDS", "7"),
+        ("PEFLEET_STALL_SECS", "11"),
+        ("PEFLEET_STALL_COMMAND_SECS", "12"),
+        ("PEFLEET_COMMAND_WAIT", "0"),
+        ("PEFLEET_TIMEOUT_MIN", "13"),
+        ("PEFLEET_BRANCH_PREFIX", "mine/"),
+        ("PEFLEET_TRANSCRIPT", "0"),
+        ("PEFLEET_MERGE_AFTER", "0"),
+        ("PEFLEET_WORKTREE_COPY", ".env:cache"),
+        ("PEFLEET_WORKTREE_ROOT", "/trees"),
+    ])
+    .load()
+    .settings;
+    let expected = pefleet_kernel::Config {
+        park_holds: false,
+        max_errands: 7,
+        stall_secs: 11,
+        stall_command_secs: 12,
+        command_wait: false,
+        timeout_min: 13,
+        branch_prefix: "mine/".into(),
+        agent: settings.kernel.agent.clone(),
+        goal_state: settings.kernel.goal_state.clone(),
+        ..pefleet_kernel::Config::default()
+    };
+    assert_eq!(settings.kernel, expected);
+    let worktrees = settings.worktrees();
+    assert!(!worktrees.merge_after);
+    assert_eq!(worktrees.copy, ".env:cache");
+    assert_eq!(worktrees.root, Some("/trees".into()));
+    assert_eq!(settings.harness().projects, None);
+    // The opposite of the last one, or nothing would show that the variable matters
+    assert!(Start::new(&[]).load().settings.harness().projects.is_some());
+}
+
 /// Cleaning up deletes things, so only the exact word for "on" counts.
 #[test]
 fn cleaning_up_is_on_unless_something_else_is_set() {
@@ -183,10 +223,13 @@ fn numbers_are_checked() {
         ("PEFLEET_TICK_SECS", "0.5"),
         ("PEFLEET_MAX_PARALLEL", "-1"),
         ("PEFLEET_WORKTREE", "yes"),
+        ("PEFLEET_SETUP_TIMEOUT_SECS", "0"),
     ]);
     let settings = fine.load().settings;
     assert_eq!(settings.tick, Duration::from_millis(500));
     assert_eq!(settings.kernel.max_parallel, 0);
+    // No limit, as for every `Run`
+    assert_eq!(settings.setup_limit, Duration::ZERO);
     assert!(!settings.kernel.worktree);
     for (name, value) in [
         ("PEFLEET_STALL_SECS", "5m"),

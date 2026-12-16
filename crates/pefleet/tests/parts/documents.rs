@@ -1,5 +1,6 @@
 //! What the documents of the repository say about each other: links between them, and the sections that the skills
-//! name by their titles. Nothing here needs the network, so links to other places are not followed.
+//! name by their titles. Nothing here needs the network, so links to other places are not followed. The scripts are
+//! read too, for a mistake that only bash 3.2 makes something of.
 
 use crate::common;
 
@@ -506,5 +507,31 @@ fn the_drawing_in_the_readme_stands_alone() {
     for name in names {
         let frames = format!("@keyframes {name} {{");
         assert_eq!(moving.matches(&frames).count(), 1, "{frames}");
+    }
+}
+
+/// bash 3.2 takes the first byte of a character that is not ASCII as a part of the name before it, as in `$name…`.
+/// With braces, it does not.
+#[test]
+fn scripts_put_braces_around_a_variable_before_such_a_character() {
+    let files = run_git(
+        &root(),
+        &["ls-files", "tests", "extensions", "packaging", "examples"],
+    );
+    let files: Vec<_> = files.lines().collect();
+    for script in ["tests/lib.sh", "extensions/github/ci", "packaging/pack.sh"] {
+        assert!(files.contains(&script), "{script}");
+    }
+    for file in files {
+        for (n, line) in read(&root().join(file)).lines().enumerate() {
+            for (_, name) in line.match_indices('$').map(|(at, _)| line.split_at(at + 1)) {
+                let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+                let after = name.trim_start_matches(word);
+                let is_name =
+                    after.len() < name.len() && !name.starts_with(|c: char| c.is_ascii_digit());
+                let touches = is_name && after.starts_with(|c: char| !c.is_ascii());
+                assert!(!touches, "{file}:{}: {line}", n + 1);
+            }
+        }
     }
 }

@@ -1017,7 +1017,7 @@ fn tests_run_with_the_same_variables_in_a_release_as_in_ci() {
     // Those that are meant for the tests, and say which executable they are about or what has to be there
     let meant = ["FAKE_CLOCK", "PEFLEET_BEFORE", "PEFLEET_UNDER_TEST"];
     let meant = BTreeSet::from(meant.map(String::from));
-    for (name, count) in [("ci.yml", 4), ("release.yml", 4)] {
+    for (name, count) in [("ci.yml", 5), ("release.yml", 4)] {
         let steps = steps_with_tests(&workflow(name));
         assert_eq!(steps.len(), count, "{name}: {steps:?}");
         for (step, variables) in steps {

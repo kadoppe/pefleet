@@ -524,6 +524,13 @@ fn base_of_a_goal() {
     let message = run_git(&wt, &["log", "-1", "--format=%s"]);
     assert_eq!(message, "pefleet: merge pefleet/two into the base of c");
 
+    // One that contains the others needs no commit for that.
+    run_git(&f.repo, &["branch", "pefleet/both", &merged]);
+    let mut stacked = f.spec("s");
+    stacked.after = ["pefleet/one", "pefleet/both"].map(after).into();
+    let label = "pefleet/one + pefleet/both".into();
+    assert_eq!(start(&f, "s", stacked), (merged, label));
+
     f.worktrees.merge_after = false;
     (spec.id, spec.branch) = ("d".into(), "pefleet/d".into());
     // An empty base is none
@@ -670,6 +677,8 @@ fn untracked_files_are_copied_if_git_ignores_them() {
     write(&f.repo.join("seen"), "");
     f.worktrees.copy = "deps/:sub/env.local:/etc/hosts:sub/../../x".into();
     let mut spec = f.spec("a");
+    // The paths start at the top of the repository all the same.
+    spec.cwd = f.repo.join("sub");
     spec.copy = [
         "deps",
         ".git/config",
