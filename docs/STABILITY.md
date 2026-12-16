@@ -10,7 +10,7 @@ pefleet changes fast, and most of it can change with any version. This page is t
 |---|---|
 | [Checks and watchers](EXTENSIONS.md#checks) | The answers `0`, `10`, `20` and `30`, and that everything else means "broken". That the standard output is the message, and that the first line of it is the key if a watcher ends with `10`. The names in the table of [variables](EXTENSIONS.md#variables), and what they stand for, except that the values of `PEFLEET_STEP_APPROVED_BY` can change with the [conditions](#not-yet). The lines [`pefleet-needs:` and `pefleet-changes:`](EXTENSIONS.md#lines-about-the-extension-itself). That an extension runs without standard input, and at the top of the goal's worktree if it has one |
 | [Verdict files](GATES.md#gate-verdicts-from-other-tools) | The directory `verdicts/`, the keys `goal`, `gate`, `since`, `commit`, `verdict`, `feedback`, `to` and `source`, and that a file for another stop changes nothing |
-| Output for programs | The keys of [`gates`](GATES.md#the-keys-of-gates), of [`wait --json`](OPERATING.md#letting-an-agent-look-after-the-queue), of [`times --json`](REPORTS.md#where-the-time-goes), and of [`state`](REPORTS.md#the-whole-queue-for-other-programs), except for [what can still change](#output-that-can-still-change). A key that is listed there is always there, and keeps its meaning and its type |
+| Output for programs | The keys of [`gates`](GATES.md#the-keys-of-gates), of [`wait --json`](OPERATING.md#letting-an-agent-look-after-the-queue), of [`times --json`](REPORTS.md#where-the-time-goes), and of [`state`](REPORTS.md#the-whole-queue-for-other-programs). A key that is listed there is always there, and keeps its meaning and its type. The exceptions are in [Output that can still change](#output-that-can-still-change) |
 | [Steps](PIPELINES.md#steps-and-gates) | The keys `name`, `type`, `prompt`, `prompt_file`, `done_when.artifacts`, `resources`, `past_limit`, `checks` (a name, or `run` with `on_fail`), `timeout_min`, `push`, `any_branch`, `hold`, `note`, `watch` and `watch_checks`, and the [placeholders](PIPELINES.md#prompt-files-and-rules) `{{id}}`, `{{branch}}`, `{{base}}`, `{{target}}` and `{{state}}` |
 | Files of your own | That they are in `prompts/`, `rules/`, `pipelines/` and `extensions/` in [`$PEFLEET_HOME`](REFERENCE.md#where-the-state-is), that prompts, pipelines and extensions win over the shipped ones of the same name, and that your [rules](PIPELINES.md#prompt-files-and-rules) are added to the requests |
 | [Shipped pipelines](PIPELINES.md#shipped-pipelines-and-checks) | The names `full-pr`, `full-trunk`, `quick-pr` and `quick-trunk`. That `full` begins with a design and `quick` with the implementation, that `pr` ends in pull requests and `trunk` on the branch that the work is meant for, and that nothing lands before its gate was approved. Their steps and requests can change. Copy one if you need it as it is |
@@ -64,7 +64,7 @@ These can still change. They get the promise once they have proved themselves.
 
 ### Output that can still change
 
-One point for each command, with a line for each key or event, in alphabetical order.
+One point for each command, with a line for each key or event, in alphabetical order. What `card` and `inbox` print is above.
 
 - `gates`
   - the key `ask_person`

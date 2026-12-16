@@ -222,7 +222,7 @@ fn at<'a>(object: &'a Value, path: &str) -> Vec<&'a Value> {
     found
 }
 
-/// What docs/STABILITY.md lists below a command as output that can still change, such as `the key `from` of a goal`
+/// What docs/STABILITY.md lists below a command as output that can still change, one line for each key or event
 fn can_change(command: &str) -> Vec<String> {
     let page = read(&root().join("docs/STABILITY.md"));
     let (_, section) = page
@@ -248,7 +248,7 @@ fn keys_that_can_change(command: &str) -> BTreeSet<String> {
             "" => "",
             " of a goal" => "goals[].",
             " in `needs_person` of a goal" => "goals[].needs_person.",
-            _ => panic!("{command}: where is {line:?}?"),
+            _ => panic!("{command}: add the place in {line:?} to this `match`"),
         };
         keys.insert(format!("{above}{key}"));
     }
@@ -258,8 +258,8 @@ fn keys_that_can_change(command: &str) -> BTreeSet<String> {
 /// Each key that a command has printed is either in a file with names or in the list on the page.
 #[track_caller]
 fn promised_or_listed(command: &str, seen: &Types) {
-    // The page promises it, but no file has it yet.
-    const ONLY_ON_THE_PAGE: [&str; 1] = ["disk"];
+    // The page promises `disk`, but no file has it yet.
+    let only_on_the_page = (command == "state").then_some("disk");
     let listed = keys_that_can_change(command);
     let mut promised = BTreeSet::new();
     for file in all_names() {
@@ -275,14 +275,15 @@ fn promised_or_listed(command: &str, seen: &Types) {
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
     };
     let open = seen.keys().filter(|path| {
-        let mut known = listed.iter().map(String::as_str).chain(ONLY_ON_THE_PAGE);
+        let mut known = listed.iter().map(String::as_str).chain(only_on_the_page);
         let is_key = !path.is_empty() && !path.ends_with("[]");
         is_key && !promised.contains(*path) && !known.any(|key| inside(path, key))
     });
     let open: Vec<_> = open.collect();
     assert!(
         open.is_empty(),
-        "{command}: {open:?} is neither promised nor in the list of docs/STABILITY.md"
+        "{command}: {open:?} is neither promised nor listed. Add it to \"Output that can still change\" in \
+         docs/STABILITY.md or, to promise it, to a new names-*.json"
     );
 }
 
@@ -612,8 +613,17 @@ fn every_event_is_promised_or_listed() {
     let on_page: Vec<&str> = on_page.into_iter().collect();
     assert_eq!(
         known, on_page,
-        "promised or listed in docs/STABILITY.md, and in the table of docs/OPERATING.md"
+        "left: in a names*.json or in \"Output that can still change\" of docs/STABILITY.md, and only in one of them. \
+         right: in the table of docs/OPERATING.md"
     );
+}
+
+/// No test compares these with what the commands print, so a merge could lose them without a sign.
+#[test]
+fn whole_outputs_stay_in_the_list() {
+    for command in ["insights", "issues", "opened", "times --tokens"] {
+        assert_eq!(can_change(command), ["all of its JSON"], "{command}");
+    }
 }
 
 /// Everything else that has a name is in the tables of the pages that this one links to.
