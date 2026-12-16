@@ -1181,15 +1181,20 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     let id = only_id(engine, "approve", alone, APPROVE_USAGE)?;
     let told = more_to_tell(&engine.settings, words)?;
     let queue = engine.store.read()?;
-    let commit = match queue.goal(&id) {
+    let goal = queue.goal(&id);
+    let at_commit = || match goal {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
-            facts::hear_branch_tip(&engine.settings, goal)?
+            facts::hear_branch_tip(&engine.settings, goal)
         }
-        _ => String::new(),
+        _ => Ok(String::new()),
     };
+    let mut commit = at_commit()?;
     // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
     let text = text_from(&engine.settings, told.here, told.from_file, "text")?.unwrap_or_default();
-    let goal = queue.goal(&id);
+    if goal.is_some_and(|goal| goal.needs_review(&engine.settings.kernel)) {
+        // Here, a commit that came meanwhile has to be reviewed too.
+        commit = at_commit()?;
+    }
     let reviews = goal.and_then(|goal| reviews::needed(&engine.settings, goal));
     let left = comments_left(engine, &id);
     change(

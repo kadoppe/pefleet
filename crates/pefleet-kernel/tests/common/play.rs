@@ -1230,8 +1230,10 @@ impl Player {
                     tool: "crit".into(),
                     commit: commit.into(),
                     comments: !self.good && self.rng.chance(10),
+                    base: None,
                 }),
                 parts: Vec::new(),
+                parts_show_all: false,
             });
             return;
         }

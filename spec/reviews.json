@@ -60,7 +60,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -88,7 +88,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -273,7 +273,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -368,7 +368,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: the review in crit was of old1234, and the branch is at new4567, so it has to be looked at again. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: the review in crit was of old1234, and the branch is at new4567, so it has to be looked at again. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -396,7 +396,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in inbox, or open it again with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -423,6 +423,7 @@
       "reviews": {
         "change": "some",
         "has_tool": true,
+        "parts_show_all": true,
         "parts": [
           {"name": "api", "commit": "aaa", "review": {"tool": "crit", "commit": "aaa"}},
           {"name": "ui", "commit": "bbb", "review": {"tool": "crit", "commit": "bbb"}}
@@ -453,6 +454,22 @@
       {"log": "APPROVE a: approved 2/3 look"},
       {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
     ]
+  },
+  {
+    "name": "but the branch of the goal has more than the parts",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]}]},
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890", "reviews": {"change": "some", "has_tool": true, "parts": [{"name": "api", "commit": "aaa", "review": {"tool": "crit", "commit": "aaa"}}, {"name": "ui", "commit": "bbb", "review": {"tool": "crit", "commit": "bbb"}}]}},
+    "refuse": {"kind": "no", "text": "a needs a finished review: those of its parts do not show everything that is on its branch at new4567. Open the whole with review a. To approve without one, use approve a --without-review"}
+  },
+  {
+    "name": "comments that were made beside another base have to go there",
+    "now": 10000,
+    "config": {"needs_review": true},
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]}]},
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "new4567890", "reviews": {"change": "some", "has_tool": true, "whole": {"tool": "crit", "commit": "new4567890", "comments": true, "base": "abcdef0123"}}},
+    "refuse": {"kind": "no", "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in inbox, or open it again with review a --base abcdef0. To approve without one, use approve a --without-review"}
   },
   {
     "name": "some parts have none, or one of an older commit",
@@ -487,7 +504,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: these parts have no finished review: ui, docs. Open each with --part NAME, or the whole: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: these parts have none: ui, docs. Open each with review a --part NAME, or the whole with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -520,7 +537,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in inbox, or open it again with review a --part api. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -606,7 +623,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: the review in crit has comments that nobody has dealt with. Send them back with n in inbox, or open it again with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -674,7 +691,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a --base REF. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a --base REF. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -702,7 +719,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a, once PEFLEET_REVIEW_TOOL names a review tool. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a, once PEFLEET_REVIEW_TOOL names a review tool. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -874,7 +891,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -903,7 +920,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -1024,7 +1041,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "the gate needs a finished review, and the verdict does not name both its source and the commit that was reviewed. a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "the gate needs a finished review, and the verdict does not name both its source and the commit that was reviewed. a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -1053,7 +1070,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "the gate needs a finished review, and the verdict does not name both its source and the commit that was reviewed. a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "the gate needs a finished review, and the verdict does not name both its source and the commit that was reviewed. a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {
@@ -1123,7 +1140,7 @@
     },
     "refuse": {
       "kind": "no",
-      "text": "a needs a finished review: nobody has finished one of new4567. Open it: pefleet review a. To approve without one: pefleet approve a --without-review"
+      "text": "a needs a finished review: nobody has finished one of new4567. Open it with review a. To approve without one, use approve a --without-review"
     }
   },
   {

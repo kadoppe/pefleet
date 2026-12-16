@@ -262,15 +262,15 @@ Without `inbox`, use `pefleet review search`. It prints the address of the revie
 | `PEFLEET_NEEDS_REVIEW=1` in `pefleet.conf` | All gates need one at which you look at a change, also those of goals that are in the queue already. Restart the daemon. A project cannot set this |
 | `"needs_review": false` at a gate | This gate needs none, whatever the setting says |
 
-The setting leaves out [quick decisions](PIPELINES.md#quick-decisions), [gates for questions](#gates-for-questions), and a gate after another one at which you have seen the same work. A gate cannot have `needs_review` together with `quick_decision`, `only_if_asked` or `approve_if`.
+The setting leaves out [quick decisions](PIPELINES.md#quick-decisions), [gates for questions](#gates-for-questions), and a gate after another one at which you have seen the same work. One with `"needs_review": false` is no such gate. A gate cannot have `needs_review` together with `quick_decision`, `only_if_asked` or `approve_if`.
 
 At such a gate:
 
 - **`y` in `inbox` opens the review** until you have finished one, as `r` does. After that, it approves. Finishing a review still approves nothing by itself.
 - **`pefleet approve` is refused,** and says why and what to do.
 - **The review counts only for the commit that you have seen.** If the branch has moved since, you have to look again. A review counts only for the present stop at the gate.
-- **It must have no comments that wait.** Send them back with `n`, or finish another review without any.
-- For a split goal, review the whole, or each of its parts. A review with `--base` counts only if pefleet does not know with what to compare the branch, for example because the goal began at a tag.
+- **It must have no comments that wait.** Send them back with `n`, or open the same review again and finish it without any. The refusal names the part or the base of that one.
+- For a split goal, review the whole, or each of its parts. If the branch of the goal has got more since the split than the parts have, only the whole counts. A review with `--base` counts only if pefleet does not know with what to compare the branch, for example because the goal began at a tag.
 - **You can reject from everywhere,** as always.
 - **A goal that has changed nothing needs no review,** and neither does one whose branch is merged or gone.
 - **[Conditions](#gates-that-open-by-themselves) do not open it.** With the setting, gates with `approve_if` wait for you, unless they have `"needs_review": false`. If a [follower](OPERATING.md#gates-that-open-after-the-merge) says that everything is merged, the gate still opens, because whoever has merged it has decided about it.

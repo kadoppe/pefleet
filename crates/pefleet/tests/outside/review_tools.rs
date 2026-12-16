@@ -692,10 +692,7 @@ fn a_gate_that_needs_a_review_opens_only_after_one_of_this_commit() {
         assert!(commands(s).contains("review a"), "{}", commands(s));
         let said = s.refused("approve a");
         assert!(said.contains("nobody has finished one of"), "{said}");
-        assert!(
-            said.contains("pefleet approve a --without-review"),
-            "{said}"
-        );
+        assert!(said.contains("use approve a --without-review"), "{said}");
         // An open one is not enough.
         s.run("review a");
         s.refused("approve a");
@@ -705,7 +702,7 @@ fn a_gate_that_needs_a_review_opens_only_after_one_of_this_commit() {
         let seen = tip(s);
         finish(s, &seen, "0\n");
         let said = s.run("review a --wait");
-        assert!(said.contains("pefleet approve a does"), "{said}");
+        assert!(said.contains("approve a does"), "{said}");
         assert!(commands(s).contains("approve a"), "{}", commands(s));
         s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
         let said = s.refused("approve a");
@@ -803,7 +800,7 @@ fn without_anything_to_compare_with_the_review_of_any_base_counts() {
         // As for a goal that began at a tag
         s.edit("a", "target", Value::Null);
         let said = s.refused("approve a");
-        assert!(said.contains("pefleet review a --base REF"), "{said}");
+        assert!(said.contains("with review a --base REF"), "{said}");
         finish(s, &tip(s), "0\n");
         s.run("review a --base main --wait");
         s.run("approve a");
@@ -841,6 +838,9 @@ fn every_part_of_a_split_goal_has_to_be_reviewed_or_the_whole() {
             s.git("add .");
             s.git(&format!("commit -q -m {name}"));
         }
+        // The last part has all that the goal has, and a fix on top.
+        s.git("-C ../repo.worktrees/a reset -q --hard pefleet/a-2");
+        s.git("commit -q --allow-empty -m fix");
         s.git("checkout -q main");
         let part = |name: &str, base: &str| json!({"name": name, "branch": format!("pefleet/{name}"), "base": base, "releasable_why": "w"});
         let segments = json!({"segments": [part("a-1", "main"), part("a-2", "pefleet/a-1")]});
@@ -854,18 +854,39 @@ fn every_part_of_a_split_goal_has_to_be_reviewed_or_the_whole() {
         };
         review("a-1", "0\n");
         let said = s.refused("approve a");
-        assert!(
-            said.contains("these parts have no finished review: a-2."),
-            "{said}"
-        );
+        assert!(said.contains("these parts have none: a-2."), "{said}");
         review("a-2", "10\n- no\n");
         let said = s.refused("approve a");
         assert!(
             said.contains("comments that nobody has dealt with"),
             "{said}"
         );
+        assert!(said.contains("with review a --part a-2"), "{said}");
         review("a-2", "0\n");
+        // Nobody has seen this in any part.
+        write(&s.worktree("a").join("later.txt"), "later");
+        s.git("-C ../repo.worktrees/a add .");
+        s.git("-C ../repo.worktrees/a commit -q -m later");
+        let said = s.refused("approve a");
+        assert!(said.contains("do not show everything"), "{said}");
+        s.git("-C ../repo.worktrees/a reset -q --hard HEAD~1");
         s.run("approve a");
         assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_commit_that_comes_while_a_text_is_typed_has_to_be_reviewed_too() {
+    play_on_one_terminal(|s| {
+        let gate = gate_with_review();
+        at_gate(s, &gate);
+        let steps = json!([{"name": "impl", "prompt": "I"}, gate, {"name": "land", "prompt": "L"}]);
+        s.edit("a", "steps", steps);
+        finish(s, &tip(s), "0\n");
+        s.run("review a --wait");
+        let typed = r#"(git -C ../repo.worktrees/a commit -q --allow-empty -m later; echo "Go on") | pefleet approve a --prompt-file - 2>&1 || true"#;
+        let said = s.run_script(typed, &[]);
+        assert!(said.contains("has to be looked at again"), "{said}");
+        assert_eq!(s.status("a"), "gate");
     });
 }

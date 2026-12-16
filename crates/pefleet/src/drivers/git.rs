@@ -377,6 +377,24 @@ impl Repo<'_> {
         }
     }
 
+    /// Has this commit, or one before it, exactly the files of `other`? Nobody looks at what `since` contains, nor at what
+    /// came in only with a merge of `other`, as in `extensions/split/check`. False also if git does not say.
+    pub fn has_had_files_of(&self, commit: &str, other: &str, since: Option<&str>) -> bool {
+        let Some(tree) = self.ask(&["log", "-1", "--format=%T", other, "--"]) else {
+            return false;
+        };
+        let without = |commit: &str| format!("^{commit}");
+        let (since, other) = (since.map(without), without(other));
+        let has_had = |more: &str| {
+            let mut ask = vec!["log", "--format=%T", commit, more];
+            ask.extend(since.as_deref());
+            ask.push("--");
+            let trees = self.ask(&ask).unwrap_or_default();
+            trees.lines().any(|one| one == tree.trim())
+        };
+        has_had("--first-parent") || has_had(&other)
+    }
+
     /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
     pub fn is_on_a_ref(&self, commit: &str) -> bool {
         let refs = ["refs/heads", "refs/remotes", "refs/tags"];

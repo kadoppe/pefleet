@@ -687,6 +687,7 @@ impl Witness {
                         has_tool: false,
                         whole: None,
                         parts: Vec::new(),
+                        parts_show_all: false,
                     }),
                     without_review: true,
                 };

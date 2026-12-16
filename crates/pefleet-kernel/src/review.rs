@@ -41,7 +41,8 @@ impl Goal {
         // There, a person has seen this work already. This one asks something else, such as whether it is released.
         let has_seen = |gate: Step| {
             let by_itself = !items(gate.get("approve_if")).is_empty();
-            !gate.is_only_if_asked() && !gate.flag("quick_decision") && !by_itself
+            let needs_none = *gate.get(NEEDS_REVIEW) == false;
+            !gate.is_only_if_asked() && !gate.flag("quick_decision") && !by_itself && !needs_none
         };
         (!gates.into_iter().any(has_seen)).then_some(Look::Change)
     }
@@ -62,6 +63,26 @@ impl Goal {
     pub fn review_missing(&self, config: &Config, reviews: &Reviews, tip: &str) -> Option<Missing> {
         let is_missing = self.needs_review(config) && !self.is_merged(config, tip);
         is_missing.then(|| reviews.judge(self.id(), tip).err())?
+    }
+
+    /// What opens the gate without a look at the reviews, so that nobody has to ask git for them
+    pub(crate) fn passes_unseen(
+        &self,
+        config: &Config,
+        by: &Origin,
+        stop: Option<&Stop>,
+        tip: &str,
+    ) -> Option<Pass> {
+        if !self.needs_review(config) || self.is_merged(config, tip) {
+            return Some(Pass::Free);
+        }
+        // A verdict of another program is the review itself. Whether its commit is the one of now is known already.
+        let commit = stop.and_then(|stop| stop.commit.clone())?;
+        let is_review = is_foreign(by) && by.is_named();
+        is_review.then(|| Pass::Reviewed {
+            tool: by.source.clone(),
+            commit,
+        })
     }
 
     /// Has the follower said that the work at this commit is merged? Whoever has merged it has decided about it.
@@ -87,6 +108,9 @@ pub struct Reviews {
     /// Those of a goal that was split, as far as somebody has looked for them
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// Is everything that is on the branch of the goal in the parts too?
+    #[serde(default)]
+    pub parts_show_all: bool,
 }
 
 /// Is there something to review?
@@ -110,6 +134,9 @@ pub struct Finished {
     /// Has the person written something that nobody has dealt with?
     #[serde(default)]
     pub comments: bool,
+    /// What it was compared with, if that is not the usual commit
+    #[serde(default)]
+    pub base: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +168,11 @@ pub enum State {
     /// It has comments that nobody has dealt with.
     Comments,
     Silent,
+}
+
+/// Is it the verdict of another program?
+fn is_foreign(by: &Origin) -> bool {
+    matches!(by.kind(), By::Verdict(_)) && !by.is_inbox()
 }
 
 /// What opens a gate, as far as reviews are concerned
@@ -210,55 +242,79 @@ impl Reviews {
             return Ok(reviewed(&review.tool));
         }
         let has_whole_comments = of_now.is_some_and(|review| review.comments);
+        let are_clean = !self.parts.is_empty() && self.parts.iter().all(Part::is_clean);
         if !has_whole_comments
-            && self.parts.iter().all(Part::is_clean)
+            && are_clean
+            && self.parts_show_all
             && let Some(review) = self.parts.first().and_then(|part| part.review.as_ref())
         {
             return Ok(reviewed(&review.tool));
         }
-        let base = match self.change {
+        let open = |option: &str| {
+            let tool = match self.has_tool {
+                true => "",
+                false => ", once PEFLEET_REVIEW_TOOL names a review tool",
+            };
+            format!("with review {id}{option}{tool}")
+        };
+        // The one with the comments has to be opened again, and not another one.
+        let commented = match (of_now.filter(|_| has_whole_comments), commented) {
+            (Some(review), _) => {
+                let base = review.base.as_deref().map(short);
+                let option = base.map(|base| format!(" --base {base}"));
+                Some((&review.tool, option.unwrap_or_default()))
+            }
+            (None, Some(part)) => {
+                let review = part.review.as_ref();
+                review.map(|review| (&review.tool, format!(" --part {}", part.name)))
+            }
+            (None, None) => None,
+        };
+        let whole_now = open(match self.change {
             Change::NoBase => " --base REF",
             _ => "",
-        };
-        let open = match self.has_tool {
-            true => format!("pefleet review {id}{base}"),
-            false => {
-                format!("pefleet review {id}{base}, once PEFLEET_REVIEW_TOOL names a review tool")
-            }
-        };
-        let commented = of_now
-            .filter(|_| has_whole_comments)
-            .or(commented.and_then(|part| part.review.as_ref()));
-        let (state, why) = if let Some(review) = commented {
+        });
+        let (state, why) = if let Some((tool, option)) = commented {
             let why = format!(
-                "the review in {} has comments that nobody has dealt with. Send them back with n in pefleet inbox, or open it again",
-                review.tool
+                "the review in {tool} has comments that nobody has dealt with. Send them back with n in inbox, or open it again {}",
+                open(&option)
             );
             (State::Comments, why)
+        } else if are_clean {
+            let why = format!(
+                "those of its parts do not show everything that is on its branch at {}. Open the whole {whole_now}",
+                short(tip)
+            );
+            (State::Again, why)
         } else if self.parts.iter().any(Part::is_clean) {
             let left = self.parts.iter().filter(|part| !part.is_clean());
             let left: Vec<&str> = left.map(|part| part.name.as_str()).collect();
             let why = format!(
-                "these parts have no finished review: {}. Open each with --part NAME, or the whole",
-                left.join(", ")
+                "these parts have none: {}. Open each {}, or the whole {whole_now}",
+                left.join(", "),
+                open(" --part NAME")
             );
             (State::Open, why)
         } else if let Some(review) = whole.filter(|_| of_now.is_none()) {
             let why = format!(
-                "the review in {} was of {}, and the branch is at {}, so it has to be looked at again. Open it",
+                "the review in {} was of {}, and the branch is at {}, so it has to be looked at again. Open it {whole_now}",
                 review.tool,
                 short(&review.commit),
                 short(tip)
             );
             (State::Again, why)
         } else {
-            let why = format!("nobody has finished one of {}. Open it", short(tip));
+            let why = format!(
+                "nobody has finished one of {}. Open it {whole_now}",
+                short(tip)
+            );
             (State::Open, why)
         };
+        // Without the name of the program, because only the caller knows how a command reaches this queue.
         Err(Missing {
             state,
             text: format!(
-                "{id} needs a finished review: {why}: {open}. To approve without one: pefleet approve {id} --without-review"
+                "{id} needs a finished review: {why}. To approve without one, use approve {id} --without-review"
             ),
         })
     }
@@ -266,25 +322,13 @@ impl Reviews {
     /// May this approval open the gate? Fails with the reason and what to do.
     pub(crate) fn allow(
         &self,
-        goal: &Goal,
-        config: &Config,
+        id: &str,
         by: &Origin,
-        stop: Option<&Stop>,
         tip: &str,
         without: bool,
     ) -> Result<Pass, Missing> {
-        if goal.is_merged(config, tip) {
-            return Ok(Pass::Free);
-        }
-        let is_foreign = matches!(by.kind(), By::Verdict(_)) && !by.is_inbox();
-        // A verdict of another program is the review itself. Whether its commit is the one of now is known already.
-        if let Some(commit) = stop.filter(|_| is_foreign).and_then(|it| it.commit.clone())
-            && by.is_named()
-        {
-            let tool = by.source.clone();
-            return Ok(Pass::Reviewed { tool, commit });
-        }
-        match self.judge(goal.id(), tip) {
+        let is_foreign = is_foreign(by);
+        match self.judge(id, tip) {
             Err(_) if without && by.kind() == By::Person => Ok(Pass::Without),
             Err(missing) if is_foreign && missing.state != State::Silent => Err(Missing {
                 text: format!(
@@ -333,6 +377,8 @@ mod tests {
             at_last(&[work(), gate(""), work(), gate("")]),
             Some(Look::Change)
         );
+        let unseen = json!({"name": "look", "type": "gate", "needs_review": false});
+        assert_eq!(at_last(&[work(), unseen, gate("")]), Some(Look::Change));
         for other in ["quick_decision", "only_if_asked", "approve_if"] {
             assert_eq!(
                 at_last(&[work(), gate(other), gate("")]),

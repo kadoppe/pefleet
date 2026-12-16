@@ -482,7 +482,8 @@ pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config
 /// queue knows
 fn may_have_to_look(goal: &Goal, config: &Config) -> bool {
     let next = goal.next_move(config).and_then(|known| known.next);
-    if next == Some(Next::Over) {
+    // Without a target, the refusal of `approve` says what `review` needs.
+    if next == Some(Next::Over) || goal.text("target").is_none() {
         return false;
     }
     let reached = get(goal.get("reached"), &goal.step_name());

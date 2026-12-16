@@ -41,7 +41,7 @@ const TIME_TO_END: Duration = Duration::from_secs(10);
 /// How long to wait for somebody else who opens a review of the same goal
 const PATIENCE: Duration = Duration::from_secs(12);
 /// How long the parts of a split may take. Somebody has just pressed a key.
-const PARTS_LIMIT: Duration = Duration::from_secs(5);
+pub const PARTS_LIMIT: Duration = Duration::from_secs(5);
 
 // --- What there is to review --------------------------------------------------------
 
@@ -560,12 +560,15 @@ pub fn needed(settings: &Settings, goal: &Goal) -> Option<Reviews> {
     is_needed.then(|| known(settings, goal))
 }
 
-/// Has the person finished a review of this goal at its present stop, without comments that wait? Whether it was about
-/// the work as it is now takes git, so nobody should decide anything with this.
+/// Had the last finished review of this goal at its present stop no comments? Whether it was about the work as it is now
+/// takes git, so nobody should decide anything with this.
 pub fn has_finished(settings: &Settings, goal: &Goal) -> bool {
-    let mut all = of_goal(settings, goal.id());
-    all.retain(|review| is_at(goal, review.record.at()));
-    with_comments(&all).is_empty() && all.iter().any(|review| review.ended(How::Nothing))
+    let all = of_goal(settings, goal.id()).into_iter().rev();
+    let mut finished = all.filter(|review| {
+        let is_finished = review.ended(How::Comments) || review.ended(How::Nothing);
+        is_finished && is_at(goal, review.record.at())
+    });
+    finished.next().is_some_and(|last| last.ended(How::Nothing))
 }
 
 /// Has one ended at this stop since then?
@@ -582,6 +585,7 @@ pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
         has_tool: !settings.review_tool().is_empty(),
         whole: None,
         parts: Vec::new(),
+        parts_show_all: false,
     };
     let (from, to) = match compared(settings, goal, None) {
         Ok(Compared::Change(change)) => (Some(change.from), change.to),
@@ -612,6 +616,7 @@ pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
         tool: review.record.tool.clone(),
         commit: review.record.subject.to.clone(),
         comments: commented.iter().any(|other| other.dir == review.dir),
+        base: Some(review.record.subject.from.clone()).filter(|base| from.as_ref() != Some(base)),
     };
     let is_done = |review: &&Review| {
         let is_finished = review.ended(How::Comments) || review.ended(How::Nothing);
@@ -652,7 +657,30 @@ pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
             })
             .collect(),
     };
+    if !known.parts.is_empty() {
+        known.parts_show_all =
+            are_files_in_parts(settings, goal, from.as_deref(), &to, &known.parts);
+    }
     known
+}
+
+/// Has one of the parts once had exactly the files of the goal, as `split/check` wants it of the last one? Fixes may have
+/// come on top there. Only what came to the branch of the goal afterwards is in no part.
+fn are_files_in_parts(
+    settings: &Settings,
+    goal: &Goal,
+    from: Option<&str>,
+    to: &str,
+    parts: &[Part],
+) -> bool {
+    let git = settings.git_for_questions();
+    let dir = goal.text("repo").or(goal.text("worktree"));
+    let repo = Repo {
+        git: &git,
+        dir: Path::new(dir.unwrap_or_default()),
+    };
+    let mut parts = parts.iter().rev();
+    parts.any(|part| repo.has_had_files_of(&part.commit, to, from))
 }
 
 /// The parts with comments, with the commit at which each is now. That needs only git.
@@ -674,15 +702,20 @@ fn commented_parts(
     let commented = parts.iter().map(|review| (review, finished(review)));
     let commented = commented.filter(|(_, review)| review.comments);
     commented
-        .map(|(review, finished)| {
+        .filter_map(|(review, finished)| {
             let shown = &review.record.subject;
-            // If nobody knows where it is, the comments count.
-            let tip = repo.hear_branch_tip(&shown.branch).ok().flatten();
-            Part {
+            let commit = match repo.hear_branch_tip(&shown.branch) {
+                Ok(Some(tip)) => tip,
+                // The part is gone, for example because it is merged. Nobody could open its review again.
+                Ok(None) => return None,
+                // Nobody knows where it is, so the comments count.
+                Err(_) => shown.to.clone(),
+            };
+            Some(Part {
                 name: shown.part.clone().unwrap_or_default(),
-                commit: tip.unwrap_or_else(|| shown.to.clone()),
+                commit,
                 review: Some(finished),
-            }
+            })
         })
         .collect()
 }

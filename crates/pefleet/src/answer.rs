@@ -333,6 +333,7 @@ impl<'a> AtGate<'a> {
     /// are now
     fn work(&self, goal: &Goal) -> Result<(String, String, Option<Reviews>), String> {
         let (to, answer) = mpsc::channel();
+        let needs_review = goal.needs_review(&self.settings.kernel);
         let (settings, goal) = (self.settings.clone(), goal.clone());
         let look = move || {
             let tip = facts::hear_branch_tip(&settings, &goal);
@@ -343,9 +344,14 @@ impl<'a> AtGate<'a> {
         };
         // Signals are for the thread that has the terminal.
         stop::without_signals(|| thread::spawn(look));
+        // A helper may have to say which parts there are.
+        let patience = match needs_review {
+            true => GIT_PATIENCE + reviews::PARTS_LIMIT,
+            false => GIT_PATIENCE,
+        };
         let silent = |_| "git does not answer, so nothing was approved. Try again.".to_string();
         answer
-            .recv_timeout(GIT_PATIENCE)
+            .recv_timeout(patience)
             .map_err(silent)?
             .map_err(|why| {
                 format!("git does not say where the work is, so nothing was approved: {why}")

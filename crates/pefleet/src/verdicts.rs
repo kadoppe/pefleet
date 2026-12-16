@@ -18,7 +18,7 @@ use std::process;
 use pefleet_kernel::event::{INBOX, Stop, UNKNOWN};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::review::Change;
-use pefleet_kernel::{Event, Kind, Origin, Queue, Refusal, Time, decide};
+use pefleet_kernel::{Event, Kind, Need, Origin, Queue, Refusal, Time, decide};
 use serde_json::{Deserializer, Value, json};
 
 use crate::chain::{Chain, Halt, contain};
@@ -142,10 +142,13 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             }
             _ => {}
         }
-        if let Event::Approve { goal, reviews, .. } = &mut event
+        // Only if the kernel asks for it, because this takes git, and perhaps a helper.
+        let asked = decide(&queue, &event, &engine.settings.kernel, now()).err();
+        if asked.is_some_and(|refusal| refusal.kind == Kind::Need(Need::Reviews))
+            && let Event::Approve { goal, reviews, .. } = &mut event
             && let Some(goal) = queue.goal(goal)
-            && let Some(known) = reviews::needed(&engine.settings, goal)
         {
+            let known = reviews::known(&engine.settings, goal);
             if known.change == Change::Silent {
                 engine.log(&format!(
                     "WARN the verdict {name} has to wait: git does not answer"

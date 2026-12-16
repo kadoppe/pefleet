@@ -117,7 +117,11 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
             // Whoever asks for it gets it also at a gate that does not offer it.
             let look = goal.wants_look().unwrap_or(Look::Change);
             let subject = reviews::subject(settings, goal, look, which.base)?;
-            subject.ok_or(format!("{id} has changed nothing that could be shown"))?
+            let and = match goal.needs_review(&settings.kernel) {
+                true => ", so approve opens its gate without a review",
+                false => "",
+            };
+            subject.ok_or(format!("{id} has changed nothing that could be shown{and}"))?
         }
         Some(name) => {
             let mut parts = reviews::parts(settings, goal)?.into_iter();
@@ -209,7 +213,7 @@ fn in_words(review: &Review) -> String {
         }
         How::Comments => format!("{} wait for your no. {why}.", reviews::how_much(&[review])),
         How::Nothing => format!(
-            "You have no comments in {tool}. That approves nothing yet: y in pefleet inbox or pefleet approve {} does.",
+            "You have no comments in {tool}. That approves nothing yet: y in inbox or approve {} does.",
             review.record.goal
         ),
         How::Broken => format!("{tool} has ended without a result: {why}."),

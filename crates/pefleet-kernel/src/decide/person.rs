@@ -182,10 +182,6 @@ impl Work<'_> {
 
     /// Does the gate need a review, and is there one of this work?
     fn reviewed(&self, goal: &Goal, approval: &Approval) -> Result<Pass, Refusal> {
-        if !goal.needs_review(self.config) {
-            return Ok(Pass::Free);
-        }
-        let reviews = approval.reviews.ok_or(Refusal::need(Need::Reviews))?;
         let Approval {
             by,
             stop,
@@ -193,7 +189,11 @@ impl Work<'_> {
             without_review,
             ..
         } = *approval;
-        let passed = reviews.allow(goal, self.config, by, stop, commit, without_review);
+        if let Some(pass) = goal.passes_unseen(self.config, by, stop, commit) {
+            return Ok(pass);
+        }
+        let reviews = approval.reviews.ok_or(Refusal::need(Need::Reviews))?;
+        let passed = reviews.allow(goal.id(), by, commit, without_review);
         passed.map_err(|missing| Refusal {
             // A verdict is tried again once git answers.
             kind: match (by.kind(), missing.state) {
