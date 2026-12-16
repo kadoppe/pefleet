@@ -1599,13 +1599,15 @@ fixed set of texts, and the person reads the same things in the same order for e
 
 The person answers in the same view, `pefleet inbox`, and the answer has a fixed form too: yes, no, one of the options,
 or a text. It belongs to one question, which is a card or one stop of a goal at a gate, so whoever reads it need not
-guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies itself. Every other answer is
-for an agent, because a program cannot know what follows from it.
+guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies itself. What follows from
+any other answer, only the one who has asked knows. That can be an agent, or a program such as a
+watcher, and the answer waits in the card until it is read. If a program has asked, the card names it, and no agent
+reads the answer.
 
 Work can change between reading and answering. A yes at a gate therefore counts only for the commit that the view has
-shown, if the goal has a branch, and for the files that the last step had to write. An answer for an agent is not
-refused because the work has changed. When the agent reads one about a goal, pefleet says whether the work is still
-what the card is about, if it can tell. The command `approve` does not know what the person has read, so it takes
+shown, if the goal has a branch, and for the files that the last step had to write. Any other answer is not
+refused because the work has changed. Whoever reads one to a card about a goal is told whether the work is still what
+the card is about, if pefleet can tell. The command `approve` does not know what the person has read, so it takes
 the commit that the branch is at when it is called.
 
 An answer does not prove that the work is right. The person may have read only the card, and the first card is
