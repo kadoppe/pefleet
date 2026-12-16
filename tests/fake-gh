@@ -18,6 +18,12 @@
 #   behind      for the query `behind` of github/ask-again: whatever is different from a pull request of ada that nobody has
 #               reviewed, in the form of the API. An array as for moves. `viewer` is the login that asks, ada by default. `unread` counts here too
 #   stack       for the query `stack`. If $STUB/gh-no-stack exists, this GitHub does not know the field
+#   talk        for the query `comments`: {threads, reviews, comments}, each an array in the form of the API, which come in pages
+#               of two. Also author (default U_1), opinions, requested (IDs), and pushed: the later pages have another commit.
+#               The mutations reply, talk, react and again change it. Who asks is U_1, which is github:1
+#
+# What $STUB/gh-reply says happens to the mutations reply and talk: refuse (GitHub does), lost (it is posted, and the answer
+# does not arrive), die (the same, and gh-down exists from then on), pending (it is in a review that is not submitted).
 #
 # The mutation `merge` merges, unless the commit is another one. What $STUB/gh-merge says: refuse (GitHub does), lost (it is
 # merged, and the answer does not arrive), die (the same, and gh-down exists from then on), slow (GitHub says yes, and
@@ -200,7 +206,58 @@ moves() {
   ! jq -e .errors >/dev/null <<<"$answer" || { echo "gh: Resource not accessible" >&2; exit 1; }
 }
 
+# The query and the mutations of github/open-comments and github/proposal, which come as JSON in $1. $2: the host
+talking() {
+  local input="$1" host="$2" what out url how id
+  what=$(jq -r '.query | capture("^(query|mutation) (?<what>[a-z]+)\\(") | .what' <<<"$input")
+  trap hint EXIT
+  [ ! -e "$STUB/gh-error" ] || { [ ! -s "$STUB/gh-error" ] || echo "gh: $(cat "$STUB/gh-error")" >&2; exit 1; }
+  if [ "$what" = comments ]; then
+    url=$(jq -r .variables.url <<<"$input")
+    case "$url" in "https://$host/"*) ;; *) echo "fake-gh: $url is not on the host $host" >&2; exit 1 ;; esac
+    [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
+    jq -c --argjson input "$input" '$input.variables as $v
+      | def page($after): (($after // "0") | tonumber) as $from
+          | {nodes: .[$from:$from + 2], pageInfo: {hasNextPage: (length > $from + 2), endCursor: (if length == 0 then null else "\([$from + 2, length] | min)" end)}};
+        {data: {viewer: {id: "U_1"}, resource: ([.[] | select(.url == $v.url)][0] | if . == null then null else (.url | split("/") | last) as $n | .talk as $talk
+          | {id: "PR_\($n)", number: ($n | tonumber), title: "EVIL title", body: "EVIL body", state, headRefName: "EVIL-branch",
+             headRefOid: (if $talk.pushed and ($v.threads or $v.reviews or $v.talk) then "9" * 40 else .headRefOid end),
+             baseRef: {target: {oid: (.baseTip // ("b" * 40))}}, author: {__typename: "User", login: "ada", id: ($talk.author // "U_1"), databaseId: 1},
+             reviewRequests: {nodes: [$talk.requested[]? | {requestedReviewer: {id: .}}]}, latestOpinionatedReviews: {nodes: ($talk.opinions // [])},
+             reviewThreads: ($talk.threads // [] | map(.comments |= {totalCount: length, nodes: .[:100]}) | page($v.threads)),
+             reviews: ($talk.reviews // [] | page($v.reviews)), comments: ($talk.comments // [] | page($v.talk))} end)}}' "$prs" || exit 2
+    return
+  fi
+  jq -c . <<<"$input" >> "$STUB/gh-input.log"; echo "mutation $what" >> "$STUB/gh-changes.log"
+  how=$(cat "$STUB/gh-reply" 2>/dev/null)
+  case "$what" in
+    reply|talk)
+      if [ "$how" = refuse ]; then echo '{"data":{},"errors":[{"type":"FORBIDDEN"}]}'; echo "gh: refused by fake-gh" >&2; exit 1; fi
+      id="N$(wc -l <"$STUB/gh-input.log" | tr -d ' ')"
+      jq --argjson input "$input" --arg id "$id" --arg how "$how" '$input.variables as $v
+        | {id: $id, url: "https://github.invalid/posted/\($id)", state: (if $how == "pending" then "PENDING" else "SUBMITTED" end), body: $v.body, createdAt: (now | todate), lastEditedAt: null,
+           authorAssociation: "OWNER", viewerDidAuthor: true, isMinimized: false, reactionGroups: [], editor: null, author: {__typename: "User", login: "ada", id: "U_1", databaseId: 1}} as $new
+        | map(if "PR_\(.url | split("/") | last)" == $v.subject then .talk.comments += [$new]
+              elif .talk.threads then .talk.threads |= map(if .id == $v.subject then .comments += [$new] else . end) else . end)' "$prs" >"$prs.tmp" && mv "$prs.tmp" "$prs"
+      [ "$how" != die ] || touch "$STUB/gh-down"
+      case "$how" in die|lost) trap - EXIT; echo "unexpected EOF" >&2; exit 1 ;; esac
+      out=$(jq -n -c --arg id "$id" --arg state "$([ "$how" = pending ] && echo PENDING || echo SUBMITTED)" '{url: "https://github.invalid/posted/\($id)"} as $at
+        | {data: {addPullRequestReviewThreadReply: {comment: ($at + {$state})}, addComment: {commentEdge: {node: $at}}}}')
+      case "$what" in reply) jq -c 'del(.data.addComment)' <<<"$out" ;; *) jq -c 'del(.data.addPullRequestReviewThreadReply)' <<<"$out" ;; esac ;;
+    react)
+      jq --argjson input "$input" '[$input.variables[]] as $ids | def see: if .id | IN($ids[]) then .reactionGroups = [{content: "EYES", viewerHasReacted: true}] else . end;
+        map(if .talk then .talk |= ((.threads // [] | map(.comments |= map(see))) as $t | (.reviews // [] | map(see)) as $r | (.comments // [] | map(see)) as $c | . + {threads: $t, reviews: $r, comments: $c}) else . end)' "$prs" >"$prs.tmp" && mv "$prs.tmp" "$prs"
+      echo '{"data":{}}' ;;
+    again)
+      [ ! -e "$STUB/gh-refuses" ] || { echo '{"data":{},"errors":[{"type":"UNPROCESSABLE"}]}'; echo "gh: refused by fake-gh" >&2; exit 1; }
+      jq --argjson input "$input" '$input.variables as $v | map(if "PR_\(.url | split("/") | last)" == $v.pr then .talk.requested += $v.ids else . end)' "$prs" >"$prs.tmp" && mv "$prs.tmp" "$prs"
+      echo '{"data":{}}' ;;
+    *) echo "fake-gh: unsupported mutation $what" >&2; exit 2 ;;
+  esac
+}
+
 graphql() {
+  local input
   case "$*" in
     *"query=query moves("*) moves "$@"; return ;;
     *"query=query mergeable("*) merging mergeable "$@"; return ;;
@@ -209,7 +266,13 @@ graphql() {
     *"query=mutation merge("*) merging merge "$@"; return ;;
     *"query=query behind("*) reviewing behind "$@"; return ;;
     *"query=mutation again("*) reviewing again "$@"; return ;;
-    *" --input -") issues; return ;;
+    *" --input -")
+      input=$(cat)
+      case "$(jq -r '.query // "" | .[:18]' <<<"$input" 2>/dev/null)" in
+        "query comments("*|"mutation reply("*|"mutation talk("*|"mutation react("*|"mutation again("*) talking "$input" "$2" ;;
+        *) issues <<<"$input" ;;
+      esac
+      return ;;
   esac
   local host="" pages=".[0]" query="" url="" pr
   while [ $# -gt 0 ]; do
@@ -275,7 +338,7 @@ case "$1 ${2:-}" in
     case "${*:3}" in ""|--active) ;; *) echo "unknown flag: $3" >&2; exit 1 ;; esac
     [ ! -e "$STUB/gh-logged-out" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; } ;;
   # An empty name is no filter for the real one either.
-  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select($b == "" or .branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks))' "$prs" ;;
+  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select($b == "" or .branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks, .talk))' "$prs" ;;
   "pr view")
     if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
     else jq --arg u "$3" '.[] | select(.url == $u)' "$prs"; fi ;;

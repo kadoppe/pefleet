@@ -1,9 +1,10 @@
 #!/bin/bash
 # Stand-in for `pefleet card` with --to, for tests/extensions.sh, which needs no build. The cards are in $STUB/cards/NAME.json:
 # {to, with, card, answers: [{answer, option, text, at, taken_at}], closed, say}. It refuses what the real one refuses. That they
-# agree is tested in crates/pefleet/tests/outside/ask_again.rs, with the real one.
-# If $STUB/cards-down exists, every call fails. What $STUB/cards-fit says is the key `fit` of an answer, such as "over" or null. If $STUB/cards-stop
-# exists, the person writes "stop" right after the next answer was taken.
+# agree is tested in crates/pefleet/tests/outside/comments.rs and ask_again.rs, with the real one.
+# If $STUB/cards-down exists, every call fails. If take-back exists, the person takes the last answer back after the next --state.
+# What $STUB/cards-fit says is the key `fit` of an answer, such as "over" or null. If $STUB/cards-stop exists, the person writes
+# "stop" right after the next answer was taken.
 # shellcheck disable=SC2016  # the $ in the filters of jq
 [ "$1" = card ] || { echo "fake-cards: unsupported: $*" >&2; exit 2; }
 shift; echo "$*" | tr '\n' ' ' >> "$STUB/cards.log"; echo >> "$STUB/cards.log"
@@ -28,7 +29,8 @@ is() { jq -e "$@" "$file" >/dev/null; }
 change() { jq "$@" "$file" > "$file.tmp" && mv "$file.tmp" "$file"; }
 unread='(.closed | not) and (.answers != []) and .answers[-1].taken_at == null'
 case "$what" in
-  state) jq -c '{state: (if .none then "none" elif .closed then "closed" elif .answers == [] then "open" elif .answers[-1].taken_at == null then "answered" else "taken" end), with: (.with // null)}' "$file" ;;
+  state) jq -c '{state: (if .none then "none" elif .closed then "closed" elif .answers == [] then "open" elif .answers[-1].taken_at == null then "answered" else "taken" end), with: (.with // null)}' "$file"
+    if [ -e "$STUB/take-back" ]; then rm "$STUB/take-back"; change '.answers |= .[:-1]'; fi ;;
   ask)
     [ -n "$from" ] || no "fake-cards: no --from"
     card=$(cat)
