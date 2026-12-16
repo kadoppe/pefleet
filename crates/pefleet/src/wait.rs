@@ -138,7 +138,9 @@ fn name_notes(engine: &Engine, json: bool) {
     if json || engine.asker().is_none() {
         return;
     }
-    if let Some(notes) = files::notes(&engine.settings) {
+    // They may have come with a pull while this waited, and then they are not the person's.
+    let notes = files::notes(&engine.settings).filter(|_| engine.has_own_home());
+    if let Some(notes) = notes {
         complain(&format!(
             "Notes for whoever looks after this queue are in {}. If you look after it and your context was compacted since you read them, read them again.",
             notes.display()

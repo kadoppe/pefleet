@@ -14,7 +14,7 @@ A repository can bring rules, checks and settings for everybody who works on it 
 
 All of these are optional, and work like those in `$PEFLEET_HOME`. A check can use other files in the directory through `$(dirname "$0")`, but should not write there: pefleet stops if its copy is not what you have allowed.
 
-A project cannot bring [notes for the agent that looks after the queue](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue). That agent may approve and push, and takes them for the words of the person it works for.
+This directory cannot have [notes for the agent that looks after the queue](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue). That agent may approve and push, and takes them for the words of the person it works for.
 
 A [`.worktreeinclude`](WORKTREES.md#copying-untracked-files) beside this directory is treated like a part of it: `pefleet allow` shows both, and you allow both at once. Only if a project has that file alone, no work stops before you have allowed it.
 

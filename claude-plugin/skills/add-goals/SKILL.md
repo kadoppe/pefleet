@@ -19,7 +19,7 @@ A worker gets only the text that you write. It does not know this conversation, 
 
 ## For this skill
 
-**If `STATE/orchestrator.md` exists, read all of it before you add a goal, and again after your context was compacted.** The person has written there the little that pefleet and the skills cannot know: what they have decided before, and the traps of this machine and this project. Workers do not get it. Put what one of them needs into its brief, and leave out what is private. Do not change the file.
+**If `STATE/orchestrator.md` exists, read all of it before you add a goal, and again after your context was compacted.** The person has written there the little that pefleet and the skills cannot know: what they have decided before, and the traps of this machine and this project. Workers do not get it. Put what one of them needs into its brief, and leave out what is private. Change the file only after a yes to the exact words.
 
 ## 1. Does it fit?
 

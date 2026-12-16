@@ -47,7 +47,7 @@ If you want to be asked each time, have the settings of your agent ask for `pefl
 
 Some things only this agent has to know, and neither pefleet nor its skills can know them. Write them into `$PEFLEET_HOME/orchestrator.md`, a text file of any form. Without it, nothing is different.
 
-The [skill](#skills-for-claude-code) `operate` reads it when the agent takes over the queue, and again after its context was compacted, and `add-goals` reads it before it adds a goal. pefleet never reads it and puts it into no request to a worker. It only says where the file is, in `pefleet check` and at the end of each `wait` of an agent.
+The [skill](#skills-for-claude-code) `operate` reads it when the agent takes over the queue, and again after its context was compacted, and `add-goals` reads it before it adds a goal. pefleet never reads it and puts it into no request to a worker. It only says where the file is, in `pefleet check` and when a [`wait`](#letting-an-agent-look-after-the-queue) of Claude Code ends.
 
 **Keep it short.** The agent reads all of it again after each compaction, and a short file costs little. So write down only what nothing else tells the agent:
 
@@ -58,9 +58,9 @@ The [skill](#skills-for-claude-code) `operate` reads it when the agent takes ove
 | Neither | What pefleet shows itself: the state of goals, what has happened, and what waits. And what is a rule for every queue, because the skills have those |
 
 - **It gives no permission.** With the skills, the agent takes answers, priorities and prohibitions from it, but approves, pushes or merges nothing because of it. Say that in the session. The reason is that a worker without permission checks could write into the file too.
-- **Only you write it.** The agent may propose a sentence.
+- **Nothing gets in without you.** The agent may propose a sentence, and changes the file only after your yes to the exact words.
 - **Put no secrets in it.** The agent sends what it reads to its model.
-- **A project cannot bring such a file,** because this agent may approve and push, and takes what is in there for your words. If you make it a link to a file of the repository, others can write it all the same.
+- **A project cannot bring such a file,** because this agent may approve and push, and takes what is in there for your words. If you make it a link to a file of the repository, or set `PEFLEET_HOME` to a directory that git tracks, others can write it all the same.
 
 ### Skills for Claude Code
 
