@@ -74,6 +74,9 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
         Mode::Write(held, field) => {
             let entry = held.entry();
             let title = match held.rejects {
+                true if entry.asks() => {
+                    format!("Your answer for the worker of {}", entry.name)
+                }
                 true => {
                     let back_to = text_of(&held.value["verdict"], "back_to");
                     format!("Send {} back to {back_to}. What has to change?", entry.name)
@@ -115,6 +118,9 @@ fn to_approve(entry: &Entry) -> String {
         next => format!("Next: {next}."),
     };
     match entry.value["card"].is_object() {
+        true if entry.asks() => {
+            format!("Take all recommendations for {name}{commit}? {next}")
+        }
         true => format!("Approve {name}{commit}? {next}"),
         false => format!("Nobody has looked at {name} for you. Approve it{commit}? {next}"),
     }

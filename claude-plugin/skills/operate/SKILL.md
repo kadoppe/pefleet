@@ -108,6 +108,7 @@ A gate with `only_if_asked` in its step in `queue.json` is there because the wor
 
 - Answer only what the text of the goal or an earlier decision of the person settles. Ask the person about everything else. **Good recommendations are no yes,** so never approve because of them.
 - If they take all recommendations, `approve`. If they answer anything else, `reject` with the answers under the same numbers: the worker puts them into its result and goes on. Where they say nothing, the recommendation counts.
+- What they answer in `pefleet inbox` goes to the worker without you, also a text.
 
 ### Reading a design
 

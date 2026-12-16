@@ -1144,6 +1144,62 @@ fn a_yes_opens_the_gate_and_a_no_sends_the_work_back_with_the_text() {
 }
 
 #[test]
+fn at_a_gate_for_questions_the_worker_gets_the_answer_with_what_it_has_asked() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name": "design", "prompt": "D"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "I"},
+        ]));
+        s.run("add search 'Include tags in the search' --steps-file steps.json");
+        s.behave("search", "working");
+        s.run("tick");
+        let ask = |s: &Scene, decide: &str| {
+            let card = json!({"title": "Which format?", "about": "A", "decide": decide, "recommend": "1: the new\n2: no",
+                "unsure": "U"});
+            write(&s.dir().join("card.json"), &card.to_string());
+            let tip = s.tip("pefleet/search");
+            s.run(&format!(
+                "card --goal search --commit {} card.json",
+                tip.trim()
+            ));
+            s.finish("search");
+        };
+        ask(s, "1. Old or new?\n2. Both?");
+        s.run("tick");
+        assert_eq!(s.step("search"), "2/3 decisions", "{}", s.log());
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("Your answer for the worker of search");
+        send_later(&mut view, "1: the old");
+        send_later(&mut view, "\r");
+        s.wait_until("the design goes back", || s.step("search") == "1/3 design");
+        let expected = "A person has answered what you asked.";
+        s.wait_until("the worker hears it", || {
+            s.last_request("search").contains(expected)
+        });
+        let request = s.last_request("search");
+        let answer = "- (from decisions) 1: the old\n\nThis is what was asked:\n\n> 1. Old or new?\n> 2. Both?\n\n\
+                      This was recommended:\n\n> 1: the new\n> 2: no\n";
+        assert!(request.contains(answer), "{request}");
+
+        ask(s, "1. Really?");
+        s.wait_until("it asks again", || s.step("search") == "2/3 decisions");
+        view.wait_until_it_shows("1. Really?");
+        let tip = s.tip("pefleet/search");
+        let question = format!(
+            "Take all recommendations for search at {}? Next: impl.",
+            &tip[..7]
+        );
+        say_yes(&mut view, &question);
+        s.wait_until("the code begins", || s.step("search") == "3/3 impl");
+    });
+}
+
+#[test]
 fn a_yes_is_only_for_the_work_that_was_shown() {
     play_on_one_terminal(|s| {
         s.repository();

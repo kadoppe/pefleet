@@ -546,11 +546,17 @@ fn add_verdict(
     let waiting = at.and_then(|at| gates.files.waiting(at));
     entry["keys"]["yes"] = (waiting.is_none() && not_yes.is_none()).into();
     entry["keys"]["no"] = (waiting.is_none() && not_no.is_none()).into();
+    let asks = goal.cur_step().is_some_and(|gate| gate.is_only_if_asked());
+    if asks {
+        // A text is the answer to what the worker asks, so it goes there, and not to an agent.
+        entry["keys"]["text"] = entry["keys"]["no"].clone();
+    }
     entry["commit"] = tip.into();
     entry["files"] = work.map(|work| work.files.as_str()).into();
     entry["verdict"] = json!({
         "home": gates.home,
         "gate": gate,
+        "asks": asks,
         "since": since,
         "next": goal.step(goal.step_idx() + 1).map(|step| step.name()),
         "back_to": back_to,
@@ -581,8 +587,12 @@ fn add_verdict(
 
 /// A yes or no at a gate as the view has it, like [`given`]
 pub fn given_at_gate(own: &Own) -> Value {
-    let answer = if own.approves { Kind::Yes } else { Kind::No };
-    json!({"answer": answer, "option": null, "text": own.feedback, "at": own.at, "via": ""})
+    let answer = match own.approves {
+        true => Kind::Yes,
+        false if own.answers => Kind::Text,
+        false => Kind::No,
+    };
+    json!({"answer": answer, "option": null, "text": own.text, "at": own.at, "via": ""})
 }
 
 /// An answer as the view has it. It remembers those that it has taken itself, and compares them with this.
