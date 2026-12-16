@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 description = "The rules of pefleet: what happens to a queue of goals"
 
+[lints]
+workspace = true
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 # People edit queue.json by hand, so the order of its keys stays as it is.

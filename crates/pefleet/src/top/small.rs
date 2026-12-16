@@ -584,7 +584,7 @@ fn flow(goals: &[&Value], begin: Row, width: usize, (lines, part): (usize, Part)
         if x + columns(&name) + number > width && !(is_last_line && x == indent) {
             if is_last_line {
                 let more = piece(x, format!("+{left}"), MID).choose(Choice::More(part));
-                rows.last_mut().unwrap().push(more);
+                rows.last_mut().expect("it begins with a row").push(more);
                 break;
             }
             rows.push(Vec::new());
@@ -592,7 +592,7 @@ fn flow(goals: &[&Value], begin: Row, width: usize, (lines, part): (usize, Part)
         }
         let name = piece(x, name, INK).choose(goal_choice(goal));
         x = name.end() + 2;
-        rows.last_mut().unwrap().push(name);
+        rows.last_mut().expect("it begins with a row").push(name);
         left -= 1;
     }
     rows

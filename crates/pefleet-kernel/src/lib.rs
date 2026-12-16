@@ -5,6 +5,10 @@
 //!
 //! `spec/` at the top of the repository describes the rules as data, and `tests/spec.rs` runs that.
 
+#![forbid(unsafe_code)]
+// Not in the tests, where a panic is the right end. `expect` is fine, because it says what was expected.
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 pub mod card_times;
 pub mod cards;
 pub mod compare;

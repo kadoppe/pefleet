@@ -1,0 +1,14 @@
+# The kernel only decides, so nothing in it looks at the disk. `std::fs` is for tests/parts/layers.rs of crates/pefleet,
+# and this is for what a `Path` can do by itself. A file here replaces the one at the top and does not add to it.
+disallowed-methods = [
+    { path = "std::path::Path::exists", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::try_exists", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::is_file", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::is_dir", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::is_symlink", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::metadata", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::symlink_metadata", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::canonicalize", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::read_dir", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+    { path = "std::path::Path::read_link", reason = "the kernel does not look at the disk: let the caller look it up and pass it in as a fact" },
+]
