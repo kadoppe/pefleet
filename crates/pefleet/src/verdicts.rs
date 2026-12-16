@@ -151,7 +151,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     });
     match settled {
         Ok(settled) => {
-            move_to(&claimed, dir, "applied", name);
+            let _ = fs::rename(&claimed, place_for(dir, "applied", name));
             engine.follow(settled)?;
         }
         // An errand has started after we looked, or git does not answer.
@@ -193,19 +193,21 @@ fn has_to_wait(engine: &Engine, file: &Path, name: &str) -> Chain<bool> {
     Ok(decision.is_err_and(|refusal| refusal.kind == Kind::Wait))
 }
 
+/// The reason is there before the answer is, so whoever finds the answer finds both, also if this process ends in
+/// between. The next round then takes the answer up again, and a reason without an answer says nothing to anybody.
 fn ignore(engine: &Engine, claimed: &Path, name: &str, why: &str) {
-    let moved = move_to(claimed, &engine.settings.verdicts, "ignored", name);
-    let _ = fs::write(format!("{}.reason", moved.display()), format!("{why}\n"));
+    let to = place_for(&engine.settings.verdicts, "ignored", name);
+    let _ = fs::write(format!("{}.reason", to.display()), format!("{why}\n"));
+    let _ = fs::rename(claimed, &to);
     engine.log(&format!("VERDICT ignored: {name} ({why})"));
 }
 
-fn move_to(claimed: &Path, dir: &Path, place: &str, name: &str) -> PathBuf {
+/// Where a file goes that is dealt with. The directory is there afterwards.
+fn place_for(dir: &Path, place: &str, name: &str) -> PathBuf {
     let time = local_time(now()).replace(['-', ':'], "").replace(' ', "-");
     let place = dir.join(place);
     let _ = fs::create_dir_all(&place);
-    let to = place.join(format!("{time}-{name}"));
-    let _ = fs::rename(claimed, &to);
-    to
+    place.join(format!("{time}-{name}"))
 }
 
 /// What a file says, still without the commit, or why it counts for nothing
@@ -371,7 +373,7 @@ impl Files<'_> {
     /// The latest answer for this stop that did not count
     pub fn ignored(&self, at: At) -> Option<(Own, Fate)> {
         let name = at.file();
-        // Before the name is the time, such as 20261215-140210, as `move_to` writes it.
+        // Before the name is the time, such as 20261215-140210, as `place_for` writes it.
         let is_it = |file: &&String| {
             let (time, of) = file.split_at_checked(16).unwrap_or_default();
             of == name && time.ends_with('-')

@@ -25,7 +25,7 @@ use pefleet::drivers::{
     Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
     StartError, Status, Terminal, Worker,
 };
-use pefleet::engine::{Engine, Failure, Fault};
+use pefleet::engine::{Engine, Failure, Fault, local_time, now};
 use pefleet::settings::{Given, Settings};
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
@@ -1430,6 +1430,50 @@ fn a_verdict_that_was_applied_before_its_process_ended_does_nothing_again() {
         // With the reason
         assert_eq!(files_in(&stage, "ignored").len(), 2);
     }
+}
+
+#[test]
+fn an_ignored_verdict_is_never_there_without_its_reason() {
+    let stage = Stage::new();
+    repository(&stage.dir.join("repo"));
+    let (engine, mut verdict) = at_a_gate(&stage);
+    verdict["gate"] = json!("again");
+    let file = stage.home().join("verdicts/v.json");
+    write(&file, &verdict.to_string());
+    let ignored = stage.home().join("verdicts/ignored");
+    std::fs::create_dir_all(&ignored).unwrap();
+    // Nobody reads from these pipes, so the round stops where it writes the reason, whichever second that is.
+    let pipes: Vec<PathBuf> = (0..60)
+        .map(|second| local_time(now() + second).replace(['-', ':'], ""))
+        .map(|time| ignored.join(format!("{}-v.json.reason", time.replace(' ', "-"))))
+        .collect();
+    let made = process::Command::new("mkfifo").args(&pipes).status();
+    assert!(made.unwrap().success());
+    let answers = || {
+        let names = std::fs::read_dir(&ignored).unwrap().flatten();
+        let names = names.map(|file| file.file_name().into_string().unwrap());
+        names
+            .filter(|name| name.ends_with(".json"))
+            .collect::<Vec<_>>()
+    };
+    let mut round = round(&stage);
+    let is_claimed = within(Duration::from_secs(20), || !file.exists());
+    assert!(is_claimed, "{}", log(&stage));
+    // It has no more to do than to get to the pipe.
+    sleep(Duration::from_secs(1));
+    assert!(round.try_wait().unwrap().is_none());
+    assert_eq!(answers(), [""; 0]);
+    round.kill().unwrap();
+    round.wait().unwrap();
+    for pipe in pipes {
+        std::fs::remove_file(pipe).unwrap();
+    }
+    engine.tick();
+    let [answer] = &answers()[..] else {
+        panic!("{}", log(&stage));
+    };
+    let reason = read(&ignored.join(format!("{answer}.reason")));
+    assert!(reason.contains("another gate"), "{reason}");
 }
 
 #[test]
