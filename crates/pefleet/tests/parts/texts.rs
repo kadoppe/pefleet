@@ -7,7 +7,6 @@ use crate::common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -1910,30 +1909,19 @@ fn a_worker_learns_where_else_its_goal_has_worked() {
         let (_, rest) = request.split_once("other branches: ")?;
         Some(rest.split_once(". ").unwrap().0.to_string())
     };
-    let goal = scene.goal(json!({"other_branches": ["one", "gone"]}));
+    // That of the goal itself is there only if a person has changed `branch` in the queue.
+    let goal = scene.goal(json!({"other_branches": ["one", "gone", "pefleet/a"]}));
     for name in ["one", "two"] {
         run_git(&scene.stage.dir.join("repo"), &["branch", name]);
     }
-    assert_eq!(told(&goal).as_deref(), Some("one"));
-    // A worker writes this file, so anything can be in it.
-    let segments = json!({"segments": [{"branch": "pefleet/a"}, {"branch": "two"}, {"branch": "one"}, {"branch": 1}, 2, {"branch": "x\ny"}]});
+    // Only the queue counts, and not what the worker of a split has written for the extensions.
+    let segments = json!({"segments": [{"branch": "one"}, {"branch": "two"}]});
     write(&file, &segments.to_string());
-    assert_eq!(told(&goal).as_deref(), Some("one, two"));
-    assert_eq!(told(&scene.goal(json!({"step": 2}))), None);
-    for broken in ["", "no json", "[]", r#"{"segments": 1}"#] {
-        write(&file, broken);
-        assert_eq!(told(&scene.goal(json!({}))), None);
-    }
-    // Nobody writes into it, so reading it would take for ever.
-    fs::remove_file(&file).unwrap();
-    assert!(
-        Command::new("mkfifo")
-            .arg(&file)
-            .status()
-            .unwrap()
-            .success()
-    );
     assert_eq!(told(&goal).as_deref(), Some("one"));
+    assert_eq!(told(&scene.goal(json!({}))), None);
+    // This step may be on any of them.
+    let stray = scene.goal(json!({"step": 2, "other_branches": ["one"]}));
+    assert_eq!(told(&stray), None);
 }
 
 #[test]

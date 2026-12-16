@@ -32,7 +32,8 @@ The compiler keeps the kernel apart, because it is a crate of its own that does 
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
 points outwards: [`crates/pefleet/tests/parts/layers.rs`](../crates/pefleet/tests/parts/layers.rs). Its table `LAYERS`
 says which module is in which layer, and divides them more finely than this page. A new module has to be
-added there. When the test fails, its message says what to do.
+added there. The test also notices Rust code that names a file which only requests and extensions know,
+such as `segments.json`. When the test fails, its message says what to do.
 
 ## The kernel
 
@@ -145,4 +146,3 @@ Do not take these as examples.
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
-- `files.rs` reads the branches in `segments.json`, a file that otherwise only the shipped requests and extensions know.

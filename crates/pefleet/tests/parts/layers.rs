@@ -8,6 +8,7 @@
 //! - In `crates/pefleet`, [`LAYERS`] has the rest. A module may use those in its own row and in the rows above.
 //! - Each file in `drivers/` that is in [`DRIVERS`] knows one tool, and nobody else knows the name of that tool.
 //!   `settings.rs` picks the driver. All others use it through a trait in `drivers/mod.rs`.
+//! - The [`FILES_OF_EXTENSIONS`] are between the requests and the extensions. No Rust code names one.
 //!
 //! When this fails, the message says what to do. The program does not follow these rules everywhere yet.
 //! [`NAMED`] and [`EXCEPTIONS`] have what is left, and are there to become shorter. If your change really needs
@@ -104,6 +105,10 @@ const HELPERS: &[&str] = &[
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
 const NAMES: &[&str] = &["claude", "herdr", "orca", "osascript", "rex", "tmux"];
 
+/// Files in the state of a goal whose form only requests and extensions know, so that a project can replace both. If
+/// a new extension that comes with pefleet has such a file, put it here.
+const FILES_OF_EXTENSIONS: &[&str] = &["prs.json", "segments.json"];
+
 /// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. But `Path::exists`
 /// and the like look at the disk, and only a review can see that.
 const OUTSIDE: &[&str] = &["env", "fs", "io", "net", "process", "thread", "time"];
@@ -167,6 +172,7 @@ fn check(
     let mut needed = BTreeSet::new();
     for (file, text) in files {
         let text = code(text);
+        check_files(file, &text, &mut problems);
         if let Some(inside) = file.strip_prefix(PROGRAM) {
             if ["lib.rs", "main.rs"].contains(&inside) {
                 continue;
@@ -206,6 +212,19 @@ fn check(
         }
     }
     problems
+}
+
+/// Does the file leave those of the extensions alone?
+fn check_files(file: &str, text: &str, problems: &mut Vec<String>) {
+    for (line, n) in text.lines().zip(1..) {
+        for name in FILES_OF_EXTENSIONS {
+            if line.contains(name) {
+                problems.push(format!(
+                    "{file}:{n} names `{name}`. Only requests and extensions know this file, so that a project can have others in their place. Use what the queue knows, or let an extension read the file and answer."
+                ));
+            }
+        }
+    }
 }
 
 /// Does this part of the kernel only decide?
@@ -659,6 +678,22 @@ fn only_a_driver_knows_the_name_of_its_tool() {
         &check(&[], &[(file, 1)], &[]),
         &["fewer", "Remove its line"],
     );
+}
+
+#[test]
+fn no_rust_code_knows_the_files_of_extensions() {
+    for file in [
+        "crates/pefleet-kernel/src/rules.rs",
+        "crates/pefleet/src/files.rs",
+        "crates/pefleet/src/main.rs",
+        "crates/pefleet/src/drivers/worktree.rs",
+    ] {
+        for name in FILES_OF_EXTENSIONS {
+            let text = format!("\nlet path = dir.join(\"{name}\");");
+            assert_told(&told(file, &text), &[&format!("{file}:2"), name]);
+        }
+        assert!(told(file, "// Like segments.json").is_empty());
+    }
 }
 
 #[test]

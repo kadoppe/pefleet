@@ -491,8 +491,8 @@ is touched.
 The same goes for a worktree on another branch, with one exception. A step that may end on another
 branch can leave the worktree there, and then a person sends the goal back to a step that may not.
 That is no accident, and nobody has to look at it. So the queue records on which branches the goal
-has ended a step, and the worker of a split names its branches in `segments.json`. From one of
-these, pefleet switches back by itself if everything is committed, because then nothing can get lost.
+has ended a step. From one of these, pefleet switches back by itself if everything is committed,
+because then nothing can get lost.
 Any other branch may belong to a person who works there, so the goal is parked.
 
 Once there is a record of the worktree, the record counts and not the location that follows from the

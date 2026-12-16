@@ -30,7 +30,16 @@ A step with [`any_branch`](PIPELINES.md#steps-and-gates), such as `split`, can l
 - **If the worker is still there,** its request says to switch back first.
 - **If a new worker has to start,** pefleet switches the worktree back before that. The log says so, and the request names the other branches of the goal. Nothing on them changes.
 
-pefleet switches only if nothing is uncommitted, and only from a branch that the goal is known to have worked on: one on which such a step or an errand has ended, or one that `segments.json` names. Otherwise the goal is parked, and the worktree stays as it is. The reason says what is in the way, such as uncommitted changes, a detached HEAD, another worktree that uses the branch of the goal, or a branch that somebody else may have checked out there. Put that right and use `pefleet continue`. [After a split](PIPELINES.md#a-split-goal-that-goes-back) says what becomes of the segments.
+pefleet switches only if nothing is uncommitted, and only from a branch that the goal is known to have worked on: one on which such a step or an errand has ended. Otherwise the goal is parked, and the worktree stays as it is. The reason says what is in the way, such as uncommitted changes, a detached HEAD, another worktree that uses the branch of the goal, or a branch that somebody else may have checked out there. Put that right and use `pefleet continue`. [After a split](PIPELINES.md#a-split-goal-that-goes-back) says what becomes of the segments.
+
+**If the reason says that no step of the goal is known to have ended there,** the branch may still be one of the goal. pefleet writes these branches down since 0.13.0, in `other_branches`, so it does not know those of a goal that was split before. Nor does it know a segment on which the worker has stopped before its step ended. See that nobody else uses the worktree and that everything in it is committed, and switch it yourself:
+
+```bash
+git -C <worktree> switch <branch of the goal>
+pefleet continue <goal ID>
+```
+
+The request does not name such a branch among the others of the goal. The shipped `impl.md` tells the worker to look into `segments.json`, which has all segments. If yours does not, name the branch in a text for `continue`.
 
 ### Cleaning up
 

@@ -1108,28 +1108,60 @@ fn branch_of(s: &Scene) -> String {
 #[test]
 fn a_split_goal_that_is_sent_back_goes_on_on_its_own_branch() {
     play_on_one_terminal(|s| {
-        // The queue knows the first one, because the step has ended there. The other one is only in segments.json.
         split_and_left_on(s, "pefleet/a-1");
         assert_eq!(s.goal("a")["other_branches"], json!(["pefleet/a-1"]));
-        s.git(&format!(
-            "-C {} switch -q pefleet/a-2",
-            s.worktree("a").display()
-        ));
-        let segment = s.tip("pefleet/a-2");
+        let segment = s.tip("pefleet/a-1");
         s.behave("a", "working");
         s.run("reject a 'Not yet' --to impl");
         s.run("tick");
         assert_eq!(s.status("a"), "running", "{}", s.goal("a")["park_reason"]);
         assert_eq!(branch_of(s), "pefleet/a");
-        assert_eq!(s.tip("pefleet/a-2"), segment);
-        assert!(s.log().contains("switched back from pefleet/a-2"));
+        assert_eq!(s.tip("pefleet/a-1"), segment);
+        assert!(s.log().contains("switched back from pefleet/a-1"));
         let request = s.last_request("a");
         assert!(
-            request.contains("other branches: pefleet/a-1, pefleet/a-2. The worktree is back"),
+            request.contains("other branches: pefleet/a-1. The worktree is back"),
             "{request}"
         );
         assert!(!request.contains("switch back to"), "{request}");
     });
+}
+
+/// It was split before pefleet wrote down where a step has ended, or the worker has stopped on a branch on which none has.
+#[test]
+fn a_split_goal_on_a_branch_that_the_queue_does_not_know_waits_for_a_person() {
+    for (on, known) in [
+        ("pefleet/a-1", json!(null)),
+        ("pefleet/a-2", json!(["pefleet/a-1"])),
+    ] {
+        play_on_one_terminal(|s| {
+            split_and_left_on(s, on);
+            s.edit("a", "other_branches", known.clone());
+            s.run("reject a 'Not yet' --to impl");
+            s.run("tick");
+            assert_eq!(s.status("a"), "park");
+            let reason = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+            for part in [
+                on,
+                "No step of the goal is known to have ended there",
+                "switch it to pefleet/a,",
+                "then use continue",
+            ] {
+                assert!(reason.contains(part), "no {part:?} in: {reason}");
+            }
+            assert_eq!(branch_of(s), on);
+
+            // What the reason says is enough.
+            let place = s.worktree("a");
+            s.git(&format!("-C {} switch -q pefleet/a", place.display()));
+            s.behave("a", "working");
+            s.run("continue a");
+            s.run("tick");
+            assert_eq!(s.status("a"), "running", "{}", s.goal("a")["park_reason"]);
+            assert_eq!(branch_of(s), "pefleet/a");
+            assert!(s.last_request("a").contains("Not yet"));
+        });
+    }
 }
 
 #[test]
