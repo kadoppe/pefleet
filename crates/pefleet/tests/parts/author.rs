@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 /// A repository `repo` on the branch `fix`, which is one commit ahead of main. There is no directory for the state.
 fn scene() -> Stage {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     run_git(&repo, &["switch", "-q", "-c", "fix"]);

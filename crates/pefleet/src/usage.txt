@@ -44,7 +44,7 @@ Usage: pefleet <command> [arguments]
                            gate, parked, watched or waiting to be merged keep it waiting
   run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
-  continue <id> [text]     resume a parked goal at the step where it stopped
+  continue <id> [text]     resume a parked goal at the step where it stopped, or one at a usage limit before its end
   approve <id> [--tell TEXT]
                            approve the gate a goal is waiting at and move on (not during an errand). The worker gets
                            the text with its next step. Refused if no step for a worker follows
@@ -95,6 +95,9 @@ Usage: pefleet <command> [arguments]
   card --close <name> [--say TEXT] | --close --goal ID [--say TEXT]
                            take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
                            shows the person for a day what came of their answer
+  card --ask ID | --ask --all
+                           have the worker of a goal at a gate write the card that is missing there, or those of all
+                           such goals. Needs a daemon. At most PEFLEET_MAX_ERRANDS workers write at the same time
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
@@ -142,3 +145,6 @@ State lives in .pefleet at the top of the main checkout, from wherever in the re
 For another place: git config pefleet.home PATH, or PEFLEET_HOME in the environment. Outside of a repository
 it is ./.pefleet. `check` says which one is used. Settings come from pefleet.conf there, or from PEFLEET_*
 environment variables.
+
+To try something away from your queues, set PEFLEET_SANDBOX to a directory. The queue, the list of queues, cards and
+notifications are in there then, and pefleet refuses what leads out of it.

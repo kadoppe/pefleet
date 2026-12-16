@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::problems::unknown_keys;
-use pefleet_kernel::{Kind, Queue, Refusal};
+use pefleet_kernel::{Event, Kind, Queue, Refusal};
 use serde_json::Value;
 
 use crate::chain::{Chain, Halt};
@@ -59,6 +59,17 @@ pub fn need_queue(engine: &Engine) -> Done {
         return Ok(());
     }
     told(no_queue(&engine.settings))
+}
+
+/// In a sandbox, nobody gets a worker in their real terminal only because that is the default.
+pub fn need_named_terminal(settings: &Settings) -> Done {
+    if settings.sandbox().is_none() || settings.is_terminal_named {
+        return Ok(());
+    }
+    told(format!(
+        "in a sandbox, name the terminal for the workers: PEFLEET_BACKEND={}. It is the real one unless you also name a stand-in",
+        terminals::names("|")
+    ))
 }
 
 pub fn no_queue(settings: &Settings) -> String {
@@ -388,4 +399,10 @@ pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> 
 
 pub fn separated(names: &str) -> Vec<&str> {
     names.split(',').filter(|name| !name.is_empty()).collect()
+}
+
+/// Change the queue, and do what follows from it.
+pub fn change(engine: &Engine, event: &Event) -> Done {
+    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
+    finish(engine, engine.follow(settled)).map(drop)
 }

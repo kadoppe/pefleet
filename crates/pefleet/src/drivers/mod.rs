@@ -732,6 +732,11 @@ pub trait Harness: Send + Sync {
     /// is unclear. What a subagent waits for does not count.
     fn awaits_model(&self, session: &Path) -> bool;
 
+    /// What the model has said last to this session. `None` if nobody can tell. What a subagent was told does not count.
+    fn said(&self, _session: &Path) -> Option<Said> {
+        None
+    }
+
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
 
@@ -767,6 +772,20 @@ pub trait Harness: Send + Sync {
 
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
+}
+
+/// What the model of an agent has said last. The times are in seconds since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    Answer {
+        at: i64,
+    },
+    /// Nothing, because a usage limit is reached, and nobody has asked again since.
+    Limit {
+        at: i64,
+        /// When it ends, if the agent says so
+        until: Option<i64>,
+    },
 }
 
 /// A message, a call or a result in the records of an agent. One record can have several of them.

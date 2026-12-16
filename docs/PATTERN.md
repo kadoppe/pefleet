@@ -1025,6 +1025,27 @@ The format of these records is not promised either. Without them, or if anything
 request, the normal rule applies. There is one exception: some versions write a prompt after the
 request that it belongs to, but with an earlier time.
 
+### A usage limit is not a stall
+
+A worker whose model refuses to answer because a limit is used up is idle and silent, too. In one night, four goals
+met a weekly limit. Each got a nudge, met the limit again and was parked, and each free slot went to the next goal,
+which did the same.
+
+**That a limit holds is not stored by itself.** It follows from the goals whose workers have met it and have had no
+answer since. So it ends when the first of them gets one, also if that is days before the time that the agent named,
+which has happened. And if the last of these goals is parked, reset or removed, nothing is left behind that would hold
+up the others: the next start is the try.
+
+**The goal stays `running` and keeps its slot.** Nothing else could use it, because a new worker would meet the same
+limit. Its request is in the session, so a short message is enough to go on.
+
+**A round does not start others in the moment in which it lets the first ones go on.** Until one has an answer, nobody
+knows whether the limit is over, so goals that try count as goals at the limit.
+
+**What the driver reports is a fact: the model has answered, or it has not, until when.** The format of the record stays
+in the driver, and so do the names of the limits. The kernel does not know which of them are for one model only. It
+takes goals with the same program and arguments for one kind.
+
 ### A dialog is not a stall
 
 A worker that stopped at an approval or a settings dialog writes nothing to the transcript either.
@@ -1702,6 +1723,34 @@ view takes none in a terminal that an agent has opened, and it says which answer
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
 
+### Trying something apart from the real queues
+
+Queues of one person share a list, cards and notifications, because the person has one view for all of them. So a
+queue that somebody has made only to try something would be in that view too, and the trial would see the real cards.
+An agent that tests pefleet does this all day.
+
+`PEFLEET_SANDBOX` names a directory that holds all of it. It is a variable and not an option, because the daemon,
+checks and setup commands inherit it. One call without the option would be enough to reach the real queues.
+
+pefleet does not guess that a queue is a trial. For a guess, there is only a `PEFLEET_HOME` that the list does not
+know, and a real queue looks the same before the first start of its daemon. A wrong guess hides a goal that waits for
+the person.
+
+For the same reason, what leads out of the sandbox is refused and not bent into it, and an empty value is refused too:
+it is what a shell gives for a misspelled name. A warning would come too late, because the file is written by then.
+
+`init` marks the queue of a sandbox. A queue without the mark is refused, because the directory that somebody names can
+be that of a real project, and a copy of a real queue has goals whose worktrees and branches are the real ones. Where
+the goals are is looked at each time the queue is read, and not only when one starts: cleaning up deletes more than
+starting does.
+
+It is no protection, and workers do not even get the variable. Only the command for their card names it. A terminal cannot be put into a directory either, so a
+sandbox has no default for it, and somebody has to name one.
+
+Outside of a sandbox, a view still runs the `pefleet.conf` of every queue that it shows. That file says where the queue
+is, who waits for whom and how to look at a worker. If the daemon wrote these values down instead, they would be missing
+from an older daemon and wrong after a change.
+
 ### Gates that take a minute
 
 A person who is asked for twenty things begins with the one that is first, and the short ones among them wait as long
@@ -1834,6 +1883,20 @@ The errand is open before the worker starts, with its key, and the goal does not
 crash in the middle, the next daemon finds an errand that has failed, and not a goal in a state of its own. The new worker does not take up
 the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
 damage it. The session can also be the reason why the worker ended.
+
+**A person can ask for an errand too: for the card that a goal at its gate does not have.** The worker knows the work best,
+and is idle. It is the same record, with the same token, declaration, nudge and timeout, but it changes nothing, and that decides the rest:
+
+- It needs no resources, no watchers and no checks, and leaves the warnings and the time of arrival at the gate alone. It is complete
+  when there is a card about the work as it is now.
+- Uncommitted changes do not count. They can be those of the person, and a worker that heard of them would commit them or take them back.
+- Nobody can hold a worker back from a commit. So the errand keeps the commit at which it began, and the person hears if the branch
+  has moved. The yes is refused meanwhile, as in every errand.
+- The command only notes the wish, and the rounds send the errand. So there is one place that sends, the limit holds for many wishes
+  too, and one that waits survives a crash. The wish is for this stop: it goes with the gate, or once somebody has written a card.
+- Nothing asks by itself, and a failure is not tried again by itself. A card costs the tokens for reading the work, and only
+  the person knows whether they need it.
+- A worker does not replace the card of somebody who has looked at its work.
 
 ### Who has the next move
 

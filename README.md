@@ -26,7 +26,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 
 ## Before you run it
 
-**Agents run with whatever permissions you configure.** pefleet adds no sandbox. A worktree keeps goals out of each other's files, but it does not restrict what an agent can do on your machine.
+**Agents run with whatever permissions you configure.** pefleet does not confine them. A worktree keeps goals out of each other's files, but it does not restrict what an agent can do on your machine.
 
 **pefleet never answers a permission dialog.** When an agent asks for an approval, a folder trust confirmation or an answer, pefleet notifies you and leaves the dialog to you. If nobody answers, the goal is [parked](docs/OPERATING.md#a-worker-at-a-dialog). Work that should run unattended has to be allowed in the agent's own settings beforehand.
 
