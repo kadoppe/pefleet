@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helper of github/comments and github/answers: the card about one thread of comments, and what is done after the answer.
+# Helper: for github/comments and github/answers, the card about one thread of comments, and what is done after the answer.
 # Only this program posts anything, and only what the person has read in the card.
 # pefleet-needs: jq gh pefleet>=0.14
 # pefleet-changes: asks a person about comments, answers them on GitHub, and asks for another review

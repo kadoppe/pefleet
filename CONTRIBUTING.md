@@ -66,7 +66,7 @@ PEFLEET_BEFORE=/path/to/pefleet-0.10.0-aarch64-apple-darwin/pefleet \
 
 The older program meets the stand-ins of today, and until `s.update()` a test can use only what 0.10.0 has. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal, but only for that older release. If 0.10.0 cannot work with the stand-ins at all any more, put the oldest release that can into the job `update` in `ci.yml`, and say why there.
 
-`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
+`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/fake-cards`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
 
 `tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up. If a busy machine makes tests fail, `cargo test` is the calmer way.
 
@@ -333,6 +333,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-orca              stand-in for the orca CLI and the shells in its terminals
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
+tests/fake-cards             stand-in for `pefleet card`, as the scripts in extensions/ call it
 tests/fake-crit              stand-in for crit, the review tool of examples/crit-adapter.sh
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system

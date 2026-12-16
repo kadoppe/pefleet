@@ -1872,6 +1872,17 @@ before the rest is known.
 The worker gets the names and links of the failed checks, and not the logs. Strangers can write into
 logs and descriptions, and what a watcher prints is an instruction.
 
+Comments are different, because their text is the whole point. So the worker gets it, but only in a file, only from
+people whom the person has listed by ID, and with the request to propose and not to obey. A proposal is a card, and
+the person decides about each thread. Only then is something changed, and only a script posts, word by word what was on the
+card. It compares the card with its own file first, because a worker could have written to either. This avoids
+accidents and is no lock: the worker has the login of the person.
+
+Whether a comment is dealt with is not in a list of pefleet's, but on GitHub, as a 👀 of the person. They can set it
+or take it away by hand, the reviewer sees it, and no second record can differ from it. The reply goes out before the 👀.
+A crash in between leaves a reply without its mark, and the last line of the reply says which decision it belongs to, so
+it is found and not posted again. The other way round, a comment could be lost without a word.
+
 A request that cannot be sent yet, because a resource is taken, is thrown away. By the time there is
 room, the problem may be gone or another one. The watcher is asked again instead.
 
@@ -2248,8 +2259,8 @@ gates. It does not do the following.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
   it.
-- **Watching anything but conflicts and CI on GitHub.** The watchers that come with it look at these
-  two. Review comments and other services need a watcher of your own.
+- **Watching anything but pull requests on GitHub.** The watchers that come with it look at conflicts, CI and
+  comments there. Other services need a watcher of your own.
 - **A limit on errands.** The key keeps a goal from getting two errands for the same problem. A worker
   whose fixes never work makes a new problem with every push, and gets an errand for each.
 - **Splitting up work.** There is no way to have an agent propose goals from a large request and
