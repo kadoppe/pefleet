@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check for watch_checks: what the worker has made of an errand from github/comments. Put it before github/pr, which would
+# Check: for watch_checks, what the worker has made of an errand from github/comments. Put it before github/pr, which would
 # tell a worker that should only propose to push its commits.
 # pefleet-needs: jq gh pefleet>=0.14
 # pefleet-changes: asks a person about comments, answers them on GitHub, and asks for another review
