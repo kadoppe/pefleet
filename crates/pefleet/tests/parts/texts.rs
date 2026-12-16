@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::slice;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -2295,7 +2296,7 @@ fn the_file_for_notes_is_allowed_under_its_real_name_too() {
     let files = |scene: &Scene| scene.ask(&goal, |requests, goal| requests.notes_files(goal));
     scene.settings.home = home.clone();
     let real = home.join("goals/a/notes.md");
-    assert_eq!(files(&scene), [real.clone()]);
+    assert_eq!(files(&scene), slice::from_ref(&real));
     let link = scene.stage.dir.join("link");
     symlink(&home, &link).unwrap();
     scene.settings.home = link.clone();
