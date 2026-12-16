@@ -1575,6 +1575,28 @@ not widen any permission. But the feedback of a rejection ends up in the prompt 
 anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
 feedback.
 
+### Why decisions are cards with an answer
+
+With several agents side by side, the work soon waits for the person more than for the agents. A list of what waits
+says where to look, but not what to decide. If the person has to find that out from a terminal or a diff each time,
+the list only makes the queue in front of them visible. So the agent does that part: it writes a card with a fixed
+set of texts, and the person reads the same things in the same order for every project.
+
+The answer has a fixed form too: yes, no, one of the options, or a text. It belongs to one card, so whoever reads it
+need not guess which question it was for. A yes or no at a gate is a verdict that the orchestrator applies itself.
+Every other answer is for an agent, because a program cannot know what follows from it.
+
+Work can change between reading and answering. A yes given in the view therefore counts only for the commit that was
+shown, and for the files that the last step had to write. For an answer that an agent reads, pefleet cannot refuse
+anything, but it says whether the work is still the same, if it can tell. The command `approve` compares nothing: it
+approves the goal as it is.
+
+An answer does not prove that the work is right. The person may have read only the card, and the first card is
+from the worker, about its own work. It does not prove who gave it either, because workers run as the same user. The
+checks and the diff are still needed, and a lock has to be where the worker has no login.
+
+The next section has the details. "Receiving verdicts from outside" describes the verdicts.
+
 ### Saying what a person has to decide
 
 A person who looks after several projects does not read along. When a goal reaches a gate, they have forgotten
