@@ -46,7 +46,30 @@ fn arguments_of_the_goal_come_last() {
     let spec = claude(Path::new("/")).launch(Some(" --model  opus"), &[]);
     let args = ["--verbose", "--model", "opus"].map(String::from).into();
     let kind = "claude".into();
-    assert_eq!(spec, LaunchSpec { kind, args });
+    let settings = spec.settings.clone();
+    let expected = LaunchSpec {
+        kind,
+        args,
+        settings,
+    };
+    assert_eq!(spec, expected);
+}
+
+/// The variable goes before the setting, also if the person has it in the shell. Nobody knows what a second `--settings`
+/// does to theirs.
+#[test]
+fn claude_code_proposes_no_request_to_a_worker() {
+    let mut agent = claude(Path::new("/"));
+    let off = json!({"env": {"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}});
+    assert_eq!(agent.launch(Some("--model opus"), &[]).settings, Some(off));
+    for own in ["--settings mine.json", "--settings=mine.json"] {
+        assert_eq!(agent.launch(Some(own), &[]).settings, None, "{own}");
+    }
+    agent.args = "--settings mine.json".into();
+    assert_eq!(agent.launch(None, &[]).settings, None);
+    agent.args = String::new();
+    agent.kind = "other".into();
+    assert_eq!(agent.launch(None, &[]).settings, None);
 }
 
 #[test]
