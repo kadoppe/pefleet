@@ -41,10 +41,10 @@ Usage: pefleet <command> [arguments]
   issues [--json]          show the open issues that are accepted, and those that goals were made from. Changes
                            nothing, here or at the tracker. Needs PEFLEET_TRACKER
   preview <id> [--step STEP]
-                           show the request that the worker of a goal would get, and whose words each part is: those
-                           of the goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about
-                           the current step, or at a gate the next one. For a gate, it shows what its first watcher
-                           would send
+                           show the request with which a step begins, and whose words each part is: those of the
+                           goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about the
+                           current step, or at a gate the next one. For a gate, it shows what its first watcher
+                           would send. A worker that has the step already gets less with `continue`
   preview --pipeline NAME [--step STEP]
                            the same for a goal that would be added here with this pipeline. Without --step, it is
                            about its first step
