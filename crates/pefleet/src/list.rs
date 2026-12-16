@@ -38,6 +38,7 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         row
     };
     let head = with_theme(HEAD.map(String::from), "THEME");
+    let queue = &facts::to_show(settings, queue);
     // Asked for all goals at once, because git is
     let over = match settings.tidy {
         true => tidy::notes(settings, queue, now),
@@ -509,7 +510,10 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
         notes.extend(goal.usage_limit().map(|limit| limit.in_words(now)));
     }
     notes.extend(found_by_watchers(settings, queue, goal));
-    if !goal.has_errand() {
+    let is_done = matches!(goal.status(), Status::Done { .. });
+    if is_done && !goal.has_errand() && !facts::has_dir(settings, goal) {
+        notes.push("not watched, because its directory is gone".into());
+    } else if !goal.has_errand() {
         match facts::presence(settings, goal) {
             Presence::Alive { .. } => {}
             Presence::Gone => {

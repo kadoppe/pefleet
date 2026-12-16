@@ -78,7 +78,7 @@ fn waiting() -> Value {
 
 fn gate(id: &str, gate: Value, more: Value) -> Value {
     let mut goal = json!({
-        "id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": now() - 11_550, "workdir": "/w",
+        "id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": now() - 11_550, "workdir": "/",
         "pane": format!("block:{id}"), "branch": format!("pefleet/{id}"),
         "steps": [{"name": "work", "prompt": "x", "resources": ["r"]}, {"name": "review", "type": "gate"}]
     });

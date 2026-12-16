@@ -148,7 +148,7 @@ A wish that waits for room, or for another errand, loses its `tried_at`.
 | `damaged` | A key of a goal has a value of the wrong type, or two goals have the same ID. An answer about something that has happened has to be kept until that is repaired | `text` |
 | `wait` | Not now. The verdict has to be tried again later | `text` |
 | `stale` | The goal has moved on | `text` in some cases |
-| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `asks`, `arrival`, or `{"check": 1}` for the second check |
+| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `dir`, `asks`, `arrival`, or `{"check": 1}` for the second check |
 
 ## `states.json`
 

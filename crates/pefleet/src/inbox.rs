@@ -184,6 +184,7 @@ impl Watcher {
                 )
             }
             Ok(queue) => {
+                let queue = &facts::to_show(settings, queue);
                 let cards = own.iter().filter_map(|card| {
                     let goal = card.goal.as_deref()?;
                     Some((goal, card))

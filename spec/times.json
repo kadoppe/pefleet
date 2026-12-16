@@ -539,7 +539,7 @@
       "waited": false,
       "answer": "fix",
       "message": "k1\nfix it",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t9",
       "sender": 7
     },
@@ -820,7 +820,7 @@
       "waited": false,
       "answer": "fix",
       "message": "k1\nfix it",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t9",
       "sender": 7
     },
@@ -1573,7 +1573,7 @@
       "waited": false,
       "answer": "fix",
       "message": "k2\nfix it",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t9",
       "sender": 7
     },

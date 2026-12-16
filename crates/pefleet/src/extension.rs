@@ -107,7 +107,7 @@ fn work(
     if let Some(needs) = lacks(settings, &path) {
         return Err(needs);
     }
-    let dir = dir(settings, goal);
+    let dir = facts::dir(settings, goal);
     Ok(Work {
         name,
         home: settings.home.clone(),
@@ -207,15 +207,6 @@ pub fn ask_once(
         err: said,
         name,
     })
-}
-
-/// Where the extensions of a goal run
-pub fn dir(settings: &Settings, goal: &Goal) -> PathBuf {
-    let here = Value::from(".");
-    let dir = alt(goal.get("worktree"), goal.get("workdir"));
-    settings
-        .cwd
-        .join(text(alt(alt(dir, goal.get("cwd")), &here)))
 }
 
 /// What has become of a run

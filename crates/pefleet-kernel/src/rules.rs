@@ -731,6 +731,16 @@ impl Goal {
         self.forget_card();
     }
 
+    pub(crate) fn is_done_with_words(&self) -> bool {
+        let is_done = matches!(self.status(), Status::Done { .. });
+        is_done && !(self.get("watching").is_null() && self.get("errand_wait").is_null())
+    }
+
+    /// Forget what the watchers have said.
+    pub(crate) fn forget_words(&mut self) {
+        self.del(&["watching", "errand_wait"]);
+    }
+
     /// Nobody needs a card for this stop any more.
     pub(crate) fn forget_card(&mut self) {
         self.del(&["card_wish", "card_failed"]);
@@ -921,17 +931,30 @@ impl Queue {
             .collect()
     }
 
-    /// Is it time to run the watchers? An errand that could not start is looked at again as soon as it can.
+    /// The same queue for whoever shows it, without what watchers have said about done goals whose directory is gone: nothing
+    /// can be done about that any more. The next look takes it out for good, but perhaps no daemon runs.
+    pub fn without_lost_words(&self, is_there: impl Fn(&Goal) -> bool) -> Queue {
+        let mut queue = self.clone();
+        for goal in &mut queue.goals {
+            if goal.is_done_with_words() && !is_there(goal) {
+                goal.forget_words();
+            }
+        }
+        queue
+    }
+
+    /// Is it time to look after a goal that is watched, or at a gate? An errand that could not start is looked at again as
+    /// soon as it can.
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
             && !goal.asks_conditions()
-            && !goal.watchers().is_empty()
+            && (!goal.watchers().is_empty() || matches!(goal.status(), Status::Gate { .. }))
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
                     && self.errand_blockers(goal, config).is_empty()))
     }
 
-    /// The goals whose watchers are due, the one that has waited longest first
+    /// The goals that are due for a look, the one that has waited longest first
     pub fn watch_order(&self, config: &Config, now: Time) -> Vec<&str> {
         let due = |g: &&Goal| self.look_due(g, config, now);
         let mut goals: Vec<&Goal> = self.goals().iter().filter(due).collect();

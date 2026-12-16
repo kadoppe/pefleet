@@ -1240,6 +1240,7 @@ impl Player {
                 facts.commit = Some(if asks { moved } else { "c0ffee".into() });
             }
             Need::Head => facts.head = Some("c0ffee".into()),
+            Need::Dir => facts.dir = Some(self.good || self.rng.chance(90)),
             Need::Asks => {
                 // After checks, it is asked twice, and the goal goes on only if it is nothing both times.
                 let asks = [Asks::Nothing, Asks::Nothing, Asks::Card, Asks::Unsaid];

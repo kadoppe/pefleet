@@ -196,8 +196,9 @@ fn rows(workdir: &str) -> Vec<Row> {
 #[test]
 fn each_view_words_the_answer_of_the_kernel() {
     let stage = Stage::new();
-    let workdir = stage.dir.join("w").display().to_string();
-    let rows = rows(&workdir);
+    let workdir = stage.dir.join("w");
+    std::fs::create_dir(&workdir).unwrap();
+    let rows = rows(&workdir.display().to_string());
     let goals = rows.iter().map(|row| {
         let mut goal = json!({"id": row.id, "prompt": "x", "step": 1, "started_at": 5, "steps": [
             {"name": "impl", "prompt": "x"},

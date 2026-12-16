@@ -5,8 +5,9 @@ use super::{Done, Work, stale};
 use crate::effect::{Effect, Need, Refusal, What};
 use crate::event::{Answer, Facts, Worker};
 use crate::json::{Map, get, items};
-use crate::queue::{Stamp, object_at};
-use crate::text::brief;
+use crate::queue::{Goal, Stamp, object_at};
+use crate::status::Status;
+use crate::text::{brief, quoted};
 use serde_json::{Value, json};
 
 /// An answer of a watcher, and what is needed to send its errand
@@ -86,9 +87,13 @@ impl Work<'_> {
         self.unmoved(id, seen)?;
         let goal = self.goal(id);
         let due = self.queue.look_due(goal, self.config, self.now);
-        if !due || self.taker(id, facts)? == Taker::Nobody {
+        if !due || !self.has_dir(id, facts)? || self.goal(id).watchers().is_empty() {
             return Ok(());
         }
+        if self.taker(id, facts)? == Taker::Nobody {
+            return Ok(());
+        }
+        let goal = self.goal(id);
         let waited = *goal.get("errand_wait") == true;
         let now = self.now;
         // Of two processes, only one gets to look.
@@ -98,6 +103,39 @@ impl Work<'_> {
         });
         self.run_watcher(id, 0, waited);
         Ok(())
+    }
+
+    /// Is the directory there in which the watchers run? Without it, they could only say that they are broken. At a gate, a
+    /// person hears once what is missing. At a done goal, nothing is left to do, also about what was found before.
+    fn has_dir(&mut self, id: &str, facts: &Facts) -> Result<bool, Refusal> {
+        let is_there = facts.dir.ok_or(Refusal::need(Need::Dir))?;
+        let goal = self.goal(id);
+        let told = !get(goal.get("watching"), DIR).is_null();
+        if is_there {
+            if told {
+                self.update(id, |g| g.del_in("watching", DIR));
+                self.log(format!("INFO {id}: its directory is back"));
+            }
+        } else if matches!(goal.status(), Status::Done { .. }) {
+            if goal.is_done_with_words() {
+                self.update(id, Goal::forget_words);
+                self.log(format!(
+                    "INFO {id}: not watched any more, because its directory is gone"
+                ));
+            }
+        } else if !told {
+            let text = without_dir(goal);
+            self.update(id, |g| {
+                g.object("watching")
+                    .insert(DIR.into(), json!({"note": text}));
+            });
+            self.log(format!("WATCH {id}: {DIR}: {text}"));
+            self.notify(
+                format!("pefleet: {id} needs a person"),
+                format!("{DIR}: {text}"),
+            );
+        }
+        Ok(is_there)
     }
 
     fn run_watcher(&mut self, id: &str, index: usize, waited: bool) {
@@ -119,9 +157,13 @@ impl Work<'_> {
         if goal.has_errand() || goal.watchers().get(index).is_none_or(|w| w != name) {
             return Err(stale(id));
         }
+        // The directory may have gone while the watcher ran.
+        if !self.has_dir(id, turn.facts)? {
+            return Ok(());
+        }
         match answer {
             Answer::Fine => {
-                if !get(goal.get("watching"), name).is_null() {
+                if !get(self.goal(id).get("watching"), name).is_null() {
                     self.update(id, |g| g.del_in("watching", name));
                 }
             }
@@ -233,14 +275,21 @@ impl Work<'_> {
         };
         let text = brief(message);
         let told = get(get(self.goal(id).get("watching"), name), "told").clone();
-        if items(&told).iter().any(|k| k == kind) {
-            return self.update(id, |g| g.note(name, &text));
-        }
-        let told: Vec<Value> = items(&told).iter().cloned().chain([kind.into()]).collect();
+        let is_known = items(&told).iter().any(|k| k == kind);
+        // The last one is what the note is about. See `Goal::watchers_only_failed`.
+        let others = items(&told).iter().filter(|k| *k != kind).cloned();
+        let told: Vec<Value> = others.chain([kind.into()]).collect();
         self.update(id, |g| {
-            g.object("watching")
-                .insert(name.into(), json!({"note": text, "told": told}));
+            let found = object_at(g.object("watching"), name);
+            found.insert("note".into(), text.clone().into());
+            found.insert("told".into(), told.clone().into());
+            if !is_known {
+                found.remove("request");
+            }
         });
+        if is_known {
+            return;
+        }
         self.log(format!("WATCH {id}: {name}: {text}"));
         self.notify(
             format!("pefleet: {id} needs a person"),
@@ -284,6 +333,25 @@ impl Work<'_> {
             );
         }
     }
+}
+
+/// Where the note about a missing directory is among those of the watchers. No extension can have this name.
+const DIR: &str = "its directory";
+
+/// What is missing at a gate, and what the person can do. Not shortened, because a command in it has to be whole.
+fn without_dir(goal: &Goal) -> String {
+    let id = goal.id();
+    let known = |key| goal.text(key).filter(|text| !text.is_empty());
+    let dir = known("worktree").or(known("workdir")).unwrap_or(".");
+    let back = match (known("repo"), known("worktree"), known("branch")) {
+        (Some(repo), Some(worktree), Some(branch)) => {
+            let [repo, worktree, branch] = [repo, worktree, branch].map(quoted);
+            // git may list it still, and refuses without -f then.
+            format!("put it back: git -C {repo} worktree add -f {worktree} {branch}")
+        }
+        _ => "put it back".into(),
+    };
+    format!("{dir} is gone. If its work is over: pefleet done {id}. Otherwise {back}")
 }
 
 const NO_REQUEST: &str = "it is broken: it asked for a fix without a key and a request";

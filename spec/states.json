@@ -644,7 +644,7 @@
         "waited": false,
         "answer": "fine",
         "message": "",
-        "facts": {"worker": "idle", "record": "none"},
+        "facts": {"dir": true, "worker": "idle", "record": "none"},
         "token": "t2",
         "sender": 77
       },
@@ -668,7 +668,7 @@
         "waited": false,
         "answer": "fine",
         "message": "",
-        "facts": {"worker": "idle", "record": "none"},
+        "facts": {"dir": true, "worker": "idle", "record": "none"},
         "token": "t2",
         "sender": 77
       },

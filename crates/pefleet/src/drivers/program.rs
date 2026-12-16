@@ -833,10 +833,5 @@ impl Drop for Group {
 
 /// A path as a word for the shell
 pub fn quoted(path: &Path) -> String {
-    let text = AsRef::<OsStr>::as_ref(path).to_string_lossy();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
-    if !text.is_empty() && text.chars().all(plain) {
-        return text.into_owned();
-    }
-    format!("'{}'", text.replace('\'', r"'\''"))
+    pefleet_kernel::text::quoted(&path.to_string_lossy())
 }

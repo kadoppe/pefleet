@@ -2365,7 +2365,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {}}
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true}}
   },
   {
     "name": "a watched gate that is up to a person is watched",
@@ -2389,7 +2389,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "change": {"a": {"set": {"watched_at": 10000}}},
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
   },

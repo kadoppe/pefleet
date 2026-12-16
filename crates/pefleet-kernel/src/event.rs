@@ -560,6 +560,9 @@ pub struct Facts {
     /// `unmet`, so the kernel does not ask for it. Absent if unknown
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Is the directory there in which the extensions of the goal run?
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<bool>,
     /// Does the worker ask something at the gate after its step? Only a gate with `only_if_asked` needs it
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asks: Option<Asks>,

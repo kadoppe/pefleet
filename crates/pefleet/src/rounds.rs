@@ -670,13 +670,15 @@ impl Engine {
         }
     }
 
-    /// Is there a done goal whose worker can still get an errand?
+    /// Is there a done goal whose worker can still get an errand? Without its directory, no watcher asks for one.
     fn watches_done(&self, queue: &Queue) -> bool {
         let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
         let mut watched = queue.goals().iter().filter(done);
         // Without an answer the worker may be there.
         watched.any(|goal| {
-            !goal.watchers().is_empty() && facts::presence(&self.settings, goal) != Presence::Gone
+            !goal.watchers().is_empty()
+                && facts::has_dir(&self.settings, goal)
+                && facts::presence(&self.settings, goal) != Presence::Gone
         })
     }
 }

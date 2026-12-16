@@ -762,7 +762,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `ready` | A parked goal now meets its completion conditions |
 | `done` | The goal is done, or a person has marked it as done |
 | `next` | A [follower](#who-has-the-next-move) says that the next move at a gate is yours. The text begins with `you`, `merge` or `over` |
-| `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |
+| `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person, because it has found something or is broken. Or the directory of a goal at a gate is gone |
 | `errand_failed` | An errand has failed |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |

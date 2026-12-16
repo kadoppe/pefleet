@@ -1933,7 +1933,9 @@ goes back anyway, so it cancels the errand and takes effect at once. The errand'
 nothing from then on.
 
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
-until they are merged. This is also why the daemon keeps running for such a goal.
+until they are merged. This is also why the daemon keeps running for such a goal. Without its worktree, neither a watcher
+nor a repair can do anything there, so the watching ends, and what was found before needs nobody any more. At a gate, the
+person still has to decide, so they hear once that the worktree is missing.
 
 **The worker can be gone by then.** Watching needs none, only the repair does. So a watcher may look at a goal at
 a gate without its worker, and a new one starts only once there is something to do. Four things keep that in bounds:

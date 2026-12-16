@@ -618,6 +618,7 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         "park" => lasts("parked"),
         "ready" => format!("{}, meets its conditions by now", lasts("parked")),
         "dialog" => lasts("at a dialog"),
+        "watch" if needs["broken"] == true => "a watcher could not do its work".into(),
         "watch" => "a watcher has found something".into(),
         _ => "a check does not end".into(),
     };

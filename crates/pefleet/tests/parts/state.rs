@@ -158,7 +158,7 @@ fn scene(stage: &Stage) -> (Value, Past) {
             "done",
             3,
             None,
-            json!({"done_at": DAY + 9100, "workdir": "/w", "watching": {"w/x": {"note": "look"}}})
+            json!({"done_at": DAY + 9100, "workdir": "/", "watching": {"w/x": {"note": "look"}}})
         ),
         goal(
             "next",
@@ -299,9 +299,41 @@ fn a_check_that_does_not_end_needs_a_person() {
     )]);
     let found = object(&settings, &goals, &Past::default(), &Ask::default());
     let text = "the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock";
-    let expected = json!({"why": "check", "since": null, "text": text, "gate": null, "commit": null, "quick_decision": false});
+    let expected = json!({"why": "check", "since": null, "text": text, "gate": null, "commit": null, "quick_decision": false, "broken": false});
     assert_eq!(find(&found, "a")["needs_person"], expected);
     assert_eq!(find(&found, "a")["holds"], json!(["suite"]));
+}
+
+#[test]
+fn a_watcher_that_only_failed_has_found_nothing() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    for (watching, broken) in [
+        (json!({"w/x": {"note": "n", "told": ["broken"]}}), true),
+        (
+            json!({"w/x": {"note": "n", "told": ["person", "broken"]}}),
+            true,
+        ),
+        (
+            json!({"w/x": {"note": "n", "told": ["broken", "person"]}}),
+            false,
+        ),
+        (
+            json!({"w/x": {"note": "n", "told": ["broken"], "request": "fix"}}),
+            false,
+        ),
+        (
+            json!({"w/x": {"note": "n", "told": ["broken"]}, "w/y": {"note": "its errand failed: x"}}),
+            false,
+        ),
+    ] {
+        let more = json!({"done_at": DAY, "workdir": "/", "watching": watching});
+        let goals = json!([goal("a", "done", 3, None, more)]);
+        let found = object(&settings, &goals, &Past::default(), &Ask::default());
+        let needs = &find(&found, "a")["needs_person"];
+        assert_eq!(needs["why"], "watch");
+        assert_eq!(needs["broken"], broken, "{watching}");
+    }
 }
 
 #[test]
@@ -310,7 +342,7 @@ fn a_worker_at_a_dialog_needs_a_person_also_on_an_errand() {
     let settings = stage.settings(&[]);
     let errand = json!({"key": "k", "watcher": "w/x", "text": "fix", "at": DAY, "sent_at": DAY});
     let dialog = json!({"why": "dialog", "since": DAY + 9, "gate": null, "commit": null,
-        "quick_decision": false, "text": "the agent is waiting for an approval or an answer"});
+        "quick_decision": false, "broken": false, "text": "the agent is waiting for an approval or an answer"});
     for (status, step, more) in [
         ("running", 0, json!({})),
         ("gate", 2, json!({"gate_since": DAY, "errand": errand})),

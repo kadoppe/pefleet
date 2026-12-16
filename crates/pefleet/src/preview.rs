@@ -142,6 +142,7 @@ impl Answered<'_> {
             message: self.message.into(),
             body_error: None,
             facts: Facts {
+                dir: Some(true),
                 worker: Some(Worker::Idle),
                 record: Some(Record::None),
                 ..Facts::default()

@@ -97,6 +97,7 @@ One point for each command, with a line for each key or event, in alphabetical o
 - `opened`
   - all of its JSON
 - `state`
+  - the key `broken` in `needs_person` of a goal
   - the key `focus`
   - the key `focus_place` of a goal
   - the key `from` of a goal

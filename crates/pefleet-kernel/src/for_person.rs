@@ -5,7 +5,9 @@
 //! person acts. Who has the next move at a gate is another question too, and `follow.rs` has the answer.
 
 use serde::Serialize;
+use serde_json::Value;
 
+use crate::json::{get, items};
 use crate::queue::Goal;
 use crate::status::{Status, Time};
 
@@ -30,7 +32,8 @@ pub enum ForWhat {
     Park,
     /// Parked, but it meets its completion conditions by now
     Ready,
-    /// A watcher has found something at a goal that is done. Its note stays until it finds nothing wrong any more.
+    /// A watcher has found something at a goal that is done, or [could not do its work](Goal::watchers_only_failed). Its
+    /// note stays until it finds nothing wrong any more, or until the directory of the goal is gone.
     Watch,
     /// A check does not end, although nobody waits for its answer any more. It keeps its resources. A goal that still needs
     /// the answer is parked for that.
@@ -104,5 +107,16 @@ impl Goal {
     fn has_word_of_watchers(&self) -> bool {
         let found = self.get("watching").as_object();
         !self.watchers().is_empty() && found.is_some_and(|found| !found.is_empty())
+    }
+
+    /// Do all notes of watchers say that the watcher itself is broken or could not run? Then none has found anything.
+    pub fn watchers_only_failed(&self) -> bool {
+        let found = self.get("watching").as_object();
+        // The last one is what the note is about. With a request, something was found that an errand did not fix.
+        let failed = |about: &Value| {
+            let told = items(get(about, "told")).last();
+            told.is_some_and(|kind| kind == "broken") && get(about, "request").is_null()
+        };
+        found.is_some_and(|found| !found.is_empty() && found.values().all(failed))
     }
 }

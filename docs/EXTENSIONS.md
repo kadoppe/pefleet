@@ -309,7 +309,7 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 { "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
 ```
 
-A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up), with the last gate the goal passed. Some watchers [come with pefleet](#shipped-watchers), and you can write your own.
+A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up) or its worktree is gone, with the last gate the goal passed. Some watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
 The [table above](#exit-codes) says what its exit codes mean.
 
@@ -337,6 +337,11 @@ While the worker is on an errand from a watcher (one for [a card](OPERATING.md#a
 - `rm` is refused, and `clean` keeps the goal.
 
 A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so.
+
+It is not watched either if its worktree is gone, or without worktrees the directory in which its worker started, because its watchers would run there:
+
+- **At a gate,** also at one without watchers, you are notified once. The text says what is gone and how to put it back. If it is there again, the watchers go on.
+- **If the goal is done,** nothing is left to do. What its watchers have said before is dropped, and `inbox` does not show it any more. The daemon does not stay for such a goal.
 
 ### Asking a person
 

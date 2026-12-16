@@ -63,6 +63,15 @@ pub fn visible(text: &str) -> String {
     shown
 }
 
+/// A path or a name as a word for the shell
+pub fn quoted(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.into();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 pub(crate) fn first_line(message: &str) -> &str {
     message.split('\n').next().unwrap_or_default()
 }

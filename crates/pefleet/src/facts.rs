@@ -12,6 +12,7 @@ use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{
     Facts, Goal, Need, Queue, Record, Said, Screen, Time, Transcript, Worker as State,
 };
+use serde_json::Value;
 
 use crate::cards::{Cards, Place as CardPlace};
 use crate::drivers::git::Repo;
@@ -145,6 +146,25 @@ pub fn why_silent(settings: &Settings, goal: &Goal) -> String {
     without_terminal(settings, goal).unwrap_or_else(|| NO_ANSWER.into())
 }
 
+/// Where the extensions of a goal run
+pub fn dir(settings: &Settings, goal: &Goal) -> PathBuf {
+    let here = Value::from(".");
+    let dir = alt(goal.get("worktree"), goal.get("workdir"));
+    settings
+        .cwd
+        .join(text(alt(alt(dir, goal.get("cwd")), &here)))
+}
+
+/// Is it there? Without it, none of them can run.
+pub fn has_dir(settings: &Settings, goal: &Goal) -> bool {
+    dir(settings, goal).is_dir()
+}
+
+/// The queue for whoever shows it. See [`Queue::without_lost_words`].
+pub fn to_show(settings: &Settings, queue: &Queue) -> Queue {
+    queue.without_lost_words(|goal| has_dir(settings, goal))
+}
+
 /// The record of the session that got the current request
 pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
     let token = goal.text("token")?;
@@ -266,6 +286,7 @@ pub fn supply(
             facts.git_silent |= found.is_err();
             facts.uncommitted = Some(found.unwrap_or_default());
         }
+        Need::Dir => facts.dir = Some(has_dir(settings, goal)),
         Need::Asks => facts.asks = Some(asks(settings, goal)),
         Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
     }

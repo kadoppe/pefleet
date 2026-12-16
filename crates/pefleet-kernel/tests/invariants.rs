@@ -97,7 +97,7 @@ fn play_side_by_side(
 
 #[test]
 fn invariants_hold_in_random_sequences() {
-    let seen = play_side_by_side(420, |seed, witness| {
+    let seen = play_side_by_side(600, |seed, witness| {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {

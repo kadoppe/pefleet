@@ -232,7 +232,7 @@
       "name": "w/x",
       "answer": "fix",
       "message": "k\nfix it",
-      "facts": {"worker": "idle", "screen": "nothing", "record": "none", "commit": "abc"},
+      "facts": {"dir": true, "worker": "idle", "screen": "nothing", "record": "none", "commit": "abc"},
       "token": "t2",
       "sender": 7
     },
