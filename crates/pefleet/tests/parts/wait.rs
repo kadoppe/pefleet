@@ -339,6 +339,7 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
             "ERROR starting goals crashed: x",
             "WARN little disk space is left: 1 GB",
             "VERDICT ignored: v.json (why)",
+            "WARN a text without a colon",
         ]
         .map(String::from),
     );
@@ -362,6 +363,7 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
         "error over",
         "error -",
         "verdict_ignored -",
+        "warning a text without a colon",
     ];
     let told = events(&stage);
     assert_eq!(kinds(&told), expected);

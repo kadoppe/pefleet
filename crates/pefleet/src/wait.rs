@@ -90,9 +90,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         _ => Vec::new(),
     };
     if is_first {
-        let mut events = waiting(&queue, now());
-        events.extend(shortage(&queue));
-        events.extend(usage_limit(&queue, now()));
+        let mut events = as_at_first(&queue, now());
         events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
@@ -447,9 +445,7 @@ impl Position {
             engine.settings.log.display()
         );
         let mut events = vec![Event::new("left_out", None, since, text)];
-        events.extend(waiting(queue, now()));
-        events.extend(shortage(queue));
-        events.extend(usage_limit(queue, now()));
+        events.extend(as_at_first(queue, now()));
         events.extend(kept);
         events
     }
@@ -465,7 +461,8 @@ fn is_late(news: &[Event], now: Time) -> bool {
 /// done after it. No times are compared: those of the log are local, and the person may have travelled.
 fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config) -> bool {
     let text = event.text.as_str();
-    let Some(id) = &event.goal else {
+    // An entry about no goal that has no colon looks as if all of it were one.
+    let Some(id) = event.goal.as_ref().filter(|id| !id.contains(' ')) else {
         return match event.event {
             "warning" if text.starts_with(SHORT_OF_SPACE) => false,
             "warning" if text.starts_with(FOLLOWER_BROKEN) => queue.follow_record().1.is_some(),
@@ -698,6 +695,14 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|error| format!("cannot print what is new: {error}"))
+}
+
+/// What the queue says to somebody who does not know the past
+fn as_at_first(queue: &Queue, now: Time) -> Vec<Event> {
+    let mut events = waiting(queue, now);
+    events.extend(shortage(queue));
+    events.extend(usage_limit(queue, now));
+    events
 }
 
 /// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first.
