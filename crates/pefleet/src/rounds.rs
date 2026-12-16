@@ -6,6 +6,8 @@ use std::panic;
 use std::path::PathBuf;
 use std::process;
 
+use pefleet_kernel::cards;
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
 use pefleet_kernel::text::one_line;
@@ -15,6 +17,7 @@ use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
 use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, Fault, Refused, Trouble, now, write_entry};
+use crate::facts::FoundCard;
 use crate::project::{self, Standing};
 use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
@@ -26,6 +29,11 @@ const OVERTIME_SECS: u64 = 60;
 
 fn is_running(goal: &Goal) -> bool {
     matches!(goal.status(), Status::Running { .. })
+}
+
+/// Has a process begun to launch it, and not ended that?
+fn is_being_launched(goal: &Goal) -> bool {
+    goal.is_launching() && !goal.waits_to_start_again()
 }
 
 fn is_parked(goal: &Goal) -> bool {
@@ -80,6 +88,8 @@ impl Engine {
         // Before the watchers, which can use up the time of a round
         self.follow_gates();
         self.watch_goals();
+        // After the watchers, so that a repair gets the room before a card does
+        self.write_cards();
         cut
     }
 
@@ -298,6 +308,104 @@ impl Engine {
         Ok(())
     }
 
+    /// Have the cards written that a person has asked for, as far as there is room. They come in the order in which the
+    /// person sees their goals.
+    fn write_cards(&self) {
+        let Some(queue) = self.look() else {
+            return;
+        };
+        let waits = queue.waits(&self.settings.kernel);
+        let wanted = queue.goals().iter();
+        let wanted = wanted.filter(|goal| goal.card_wished().is_some());
+        let mut wanted: Vec<&Goal> = wanted.collect();
+        wanted.sort_by_key(|goal| {
+            let holds_up = !waits.holds_up(goal.id()).is_empty();
+            let elsewhere = match goal.waits_elsewhere(&self.settings.kernel, now()) {
+                None => 0,
+                Some(Turn::Worker) => 2,
+                Some(_) => 1,
+            };
+            let rank = cards::rank(goal, holds_up);
+            (elsewhere, rank, goal.int("gate_since"))
+        });
+        let start = now();
+        let limit = self.settings.tick.as_secs_f64();
+        for goal in wanted {
+            if (now() - start) as f64 > limit || self.is_over() {
+                return;
+            }
+            let id = goal.id();
+            let what = format!("{id}: asking for its card");
+            if self.end(&what, contain(|| self.write_card(id))) {
+                // Nobody else would ever pick up an errand that was being sent.
+                let what = format!("{id}: giving up its errand");
+                self.end(&what, contain(|| self.give_up_errand(id)));
+            }
+        }
+        self.each(Goal::card_left_work, "comparing its work", |id| {
+            self.compare_work(id)
+        });
+    }
+
+    /// Has an errand for a card that has failed changed the work? If git does not answer, the next round asks again.
+    fn compare_work(&self, id: &str) -> Chain<()> {
+        let queue = self.read()?;
+        let Some(goal) = queue.goal(id).filter(|goal| goal.card_left_work()) else {
+            return Ok(());
+        };
+        let Ok(commit) = facts::commit_of_work(&self.settings, goal) else {
+            return Ok(());
+        };
+        let seen = goal.stamp();
+        self.answer(queue, id, &|_| Event::CardLeft {
+            goal: id.into(),
+            seen: seen.clone(),
+            commit: commit.clone(),
+        })?;
+        Ok(())
+    }
+
+    fn write_card(&self, id: &str) -> Chain<()> {
+        let queue = self.read()?;
+        let due = |goal: &&Goal| {
+            let is_free = !goal.has_errand() && !goal.asks_conditions();
+            goal.card_wished().is_some() && is_free
+        };
+        let Some(goal) = queue.goal(id).filter(due) else {
+            return Ok(());
+        };
+        let config = &self.settings.kernel;
+        let is_new = goal.get("card_wish").get("tried_at").is_none();
+        if is_new && config.max_errands > 0 && !queue.card_blockers(goal, config).is_empty() {
+            // Nothing can come of it, so nobody has to ask git in every round.
+            return Ok(());
+        }
+        let (has_card, unknown) = match facts::card_of(&self.settings, goal) {
+            Ok(FoundCard::Missing) => (false, None),
+            Ok(FoundCard::Changed) => (!goal.wants_new_card(), None),
+            Ok(FoundCard::Fits | FoundCard::Answered) => (true, None),
+            Err(why) => (false, Some(why)),
+        };
+        let seen = goal.stamp();
+        // A person can have said yes since the round began, also in this moment. With the errand, that would wait for a
+        // card that nobody needs any more.
+        verdicts::apply(self);
+        let queue = self.read()?;
+        if queue.goal(id).map(Goal::stamp) != Some(seen.clone()) {
+            return Ok(());
+        }
+        self.answer(queue, id, &|known| Event::WriteCard {
+            goal: id.into(),
+            seen: seen.clone(),
+            has_card,
+            unknown: unknown.clone(),
+            facts: known.facts.clone(),
+            token: known.token.clone(),
+            sender: process::id(),
+        })?;
+        Ok(())
+    }
+
     fn give_up_errand(&self, id: &str) -> Chain<()> {
         let queue = self.read()?;
         let ours = |goal: &&Goal| {
@@ -349,10 +457,24 @@ impl Engine {
         if self.look().is_none() {
             return false;
         }
-        self.each(Goal::is_launching, "recovering the launch", |id| {
-            self.recover(id, Goal::is_launching)
+        self.each(is_being_launched, "recovering the launch", |id| {
+            self.recover(id, is_being_launched)
         });
         true
+    }
+
+    /// Nobody can approve the gate of a goal as long as it has an errand. So if the daemon is told to end, none stays that
+    /// waits for another attempt to start its worker. A goal that waits for that keeps it for the next daemon.
+    fn give_up_waiting_errands(&self) {
+        let Some(queue) = self.look() else {
+            return;
+        };
+        let waits = |goal: &&Goal| goal.errand_launching() && goal.waits_to_start_again();
+        for goal in queue.goals().iter().filter(waits) {
+            let id = goal.id();
+            let what = format!("{id}: giving up its errand");
+            self.end(&what, contain(|| self.put_off(id)));
+        }
     }
 
     fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
@@ -391,6 +513,7 @@ impl Engine {
             }
             if self.settings.stopped() {
                 self.tell_refusal();
+                self.give_up_waiting_errands();
                 return self.interrupted();
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
@@ -437,7 +560,7 @@ impl Engine {
                             self.log(&format!(
                                 "RUN waiting: cannot be cleaned up yet: {}. To take a goal out of the queue as it is: {}",
                                 with_reasons(&staying),
-                                self.settings.command("rm ID")
+                                self.settings.command("rm ID --keep")
                             ));
                         }
                         named = staying.unmerged;
@@ -452,6 +575,7 @@ impl Engine {
             }
             // The next round, but not after a signal
             if !self.pause(self.settings.tick) {
+                self.give_up_waiting_errands();
                 return self.interrupted();
             }
         }

@@ -4,7 +4,7 @@
 //! here: whether it stops all of them, only some, or none.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pefleet_kernel::disk::{Room, enough, in_gb};
@@ -19,7 +19,11 @@ use crate::options::Done;
 use crate::place::{self, logical};
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::{allow, conf, daemon, facts, files, follow, launch, queue_check, space, stop, tracker};
+use crate::settings::Settings;
+use crate::{
+    allow, card_check, conf, daemon, facts, files, follow, issue_check, launch, queue_check, space,
+    stop, tracker,
+};
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
 /// whether it ignores the state, has the limit of those.
@@ -201,7 +205,9 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
     look_at_tracker(engine, probe, &mut report);
+    look_at_issue_check(engine, probe, &mut report);
     look_at_follower(engine, probe, queue.as_ref(), &mut report);
+    look_at_card_check(engine, probe, &mut report);
 
     // If goals use the terminal too, its own trouble has been said.
     let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
@@ -214,6 +220,13 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     report
         .about
         .push(format!("State: {}", settings.home.display()));
+    if let Some(sandbox) = settings.sandbox() {
+        report.about.push(format!(
+            "This is the sandbox {}. Notifications go into {}",
+            sandbox.dir().display(),
+            sandbox.notifications().display()
+        ));
+    }
     report.about.push(match daemon::running(&settings.home) {
         Some(pid) => format!("The daemon is running (PID {pid})"),
         None => format!(
@@ -227,6 +240,10 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
 /// What keeps notifications from a person, as far as that is known without showing one
 fn cannot_notify(engine: &Engine) -> Option<Obstacle> {
     let settings = &engine.settings;
+    // They go into a file then.
+    if settings.sandbox().is_some() {
+        return None;
+    }
     let Some(program) = settings.notifier() else {
         let Obstacle { why, repair } = settings.terminal(&settings.backend)?.cannot_notify()?;
         let repair = format!("{repair}, or set PEFLEET_NOTIFY to a program that reaches you");
@@ -586,6 +603,37 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
     }
 }
 
+/// The programs that an extension for the whole queue needs. No goal needs it, so this stops none.
+fn look_at_needs(settings: &Settings, probe: &Probe, file: &Path, name: &str, report: &mut Report) {
+    for tool in files::needs(file) {
+        let look = match settings.tool(&tool).look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let why = format!("{why} (needed by {name})");
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            look => look,
+        };
+        report.look(Scope::Later, look);
+    }
+}
+
+/// The program that looks at the text of cards, if there is one. Without it, cards are stored all the same.
+fn look_at_card_check(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    let name = settings.card_check();
+    if name.is_empty() {
+        return;
+    }
+    match card_check::program(settings) {
+        Ok(file) => look_at_needs(settings, probe, &file, &name, report),
+        Err(why) => {
+            let repair =
+                "set PEFLEET_CARD_CHECK to an extension that can run, or leave it empty".into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
+    }
+}
+
 /// The program that asks about issues, if there is one. Goals that are here do not need it, so this stops none.
 fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
     let settings = &engine.settings;
@@ -600,20 +648,31 @@ fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
             return report.add(Scope::Later, Obstacle { why, repair });
         }
     };
-    for tool in files::needs(&file) {
-        let look = match settings.tool(&tool).look(probe) {
-            Look::Obstacle(Obstacle { why, repair }) => {
-                let why = format!("{why} (needed by {})", settings.tracker);
-                Look::Obstacle(Obstacle { why, repair })
-            }
-            look => look,
-        };
-        report.look(Scope::Later, look);
-    }
+    look_at_needs(settings, probe, &file, &settings.tracker, report);
     if settings.tracker_people.is_empty() {
         let why = "PEFLEET_TRACKER_PEOPLE is empty, so no goal can be made from an issue".into();
         let repair = "set it to the IDs of the people whose issues count, separated by blanks. As long as it is empty, `add` with `--from` and an issue of yours says what your ID is".into();
         report.add(Scope::Later, Obstacle { why, repair });
+    }
+}
+
+/// The program that says what an issue lacks. Without a tracker, nobody asks it.
+fn look_at_issue_check(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    let Some(name) = settings
+        .issue_check
+        .as_ref()
+        .filter(|_| !settings.tracker.is_empty())
+    else {
+        return;
+    };
+    let repair = "set PEFLEET_ISSUE_CHECK to an extension that can run, or to 0 to switch it off. If it is issue/form and a daemon from before an update is running, restart that one";
+    match issue_check::program(settings, name) {
+        Ok(file) => look_at_needs(settings, probe, &file, name, report),
+        Err(why) => {
+            let repair = repair.into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
     }
 }
 
@@ -639,16 +698,7 @@ fn look_at_follower(engine: &Engine, probe: &Probe, queue: Option<&Queue>, repor
             return report.add(Scope::Later, Obstacle { why, repair });
         }
     };
-    for tool in files::needs(&file) {
-        let look = match settings.tool(&tool).look(probe) {
-            Look::Obstacle(Obstacle { why, repair }) => {
-                let why = format!("{why} (needed by {})", settings.follow);
-                Look::Obstacle(Obstacle { why, repair })
-            }
-            look => look,
-        };
-        report.look(Scope::Later, look);
-    }
+    look_at_needs(settings, probe, &file, &settings.follow, report);
     let asked = queue.filter(|queue| queue.followed().next().is_some());
     if let Some((_, Some(why))) = asked.map(Queue::follow_record) {
         let why = format!("the follower was broken the last time it was asked: {why}");

@@ -282,7 +282,7 @@ fn what_people_see_of_a_queue() {
         ("quick decisions", quick()),
         ("running goals", running()),
     ] {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         put(&stage, &goals);
         if title == "gates with a follower" {
             let queue = json!({"version": 1, "goals": goals,
@@ -720,6 +720,7 @@ fn what_insights_says() {
         "slots",
         "not_started",
         "person",
+        "cards",
         "steps",
         "suggestions",
     ];
@@ -926,6 +927,104 @@ fn what_insights_says_about_few_goals() {
     expect("insights-few.txt", &text);
 }
 
+/// How long decisions waited: goals at gates with and without a card, and questions. The times are near the present,
+/// because pefleet does not know all cards that are older than a month.
+#[test]
+fn what_insights_says_about_cards() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let begin = now() - 7200;
+    let home = stage.home().canonicalize().unwrap();
+    let line = |at: i64, event: &str, goal: &str, came: Option<i64>| {
+        json!({"at": begin + at, "event": event, "goal": goal, "was": came.map(|_| "look/gate"),
+            "since": came.map(|at| begin + at), "step": "look", "index": 1, "of": 2, "gate": true, "resources": [],
+            "state": if came.is_some() { Value::Null } else { json!("gate") }, "commit": null, "ready": 0})
+    };
+    let lines = [
+        line(0, "arrive", "search", None),
+        line(0, "arrive", "tags", None),
+        line(60, "arrive", "export", None),
+        line(1500, "done", "tags", Some(0)),
+        line(1920, "done", "search", Some(0)),
+        line(3660, "done", "export", Some(60)),
+    ];
+    history::append(&stage.home(), &lines).unwrap();
+    let cards = stage.dir.join("state/cards");
+    let file = |name: &str,
+                home: &str,
+                gate: Option<i64>,
+                asked: i64,
+                answers: &[[i64; 2]],
+                closed: Option<i64>| {
+        let answers: Vec<Value> = answers
+            .iter()
+            .map(|[at, taken]| json!({"answer": "text", "text": "Secret", "at": begin + at, "via": "", "taken_at": begin + taken}))
+            .collect();
+        let stop = gate.map(|since| json!({"why": "gate", "gate": "look", "since": begin + since}));
+        let card = json!({"name": name, "title": "Secret", "about": "A", "decide": "D", "recommend": "R", "unsure": "U",
+            "goal": gate.map(|_| name), "stop": stop, "home": home, "from": "", "asked_at": begin + asked, "answers": answers});
+        let key = pefleet::cards::key(&serde_json::from_value(card.clone()).unwrap());
+        let path = match closed {
+            Some(at) => cards.join(format!("closed/{key}.{}.json", begin + at)),
+            None => cards.join(format!("{key}.json")),
+        };
+        write(&path, &card.to_string());
+    };
+    let here = home.to_str().unwrap();
+    // This one was only closed when somebody wrote the next.
+    file("search", here, Some(0), 120, &[], Some(3000));
+    file("release", here, None, 600, &[[1200, 1260]], Some(1300));
+    file("chat", here, None, 600, &[], Some(900));
+    file("colors", here, None, 3000, &[], None);
+    file("push", here, None, 3900, &[[4200, 9000]], None);
+    file("other", "/another/queue", None, 600, &[], None);
+
+    let time = |at: i64| pefleet::engine::local_time(begin + at);
+    let (start, middle, end) = (time(0), time(3600), time(5400));
+    let later = ["insights", "--since", &middle, "--until", &end];
+    let both = [&later[..], &["--compare-since", &start]].concat();
+    let commands: [&[&str]; 3] = [
+        &["insights", "--since", &start, "--until", &middle],
+        &later,
+        &both,
+    ];
+    let mut text = session(&stage, "herdr", &commands);
+    let found = run(&stage, "herdr", &[&both[..], &["--json"]].concat(), "").out;
+    let found: Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(
+        found["before"]["cards"]["to_answer"],
+        json!({"median_secs": 1200, "longest_secs": 1800})
+    );
+    assert_eq!(
+        found["after"]["cards"]["waiting"],
+        json!([{"name": "colors", "goal": null, "secs": 2400}])
+    );
+
+    // Cards of that time may have been deleted.
+    let old = json!({"at": begin - 40 * 86400, "event": "run", "pid": 1, "version": "0.12.0", "limit": 2});
+    history::append(&stage.home(), &[old]).unwrap();
+    let long = [&later[..], &["--compare-since", "35d"]].concat();
+    for words in [&["insights", "--since", "35d"], &long[..]] {
+        let said = run(&stage, "herdr", words, "").out;
+        let said: Vec<&str> = said
+            .lines()
+            .filter(|line| line.contains("not known for"))
+            .collect();
+        text += &format!("{}\n", said.join("\n"));
+    }
+    // Nobody knows anything about cards that cannot be read.
+    fs::remove_dir_all(&cards).unwrap();
+    write(&cards, "");
+    let said = run(&stage, "herdr", &later, "");
+    assert_eq!(said.code, Some(0));
+    assert!(said.err.contains("cannot read"), "{}", said.err);
+    assert!(said.out.contains("CARDS   not known"), "{}", said.out);
+    for (time, name) in [(start, "START"), (middle, "MIDDLE"), (end, "END")] {
+        text = text.replace(&time, name);
+    }
+    expect("insights-cards.txt", &text);
+}
+
 /// The same with tokens: stored, read from a session, and unknown
 #[test]
 fn what_times_says_about_tokens() {
@@ -1010,7 +1109,7 @@ fn what_times_says_about_tokens() {
 
 #[test]
 fn what_check_says_about_the_files_that_a_goal_names() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"});
     let mut second = goal("b");
     second["steps"] = json!([
@@ -1151,7 +1250,7 @@ fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
 
 #[test]
 fn what_decisions_say_and_write() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     run_git(&repo, &["branch", "pefleet/a"]);
@@ -1322,7 +1421,7 @@ fn what_change_says_and_writes() {
 
 #[test]
 fn what_change_says_about_steps() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let pipeline = |name: &str, steps: &Value| {
         let file = stage.home().join(format!("pipelines/{name}.json"));
         write(&file, &steps.to_string());
@@ -1418,7 +1517,7 @@ fn what_change_says_about_the_branch() {
 
 #[test]
 fn what_clean_says_and_does() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let repo = stage.dir.join("repo");
     repository(&repo);
     let done = |id: &str, more: Value| {
@@ -1655,6 +1754,11 @@ fn what_a_worker_is_sent() {
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
     let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
         {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
+    let card = json!({"key": "", "kind": "card", "watcher": "pefleet", "text": "Write the card for the gate review", "at": 5});
+    let of_worker = json!({"step": 3, "status": "gate", "errand": card, "attempts": {"impl": 1}});
+    let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
+    let mut of_new = nowhere.clone();
+    of_new["errand"] = card.clone();
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1698,6 +1802,24 @@ fn what_a_worker_is_sent() {
             scene.goal(done),
             What::Errand,
             found,
+        ),
+        (
+            "an errand for the card",
+            scene.goal(of_worker),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for an agent that was taken over",
+            scene.goal(of_adopted),
+            What::Errand,
+            "",
+        ),
+        (
+            "an errand for the card, for a new worker without a worktree",
+            of_new,
+            What::Errand,
+            "",
         ),
         (
             "a check that failed",
@@ -2101,4 +2223,15 @@ fn what_an_extension_learns_about_its_goal() {
     }
     let text = text.replace(&*root().to_string_lossy(), "ROOT");
     expect("environment.txt", &plain(&stage, &text));
+}
+
+/// A tracker and a follower can call pefleet too, and nothing that was set stands in for the real one.
+#[test]
+fn an_extension_without_a_goal_learns_which_pefleet_runs_it() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[("PEFLEET_PROGRAM", "/another/one")]);
+    let all = extension::environment_without_goal(&settings);
+    let last = all.iter().rfind(|(name, _)| name == "PEFLEET_PROGRAM");
+    let value = last.and_then(|(_, value)| value.as_ref());
+    assert_eq!(value.unwrap(), &*settings.executable);
 }

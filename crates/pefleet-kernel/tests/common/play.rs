@@ -27,6 +27,8 @@ pub struct Player {
     calm: bool,
     /// Does everything work out from now on?
     good: bool,
+    /// Have the agents reached their usage limit?
+    limited: bool,
 }
 
 /// One event, and what came of it
@@ -81,6 +83,7 @@ impl Player {
             places,
             calm,
             good: false,
+            limited: false,
         };
         player.set_places();
         player
@@ -104,6 +107,19 @@ impl Player {
     /// Does something go wrong?
     fn mishap(&mut self, percent: usize) -> bool {
         !self.good && self.rng.chance(percent)
+    }
+
+    /// What the model has said last. A usage limit is for all workers, and lasts for a while.
+    fn said(&mut self) -> Option<Said> {
+        let turns = if self.limited { 10 } else { 20 };
+        self.limited ^= self.rng.chance(turns);
+        let at = self.now - self.rng.below(30) as i64;
+        if self.limited {
+            let until = at - 100 + self.rng.below(1000) as i64;
+            let until = self.rng.chance(30).then_some(until);
+            return Some(Said::Limit { at, until });
+        }
+        self.rng.chance(70).then_some(Said::Answer { at })
     }
 
     fn token(&mut self) -> String {
@@ -355,6 +371,7 @@ impl Player {
                         goal,
                         seen,
                         reason: "no room".into(),
+                        may_pass: self.rng.chance(50),
                     },
                 }
             }
@@ -505,6 +522,19 @@ impl Player {
                 }
                 _ => {}
             }
+            let blocked = !self.queue.card_blockers(goal, &self.config).is_empty();
+            let asking = goal.asks_conditions() || goal.has_errand();
+            if goal.card_wished().is_some() && !asking && !blocked {
+                can.push(Event::WriteCard {
+                    goal: id.clone(),
+                    seen: seen.clone(),
+                    has_card: false,
+                    unknown: None,
+                    facts: facts.clone(),
+                    token: token.clone(),
+                    sender: 1,
+                });
+            }
             if let Some(check) = check.filter(|check| check.phase == Phase::Running) {
                 if check.stuck {
                     continue; // until a person ends it
@@ -625,6 +655,13 @@ impl Player {
                 facts,
             });
         }
+        let left = self.queue.goals().iter().find(|goal| goal.card_left_work());
+        if let Some((goal, seen)) = left.map(|goal| (goal.id().to_string(), goal.stamp()))
+            && self.rng.chance(90)
+        {
+            let commit = self.commit();
+            return Some(Event::CardLeft { goal, seen, commit });
+        }
         let goal = self.any_goal()?;
         let (seen, token, facts) = (goal.stamp(), self.token(), Facts::default());
         let id = goal.id().to_string();
@@ -659,6 +696,15 @@ impl Player {
                     arrived: None,
                 }
             }
+            _ if goal.card_wished().is_some() && self.rng.chance(60) => Event::WriteCard {
+                goal: id,
+                seen,
+                has_card: self.rng.chance(10),
+                unknown: self.rng.chance(10).then(|| "git does not answer".into()),
+                facts,
+                token,
+                sender: 1,
+            },
             Status::Done { .. } if !goal.get("cleaned_at").is_null() && self.rng.chance(80) => {
                 Event::Retire { goal: id, seen }
             }
@@ -747,6 +793,13 @@ impl Player {
         let token = self.token();
         if self.rng.chance(8) {
             return Some(Event::AskPerson { goal: id });
+        }
+        if matches!(goal.status(), Status::Gate { .. }) && self.rng.chance(15) {
+            return Some(Event::AskCard {
+                goal: id,
+                seen: Some(goal.stamp()),
+                again: self.rng.chance(50),
+            });
         }
         Some(match goal.status() {
             Status::Gate { .. } if self.rng.chance(80) => match self.rng.below(5) {
@@ -1083,6 +1136,7 @@ impl Player {
         let (Event::Observed { facts, .. }
         | Event::Look { facts, .. }
         | Event::WatchAnswered { facts, .. }
+        | Event::WriteCard { facts, .. }
         | Event::StartCheck { facts, .. }
         | Event::AskConditions { facts, .. }
         | Event::CheckAnswered { facts, .. }
@@ -1094,7 +1148,8 @@ impl Player {
             Need::Worker if self.good => facts.worker = Some(Worker::Idle),
             // At a gate, the worker waits for long, and gets lost more often than while it works.
             Need::Worker
-                if matches!(event_kind, "look" | "watch_answered") && self.rng.chance(40) =>
+                if matches!(event_kind, "look" | "watch_answered" | "write_card")
+                    && self.rng.chance(40) =>
             {
                 facts.worker = Some(Worker::Gone);
             }
@@ -1123,6 +1178,7 @@ impl Player {
                         background: self.rng.chance(15),
                         agents: self.rng.chance(15),
                         model: self.rng.chance(15),
+                        said: self.said(),
                     }),
                 })
             }

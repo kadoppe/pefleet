@@ -94,7 +94,7 @@ fn play_side_by_side(
 
 #[test]
 fn invariants_hold_in_random_sequences() {
-    let seen = play_side_by_side(360, |seed, witness| {
+    let seen = play_side_by_side(420, |seed, witness| {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
@@ -127,10 +127,14 @@ fn invariants_hold_in_random_sequences() {
         "ask_conditions",
         "conditions_answered",
         "ask_person",
+        "ask_card",
+        "write_card",
+        "A CARD",
         "OPEN",
         "MERGED",
         "a late answer",
         "A NEW WORKER",
+        "A USAGE LIMIT",
         "approve",
         "reject",
         "continue",
@@ -312,6 +316,12 @@ fn is_in_use(queue: &Queue, goal: &Goal, config: &Config) -> bool {
     })
 }
 
+/// Has its worker met a usage limit that is not over, as far as anybody has seen?
+fn is_limited(goal: &Goal) -> bool {
+    let limit = goal.get("usage_limit");
+    !limit.is_null() && limit["over"] != true
+}
+
 /// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
 fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
     let park_holds = config.park_holds;
@@ -333,7 +343,15 @@ fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
         let new = *g.get("status") == "pending" && queue.unmet_after(g).is_empty();
         new || *g.get("status") == "waiting"
     };
+    // Another goal has met a usage limit.
+    let limited = |g: &Goal| {
+        queue
+            .goals()
+            .iter()
+            .any(|o| o.id() != g.id() && is_limited(o))
+    };
     let goals = goals.filter(waits).filter(|g| g.running_check().is_none());
+    let goals = goals.filter(|g| !limited(g));
     goals
         .filter(|g| {
             let holds = g.holds(park_holds);
@@ -418,6 +436,12 @@ impl Witness {
                     *self.seen.entry("LETS ANOTHER PASS".into()).or_default() += 1;
                 }
             }
+            if begins {
+                // A goal that has met a usage limit stands in the way until somebody has had an answer.
+                let mut limits = after.goals().iter().filter(|g| g.id() != goal.id());
+                let limits = limits.find(|g| is_limited(g));
+                assert!(limits.is_none(), "{} starts at a limit", goal.id());
+            }
             if begins && matches!(event, Event::Start {}) {
                 let active =
                     |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
@@ -431,6 +455,10 @@ impl Witness {
                     *self.seen.entry(kind).or_default() += 1;
                 }
             }
+        }
+        let limits = |queue: &Queue| queue.goals().iter().filter(|g| is_limited(g)).count();
+        if limits(after) > limits(before) {
+            *self.seen.entry("A USAGE LIMIT".into()).or_default() += 1;
         }
         if matches!(
             event,
@@ -662,6 +690,33 @@ impl Witness {
                     }
                 }
                 assert!(failed <= 1, "one new worker after the other");
+            }
+
+            // 15. While its worker writes a card, a goal is at its gate and has what it would have there anyway. What was
+            //     asked for at one stop is not there at the next.
+            if goal.writes_card() {
+                assert!(at_gate && goal.check_run().is_none(), "a card errand works");
+                let kept = match goal.keeps_at_gate() {
+                    true => goal.needs_after_work(),
+                    false => Vec::new(),
+                };
+                assert_eq!(goal.holds_by_status(config.park_holds), kept);
+            }
+            let wrote = before.is_some_and(|b| b.writes_card()) && !goal.has_errand();
+            if let Some(before) = before.filter(|_| wrote && at_gate) {
+                for key in [
+                    "gate_since",
+                    "reached",
+                    "warnings",
+                    "watching",
+                    "errand_wait",
+                ] {
+                    assert_eq!(before.get(key), goal.get(key), "{key} after a card");
+                }
+                self.saw("A CARD");
+            }
+            for key in ["card_wish", "card_failed"] {
+                assert!(at_gate || goal.get(key).is_null(), "a stale {key}");
             }
 
             // Nothing that the kernel does not know gets lost.

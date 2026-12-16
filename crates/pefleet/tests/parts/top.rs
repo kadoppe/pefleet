@@ -133,7 +133,7 @@ fn it_refuses_what_it_cannot_show() {
     }
     put(&stage, &json!([]));
     let outcome = run(&stage, "herdr", &["top"], "");
-    let why = "pefleet: top needs a terminal to show something in. For programs, this prints the same as JSON: PEFLEET_HOME=DIR/home pefleet state\n";
+    let why = "pefleet: top needs a terminal to show something in. For programs, this prints the same as JSON: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet state\n";
     assert_eq!((outcome.code, &*outcome.err), (Some(1), why));
 }
 

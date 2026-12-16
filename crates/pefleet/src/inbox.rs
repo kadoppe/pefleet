@@ -27,7 +27,7 @@ use crate::engine::now;
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, need, needs_person, next_move};
 use crate::verdicts::{At, Fate, Files, Own};
-use crate::{daemon, facts, stop};
+use crate::{daemon, facts, files, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
 const LOOK_AGAIN: i64 = 30;
@@ -171,6 +171,8 @@ impl Watcher {
             has_daemon,
             files: Files::of(&settings.verdicts),
         };
+        // The questions whose goal is over, and whether it has left the queue. Without the queue, nobody knows.
+        let mut ended: BTreeMap<&str, bool> = BTreeMap::new();
         let (problem, is_open, follower, mut entries) = match self.queue.read() {
             Err(why) => {
                 let about_goals = own.iter().filter(|card| card.goal.is_some());
@@ -204,6 +206,13 @@ impl Watcher {
                 });
                 let left: Vec<Value> = left.collect();
                 entries.extend(left);
+                let questions = own.iter().filter(|card| card.goal.is_none());
+                let over = questions.filter_map(|card| {
+                    let goal = card.about().and_then(|id| queue.goal(id));
+                    let is_over = card.fit(goal, None, None) == Fit::Over;
+                    is_over.then_some((&*card.name, goal.is_none()))
+                });
+                ended = over.collect();
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
                 let follower = why_doubtful(settings, queue, &entries, now);
@@ -211,7 +220,21 @@ impl Watcher {
             }
         };
         let questions = own.iter().filter(|card| card.goal.is_none());
-        entries.extend(questions.map(|card| alone(card, now)));
+        entries.extend(questions.filter_map(|card| {
+            let is_over = ended.contains_key(&*card.name);
+            // Such a card goes with the next one that somebody writes. Until then, it must not ask for anything.
+            if is_over && !card.answers.last().is_some_and(|last| counts(last, now)) {
+                return None;
+            }
+            let mut entry = alone(card, now);
+            entry["with_is_over"] = is_over.into();
+            // A goal that is done is still watched, until it is cleaned up.
+            entry["with_is_gone"] = ended.get(&*card.name).copied().into();
+            if let Some(to) = card.to.as_deref() {
+                entry["reader"] = reader(settings, to, has_daemon);
+            }
+            Some(entry)
+        }));
         let closed = self.cards.closed_since(now - DONE).into_iter();
         let closed = closed.filter(|(_, card)| card.home.as_ref() == Some(&self.home));
         entries.extend(closed.map(|(at, card)| over(&card, at)));
@@ -224,6 +247,17 @@ impl Watcher {
             "entries": entries,
         })
     }
+}
+
+/// What is known about a program that reads an answer itself: after how many seconds at most it looks again, and the command
+/// that starts what it needs. Only the daemon calls extensions, and when any other program looks, only its owner knows.
+fn reader(settings: &Settings, program: &str, has_daemon: bool) -> Value {
+    let is_extension = files::find(settings, "extensions", program).is_some();
+    let every = (settings.kernel.watch_secs).max(settings.tick.as_secs() as i64);
+    json!({
+        "every": is_extension.then_some(every),
+        "start": (is_extension && !has_daemon).then(|| settings.command("start")),
+    })
 }
 
 /// What is the same for all gates of a queue
@@ -276,7 +310,7 @@ fn why_doubtful(
 /// Who has the next move at the gate, for the view. `null` if nobody has said it
 fn next(settings: &Settings, goal: &Goal, is_elsewhere: bool) -> Value {
     let turn = goal.turn(&settings.kernel);
-    if turn.is_some() && goal.has_errand() {
+    if turn.is_some() && goal.has_repair() {
         return json!({"who": turn, "text": "Its worker is on an errand."});
     }
     let mut next = next_move(goal, &settings.kernel);
@@ -319,6 +353,8 @@ fn of_queue(
         let needs = match elsewhere {
             // Also during an errand, so that nothing is missing in the count
             Some(_) => need(settings, queue, goal),
+            // The person still has to decide, and sees that the card is on its way.
+            None if goal.writes_card() => need(settings, queue, goal),
             None => needs_person(settings, queue, goal),
         };
         // Also while a yes or no waits to be applied, so that the person can take it back
@@ -358,6 +394,7 @@ fn of_queue(
             "look": if has_place { facts::how_to_look(settings, goal) } else { None },
             "diff": diff(goal),
             "card": card,
+            "card_errand": card_errand(settings, goal, gates.has_daemon),
             "fit": card.map(|card| {
                 let tip = work.and_then(|work| work.tip.as_deref());
                 card.fit(Some(goal), tip, work.map(|work| work.files.as_str()))
@@ -376,6 +413,25 @@ fn of_queue(
         entries.push(entry);
     }
     entries
+}
+
+/// What has become of the card that somebody has asked the worker for. `null` if nobody has
+fn card_errand(settings: &Settings, goal: &Goal, has_daemon: bool) -> Value {
+    if goal.writes_card() {
+        let state = match goal.errand_launching() {
+            true => "starting",
+            false => "writing",
+        };
+        return json!({"state": state, "since": goal.get("errand")["at"]});
+    }
+    if let Some(at) = goal.card_wished() {
+        let start = (!has_daemon).then(|| settings.command("start"));
+        return json!({"state": "asked", "since": at, "start": start});
+    }
+    match goal.card_failure() {
+        Some((at, why)) => json!({"state": "failed", "since": at, "why": why}),
+        None => Value::Null,
+    }
 }
 
 /// An entry that is known only from its card: a question that is about no goal, or a goal of which nobody knows how it is
@@ -422,6 +478,8 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
         "yes": is_open && fits(Kind::Yes, None),
         "no": is_open && fits(Kind::No, None),
         "options": options,
+        // The number of the option that a yes stands for
+        "yes_is": card.text.yes.filter(|yes| (1..=options.len()).contains(yes)),
         "text": fits(Kind::Text, None),
         "back": is_waiting,
     });
@@ -453,6 +511,9 @@ fn add_verdict(
     let tip = work.and_then(|work| work.tip.as_deref());
     let approve = settings.command(&format!("approve {}", goal.id()));
     let not_yes = match tip {
+        _ if goal.writes_card() => Some(
+            "Its worker is on the errand for the card. You can say yes when that has ended.".into(),
+        ),
         _ if since.is_none() => Some(format!(
             "Nobody knows since when it waits, so this works only with: {approve}"
         )),

@@ -24,8 +24,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Act, Background, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe, Request,
-    Running, last_words, not_found, version_in,
+    Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe,
+    Request, Running, Said, last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -155,6 +155,24 @@ impl Harness for ClaudeCode {
         }
     }
 
+    fn build(&self) -> Option<Build> {
+        Build::of(&Program::new(&self.kind))
+    }
+
+    /// In the middle of an update, there can be a program that only says what is missing. It fails at this harmless
+    /// question too, and one that does not like its arguments answers it. The terminal has a `PATH` of its own, so this
+    /// can be about another program, but then it changes only how soon a goal is parked.
+    fn is_in_flux(&self, before: Option<&Build>, probe: &Probe) -> bool {
+        let now = self.build();
+        if now.as_ref() != before {
+            return true;
+        }
+        // Another agent is never run, see `look`.
+        now.is_some()
+            && self.is_claude()
+            && Program::new(&self.kind).finish(&["--version"], probe) != End::Exited(0)
+    }
+
     /// Other sessions may have files in the same directory, so only one that contains the token
     /// counts. The token is in the request.
     fn session(&self, dir: &Path, token: &str, known: Option<&Path>) -> Option<PathBuf> {
@@ -224,11 +242,10 @@ impl Harness for ClaudeCode {
     fn awaits_model(&self, session: &Path) -> bool {
         let lines = last_lines(session, self.tail).unwrap_or_default();
         let records = lines.iter().rev().filter_map(|line| record(line));
-        let own = |record: &Value| record["isSidechain"] != true && record["agentId"].is_null();
         // All times have the same form, so their order is that of the texts.
         let time = |record: &Value| text_of(&record["timestamp"]);
         let mut messages: Vec<Option<String>> = Vec::new();
-        for record in records.filter(own) {
+        for record in records.filter(is_own) {
             match record["type"].as_str() {
                 Some("api-request") => {
                     let asked = time(&record);
@@ -240,6 +257,44 @@ impl Harness for ClaudeCode {
             }
         }
         false
+    }
+
+    /// A limit is an answer that reports an error, and for a used-up quota it says when that is over. The lines after it,
+    /// such as snapshots and the local commands of a person, do not end it, but another request does. Nobody promises this
+    /// format, so one of the two signs is enough. Any other error says nothing about a limit.
+    fn said(&self, session: &Path) -> Option<Said> {
+        let lines = last_lines(session, self.tail).unwrap_or_default();
+        let mut asked_again = false;
+        for record in lines.iter().rev().filter_map(|line| record(line)) {
+            if !is_own(&record) {
+                continue;
+            }
+            match record["type"].as_str() {
+                Some("user") => asked_again = true,
+                Some("assistant") if record["isApiErrorMessage"] == true => {
+                    let is_limit =
+                        record["error"] == "rate_limit" || record["apiErrorStatus"] == 429;
+                    if !is_limit || asked_again {
+                        return None;
+                    }
+                    let quota = &record["quotaLimits"];
+                    let until = (quota["status"] == "rejected").then_some(&quota["resetsAt"]);
+                    return Some(Said::Limit {
+                        at: time_of(&record)?,
+                        until: until.and_then(Value::as_i64),
+                    });
+                }
+                // Claude Code writes some answers by itself, for example when a session goes on.
+                Some("assistant") if record["message"]["model"] == "<synthetic>" => {}
+                Some("assistant") => {
+                    return Some(Said::Answer {
+                        at: time_of(&record)?,
+                    });
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The call that starts something in the background returns at once, with an id. A notification
@@ -331,6 +386,15 @@ fn title(session: &Path) -> Option<String> {
     titles
         .last()
         .and_then(|title| text_of(&title["customTitle"]))
+}
+
+/// Is this about the agent itself, and not about one of its subagents?
+fn is_own(record: &Value) -> bool {
+    record["isSidechain"] != true && record["agentId"].is_null()
+}
+
+fn time_of(record: &Value) -> Option<i64> {
+    seconds(record["timestamp"].as_str()?)
 }
 
 fn text_of(value: &Value) -> Option<String> {

@@ -1596,7 +1596,7 @@
         }
       ]
     },
-    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing"}, "token": "t2"},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": "none"}, "token": "t2"},
     "change": {
       "a": {
         "set": {

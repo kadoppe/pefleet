@@ -278,7 +278,7 @@ fn lines(stage: &Stage, words: &[&str]) -> Vec<Value> {
 
 #[test]
 fn gates_keeps_its_keys() {
-    let stage = Stage::new();
+    let stage = Stage::outside();
     let steps = json!([{"name": "impl", "prompt": "x"},
         {"name": "look", "type": "gate", "note": "read it", "hold": true}]);
     let bare = json!([{"name": "impl", "prompt": "x"}, {"name": "look", "type": "gate"}]);

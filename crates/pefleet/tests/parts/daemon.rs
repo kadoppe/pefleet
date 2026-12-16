@@ -116,7 +116,7 @@ fn a_daemon_works_in_the_background_until_it_is_stopped() {
     let said = s.fine(&["start"]);
     let pid = s.pid().expect("it runs");
     let expected = format!(
-        "Started the daemon (PID {pid}). It writes to DIR/home/pefleet.log\nStop it with: PEFLEET_HOME=DIR/home pefleet stop\n"
+        "Started the daemon (PID {pid}). It writes to DIR/home/pefleet.log\nStop it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet stop\n"
     );
     assert_eq!(said, expected);
     s.fine(&["add", "a", "do it"]);
@@ -406,7 +406,7 @@ fn the_list_says_when_nothing_goes_on() {
     assert_eq!(without.code, Some(0));
     assert_eq!(
         without.err,
-        "No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start\n"
+        "No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start\n"
     );
     s.fine(&["start"]);
     let with = s.run(&["list"]);

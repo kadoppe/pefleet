@@ -31,7 +31,7 @@ You look for what pefleet could do better, and the person decides what its maint
 
 ## The notes
 
-They are in `pefleet/feedback` in the directory that `printenv XDG_STATE_HOME` prints, if that is an absolute path, and otherwise in `~/.local/state`. It is called NOTES here. If it is missing and somebody is there, create it with `mkdir -p -m 700`. `ls -R NOTES` lists them. **If you cannot read or write there,** you do not know what was declined or filed. Say so first in the report, and that nothing was kept.
+They are in `pefleet/feedback` in the directory that `printenv XDG_STATE_HOME` prints, if that is an absolute path, and otherwise in `~/.local/state`. If `pefleet check` prints a line `SANDBOX DIR`, they are in `DIR/state/feedback` instead. It is called NOTES here. If it is missing and somebody is there, create it with `mkdir -p -m 700`. `ls -R NOTES` lists them. **If you cannot read or write there,** you do not know what was declined or filed. Say so first in the report, and that nothing was kept.
 
 ```text
 NOTES/runs/<STATE with a - for everything but letters and digits>
@@ -79,7 +79,7 @@ kind: idea
 - **The script ends with 3** if it does not understand a session, because the format belongs to Claude Code and can change. Use what it has printed. With 2 it could not look at all, and says why. `no session found` is strange if the person works here: say it.
 - It prints what people typed, and only those calls of tools in which pefleet failed. It replaces what looks like a secret, but does not know every form. The log and the queue are as they are.
 - It ends with who else has sent messages. If one of these could be a person, or a session has no message at all although it should, say so.
-- In `insights`, the minutes of all goals are added up, and time at gates is mostly a person who is away. If `why_not` is not `null`, conclude nothing from it.
+- In `insights`, the minutes of all goals are added up, and time at gates is mostly a person who is away. So is the time in `cards`, if your version has that key: it is no fault of pefleet. If `why_not` is not `null`, conclude nothing from it.
 - **If you cannot read a source, go on with the others and remember it for the report.** "I could not look" must never look like "nothing happened".
 
 ## 3. Find
@@ -112,6 +112,8 @@ If you could not answer one of 4 to 6, write that into `notes.md`. It has to be 
 |---|---|
 | `idea` | "What do you want to do, and what is in the way today?", and only if there is a real idea, "What could pefleet do about it?" |
 | `bug` | "What happened, and what did you expect?", "Output of `pefleet --version` and `pefleet doctor`", and only if they help, "Lines of the log" |
+
+Both forms have more fields, for whoever does the work. Use a heading only if you have something for it: "Done when" if what you have seen says how to check it, and "Out of scope", "Already decided" and, for an idea, "Open questions" only if the person has said it. Otherwise the maintainer decides that.
 
 - The title is one short sentence without quotes, backticks and `$`, because it goes into a command.
 - Say the situation, what was expected, how often it was seen ("4 times on 2 days", or "once"), and the version of pefleet.

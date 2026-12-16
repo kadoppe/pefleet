@@ -53,6 +53,21 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
+        &["card --to", "card --with", "card --state"],
+        "for programs that ask a person and read the answer themselves. The skill says to leave such a card alone",
+    ),
+    (
+        Kind::Setting,
+        &["PEFLEET_CARD_CHECK", "PEFLEET_ISSUE_CHECK"],
+        "the person decides who looks at the texts. What the check finds is in what the command prints",
+    ),
+    (
+        Kind::Setting,
+        &["PEFLEET_SANDBOX"],
+        "for trying pefleet or an extension away from the queue, and the skills are about the real one",
+    ),
+    (
+        Kind::Option,
         &[
             "adopt --branch",
             "adopt --at",

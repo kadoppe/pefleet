@@ -10,7 +10,9 @@
 //! Answers of the person to cards are not in the log. They are looked up in the cards themselves, where each one knows
 //! whether an agent has taken it. This never prints what an answer says: only `card --take` does, and uses it up.
 //!
-//! It changes neither the queue nor the log, and takes no lock. Its own file says how far it has read.
+//! It changes neither the queue nor the log, and does not take the lock of the queue. Its own file says how far it has
+//! read. While it waits, it holds another file, so that a command can tell an agent that nobody does: after its context
+//! was compacted, an agent may not know that it has to call this again.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -28,9 +30,12 @@ use crate::cards::{self, Cards, Place};
 use crate::daemon;
 use crate::drivers::Harness;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
+use crate::flock;
 
 const POSITION: &str = "wait.json";
 const OURS: &str = env!("CARGO_PKG_VERSION");
+/// Held for as long as somebody waits. Not the file above, because saving replaces that one.
+const WAITING: &str = "wait.lock";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.";
 /// What an entry says about a goal that somebody has taken over at such a gate
@@ -48,6 +53,8 @@ const TELL_AGAIN: Time = 600;
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
 pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
     let start = Instant::now();
+    // If that does not work, an agent is told once too often to call this.
+    let _waiting = flock::hold(&engine.settings.home.join(WAITING));
     let (home, log) = (&engine.settings.home, &engine.settings.log);
     let file = home.join(POSITION);
     let known = Position::load(&file)?;
@@ -75,6 +82,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     if is_first {
         let mut events = waiting(&queue, now());
         events.extend(shortage(&queue));
+        events.extend(usage_limit(&queue, now()));
         events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
@@ -138,6 +146,26 @@ fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
     Some(Event::new("updated", None, now(), text))
 }
 
+/// What an agent has to know after a command of its own: goals are not done, and nobody would hear of them. It may have
+/// forgotten that it looks after the queue, or only be somebody who adds a goal, so the line fits both. Whoever types
+/// commands by hand sees the goals without this, and gets nothing.
+pub fn hint(engine: &Engine) -> Option<String> {
+    engine.asker()?;
+    if flock::is_held(&engine.settings.home.join(WAITING)) {
+        return None;
+    }
+    // The command has done its work, so a queue that cannot be read now is no failure of it.
+    let queue = engine.store.read().ok()?;
+    let is_done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
+    if queue.goals().iter().all(is_done) {
+        return None;
+    }
+    let wait = engine.settings.command("wait");
+    Some(format!(
+        "Nobody waits for news of this queue, and not all goals are done. If you look after it, run this in the background, and again each time it has ended: {wait}"
+    ))
+}
+
 /// Wait until the person has answered one of these cards, or until one of them is closed. This needs no queue, and takes no
 /// news away from whoever looks after one.
 pub fn wait_for_cards(
@@ -152,6 +180,10 @@ pub fn wait_for_cards(
     for name in names {
         // A question can have the name of a goal.
         let question = place.find(&cards, name, false);
+        let question = question.and_then(|card| match &card.to {
+            Some(to) => Err(cards::reads_itself(to, name)),
+            None => Ok(card),
+        });
         match (question, place.find(&cards, name, true)) {
             (Err(why), Err(_)) => return Err(Failure::Told(why)),
             (question, goal) => open.extend(question.into_iter().chain(goal)),
@@ -183,7 +215,11 @@ pub fn wait_for_cards(
 }
 
 /// That there is an answer, and how to read it. What it says is not here, so that nobody acts on this line.
+/// `None` also if a program reads it itself.
 fn answered(engine: &Engine, card: &Card) -> Option<Event> {
+    if card.to.is_some() {
+        return None;
+    }
     let at = card.waiting_answer()?.at;
     let goal = card.goal.as_deref();
     let name = &card.name;
@@ -291,7 +327,7 @@ impl Position {
     ) -> Vec<Event> {
         let now = now();
         let mut open = cards.all();
-        open.retain(|card| place.has(card));
+        open.retain(|card| place.has(card) && card.to.is_none());
         let mut told = BTreeMap::new();
         let mut events = Vec::new();
         for card in &open {
@@ -305,7 +341,9 @@ impl Position {
             let own_key = format!("{key} author");
             let is_mine = me.is_some() && card.by.as_deref() == me;
             // A worker that has written the card for its gate has declared completion since, and waits for nothing.
-            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+            // The same holds for one that was asked for it at the gate.
+            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some())
+                || (card.worker.is_some() && card.worker == card.goal);
             let before = |key: &String| self.answers.get(key).copied();
             let is_due = match before(if is_mine { &own_key } else { &key }) {
                 Some(before) => passed(before, TELL_AGAIN),
@@ -466,7 +504,8 @@ impl Event {
             "WATCH" => "watch",
             "ERRAND" if text.starts_with("failed: ") => "errand_failed",
             "ERROR" => "error",
-            "WARN" => "warning",
+            // Only the ones that a person hears of
+            "WARN" | "LIMIT" => "warning",
             _ => return None,
         };
         let goal = goal.filter(|goal| !goal.is_empty());
@@ -562,6 +601,17 @@ fn shortage(queue: &Queue) -> Option<Event> {
     Some(Event::new("warning", None, shortage.since, text))
 }
 
+/// The same for a usage limit. The goals go on by themselves after it.
+fn usage_limit(queue: &Queue, now: Time) -> Option<Event> {
+    let limit = queue.longest_limit()?;
+    Some(Event::new(
+        "warning",
+        None,
+        limit.since,
+        limit.in_words(now),
+    ))
+}
+
 /// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
 fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     let daemon = if daemon { "the" } else { "no" };
@@ -580,7 +630,13 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     };
     let short = queue.shortage();
     let short = short.map_or(String::new(), |short| format!(", and {}", short.in_words()));
-    format!("nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}")
+    let limit = queue.longest_limit();
+    let limit = limit.map_or(String::new(), |limit| {
+        format!(", and {}", limit.in_words(now))
+    });
+    format!(
+        "nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}{limit}"
+    )
 }
 
 #[cfg(test)]
@@ -600,6 +656,12 @@ mod tests {
     fn only_the_start_of_an_entry_says_what_it_is() {
         for (entry, event, goal, text) in [
             ("DONE a", "done", Some("a"), ""),
+            (
+                "LIMIT a: the agent has reached its usage limit",
+                "warning",
+                Some("a"),
+                "the agent has reached its usage limit",
+            ),
             (
                 "MARK a: set to done by a person",
                 "done",

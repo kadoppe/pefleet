@@ -23,7 +23,7 @@ You do the looking, and the person decides. A goal that waits for a person block
 - push, publish, or comment on or change a pull request. Merge only [what the person has named](#merge-what-the-person-has-named)
 - answer a permission or trust dialog, or give workers more permissions
 - stop or close what you did not start: daemons, workers, sessions, other programs
-- remove goals or worktrees, or edit `queue.json`
+- remove goals or worktrees, or edit `queue.json`. If `pefleet help` lists `rm <id> [--keep]`, `rm` also closes the worker and removes its worktree
 - give an answer in `pefleet inbox`, or write into the directory of the cards or of the verdicts
 - `pefleet change` a goal that somebody else has added, see "Changing a goal in the queue" in the documentation, or put any goal ahead of others, with `add --first`, `change --first`, `--ahead-of`, `pefleet urgent ID` or `pefleet urgent ID --off`. Afterwards say who was passed or waits longer
 
@@ -63,6 +63,7 @@ This is for the event `updated` of `pefleet wait`, and for when you or the perso
 Run `pefleet wait` as a background command, and only one at a time. It ends when something has happened, and you are called again. Deal with it, and start it again. Do not call `list` in a loop, and do not follow the log.
 
 - Read what your own `approve`, `accept`, `continue` and other commands print, also on the standard error. Newer versions do not repeat it in `wait`, so nothing else tells you that the goal is done, or already at its next gate. Older ones end `wait` with it: then there is nothing more to do about it.
+- **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
 - `next`: a follower says that the next move at a gate is the person's, such as a review that wants changes or a pull request that can be merged. Tell them, with the address. `next_move` in `pefleet gates` has the same for each goal, and `others` there means that nobody here has to do anything yet. If everything is merged (`over`) and the gate stays shut, `pefleet list` says what to do. If that happens often, and `PEFLEET_FOLLOW_APPROVES` is among the settings in the documentation of their version, tell the person that it opens such gates by itself, and leave the choice to them. If nobody says whose move it is at gates that wait for pull requests, `PEFLEET_FOLLOW` may not be set: `setup` says when to propose it.
@@ -71,6 +72,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
 - `updated`: pefleet is another version now. See [above](#after-an-update-of-pefleet).
 - `warning`: if little disk space is left, no new goal starts until there is more, and those under way go on. Say so, name done goals that `pefleet clean ID` would clean up, and ask before you do it. Say for each whether its work is merged: `clean` also closes the worker, so nobody repairs an open pull request any more, and the steps under [Merge](#merge-what-the-person-has-named) do not work for it. `PEFLEET_MIN_FREE_GB` sets the limit. Only the person changes it.
+- `warning` about a usage limit: tell the person once. The goals wait and go on by themselves after the reset, so do not `reset`, `reject` or stop them. If the person says that the limit is over already, use `continue` on **one** of the goals that `pefleet list` shows with `usage-limit` and the status `running`, if `pefleet help` mentions the usage limit at `continue`. The others follow.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - `gate` and `park` are what the sections below are about, and so is `ready`: a parked goal meets its conditions now. `answer` and `closed` are about [cards](#cards). `watch`: a watcher has found something that needs the person. Tell them.
 - Not every event is worth a message. For `done`, for `kept` (the work is merged, but pefleet cannot clean up) and for `verdict_ignored` (another tool's answer at a gate did not count), one line is enough if nobody has to do anything.
@@ -140,7 +142,9 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - Write for somebody who has forgotten all of it. Name no earlier message, and no word that only this session uses. Begin `about` with what it is and who wanted it. One card is one question.
 - A goal can come to its gate with a card from its worker, and `pefleet inbox` says so. It is a claim and not a finding, so nobody has looked yet. Read the work, and then replace it with your own card.
 - `recommend` is your own opinion after you have looked, and not what the worker says about its work. `unsure` has what you did not check.
+- If goals at a gate have no card and `pefleet help` lists `card --ask`, their workers can write them: `pefleet card --ask ID` for one, `pefleet card --ask --all` for all. Each costs the tokens for reading the work, so ask for one first, and for all only if the person wants that. It needs the daemon. `pefleet list` says how far it is and why one has failed. Such a card is a claim of the worker too, so it does not replace your own look.
 - For a goal, pass the commit that you noted before you read: `pefleet card --goal ID --commit SHA FILE`. If it is refused because the branch has moved, read what is new first. For a question of your own, give it a name: `pefleet card NAME FILE`.
+- If `pefleet help` lists `--as-is` for `card`, the person can have a program that checks the text of cards. If the command refuses a card with its findings, change the texts and run it again. Keep what the card says: a command, a name, a number or a doubt must not go away because of a finding. If a finding is wrong, or the same one comes back after two tries, use `--as-is`. If the command says that the text was not checked, the card is stored. Tell the person once, with the reason that the command gives.
 - **In the chat, say only that there is a new card, with its title.** Do not repeat the card, and do not ask again while it is open. Until the person has told you that they use `pefleet inbox`, put the whole report into the chat too, and mention the command once.
 - If the person asks what something was about, the card was not good enough. Answer, and write it anew.
 - No secrets in a card.
@@ -159,6 +163,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - If `card` says that the inbox hides the goal, its gate waits for others or for its worker, and the person does not see the card. If they have to decide something now, write it as a question of your own, with a name.
 - If `card` says that no inbox is open, put the whole report into the chat too. Otherwise one line with the title is enough.
 - When you take over, `pefleet inbox` also prints what was answered. If another session has read an answer and not closed the card, find out first whether it has been done. Only then `pefleet card --take NAME --again`.
+- A card that says that a program acts on the answer is not yours. The program reads it itself, and `--take` is refused. Do not close it either, unless the person wants that.
 - A session that does not look after the queue waits for the answer to its own question with `pefleet wait --card NAME` in the background.
 
 ## A parked goal
