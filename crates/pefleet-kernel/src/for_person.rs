@@ -102,7 +102,16 @@ impl Goal {
 
     /// Does a watcher that still looks after the goal have something to say?
     fn has_word_of_watchers(&self) -> bool {
+        self.watchers_with_word().next().is_some()
+    }
+
+    /// The names of the watchers with something to say, as long as any looks after the goal
+    pub fn watchers_with_word(&self) -> impl Iterator<Item = &str> {
         let found = self.get("watching").as_object();
-        !self.watchers().is_empty() && found.is_some_and(|found| !found.is_empty())
+        let found = found.filter(|_| !self.watchers().is_empty());
+        found
+            .into_iter()
+            .flat_map(|found| found.keys())
+            .map(String::as_str)
     }
 }

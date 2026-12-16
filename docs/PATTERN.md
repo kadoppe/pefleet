@@ -2113,6 +2113,15 @@ The first call has no position in the log. All of the log would be old news, and
 call would hide a goal that has been waiting for a while. So this one time, the command takes the goals
 that wait for a person from the queue.
 
+An old position has the same problem: most of what came after it is over, and an agent pays for each line. So after a
+long gap, the command begins as if it were the first call, and says that it has left something out. The state of the
+queue decides what still matters, and not the age of a line. The queue does not know of everything, though. An error, a
+warning or a refused verdict is only in the log, and is told once if nothing shows that it is over. A gap is long if there
+are many events and the oldest of them is old. The number alone would take events from a session in a busy hour, and the
+time alone would hide a few that cost nothing to read. Both are fixed, because nobody knows a better value for one queue
+than for another. The age is that of the oldest event that nobody has heard of, so the time of the last call is not
+needed, and the position of an older version will do.
+
 The position is written after the output. If something fails in between, an event is told twice. The other
 order would lose it. Two of these commands at the same time do not exclude each other: one that was
 forgotten in the background would otherwise keep the next one from running. Each reads on from where it
