@@ -6,6 +6,11 @@ pub const CARRY_ON: &str = "Carry on from where you stopped.";
 /// After a usage limit has stopped the worker in the middle of its work
 pub const AFTER_LIMIT: &str = "The usage limit that stopped you should be over. Carry on from where you stopped, and declare completion in the agreed format when you are done.";
 
+/// How entries of the log begin that `wait` compares with the queue, after their kind and their goal
+pub const NO_CARD: &str = "failed: no card: ";
+pub const SHORT_OF_SPACE: &str = "little disk space is left: ";
+pub const FOLLOWER_BROKEN: &str = "the follower is broken: ";
+
 /// Why a worker cannot go on that sits at a dialog
 pub const AT_DIALOG: &str = "the agent is waiting for an approval or an answer";
 

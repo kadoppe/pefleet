@@ -187,7 +187,7 @@ impl Work<'_> {
             g.del(&["card_wish"]);
             g.set("card_failed", failed.clone());
         });
-        self.log(format!("ERRAND {id}: failed: no card: {why}"));
+        self.log(format!("ERRAND {id}: {}{why}", crate::text::NO_CARD));
         self.notify(format!("pefleet: no card for {id}"), why.into());
     }
 

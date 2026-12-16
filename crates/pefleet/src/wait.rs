@@ -26,7 +26,9 @@ use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Card;
 use pefleet_kernel::follow::Next;
-use pefleet_kernel::text::{AT_DIALOG, QUICK_DECISION, fmt_secs, one_line};
+use pefleet_kernel::text::{
+    AT_DIALOG, FOLLOWER_BROKEN, NO_CARD, QUICK_DECISION, SHORT_OF_SPACE, fmt_secs, one_line,
+};
 use pefleet_kernel::{Config, ForWhat, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
@@ -57,8 +59,6 @@ const TELL_AGAIN: Time = 600;
 /// and most of it is over. Each alone would be wrong: a busy hour can have many, and a few cost nothing after a week.
 const MANY: usize = 20;
 const LONG_AGO: Time = 24 * 60 * 60;
-/// How a warning begins that the queue knows about as long as it is true
-const SHORT_OF_SPACE: &str = "little disk space is left";
 
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
 pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
@@ -110,12 +110,14 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events: Vec<Event> = updated.take().into_iter().collect();
-        let entries = position.news(log, me.as_deref())?;
-        let news: Vec<Event> = entries.iter().filter_map(Event::of_entry).collect();
+        let me = me.as_deref();
+        let entries = position.news(log, me)?;
+        let news = entries.iter().filter(|entry| !entry.is_by(me));
+        let news: Vec<Event> = news.filter_map(Event::of_entry).collect();
         if std::mem::take(&mut may_be_late) && is_late(&news, now()) {
             // Only a look after the log knows about everything that is skipped there.
             let queue = engine.store.read()?;
-            events.extend(position.catch_up(engine, &queue, &entries));
+            events.extend(position.catch_up(engine, &queue, &entries, me));
         } else {
             events.extend(news);
         }
@@ -383,11 +385,10 @@ impl Position {
         events
     }
 
-    /// What is new, without what the commands of `me` have decided
+    /// What is new, also what the commands of `me` have decided
     fn news(&mut self, log: &Path, me: Option<&str>) -> Result<Vec<Entry>, String> {
-        let mut news = entries(&self.lines(log)?);
-        news.retain(|entry| me.is_none() || entry.asker.as_deref() != me);
-        for Entry { text, .. } in &news {
+        let news = entries(&self.lines(log)?);
+        for Entry { text, .. } in news.iter().filter(|entry| !entry.is_by(me)) {
             if text.starts_with("RUN started") {
                 self.gone_since = None;
                 self.told_gone = false;
@@ -402,7 +403,13 @@ impl Position {
 
     /// What still matters after a long time without a call, instead of all `entries`: what waits now, as at the first
     /// call, and the entries about something else that may still be true. Of those that say the same, the last one counts.
-    fn catch_up(&mut self, engine: &Engine, queue: &Queue, entries: &[Entry]) -> Vec<Event> {
+    fn catch_up(
+        &mut self,
+        engine: &Engine,
+        queue: &Queue,
+        entries: &[Entry],
+        me: Option<&str>,
+    ) -> Vec<Event> {
         let (mut seen, mut ended) = (BTreeSet::new(), BTreeSet::new());
         let (mut kept, mut left_out, mut since) = (Vec::new(), 0, 0);
         for entry in entries.iter().rev() {
@@ -412,10 +419,15 @@ impl Position {
             if event.event == "done" {
                 ended.extend(event.goal.clone());
             }
+            if entry.is_by(me) {
+                continue;
+            }
             let has_ended = event.goal.as_ref().is_some_and(|id| ended.contains(id));
             let matters = match event.event {
                 "run_finished" => self.told_gone,
-                _ => still_matters(entry, &event, has_ended, queue, &engine.settings.kernel),
+                // The queue knows about a usage limit.
+                "warning" if entry.text.starts_with("LIMIT ") => false,
+                _ => still_matters(&event, has_ended, queue, &engine.settings.kernel),
             };
             if matters && seen.insert(event.subject()) {
                 kept.push(event);
@@ -448,44 +460,40 @@ fn is_late(news: &[Event], now: Time) -> bool {
     news.len() > MANY && news.first().is_some_and(|first| now - first.at > LONG_AGO)
 }
 
-/// May this entry still be true, without being among what waits now? The queue decides as far as it can. What it knows
+/// May this event still be true, without being among what waits now? The queue decides as far as it can. What it knows
 /// nothing about counts as true, because an event that is told in vain costs little. `has_ended` says whether the goal was
-/// done after it.
-fn still_matters(
-    entry: &Entry,
-    event: &Event,
-    has_ended: bool,
-    queue: &Queue,
-    config: &Config,
-) -> bool {
+/// done after it. No times are compared: those of the log are local, and the person may have travelled.
+fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config) -> bool {
     let text = event.text.as_str();
-    match event.event {
-        // Either it is among what waits now, or it is over.
-        "gate" | "opened" | "park" | "dialog" | "ready" | "done" => return false,
-        "warning" if entry.text.starts_with("LIMIT ") || text.starts_with(SHORT_OF_SPACE) => {
-            return false;
-        }
-        _ => {}
-    }
     let Some(id) = &event.goal else {
-        return true;
+        return match event.event {
+            "warning" if text.starts_with(SHORT_OF_SPACE) => false,
+            "warning" if text.starts_with(FOLLOWER_BROKEN) => queue.follow_record().1.is_some(),
+            _ => true,
+        };
     };
     let Some(goal) = queue.goal(id) else {
         return false;
     };
     match event.event {
+        // Either it is among what waits now, or it is over.
+        "gate" | "opened" | "dialog" | "ready" | "done" => false,
+        // So is this, unless the goal was parked for a check that does not end, and has gone on without it.
+        "park" => goal.has_stuck_check() && !matches!(goal.status(), Status::Park { .. }),
         "watch" => goal.watchers_with_word().any(|name| name == watcher(text)),
-        "errand_failed" if text.starts_with("failed: no card: ") => {
-            goal.card_failure().is_some_and(|(at, _)| event.at >= at)
-        }
-        "errand_failed" => goal.watchers_with_word().next().is_some(),
-        "next" => goal.next_move(config).is_some_and(|now| {
-            let word = text.split(':').next();
-            event.at >= now.since && now.next.map(Next::word) == word
-        }),
+        "errand_failed" => match text.strip_prefix(NO_CARD) {
+            // The entry has the reason on one line.
+            Some(why) => goal
+                .card_failure()
+                .is_some_and(|(_, now)| now.split_whitespace().eq(why.split_whitespace())),
+            None => goal.watchers_with_word().next().is_some(),
+        },
+        "next" => goal
+            .next_move(config)
+            .is_some_and(|now| now.next.map(Next::word) == text.split(':').next()),
         "kept" => goal.kept().is_some(),
         // Errors and warnings. A check that does not end keeps its resources, whatever has become of its goal.
-        _ => !has_ended || goal.for_person().is_some_and(|it| it.why == ForWhat::Check),
+        _ => !has_ended || goal.has_stuck_check(),
     }
 }
 
@@ -522,6 +530,13 @@ struct Entry {
     text: String,
     /// Who gave the command that led to it, if it was one and that is known
     asker: Option<String>,
+}
+
+impl Entry {
+    /// Did a command of `me` lead to it?
+    fn is_by(&self, me: Option<&str>) -> bool {
+        me.is_some() && self.asker.as_deref() == me
+    }
 }
 
 /// The entries of the log. A text with line breaks takes several lines, of which only the first one begins with the
@@ -583,7 +598,10 @@ impl Event {
     fn subject(&self) -> (&'static str, Option<String>, String) {
         let about = match self.event {
             "run_finished" | "next" | "kept" => "",
-            "watch" => watcher(&self.text),
+            // That it asks again says nothing about what it has found before.
+            "watch" if self.text[watcher(&self.text).len()..].starts_with(':') => {
+                watcher(&self.text)
+            }
             _ => &self.text,
         };
         (self.event, self.goal.clone(), about.into())
@@ -723,7 +741,7 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
 /// The same for what keeps goals from starting until a person makes room
 fn shortage(queue: &Queue) -> Option<Event> {
     let shortage = queue.shortage()?;
-    let text = format!("{SHORT_OF_SPACE}: {}", shortage.in_words());
+    let text = format!("{SHORT_OF_SPACE}{}", shortage.in_words());
     Some(Event::new("warning", None, shortage.since, text))
 }
 

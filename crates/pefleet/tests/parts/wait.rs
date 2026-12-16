@@ -287,28 +287,31 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
         goal
     };
     let note = |text: &str| json!({"note": text, "told": ["person"]});
+    let stuck = json!({"phase": "running", "index": 0,
+                "name": "t", "run": "r", "since": 1, "started_at": 1, "cancelled": true, "stuck": true, "commit": "", "head": ""});
     let stage = known(&json!([]));
     let workdir = stage.dir.join("w").display().to_string();
     put(
         &stage,
         &json!([
-            gate("card", json!({"card_failed": {"at": 5, "why": "gone"}})),
-            gate("fixed", json!({})),
-            gate("repair", json!({"watching": {"ci": note("its errand failed: gone")}})),
-            gate("watched", json!({"status": "done", "step": 2, "workdir": workdir, "watching": {"pr": note("look")}})),
-            gate("moves", json!({"next_move": {"next": "you", "text": "look", "since": 4, "at": 5, "gate_since": 3}})),
-            gate("moved", json!({"next_move": {"next": "others", "text": "wait", "since": 4, "at": 5, "gate_since": 3}})),
-            {"id": "kept", "prompt": "x", "status": "done", "kept": {"why": "two", "at": 5}},
-            {"id": "runs", "prompt": "x", "status": "running"},
-            {"id": "over", "prompt": "x", "status": "done"},
-            {"id": "stuck", "prompt": "x", "status": "done", "check_run": {"phase": "running", "index": 0,
-                "name": "t", "run": "r", "since": 1, "started_at": 1, "cancelled": true, "stuck": true, "commit": "", "head": ""}},
+                    gate("card", json!({"card_failed": {"at": 5, "why": "gone"}})),
+                    gate("fixed", json!({})),
+                    gate("repair", json!({"watching": {"ci": note("its errand failed: gone")}})),
+                    gate("watched", json!({"status": "done", "step": 2, "workdir": workdir, "watching": {"pr": note("look")}})),
+                    gate("moves", json!({"next_move": {"next": "you", "text": "look", "since": 4, "at": 5, "gate_since": 3}})),
+                    gate("moved", json!({"next_move": {"next": "others", "text": "wait", "since": 4, "at": 5, "gate_since": 3}})),
+                    {"id": "kept", "prompt": "x", "status": "done", "kept": {"why": "two", "at": 5}},
+                    {"id": "runs", "prompt": "x", "status": "running"},
+                    {"id": "over", "prompt": "x", "status": "done"},
+                    {"id": "stuck", "prompt": "x", "status": "done", "check_run": stuck},
+                {"id": "freed", "prompt": "x", "status": "pending", "check_run": stuck},
         ]),
     );
     write(&stage.home().join("pefleet.conf"), "PEFLEET_FOLLOW=x/y\n");
     let mut entries = dones(21);
     entries.extend(
         [
+            "ERRAND card: failed: no card: an older reason",
             "NEXT moves: you: first",
             "NEXT moves: you: look",
             "NEXT moved: you: look",
@@ -317,7 +320,9 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
             "ERRAND repair: failed: gone",
             "WATCH fixed: ci: over",
             "WATCH watched: ci: over",
+            "WATCH watched: pr: before",
             "WATCH watched: pr: look",
+            "WATCH watched: pr asks again for k1",
             "KEEP kept: one",
             "KEEP kept: two",
             "WARN runs: careful",
@@ -325,6 +330,8 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
             "LIMIT runs: the agent has reached its usage limit",
             "WARN over: careful",
             "WARN stuck: it does not end",
+            "PARK freed: the check does not end",
+            "WARN the follower is broken: why",
             "MARK over: set to done by a person",
             "MARK stuck: set to done by a person",
             "ERROR over: it crashed later",
@@ -347,9 +354,11 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
         "errand_failed card",
         "errand_failed repair",
         "watch watched",
+        "watch watched",
         "kept kept",
         "warning runs",
         "warning stuck",
+        "park freed",
         "error over",
         "error -",
         "verdict_ignored -",
@@ -358,7 +367,8 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
     assert_eq!(kinds(&told), expected);
     assert_eq!(told[6].2["text"], "you: look");
     assert_eq!(told[9].2["text"], "pr: look");
-    assert_eq!(told[10].2["text"], "two");
+    assert_eq!(told[10].2["text"], "pr asks again for k1");
+    assert_eq!(told[11].2["text"], "two");
     assert_eq!(kinds(&events(&stage)), ["timeout -"]);
 }
 
@@ -409,4 +419,19 @@ fn an_update_is_told_after_a_long_gap_too() {
     write(&file, &position.to_string());
     add_to_log(&stage, DAYS, &dones(21));
     assert_eq!(kinds(&events(&stage)), ["updated -", "left_out -"]);
+}
+
+/// What the same session has decided itself is not told, but it shows what is over.
+#[test]
+fn after_a_long_gap_the_own_end_of_a_goal_counts() {
+    let stage = known(&json!([{"id": "a", "prompt": "x", "status": "done"}]));
+    let mut entries = dones(21);
+    entries.extend(["WARN a: careful", "DONE a", "COMMAND from claude:me"].map(String::from));
+    add_to_log(&stage, DAYS, &entries);
+    let mut command = stage.command(common::executable(), "herdr");
+    command.args(["wait", "--timeout-min", "0"]);
+    command.env("CLAUDE_CODE_SESSION_ID", "me");
+    let told = common::outcome(&stage, command, "").out;
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(told.contains(" left_out: 22 events since "), "{told}");
 }
