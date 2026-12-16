@@ -684,6 +684,17 @@ fn what_insights_says() {
     ];
     text += &session(&stage, "herdr", &[&until("2026-12-12 20:50"), &both]);
 
+    // Two of these goals have a theme.
+    let mut themed = gates;
+    for line in &mut themed {
+        if line["goal"] != "r2" {
+            line["theme"] = json!("docs");
+        }
+    }
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &themed).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:50")]);
+
     // A line is missing for most of the time.
     let mut lines = busy_hours(at("2026-12-12 20:10:00"));
     lines.retain(|line| line["at"].as_i64().unwrap() < at("2026-12-12 20:40:00"));
@@ -722,6 +733,7 @@ fn what_insights_says() {
         "person",
         "cards",
         "steps",
+        "themes",
         "suggestions",
     ];
     assert_eq!(keys, expected);

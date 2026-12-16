@@ -253,6 +253,9 @@ pub struct Move {
     /// - `fix`: a check has asked for a fix. The goal stays where it is.
     pub event: String,
     pub goal: String,
+    /// The theme that the goal has now. An older pefleet did not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// The step and the state until now, as in `land/waiting`. None if the goal was not under way
     pub was: Option<String>,
     /// Since when it was there. None if it was not under way, or if nobody knows. If `was` and this are not what the
@@ -293,6 +296,7 @@ impl Move {
             at: now,
             event: event.into(),
             goal: goal.id().into(),
+            theme: goal.theme().map(String::from),
             since: place.as_ref().and_then(|_| up_to(was, now).start),
             was: place.map(|was| was.state.at(&was.step)),
             step: to

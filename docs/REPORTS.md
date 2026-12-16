@@ -105,6 +105,16 @@ NOT NOW
 - **PERSON** has one more line if goals waited for [quick decisions](PIPELINES.md#quick-decisions). That time is a part of the time at gates. If an older pefleet has recorded the arrival, the time counts as that at other gates once the goal has left the gate.
 - **CARDS** says how long decisions waited, from the [cards](OPERATING.md#writing-a-card) of this queue. See [below](#how-long-decisions-wait).
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
+- **THEME** is a table that is only there if a goal with a [theme](CONCEPTS.md#themes-and-the-focus) was under way:
+
+  ```text
+  THEME     GOALS  DONE  WORK   WAITED  PERSON
+  inbox     9      6     7h12m  1h40m   3h05m
+  docs      2      2     48m    5m      20m
+  no theme  14     9     6h30m  2h10m   4h00m
+  ```
+
+  WORK is the time of the workers, with launches and errands. WAITED is for a slot or a resource, and PERSON at gates or parked. The time counts for the theme that the goal had when it came to that place, so another theme counts from the next move on, and the goal is in both lines. How long goals of a theme waited before they started is not recorded, and neither is the theme of a goal in lines that an older pefleet has written.
 
 **These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and the first two go away once no goal needs them any more:
 
@@ -222,6 +232,7 @@ Here, the line has moved from the step `suite` to the step `land`, and a goal wa
  "cards":{"written":6,"answered":5,"decided":4,"to_answer":{"median_secs":550,"longest_secs":1035},"unanswered":0,"waiting":[{"name":"tags","goal":"tags","secs":980}],
   "without_card":{"gates":2,"secs":1265,"longest_secs":760,"before_card_secs":510},"taken":1,"to_take":{"median_secs":40,"longest_secs":40},"not_taken":0},
  "steps":[{"step":"suite","ended":10,"working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
+ "themes":[{"theme":"inbox","goals":9,"done":6,"working_secs":25920,"waited_secs":6000,"person_secs":11100}],
  "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
 ```
 
@@ -243,6 +254,7 @@ All times are in seconds since 1970, and durations in seconds. Those of several 
 | `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `quick_secs` is the part of `gate_secs` for [quick decisions](PIPELINES.md#quick-decisions), and `quick_goals` the number of these goals. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts. `waits` says where goals waited for a person, the longest first: `goal`, `step`, `state` (`gate` or `parked`), `secs` in the period, with all visits together, whether that was for a quick decision (`quick_decision`), and whether it waits there now (`still`), whenever the period ended. It adds up to the first two |
 | `cards` | [How long decisions waited](#how-long-decisions-wait), see below. `null` if cards from this period may have been deleted, if the cards cannot be read, or if nothing is recorded |
 | `steps` | The steps at which goals were, see below |
+| `themes` | Where the time of the goals of each [theme](CONCEPTS.md#themes-and-the-focus) went, see below. `[]` if no goal had one |
 | `suggestions` | `kind` is `drop_step` (`step`, and `repeated_by` is the later one), `past_limit` (`step`), `raise_limit` (`limit` is the one at the end of the period) or `keep_limit` (the same). The last one says what not to do |
 
 In `waiting`:
@@ -279,6 +291,16 @@ In `steps`:
 | `passed`, `same_commit` | How many visits led on to the next step, and in how many of them the commit was the same before and after. Only those count for which both are recorded. That is never so for the first step and the last one, nor after a rejection |
 | `fixes` | Each `check` that asked for a fix here, and how many `times` |
 | `sent_back` | How often a goal was sent back from here |
+
+In `themes`, with the most work first:
+
+| Key | Meaning |
+|---|---|
+| `theme` | The name, or `null` for goals without a theme. They are the last entry |
+| `goals`, `done` | How many of its goals were under way or got done, and how many of these got done |
+| `working_secs` | How long they worked, with launches and errands |
+| `waited_secs` | How long they waited for a slot or a resource. Not the time before they started, because the history does not say which goals that was about |
+| `person_secs` | How long they were at gates or parked |
 
 With `--compare-since`, there is another object:
 

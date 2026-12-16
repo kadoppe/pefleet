@@ -2519,5 +2519,71 @@
         ]
       }
     ]
+  },
+  {
+    "name": "time counts for the theme that a goal had when it came to a place, and not for the one that the queue says now. The most work comes first, and goals without a theme last",
+    "steps": [{"name": "one"}, {"name": "look", "type": "gate"}, {"name": "two"}],
+    "lines": [
+      [90, "d", "done", "one", null, {"theme": "speed"}],
+      [100, "a", "launch", "one", "starting", {"theme": "inbox"}],
+      [110, "a", "start", "one", "working", {"theme": "inbox"}],
+      [120, "b", "start", "one", "working", {"theme": "docs"}],
+      [130, "c", "start", "one", "working"],
+      [180, "c", "park", "one", "parked"],
+      [200, "a", "arrive", "look", "gate", {"theme": "inbox"}],
+      [230, "a", "approve", "two", "waiting", {"theme": "inbox"}],
+      [250, "a", "start", "two", "working", {"theme": "inbox"}],
+      [300, "a", "done", "two", null, {"theme": "inbox"}],
+      [350, "a", "errand", "look", "errand", {"theme": "inbox"}],
+      [360, "a", "return", "two", null, {"theme": "inbox"}]
+    ],
+    "looks": [
+      {
+        "from": 50,
+        "to": 400,
+        "as_of": 400,
+        "goals": [
+          {"id": "b", "prompt": "x", "status": "running", "started_at": 120, "theme": "inbox"},
+          {"id": "c", "prompt": "x", "status": "park", "parked_at": 180}
+        ],
+        "expect": {"themes": [
+          {"theme": "docs", "goals": 1, "done": 0, "working_secs": 280, "waited_secs": 0, "person_secs": 0},
+          {"theme": "inbox", "goals": 1, "done": 1, "working_secs": 160, "waited_secs": 20, "person_secs": 30},
+          {"theme": null, "goals": 1, "done": 0, "working_secs": 50, "waited_secs": 0, "person_secs": 220}
+        ]}
+      },
+      {
+        "from": 100,
+        "to": 240,
+        "expect": {"themes": [
+          {"theme": "docs", "goals": 1, "done": 0, "working_secs": 120, "waited_secs": 0, "person_secs": 0},
+          {"theme": "inbox", "goals": 1, "done": 0, "working_secs": 100, "waited_secs": 10, "person_secs": 30},
+          {"theme": null, "goals": 1, "done": 0, "working_secs": 50, "waited_secs": 0, "person_secs": 60}
+        ]}
+      }
+    ]
+  },
+  {
+    "name": "a goal that changes its theme counts for both, and a period without a theme has no numbers about them",
+    "steps": [{"name": "one"}],
+    "lines": [
+      [100, "a", "launch", "one", "starting", {"theme": "inbox"}],
+      [150, "a", "start", "one", "working", {"theme": "docs"}],
+      [180, "b", "start", "one", "working"],
+      [200, "a", "done", "one", null, {"theme": "docs"}],
+      [300, "b", "done", "one", null]
+    ],
+    "looks": [
+      {
+        "from": 100,
+        "to": 200,
+        "expect": {"themes": [
+          {"theme": "docs", "goals": 1, "done": 0, "working_secs": 50, "waited_secs": 0, "person_secs": 0},
+          {"theme": "inbox", "goals": 1, "done": 0, "working_secs": 50, "waited_secs": 0, "person_secs": 0},
+          {"theme": null, "goals": 1, "done": 0, "working_secs": 20, "waited_secs": 0, "person_secs": 0}
+        ]}
+      },
+      {"from": 201, "to": 400, "expect": {"themes": []}}
+    ]
   }
 ]
