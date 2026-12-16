@@ -1,4 +1,8 @@
 //! The lock of the queue, and replacing the queue.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "these test the lock and the writing alone, without an engine"
+)]
 
 use crate::common;
 

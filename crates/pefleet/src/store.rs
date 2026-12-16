@@ -122,6 +122,10 @@ impl Store {
         Queue::from_json(self.json()?).map_err(|why| format!("cannot read queue.json: {why}"))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the same lock with the usual patience"
+    )]
     pub fn lock(&self) -> Result<Locked<'_>, String> {
         self.lock_within(150, Duration::from_millis(200))
     }

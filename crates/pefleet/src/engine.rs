@@ -203,6 +203,10 @@ impl Engine {
         let Ok(decision) = decide(&queue, &event, &self.settings.kernel, now()) else {
             return Ok(());
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the kernel has decided that the machine slept"
+        )]
         lock.replace(&decision.queue)
             .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
         sleeper.is_written(&news);
@@ -246,6 +250,7 @@ impl Engine {
     /// If somebody replaces the home afterwards, the lock goes with the old one, and [`Locked::replace`] refuses, also if
     /// the new one is a copy with a lock in it.
     pub fn lock(&self) -> Result<Locked<'_>, String> {
+        #[expect(clippy::disallowed_methods, reason = "all others get the lock here")]
         let lock = self.store.lock()?;
         if self.has_lost_its_home() {
             let home = self.settings.home.display();
@@ -330,6 +335,10 @@ impl Engine {
         } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;
         if queue != before {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "this is where a decision gets into the queue"
+            )]
             lock.replace(&queue)
                 .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
             // Under the same lock, so that the lines are in the order of the decisions
@@ -487,7 +496,9 @@ impl Engine {
             let queue = lock.read().map_err(found(Trouble::Read))?;
             // Nothing is written to a damaged one either.
             queue.check_usable().map_err(found(Trouble::Damaged))?;
-            lock.replace(&queue).map_err(Fault::write)
+            #[expect(clippy::disallowed_methods, reason = "it is written back unchanged")]
+            let written = lock.replace(&queue);
+            written.map_err(Fault::write)
         };
         match works() {
             Ok(()) => self.end_outage(),

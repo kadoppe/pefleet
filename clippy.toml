@@ -1,0 +1,8 @@
+# Only the engine takes the lock and writes the queue. Where that is right, the code says so with
+# `#[expect(clippy::disallowed_methods, reason = "...")]`, and a review sees it.
+# The kernel has a file of its own, which replaces this one. It cannot use the `Store` anyway.
+disallowed-methods = [
+    { path = "pefleet::store::Store::lock", reason = "use `Engine::lock`, which also asks whether the home is still ours" },
+    { path = "pefleet::store::Store::lock_within", reason = "use `Engine::lock`, which also asks whether the home is still ours" },
+    { path = "pefleet::store::Locked::replace", reason = "the queue changes only through a decision of the kernel, in `Engine::settle`" },
+]
