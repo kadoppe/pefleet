@@ -191,6 +191,23 @@ If a general test is added, removed or renamed, the script runs nothing until `G
 
 **Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one. If it was a general one, `GENERAL_TESTS` changes too.
 
+## The dependencies
+
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) checks the packages in `Cargo.lock`: their licences, known advisories, where they come from, and whether one is there in two versions. [`deny.toml`](deny.toml) has the rules. The workflow "Dependencies" runs it once a week, and when `Cargo.lock` or the check itself changes. It is not a part of CI, so that a new advisory does not make an unrelated change fail. Run it yourself if you add or update a dependency:
+
+```bash
+cargo install --locked cargo-deny   # once
+cargo deny --all-features --locked check
+```
+
+**If it reports an advisory,** read it, and find out whether pefleet uses the part that it is about. `cargo tree -i <package>` shows what brings the package in.
+
+1. If there is a version without the fault, update to it with `cargo update -p <package>`, in a change of its own. If people who use pefleet are affected, the change also needs a file in `changelog.d/`.
+2. If there is none and pefleet is affected, avoid the part or replace the dependency. Until that is done, treat it as a vulnerability of pefleet: do not describe in public how to use it, and follow [SECURITY.md](SECURITY.md).
+3. If there is none and pefleet is not affected, add the advisory to `ignore` in `deny.toml`, with the reason and a date on which it is reported again.
+
+**If it reports a licence,** do not just add that to the list. pefleet is under the MIT licence and is handed out as an executable with these packages in it, so the maintainer has to decide whether the licence allows that.
+
 ## Commits
 
 - The subject says what the commit does, as in "Find the queue from anywhere in a repository". There are no prefixes. `git log` has many examples.
@@ -269,6 +286,7 @@ examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
 examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
 examples/review-pr/          the files for reviewing a pull request of somebody else, as docs/EXAMPLES.md describes it
+deny.toml                    what cargo-deny accepts of the dependencies
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side

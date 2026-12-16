@@ -1,0 +1,25 @@
+# What cargo-deny accepts of the dependencies. "The dependencies" in CONTRIBUTING.md says how to run it, and what to do
+# when it finds something. Much of this would only be a warning by default, and nobody reads the warnings of a green run.
+
+[advisories]
+yanked = "deny"
+# A fault that breaks the promises of Rust concerns pefleet however deep it is. That a package is no longer maintained
+# only does if pefleet uses it directly, which is the default.
+unsound = "all"
+# Say why, and until when:
+# { id = "RUSTSEC-0000-0000", reason = "pefleet never calls the function", expiry = "2027-01-31" }
+ignore = []
+
+# If a package offers a choice, one of these is enough
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# pefleet names its kernel by path and without a version, which would count as a wildcard
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
