@@ -481,10 +481,11 @@ impl Requests<'_> {
                     git: self.git,
                     dir: Path::new(worktree),
                 };
-                match repo.hear_current_branch() {
-                    // Only a preview can be about a worktree that is not there.
-                    _ if !repo.dir.is_dir() => {}
-                    Ok(Some(current)) if current == branch => {
+                // In a preview, the worktree may not be there yet. It will be on its branch.
+                let current = repo.dir.is_dir().then(|| repo.hear_current_branch());
+                match current {
+                    None => {}
+                    Some(Ok(Some(current))) if current == branch => {
                         let others = goal.other_branches();
                         let others: Vec<_> = others
                             .filter(|other| other != branch && repo.has_branch(other))
@@ -496,14 +497,14 @@ impl Requests<'_> {
                             );
                         }
                     }
-                    Ok(current) => {
+                    Some(Ok(current)) => {
                         let current = current.as_deref().unwrap_or("a detached HEAD");
                         rule += &format!(
                             " The worktree is on {current} now, so switch back to {branch} first."
                         );
                     }
                     // The worker can look for itself. Without a request, the goal would be parked.
-                    Err(_) => {
+                    Some(Err(_)) => {
                         rule += &format!(
                             " If the worktree is on another branch, switch back to {branch} first."
                         );

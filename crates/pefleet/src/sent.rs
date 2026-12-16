@@ -3,15 +3,17 @@
 //! written. The module [`crate::preview`] is about something else, the answers of checks.
 
 use std::io::{self, IsTerminal};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use pefleet_kernel::json::{Map, get, items, text};
+use pefleet_kernel::json::{Map, get, items, same, text};
 use pefleet_kernel::problems::problems;
 use pefleet_kernel::queue::Step;
 use pefleet_kernel::text::visible;
 use pefleet_kernel::{Goal, Queue, Status, What};
 use serde_json::{Value, json};
 
+use crate::drivers::git::Repo;
+use crate::drivers::program::Program;
 use crate::engine::{Engine, Failure, say};
 use crate::options::{Done, Options, need_queue, read_pipeline, told};
 use crate::place::logical;
@@ -19,7 +21,7 @@ use crate::request::{Layer, Part, Requests};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::shown::{folded, width};
-use crate::{files, launch};
+use crate::{files, launch, stop};
 
 const USAGE: &str = "usage: preview <id> [--step STEP]
        preview --pipeline NAME [--step STEP]";
@@ -86,29 +88,53 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         settings,
         git: &git,
     };
+    let stopped = || match settings.stopped() {
+        true => Err(Failure::Exit(stop::exit_code())),
+        false => Ok(()),
+    };
+    let mut notes = limits(settings, goal, at);
     let (goal, what) = about(&requests, &queue, goal, at)?;
+    stopped()?;
     let text = match what {
         What::Errand => FOUND.into(),
         // As the kernel puts them together
         _ => goal.pending_instructions().join("\n\n"),
     };
-    let parts = requests.parts(&goal, what, &text)?;
+    let parts = requests.parts(&goal, what, &text);
+    stopped()?;
+    let is_silent = git.was_silent();
+    let silence = "git did not answer in time, so the real request can be different.";
+    let parts = parts.map_err(|why| match is_silent {
+        true => format!("{why}. {silence}"),
+        false => why,
+    })?;
+    let step = goal.cur_step();
+    let file = step.as_ref().map(|step| text_of(step, "prompt_file"));
+    let file = file.unwrap_or_default();
 
     let mut lines = vec![
         heading(&goal, what),
         "Only the indented lines are sent. Those with # say whose words follow.".into(),
     ];
-    lines.extend(open_places(&parts));
-    if git.was_silent() {
-        lines.push("git did not answer in time, so the real request can be different.".into());
+    lines.append(&mut notes);
+    let is_empty = what == What::Step && !parts.iter().any(|part| part.layer == Layer::Step);
+    if let Some(path) = files::find(settings, "prompts", &file).filter(|_| is_empty) {
+        let file = prompt(settings, &path, &file);
+        lines.push(format!(
+            "The step has no text, because this file is empty: {file}."
+        ));
     }
-    let step = goal.cur_step();
-    let file = step.as_ref().map(|step| text_of(step, "prompt_file"));
+    if is_silent {
+        lines.push(silence.into());
+    } else {
+        lines.extend(open_places(&goal, &parts));
+        lines.extend(without_repository(&goal, &git));
+    }
     let bytes = parts.iter().map(|part| part.text.len()).sum();
     let all = format!(
         "{}\n\n{}\nAbout {} bytes. The agent also reads files of its own, such as the instructions for agents in the repository, which pefleet does not know.\n",
         lines.join("\n"),
-        marked(settings, &parts, &file.unwrap_or_default()),
+        marked(settings, &parts, &file),
         grouped(bytes)
     );
     say(for_terminal(&all).trim_end());
@@ -238,6 +264,34 @@ fn place(keys: &mut Map, requests: &Requests, queue: &Queue, goal: &Goal) {
     keys.insert("target".into(), target.into());
 }
 
+/// When a worker gets something else than what is shown
+fn limits(settings: &Settings, goal: &Goal, at: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let is_at_it = matches!(goal.status(), Status::Running { .. } | Status::Park { .. });
+    let has_step = same(goal.get("prompted_step"), &at.into()) && goal.step_idx() == at;
+    if is_at_it && has_step && goal.pending_feedback().is_empty() {
+        lines.push("The worker has had this step already. This is what a new worker would get, without feedback that has arrived before. With `continue`, the one that is there gets only your text and the ground rules.".into());
+    }
+    let is_gate = goal.step(at).is_some_and(|step| step.is_gate());
+    if is_gate && settings.kernel.errand_new_worker && *goal.get("new_worker") != true {
+        lines.push("If the worker is gone by then, a new one gets more: the goal, and where the work and the notes are.".into());
+    }
+    lines
+}
+
+/// A goal that has not started cannot start outside of a repository, unless it works without a worktree.
+fn without_repository(goal: &Goal, git: &Program) -> Option<String> {
+    let dir = Path::new(goal.text("cwd")?);
+    let is_new = goal.text("worktree") == Some(WORKTREE);
+    let is_outside = is_new && Repo { git, dir }.toplevel().is_none();
+    is_outside.then(|| {
+        format!(
+            "Such a goal could not start, because this is no git repository: {}.",
+            visible(&dir.to_string_lossy())
+        )
+    })
+}
+
 fn shown(path: &Path) -> Value {
     path.to_string_lossy().into()
 }
@@ -266,7 +320,7 @@ fn heading(goal: &Goal, what: What) -> String {
 }
 
 /// What to say about placeholders without a value. Those in the words of a person stay as they are in a real request too.
-fn open_places(parts: &[Part]) -> Vec<String> {
+fn open_places(goal: &Goal, parts: &[Part]) -> Vec<String> {
     let has = |place: &str| {
         let replaced = |part: &&Part| {
             part.file.is_some() || matches!(part.layer, Layer::Frame | Layer::GroundRules)
@@ -275,10 +329,10 @@ fn open_places(parts: &[Part]) -> Vec<String> {
         replaced.any(|part| part.text.contains(place))
     };
     let mut lines = Vec::new();
-    if has(BASE) {
+    if goal.text("base_commit") == Some(BASE) && has(BASE) {
         lines.push(format!("{BASE} gets its value when the goal starts."));
     }
-    if has(TARGET) {
+    if goal.text("target") == Some(TARGET) && has(TARGET) {
         lines.push(format!(
             "{TARGET} has no value, because pefleet finds no branch that the work is meant for. If that stays so, a prompt file or a rule with it cannot be sent."
         ));
@@ -315,24 +369,15 @@ fn marked(settings: &Settings, parts: &[Part], prompt_file: &str) -> String {
 }
 
 fn title(settings: &Settings, part: &Part, prompt_file: &str) -> String {
-    let described = |kind, path: &PathBuf| visible(&files::described(settings, kind, path));
     match (part.layer, &part.file) {
         (Layer::Frame, _) => "pefleet".into(),
         (Layer::Goal, _) => "the goal".into(),
-        (Layer::Step, Some(path)) => {
-            let others = files::places_of(settings, "prompts", prompt_file);
-            let others = others.iter().skip(1);
-            let others: Vec<&str> = others
-                .map(|path| files::whose(settings, "prompts", path))
-                .collect();
-            let instead = match others.is_empty() {
-                true => String::new(),
-                false => format!(", in place of {}", others.join(" and ")),
-            };
-            format!("the step: {}{instead}", described("prompts", path))
-        }
+        (Layer::Step, Some(path)) => format!("the step: {}", prompt(settings, path, prompt_file)),
         (Layer::Step, None) => "the step: its `prompt`".into(),
-        (Layer::Rules, Some(path)) => format!("a rule: {}", described("rules", path)),
+        (Layer::Rules, Some(path)) => {
+            let rule = files::described(settings, "rules", path);
+            format!("a rule: {}", visible(&rule))
+        }
         (Layer::Rules, None) => "a rule".into(),
         (Layer::Feedback, _) => "feedback".into(),
         (Layer::Instructions, _) => {
@@ -344,6 +389,21 @@ fn title(settings: &Settings, part: &Part, prompt_file: &str) -> String {
                 .into()
         }
     }
+}
+
+/// A prompt file, with whose it is and whose it takes the place of
+fn prompt(settings: &Settings, path: &Path, name: &str) -> String {
+    let others = files::places_of(settings, "prompts", name);
+    let others = others.iter().skip(1);
+    let others: Vec<&str> = others
+        .map(|path| files::whose(settings, "prompts", path))
+        .collect();
+    let instead = match others.is_empty() {
+        true => String::new(),
+        false => format!(", in place of {}", others.join(" and ")),
+    };
+    let file = files::described(settings, "prompts", path);
+    format!("{}{instead}", visible(&file))
 }
 
 fn text_of(step: &Step, key: &str) -> String {

@@ -24,9 +24,12 @@ fn goal(s: &mut Scene) {
     s.run("add a 'Build the search' --steps-file steps.json");
 }
 
-/// What is shown of the request itself, without marks, indentation and empty lines
+/// What is shown of the request itself, without marks and indentation
 fn sent(shown: &str) -> Vec<String> {
-    let lines = shown.lines().filter_map(|line| line.strip_prefix("  "));
+    let (_, shown) = shown.split_once("\n\n").unwrap();
+    let (shown, _) = shown.rsplit_once("\n\nAbout ").unwrap();
+    let lines = shown.lines().filter(|line| !line.starts_with("# "));
+    let lines = lines.map(|line| line.strip_prefix("  ").unwrap_or(line));
     lines.map(String::from).collect()
 }
 
@@ -34,8 +37,7 @@ fn sent(shown: &str) -> Vec<String> {
 fn got(s: &Scene, id: &str) -> Vec<String> {
     let token = s.goal(id)["token"].as_str().unwrap().to_string();
     let request = s.last_request(id).replace(&token, "TOKEN");
-    let lines = request.lines().filter(|line| !line.is_empty());
-    lines.map(String::from).collect()
+    request.trim_end().lines().map(String::from).collect()
 }
 
 /// Everything in a directory, with the content of the files
@@ -246,5 +248,71 @@ fn a_preview_changes_nothing_and_refuses_what_it_does_not_know() {
             (tree(&s.home()), tree(&s.dir())) == before,
             "something has changed"
         );
+    });
+}
+
+/// The text is right in all of these, and somebody could still expect something else.
+#[test]
+fn a_preview_says_when_a_worker_gets_something_else() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        s.behave("a", "human");
+        let had = "The worker has had this step already.";
+        assert!(!s.run("preview a").contains(had));
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        has(&s.run("preview a"), had);
+        assert!(!s.run("preview a --step impl").contains(had));
+
+        let new = "If the worker is gone by then, a new one gets more";
+        assert!(!s.run("preview a --step review").contains(new));
+        s.set("PEFLEET_ERRAND_NEW_WORKER", "1");
+        has(&s.run("preview a --step review"), new);
+
+        write(&s.home().join("prompts/impl.md"), "\n");
+        has(
+            &s.run("preview a --step impl"),
+            "\nThe step has no text, because this file is empty: prompts/impl.md, yours, in place of pefleet's.\n",
+        );
+
+        // The note of a gate keeps its placeholders in a real request too.
+        s.steps(&json!([
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate", "note": "from {{base}} to {{target}}"}
+        ]));
+        s.run("add b B --steps-file steps.json");
+        has(
+            &s.run("preview b"),
+            "{{base}} gets its value when the goal starts.",
+        );
+        s.set("PEFLEET_WORKTREE", "0");
+        let shown = s.run("preview b");
+        has(&shown, "from {{base}} to {{target}}");
+        assert!(!shown.contains("value"), "{shown}");
+    });
+}
+
+#[test]
+fn a_preview_outside_of_a_repository_says_that_the_goal_could_not_start() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WORKTREE", "1");
+        let shown = s.run("preview --pipeline quick-pr --step impl");
+        has(
+            &shown,
+            "Such a goal could not start, because this is no git repository: ",
+        );
+        s.repository();
+        let shown = s.run("preview --pipeline quick-pr --step impl");
+        assert!(!shown.contains("could not start"), "{shown}");
+    });
+}
+
+#[test]
+fn a_signal_ends_a_preview() {
+    play_on_one_terminal(|s| {
+        goal(s);
+        s.before_git("--symbolic-full-name", 1, "kill -INT $PPID");
+        assert_eq!(s.try_run("preview a"), Some(130));
     });
 }
