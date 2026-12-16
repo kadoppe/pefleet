@@ -102,10 +102,28 @@ impl Requests<'_> {
             body.push('\n');
         }
         body += &self.rules(goal, of_step("name"))?;
-        let feedback = goal.pending_feedback();
-        if !feedback.is_empty() {
-            body += "\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n";
-            for entry in feedback {
+        let asked_at = goal.next_question().map(|gate| gate.name());
+        let is_answer = |entry: &&Value| {
+            let from = get(entry, "from").as_str();
+            from.is_some() && from == asked_at.as_deref()
+        };
+        let feedback = goal.pending_feedback().into_iter();
+        let (answers, rejections): (Vec<_>, Vec<_>) = feedback.partition(is_answer);
+        for (what, entries) in [
+            (
+                "This step was rejected. Continue from your earlier work and address the following.",
+                rejections,
+            ),
+            (
+                "A person has answered what you asked. Put the answers into your result as decided. What they do not mention is as you recommended. If nothing is open now, say so as the rules describe.",
+                answers,
+            ),
+        ] {
+            if entries.is_empty() {
+                continue;
+            }
+            body += &format!("\n--- Feedback ---\n{what}\n");
+            for entry in entries {
                 let (from, text) = (part(get(entry, "from")), part(get(entry, "text")));
                 body += &format!("- (from {from}) {text}\n");
             }
@@ -436,14 +454,42 @@ impl Requests<'_> {
         }
     }
 
+    /// How the worker says that it asks nothing at the gate after its step
+    pub fn nothing_open(&self, goal: &Goal) -> String {
+        format!(
+            "{} --goal {} --nothing-open",
+            self.card_command(goal),
+            goal.id()
+        )
+    }
+
     /// What a worker has to know about the gate after its step, and the card that it has to write for it
     fn gate_rule(&self, goal: &Goal, gate: &Step) -> String {
         let then = after_yes(goal, goal.step_idx() + 1);
         let note = gate_note(goal, gate, self.settings);
+        if gate.is_only_if_asked() {
+            return self.question_rule(goal, &gate.name(), &then, &note);
+        }
         format!(
             "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. {} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
             gate.name(),
             self.card_form(goal)
+        )
+    }
+
+    /// The same for a gate that is only there for questions. There, a goal without a card would look like one whose worker
+    /// has forgotten it.
+    fn question_rule(&self, goal: &Goal, gate: &str, then: &str, note: &str) -> String {
+        format!(
+            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
+
+  If something is open, write the card. {} In `decide`, number the questions, with the options of each. In `recommend`, use the same numbers, with the reason and what it costs to change later. In your result, say what you recommend as if it were decided, and mark it \"asked the person\" with the same number. Write the card after your last change, because a yes counts only for the files as they were then.
+
+  If nothing is open, run this, also without being asked: {}
+
+  Do one of the two before you declare completion, then declare as usual. If the command fails, ask for a human decision, and name the reason.",
+            self.card_form(goal),
+            self.nothing_open(goal)
         )
     }
 

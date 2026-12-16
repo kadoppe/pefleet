@@ -4,7 +4,9 @@
 
 use std::io::{IsTerminal, Write};
 
-use pefleet_kernel::cards::{Card, Fit, Kind, Stop, Text, from_lines, is_name, is_program};
+use pefleet_kernel::cards::{
+    Card, Fit, Kind, Nothing, Stop, Text, from_lines, is_name, is_program,
+};
 use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
@@ -20,7 +22,7 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --language";
+const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -44,6 +46,8 @@ struct Wish<'a> {
     /// Have the worker write it
     ask: bool,
     all: bool,
+    /// The worker of the goal asks nothing
+    nothing_open: bool,
     /// A name, a file or both
     words: Vec<&'a str>,
 }
@@ -67,6 +71,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
             "--language" => wish.language = options.flag(word)?,
             "--ask" => wish.ask = options.flag(word)?,
             "--all" => wish.all = options.flag(word)?,
+            "--nothing-open" => wish.nothing_open = options.flag(word)?,
             "-" => wish.words.push(word),
             _ if word.starts_with('-') => return options.unknown(word),
             _ => wish.words.push(word),
@@ -94,6 +99,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         };
     }
     let cards = Cards::of(engine.settings.given.as_ref())?;
+    if wish.nothing_open {
+        return match wish.goal {
+            Some(goal) if words.len() == 3 => nothing_open(engine, &cards, goal),
+            _ => told(USAGE),
+        };
+    }
     let about_old = [wish.close, wish.take, wish.state];
     let about_old = about_old.iter().filter(|is_so| **is_so).count();
     let (is_old, is_new) = (about_old == 1, about_old == 0);
@@ -235,9 +246,14 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         }
         // The answer is not for the worker, and it would use it up.
         if is_ahead && before.waiting_answer().is_some() {
-            return told(format!(
-                "the person has answered the last card of {name}, and that is for whoever looks after the queue. Leave it alone, and go on without a card"
-            ));
+            let goal = queue.as_ref().and_then(|queue| queue.goal(name));
+            let is_needed = goal.is_some_and(|goal| goal.next_question().is_some());
+            return told(match is_needed {
+                true => is_unread(name),
+                false => format!(
+                    "the person has answered the last card of {name}, and that is for whoever looks after the queue. Leave it alone, and go on without a card"
+                ),
+            });
         }
         if is_errand && before.waiting_answer().is_some() {
             return told(format!(
@@ -253,7 +269,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             card.asked_at = before.asked_at;
         }
     }
-    locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
+    locked.tidy(&place, queue.as_ref(), now());
     locked.write(&card)?;
     if card.to.is_some() {
         // What an extension prints is its answer, and the title can be from anybody. It also knows best when it is done
@@ -307,6 +323,67 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         let from: String = harmless(&card.from).collect();
         engine.notify(&format!("pefleet: a question from {from}"), &title(&card));
     }
+    Ok(())
+}
+
+/// Why a goal cannot go on without its worker getting heard: without a card and without the statement that nothing is open,
+/// it would be parked.
+fn is_unread(id: &str) -> String {
+    format!(
+        "the person has answered the last card of {id}, and nobody has read that yet. It is for whoever looks after the queue, so leave it alone, and ask for a human decision"
+    )
+}
+
+/// Write down that the worker of a goal asks nothing at the gate after its step. A person can say it too, for a goal that was
+/// parked for want of it.
+fn nothing_open(engine: &mut Engine, cards: &Cards, id: &str) -> Done {
+    need_queue(engine)?;
+    engine.settings.stop.get_or_insert_with(stop::listen);
+    let place = Place::of(&engine.settings)?;
+    let me = engine.asker();
+    let locked = lock(engine, cards)?;
+    let queue = engine.store.read()?;
+    let Some(goal) = queue.goal(id) else {
+        return told(format!("no such goal: {id}"));
+    };
+    let status = goal.status();
+    if let Status::Gate { .. } = status {
+        let gate = goal.step_name();
+        return told(format!(
+            "{id} is at the gate {gate} already, so a person decides there"
+        ));
+    }
+    let Some(gate) = goal.next_question().map(|gate| gate.name()) else {
+        return told(format!(
+            "no gate with only_if_asked comes after the current step of {id}, so it makes no difference whether something is open"
+        ));
+    };
+    let home = place.home.clone().unwrap_or_default();
+    let Some(said) = Nothing::of(goal, home, me, now()) else {
+        return told(format!(
+            "{id} is {}, and no worker has begun the step before the gate {gate} yet",
+            text(goal.get("status"))
+        ));
+    };
+    if let Some(before) = locked.same(&place.card(id, true, 0)) {
+        if before.waiting_answer().is_some() {
+            return told(is_unread(id));
+        }
+        locked.close(&before, None, now())?;
+    }
+    locked.tidy(&place, Some(&queue), now());
+    locked.write_nothing(&said)?;
+    let mut words = match goal.asks_person() {
+        true => format!(
+            "noted that nothing is open. {id} stops at the gate {gate} all the same, because a person wants to decide at each of its gates"
+        ),
+        false => format!("nothing is open, so {id} will go past the gate {gate} without a stop"),
+    };
+    if let Status::Park { .. } = status {
+        let accept = engine.settings.command(&format!("accept {id}"));
+        words += &format!(". It is parked. If its worker has declared completion: {accept}");
+    }
+    say(&words);
     Ok(())
 }
 
@@ -410,7 +487,7 @@ fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str)
     let card = place.find(cards, name, wish.goal.is_some())?;
     need_no_answer(engine, &card)?;
     locked.close(&card, report, now())?;
-    locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
+    locked.tidy(place, queue.as_ref(), now());
     // The output of an extension is its answer, as when it asks.
     if card.to.is_none() {
         say(&format!("closed \"{}\"", title(&card)));

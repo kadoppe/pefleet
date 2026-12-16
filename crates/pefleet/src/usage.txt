@@ -85,6 +85,9 @@ Usage: pefleet <command> [arguments]
                            `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
                            "title: ...", or is - for the standard input. --commit is the one that you have read, and
                            is required if the goal has a branch. --from says where to answer
+  card --goal ID --nothing-open
+                           for the worker at the step before a gate with only_if_asked: no person has to decide
+                           anything, so the goal goes past that gate. Without this and without a card, it is parked
   card <name> [--from TEXT] [--as-is] FILE
                            the same for a question of your own. --as-is stores a card without asking the program in
                            PEFLEET_CARD_CHECK about its text

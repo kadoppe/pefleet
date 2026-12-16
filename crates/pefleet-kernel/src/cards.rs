@@ -321,14 +321,36 @@ pub struct Nothing {
 }
 
 impl Nothing {
+    /// What its worker says now. `None` if the goal is not at the step before such a gate.
+    pub fn of(goal: &Goal, home: String, by: Option<String>, now: Time) -> Option<Nothing> {
+        let said = Nothing {
+            nothing_open: true,
+            goal: goal.id().into(),
+            home,
+            by,
+            said_at: now,
+            stop: Stop {
+                why: "gate".into(),
+                gate: Some(goal.next_question()?.name()),
+                since: None,
+                after: goal.time("step_started_at"),
+            },
+        };
+        said.holds_for(goal).then_some(said)
+    }
+
     /// Is it about what the goal does now? It counts for one turn of the step before the gate, also while the goal is
     /// parked there: a person can make up for what the worker has left out, and then use `accept`.
     pub fn holds_for(&self, goal: &Goal) -> bool {
-        let is_there = matches!(goal.status(), Status::Running { .. } | Status::Park { .. });
+        self.is_about(goal) && matches!(goal.status(), Status::Running { .. } | Status::Park { .. })
+    }
+
+    /// Can it still hold, or hold again? While a parked goal is on its way back to its worker, it says nothing, and must
+    /// not get lost.
+    pub fn is_about(&self, goal: &Goal) -> bool {
         let gate = goal.next_question().map(|gate| gate.name());
         self.nothing_open
             && self.goal == goal.id()
-            && is_there
             && self.stop.is_gate()
             && gate.is_some()
             && self.stop.gate == gate

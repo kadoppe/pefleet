@@ -1825,6 +1825,14 @@ fn what_a_worker_is_sent() {
     let of_adopted = json!({"step": 3, "status": "gate", "errand": card});
     let mut of_new = nowhere.clone();
     of_new["errand"] = card.clone();
+    let before_questions = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "design", "prompt": "Think"},
+        {"name": "decisions", "type": "gate", "only_if_asked": true, "note": "answer what is open"},
+        {"name": "impl", "prompt": "Build"}, {"name": "review", "type": "gate"}]});
+    let mut answered = before_questions.clone();
+    answered["feedback"] = json!([
+        {"step": "design", "from": "review", "text": "Start again"},
+        {"step": "design", "from": "decisions", "text": "1: the old one"}
+    ]);
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1885,6 +1893,18 @@ fn what_a_worker_is_sent() {
             "an errand for the card, for a new worker without a worktree",
             of_new,
             What::Errand,
+            "",
+        ),
+        (
+            "a gate for questions comes next",
+            before_questions.clone(),
+            What::Step,
+            "",
+        ),
+        (
+            "a gate for questions has sent the goal back, and a later one too",
+            answered,
+            What::ResumedStep,
             "",
         ),
         (
