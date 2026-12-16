@@ -729,6 +729,9 @@ fn the_pipelines_that_come_with_pefleet_can_be_used() {
     let mut count = 0;
     for file in std::fs::read_dir(root().join("pipelines")).unwrap() {
         let file = file.unwrap().path();
+        if file.extension().is_none_or(|kind| kind != "json") {
+            continue;
+        }
         let name = file.file_stem().unwrap().to_str().unwrap();
         let (code, said) = ask(&stage, &["add", name, "x", "--pipeline", name]);
         assert_eq!(code, Some(0), "{name}: {said}");

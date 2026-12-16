@@ -113,6 +113,7 @@ jobs:
       - run: cargo test -p pefleet --test outside --locked
         env:
           PEFLEET_UNDER_TEST: ${{ github.workspace }}/target/release/pefleet   # absolute, unlike for tests/run.sh
+          FAKE_CLOCK: required
 
   # An older release begins with a queue, and this version goes on with it: the newest one, and 0.10.0 for those who skip
   # versions. That is the first one with the promise in docs/STABILITY.md. If it can no longer work with the stand-ins,

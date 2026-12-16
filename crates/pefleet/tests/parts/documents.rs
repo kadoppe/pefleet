@@ -514,16 +514,18 @@ fn the_drawing_in_the_readme_stands_alone() {
 /// With braces, it does not.
 #[test]
 fn scripts_put_braces_around_a_variable_before_such_a_character() {
-    let files = run_git(
-        &root(),
-        &["ls-files", "tests", "extensions", "packaging", "examples"],
-    );
-    let files: Vec<_> = files.lines().collect();
+    let mut files = files();
+    files.retain(|file| {
+        let dir = file.split('/').next().unwrap();
+        ["tests", "extensions", "packaging", "examples"].contains(&dir)
+    });
     for script in ["tests/lib.sh", "extensions/github/ci", "packaging/pack.sh"] {
-        assert!(files.contains(&script), "{script}");
+        assert!(files.iter().any(|file| file == script), "{script}");
     }
     for file in files {
-        for (n, line) in read(&root().join(file)).lines().enumerate() {
+        // Whatever else lies there need not be a text.
+        let text = std::fs::read(root().join(&file)).unwrap();
+        for (n, line) in String::from_utf8_lossy(&text).lines().enumerate() {
             for (_, name) in line.match_indices('$').map(|(at, _)| line.split_at(at + 1)) {
                 let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
                 let after = name.trim_start_matches(word);

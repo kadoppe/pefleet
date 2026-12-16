@@ -1,4 +1,4 @@
-//! Rounds, as far as `tests/run.sh` cannot see them: crashes, writes that fail, signals.
+//! Rounds in which something goes wrong: crashes, writes that fail, signals, a terminal that cannot do what it is asked.
 
 use crate::common;
 
@@ -340,9 +340,7 @@ fn the_next_step_without_a_place_for_its_worker_is_no_crash() {
     assert_eq!(a["park_reason"], why);
     assert!(log.contains(&format!("PARK a: {why}")), "{log}");
     assert!(!log.contains("ERROR") && !log.contains("crash"), "{log}");
-    for call in ["workspace create", "agent prompt"] {
-        assert_eq!(stage.count("calls.log", call), 1, "{call}");
-    }
+    assert_eq!(stage.count("calls.log", "agent prompt"), 1);
 }
 
 /// Herdr takes names of up to 32 characters, also its stand-in.

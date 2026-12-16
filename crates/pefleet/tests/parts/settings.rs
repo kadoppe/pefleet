@@ -91,7 +91,29 @@ fn defaults_that_a_stage_replaces() {
     }
 }
 
-/// Each of them is read from its own variable, and none is the default.
+/// Four switches that are on by default, with what becomes of it. One at a time is off, so that none can stand in for
+/// another.
+#[test]
+fn each_switch_has_its_own_variable() {
+    let switches = [
+        "PEFLEET_PARK_HOLDS",
+        "PEFLEET_COMMAND_WAIT",
+        "PEFLEET_TRANSCRIPT",
+        "PEFLEET_MERGE_AFTER",
+    ];
+    for off in switches {
+        let settings = Start::new(&[(off, "0")]).load().settings;
+        let found = [
+            settings.kernel.park_holds,
+            settings.kernel.command_wait,
+            settings.harness().projects.is_some(),
+            settings.worktrees().merge_after,
+        ];
+        assert_eq!(found, switches.map(|name| name != off), "{off}");
+    }
+}
+
+/// None of them is the default, and the numbers and texts are all different.
 #[test]
 fn settings_reach_the_part_that_uses_them() {
     let settings = Start::new(&[
@@ -127,8 +149,6 @@ fn settings_reach_the_part_that_uses_them() {
     assert_eq!(worktrees.copy, ".env:cache");
     assert_eq!(worktrees.root, Some("/trees".into()));
     assert_eq!(settings.harness().projects, None);
-    // The opposite of the last one, or nothing would show that the variable matters
-    assert!(Start::new(&[]).load().settings.harness().projects.is_some());
 }
 
 /// Cleaning up deletes things, so only the exact word for "on" counts.
