@@ -67,6 +67,8 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`launch_failed` says with `may_pass` whether the same start can work in a moment. Then the goal stays as it is and gets `failed_start`, with the `token` that it had, `why`, and `again_at`, when `start` launches it again. That takes `again_at` away, and the next failure is the last one. As long as `again_at` is there, nobody is at the launch. `launch.json` has the cases about it.
+
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.

@@ -51,7 +51,8 @@ pending ----> launching ----> running ----> done
 park". The only thing that can happen without one is that it goes back to a gate. See "Landing". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
 the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
-sent goes back to `waiting`.
+sent goes back to `waiting`. One that has failed for a reason that may pass stays `launching` until there is another
+attempt. See "Starting" under the differences between the terminals.
 
 ## Why dependencies and resources are declared separately
 
@@ -821,9 +822,23 @@ The differences between the terminals stay inside the backend functions.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
   be ready yet, so a failed start is worth retrying. Herdr calls an agent ready if it shows nothing unusual
   for 3 seconds, so the driver also waits until the agent reads its terminal. Under Rex, the agent is the block's own
-  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+  command. If it exits at startup, there is nothing left to retry in at once.
   Orca types a line into a login shell, which may be any. So the line has only what all shells read in the
   same way, and the shell ends with the agent. Otherwise it would run the next request as commands.
+  Some failures pass by themselves, and a person who finds the goal parked would only type `continue`. So there is
+  one more attempt after a while, but only if there is a sign for that. An agent that has ended says why in words that
+  change with its versions, so nobody reads them. Its program is asked instead: is the file still the one from before
+  the start, and does it answer a harmless question? A wrong argument changes neither. After a time limit, the
+  agent may be there. So the terminal is asked again, an agent that has come is used, and where something may
+  still run, nothing is started. A second attempt that fails parks the goal, because then a third one would
+  probably not help.
+  No round waits for that minute. The goal has a record of when the attempt is due, and stays `launching`. So it keeps
+  its slot, for two reasons. A goal that came in its place would start the same program and most likely fail too, until
+  the whole queue waits. And an agent that is only late takes that slot already. The record also tells the next daemon
+  that the next start is a second attempt, so that it looks at the old place first, and that nobody was in
+  the middle of a launch, for which it would park the goal.
+  An agent that runs and does not accept input in time gets no more of it. It has had a minute, and most of them show a
+  screen that a person has to answer.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.

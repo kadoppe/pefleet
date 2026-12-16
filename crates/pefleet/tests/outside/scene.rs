@@ -205,7 +205,14 @@ impl Scene {
         Daemon(start(command, &said))
     }
 
-    /// The same for a test that sends it signals, see [`spawn_with_usual_signals`]
+    /// Start `wait`. It ends with the test at the latest.
+    #[track_caller]
+    pub fn wait_in_background(&self) -> Daemon {
+        let said = File::create(self.stage.stub.join("wait.said")).unwrap();
+        Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
     #[track_caller]
     pub fn daemon_with_usual_signals(&self) -> Daemon {
         let (mut command, said) = self.run_in_background();
@@ -598,6 +605,30 @@ exec git \"$@\"",
         self.stage.end_agent(&format!("pf-{id}"));
     }
 
+    /// The program of the agent is being replaced, so whatever starts it gets an error, or it is whole again.
+    pub fn agent_is_whole(&self, yes: bool) {
+        let broken = self.stage.stub.join("broken");
+        if yes {
+            fs::remove_file(broken).unwrap();
+        } else {
+            write(&broken, "");
+        }
+    }
+
+    /// The time has come for the other attempt to start the agent of a goal.
+    pub fn minute_passes(&self, id: &str) {
+        let mut failed = self.goal(id)["failed_start"].clone();
+        let at = failed["again_at"].as_i64().expect("it waits for nothing");
+        failed["again_at"] = (at - 60).into();
+        self.edit(id, "failed_start", failed);
+    }
+
+    /// How often the agent of a goal was started, also in vain
+    pub fn starts(&self, id: &str) -> usize {
+        let call = format!("agent start pf-{id} ");
+        self.stage.count("calls.log", &call)
+    }
+
     /// From now on, the terminal answers every question with an error, or it answers again.
     pub fn terminal_answers(&self, yes: bool) {
         let silence = self.stage.stub.join("unreachable");
@@ -636,6 +667,15 @@ exec git \"$@\"",
         let stub = &self.stage.stub;
         write(&stub.join("agents").join(name), "working 1");
         write(&stub.join("pane").join(name), pane);
+    }
+
+    /// The agent of a goal is ready in its pane of Herdr, long after it was started
+    pub fn agent_arrives(&self, id: &str, pane: &str) {
+        let (stub, name) = (&self.stage.stub, format!("pf-{id}"));
+        write(&stub.join("cwd").join(&name), self.dir().to_str().unwrap());
+        write(&stub.join("out").join(&name), "");
+        write(&stub.join("pane").join(&name), pane);
+        write(&stub.join("agents").join(&name), "idle 1");
     }
 
     /// In Herdr, an agent that a person has started in this directory. It is idle.
