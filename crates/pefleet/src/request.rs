@@ -463,7 +463,7 @@ impl Requests<'_> {
                 "- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `{HUMAN_MARK}`, a colon and a space, then `{token}` and the reason. Plain text, no backticks."
             ),
             // A step, a rule or another ground rule can say itself what to do then, and this must not go before it.
-            "- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes if you are asked for them, what was missing and what you used in its place.".to_string(),
+            "- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.".to_string(),
         ];
         let what = if goal.has_errand() { "errand" } else { "step" };
         if goal.has_errand() {
