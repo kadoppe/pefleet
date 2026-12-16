@@ -249,7 +249,15 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 
 **If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
 
-To try the workflow without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
+To try the workflow "Release" without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
+
+**The workflow "Daily release" does steps 1 to 7 by itself,** for what is on `main` at GitHub. It is new, and only a person starts it. The real runs of step 3 and the formula of step 8 stay with you. It builds and tests the commit of the version on the branch `release/next`, and brings it into `main` only after that. So if something fails before, `main` is as it was, and you begin again. Start it under "Actions" on GitHub, with these choices:
+
+- `rehearse` is on at first: it does everything up to the landing, and publishes nothing. **Switch it off for a release.** Nobody looks at a draft then.
+- `read` says that you have read what people have to do after the update. Without it, a version with such a section stops.
+- `again` is for a second release on the same day.
+
+The variable `RELEASE_HOLD` stops it, with the reason that you give: `gh variable set RELEASE_HOLD --body "wait for the new driver"`, and later `gh variable delete RELEASE_HOLD`. If the run fails, its summary says why. If it says that `main` has the version and it is not published, open that run and click on "Re-run failed jobs". Afterwards, run `git pull --no-rebase`, because GitHub has made commits that you do not have.
 
 ## Files
 

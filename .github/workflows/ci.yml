@@ -90,9 +90,8 @@ jobs:
       - run: cargo build --release --locked
       - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
-      - run: tests/run.sh --group "$GROUP"
+      - run: tests/run.sh --group ${{ matrix.group }}
         env:
-          GROUP: ${{ matrix.group }}
           PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
 
   # The newest release begins with a queue, and this version goes on with it. The tests pass without testing anything if
@@ -103,8 +102,6 @@ jobs:
     if: ${{ !github.event.repository.fork }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      ARCHIVE: pefleet-*-x86_64-unknown-linux-musl.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,6 +118,7 @@ jobs:
           ./pefleet --version
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE: pefleet-*-x86_64-unknown-linux-musl.tar.gz
       - name: Update from it
         run: |
           cargo test -p pefleet --test outside --locked update:: -- --nocapture 2>&1 | tee "$RUNNER_TEMP/said"

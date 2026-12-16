@@ -24,6 +24,7 @@ mod collect;
 mod commands;
 mod conditions;
 mod daemon;
+mod daily;
 mod delivery;
 mod doctor;
 mod documents;
