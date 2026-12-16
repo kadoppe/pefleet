@@ -21,7 +21,11 @@ use serde_json::Value;
 
 pub struct Store {
     pub path: PathBuf,
+    /// Why nobody may use such a queue, if the settings know a reason. Whatever is read goes through this.
+    pub refuses: Option<Refuses>,
 }
+
+pub type Refuses = Box<dyn Fn(&Value) -> Result<(), String> + Send + Sync>;
 
 /// The lock is held until this is dropped.
 pub struct Locked<'a> {
@@ -114,14 +118,22 @@ impl Store {
     pub fn json(&self) -> Result<Value, String> {
         let bytes =
             fs::read(&self.path).map_err(|error| format!("cannot read queue.json: {error}"))?;
-        serde_json::from_slice(without_mark(&bytes))
-            .map_err(|error| format!("cannot read queue.json: {error}"))
+        let queue = serde_json::from_slice(without_mark(&bytes))
+            .map_err(|error| format!("cannot read queue.json: {error}"))?;
+        if let Some(refuses) = &self.refuses {
+            refuses(&queue).map_err(|why| format!("cannot use queue.json: {why}"))?;
+        }
+        Ok(queue)
     }
 
     pub fn read(&self) -> Result<Queue, String> {
         Queue::from_json(self.json()?).map_err(|why| format!("cannot read queue.json: {why}"))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the same lock with the usual patience"
+    )]
     pub fn lock(&self) -> Result<Locked<'_>, String> {
         self.lock_within(150, Duration::from_millis(200))
     }

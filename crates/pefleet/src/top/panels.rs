@@ -209,9 +209,23 @@ pub fn line(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: A
 }
 
 /// For how long the worker of a goal has been quiet, if that is worth a word. Of several queues, each has its own limit.
+/// Not while it waits for the end of a usage limit: there is nothing that it could do.
 pub fn quiet(object: &Value, goal: &Value) -> Option<i64> {
+    if !goal["usage_limit"]["again_at"].is_null() {
+        return None;
+    }
     let from = number(goal, "quiet_from").or(number(object, "quiet_from"));
     number(goal, "quiet").filter(|quiet| *quiet >= from.unwrap_or(QUIET))
+}
+
+/// Why nothing is heard of a worker, and for how long
+pub fn stillness(object: &Value, goal: &Value, now: i64) -> Option<String> {
+    let limit = &goal["usage_limit"];
+    if !limit["again_at"].is_null() {
+        let since = number(limit, "since").unwrap_or(now);
+        return Some(format!("usage limit {}", ago(now - since)));
+    }
+    quiet(object, goal).map(|quiet| format!("quiet {}", ago(quiet)))
 }
 
 pub fn workers(
@@ -244,10 +258,10 @@ pub fn workers(
         let y = area.y + 1 + n * lines;
         let name = text(goal, "goal");
         let here = color(steps.kind(text(goal, "step")));
-        let quiet = quiet(object, goal);
+        let still = stillness(object, goal, look.now);
         let turns = look.turns.get(name).copied().unwrap_or(0);
         let turning = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars().nth(turns % 10).unwrap_or('⠋');
-        let alive = if quiet.is_some() {
+        let alive = if still.is_some() {
             mix(here, BG, 0.5)
         } else {
             here
@@ -264,11 +278,10 @@ pub fn workers(
         let end = curve_x - 2;
         let mut left = end - columns(&since);
         grid.put(left, y, &since, MID);
-        if let Some(quiet) = quiet {
-            let quiet = format!("quiet {}", ago(quiet));
-            left = left.saturating_sub(columns(&quiet) + 2);
+        if let Some(still) = still {
+            left = left.saturating_sub(columns(&still) + 2);
             if left > x + 4 {
-                grid.put(left, y, &quiet, AMBER);
+                grid.put(left, y, &still, AMBER);
             } else {
                 left = end - columns(&since);
             }
@@ -442,6 +455,13 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
         }
         if let Some(why) = queue["disk"]["text"].as_str() {
             let what = "little disk space";
+            first.push(match is_one {
+                true => missing(what, ": ", why.into()),
+                false => missing(name, ": ", format!("{what}: {why}")),
+            });
+        }
+        if let Some(why) = queue["usage_limit"]["text"].as_str() {
+            let what = "usage limit";
             first.push(match is_one {
                 true => missing(what, ": ", why.into()),
                 false => missing(name, ": ", format!("{what}: {why}")),

@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::drivers::git::Repo;
 use crate::drivers::program::{self, Program};
 use crate::files;
+use crate::sandbox;
 use crate::settings::Settings;
 
 /// The words that declare completion, and ask for a person. The request never has the finished line in it
@@ -37,6 +38,7 @@ impl Requests<'_> {
             // The kernel's own words, which begin with a letter
             What::Nudge => return Ok(text.into()),
             What::CarryOn | What::DeclareAgain | What::Fix => text.into(),
+            What::Errand if goal.writes_card() => self.card_body(goal)?,
             What::Errand => {
                 let watcher = raw(get(goal.get("errand"), "watcher"));
                 self.errand_body(goal, &watcher, text, *goal.get("new_worker") == true)?
@@ -149,19 +151,48 @@ impl Requests<'_> {
         let mut body = format!(
             "This is an errand, not a step of the goal. {place} Meanwhile {watcher} found something to fix. Fix only this, on top of {work}, and then stop. Do not go on to other steps.\n"
         );
-        if new_worker {
-            body += &self.introduction(goal)?;
-        } else if goal.get("attempts").is_null() {
-            body += "\nFor context, this is the goal. Do not start on it:\n";
-            body += &quoted(&raw(goal.get("prompt")));
-        }
+        body += &self.context(goal, new_worker, "change anything")?;
         body += &format!("\n--- What {watcher} found ---\n{}", quoted(text));
         body += &self.rules(goal, &duty.name)?;
         Ok(body.trim_end_matches('\n').into())
     }
 
+    /// The errand to write the card for the gate at which the goal waits
+    fn card_body(&self, goal: &Goal) -> Result<String, String> {
+        let gate = goal
+            .cur_step()
+            .ok_or("the goal is beyond its last step, so it has no gate")?;
+        let then = after_yes(goal, goal.step_idx());
+        let note = gate_note(goal, &gate, self.settings);
+        let mut body = format!(
+            "This is an errand, not a step of the goal. The goal waits for a person at the gate `{}`, and there is no card about the work as it is now from which they could decide. Write that card, and then stop. Read the work again before you write, and do not rely on what you remember. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. This goes before the rules below.\n",
+            gate.name()
+        );
+        body += &self.context(goal, *goal.get("new_worker") == true, "begin")?;
+        body += &format!(
+            "\n--- The card ---\nAfter a yes, {then}.{note} Write the card from which the person decides. {} If the command refuses the card, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.\n",
+            self.card_form(goal)
+        );
+        body += &self.rules(goal, &goal.duty().name)?;
+        Ok(body.trim_end_matches('\n').into())
+    }
+
+    /// What the worker cannot know about the goal. `before` is what it should read more for.
+    fn context(&self, goal: &Goal, new_worker: bool, before: &str) -> Result<String, String> {
+        if new_worker {
+            return self.introduction(goal, before);
+        }
+        if !goal.get("attempts").is_null() {
+            return Ok(String::new());
+        }
+        let prompt = quoted(&raw(goal.get("prompt")));
+        Ok(format!(
+            "\nFor context, this is the goal. Do not start on it:\n{prompt}"
+        ))
+    }
+
     /// What a worker has to know that has done nothing for the goal so far
-    fn introduction(&self, goal: &Goal) -> Result<String, String> {
+    fn introduction(&self, goal: &Goal, before: &str) -> Result<String, String> {
         let prompt = quoted(&raw(goal.get("prompt")));
         let mut text = format!(
             "\nYou are a new worker, because the one that did the work is gone. For context, this is the goal. Its steps up to here are done, so do not start on it:\n{prompt}\n"
@@ -172,7 +203,7 @@ impl Requests<'_> {
         let state = files::goal_state(self.settings, goal.id())?;
         let state = state.display();
         text += &format!(
-            "Notes about it, such as a design, can be in {state}. Read what you need of that before you change anything.\n"
+            "Notes about it, such as a design, can be in {state}. Read what you need of that before you {before}.\n"
         );
         Ok(text)
     }
@@ -283,17 +314,25 @@ impl Requests<'_> {
         ];
         let what = if goal.has_errand() { "errand" } else { "step" };
         if goal.has_errand() {
-            lines.push(
-                "- Do only what this errand asks for. It is not a step of the goal. Write no card."
-                    .into(),
-            );
+            let card = match goal.writes_card() {
+                true => "",
+                false => " Write no card.",
+            };
+            lines.push(format!(
+                "- Do only what this errand asks for. It is not a step of the goal.{card}"
+            ));
         } else if goal.has_steps() {
             lines.push(
                 "- Do only what this step asks for. Do not go on to the work of later steps."
                     .into(),
             );
         }
-        if let Some(worktree) = goal.text("worktree") {
+        if goal.writes_card() && goal.text("worktree").is_some() {
+            let branch = goal.text("branch").unwrap_or_default();
+            lines.push(format!(
+                "- The working directory is a git worktree used only for this goal (branch {branch}). Change nothing in it. Do not commit, do not push, do not switch branches, and do not remove the worktree."
+            ));
+        } else if let Some(worktree) = goal.text("worktree") {
             let branch = goal.text("branch").unwrap_or_default();
             let mut rule = format!(
                 "- The working directory is a git worktree used only for this goal (branch {branch})."
@@ -311,8 +350,10 @@ impl Requests<'_> {
                 };
                 match repo.hear_current_branch() {
                     Ok(Some(current)) if current == branch => {
-                        let mut others = files::other_branches(self.settings, goal);
-                        others.retain(|other| repo.has_branch(other));
+                        let others = goal.other_branches();
+                        let others: Vec<_> = others
+                            .filter(|other| other != branch && repo.has_branch(other))
+                            .collect();
                         if !others.is_empty() {
                             rule += &format!(
                                 " This goal has also worked on other branches: {}. The worktree is back on {branch}, which may lack some of that work.",
@@ -370,7 +411,11 @@ impl Requests<'_> {
         let own = || settings.cwd.join(&settings.home);
         let home = settings.given_home().map_or_else(own, Path::to_path_buf);
         let named = format!("PEFLEET_HOME={} pefleet card", in_double_quotes(&home));
-        ["pefleet card".into(), named]
+        // Workers do not get the variable, and without it the card would be with those of the real queues.
+        let sandbox = settings.sandbox().map_or_else(String::new, |sandbox| {
+            format!("{}={} ", sandbox::NAME, in_double_quotes(sandbox.dir()))
+        });
+        ["pefleet card", &named].map(|command| format!("{sandbox}{command}"))
     }
 
     /// How the worker of a goal calls `card` where it is. In another repository than that of the queue, it has to name the
@@ -393,13 +438,18 @@ impl Requests<'_> {
 
     /// What a worker has to know about the gate after its step, and the card that it has to write for it
     fn gate_rule(&self, goal: &Goal, gate: &Step) -> String {
-        let id = goal.id();
-        let then = match goal.step(goal.step_idx() + 2) {
-            Some(next) if next.is_gate() => format!("it waits at the gate `{}`", next.name()),
-            Some(next) => format!("the step `{}` begins", next.name()),
-            None => "it is done".into(),
-        };
+        let then = after_yes(goal, goal.step_idx() + 1);
         let note = gate_note(goal, gate, self.settings);
+        format!(
+            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. {} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
+            gate.name(),
+            self.card_form(goal)
+        )
+    }
+
+    /// How a worker writes a card, whenever that is
+    fn card_form(&self, goal: &Goal) -> String {
+        let id = goal.id();
         let (commit, which) = match goal.text("branch") {
             Some(branch) => (
                 " --commit SHA",
@@ -411,7 +461,7 @@ impl Requests<'_> {
         };
         let card = self.card_command(goal);
         format!(
-            "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+            "It is for somebody who has forgotten all of this. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 {card} --goal {id}{commit} - <<'CARD'
 title: the question, on one line of at most 100 characters
@@ -422,9 +472,17 @@ unsure: what you did not check, and what can go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
-  {which}You may run these two commands without being asked, but only as they are here, with nothing before or after them. If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
-            gate.name()
+  {which}You may run these two commands without being asked, but only as they are here, with nothing before or after them."
         )
+    }
+}
+
+/// What comes after a yes at the gate that is the step at this position
+fn after_yes(goal: &Goal, gate: usize) -> String {
+    match goal.step(gate + 1) {
+        Some(next) if next.is_gate() => format!("it waits at the gate `{}`", next.name()),
+        Some(next) => format!("the step `{}` begins", next.name()),
+        None => "it is done".into(),
     }
 }
 

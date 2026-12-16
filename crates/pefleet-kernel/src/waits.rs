@@ -30,6 +30,8 @@ pub enum Wait {
     Check,
     /// There is too little room on a disk to start it.
     Disk,
+    /// Its agent has reached a usage limit.
+    UsageLimit,
 }
 
 impl fmt::Display for Wait {
@@ -41,6 +43,7 @@ impl fmt::Display for Wait {
             Wait::Slot => f.write_str("slot"),
             Wait::Check => f.write_str("check"),
             Wait::Disk => f.write_str("disk"),
+            Wait::UsageLimit => f.write_str("usage-limit"),
         }
     }
 }
@@ -52,7 +55,7 @@ impl Wait {
             Wait::After(dep) => vec![dependency(dep).0],
             Wait::Resource { held_by, .. } => held_by.iter().map(String::as_str).collect(),
             Wait::Turn { ahead, .. } => vec![ahead],
-            Wait::Slot | Wait::Check | Wait::Disk => Vec::new(),
+            Wait::Slot | Wait::Check | Wait::Disk | Wait::UsageLimit => Vec::new(),
         }
     }
 }
@@ -67,6 +70,7 @@ impl Serialize for Wait {
             Wait::Slot => ("slot", None, None),
             Wait::Check => ("check", None, None),
             Wait::Disk => ("disk", None, None),
+            Wait::UsageLimit => ("usage_limit", None, None),
         };
         json!({"kind": kind, "resource": resource, "goals": self.goals(), "step": step})
             .serialize(to)
@@ -179,7 +183,7 @@ impl<'a> Waits<'a> {
     }
 
     /// Follow what a goal waits for from holder to holder, up to one that does not wait. None if the goal does not wait,
-    /// waits for another one to get to a step, or only for its own check or for room on the disk.
+    /// waits for another one to get to a step, or only for its own check, for room on the disk or for a usage limit.
     pub fn root(&self, id: &str) -> Option<Root<'_>> {
         let (_, on) = self.of(id)?;
         if on.iter().any(|wait| matches!(wait, Wait::After(_))) {
@@ -209,7 +213,7 @@ impl<'a> Waits<'a> {
                     roots.into_iter().next()
                 }
                 Wait::Turn { name, ahead } => self.behind(ahead, name, seen),
-                Wait::After(_) | Wait::Check | Wait::Disk => None,
+                Wait::After(_) | Wait::Check | Wait::Disk | Wait::UsageLimit => None,
             };
             worst = match (worst, next) {
                 (Some(Root::Resources(mut all)), Some(Root::Resources(more))) => {
@@ -243,12 +247,12 @@ impl<'a> Waits<'a> {
 
     /// What most goals in line wait for, if that is worth a word: at least three goals and more than half of those that
     /// wait, and three of them for some minutes. Goals that come after another one are not in line,
-    /// and neither are those that cannot start for lack of disk space. Nobody knows since
+    /// and neither are those that cannot start for lack of disk space or because of a usage limit. Nobody knows since
     /// when a goal waits that has not started, so it counts only for the number.
     pub fn bottleneck(&self, now: Time) -> Option<Bottleneck> {
         let is_out = |on: &[Wait]| {
             let mut on = on.iter();
-            on.any(|wait| matches!(wait, Wait::After(_) | Wait::Disk))
+            on.any(|wait| matches!(wait, Wait::After(_) | Wait::Disk | Wait::UsageLimit))
         };
         let line = self.all().filter(|(_, on)| !on.is_empty() && !is_out(on));
         let line: Vec<&Goal> = line.map(|(goal, _)| goal).collect();

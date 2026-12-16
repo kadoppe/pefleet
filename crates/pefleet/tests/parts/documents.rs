@@ -248,6 +248,22 @@ fn the_skill_for_feedback_has_the_questions_of_the_forms() {
     }
 }
 
+/// An issue that an agent writes has the same headings as one from the form. The first two fields of the form are questions
+/// about the problem, which needs no heading.
+#[test]
+fn the_skill_for_goals_has_the_parts_of_an_issue() {
+    let form = read(&root().join(".github/ISSUE_TEMPLATE/idea.yml"));
+    let parts = between(&form, "      label: ", '\n').split_off(2);
+    assert_eq!(parts.len(), 4, "{parts:?}");
+    let skill = read(&root().join("claude-plugin/skills/add-goals/SKILL.md"));
+    for part in parts {
+        assert!(
+            skill.contains(&format!("| `### {part}` |")),
+            "not in the skill: {part}"
+        );
+    }
+}
+
 /// A run that nobody watches may call only what the documentation lists. So it has to list what the skill calls, in the
 /// same form, and nothing else.
 #[test]
@@ -336,6 +352,90 @@ fn the_readme_leads_to_every_page_in_docs() {
     let links = &pages["README.md"].links;
     unknown.retain(|file| !links.iter().any(|to| to.split('#').next() == Some(**file)));
     assert!(unknown.is_empty(), "no link in README.md: {unknown:#?}");
+}
+
+/// Commands that work and that neither the usage nor the page names. This may only become shorter.
+const UNNAMED: &[&str] = &[
+    "ls",           // a short form of `list`
+    "-h",           // the same as `help`
+    "--help",       // the same as `help`
+    "worker-event", // only the hook of a worker calls it
+];
+
+/// The commands as the program looks for them. The words for the help are the only ones that are not read from the source.
+fn commands() -> Vec<String> {
+    let source = read(&root().join("crates/pefleet/src/commands.rs"));
+    let (_, all) = source.split_once("\nfn run_command(").unwrap();
+    let (all, _) = all.split_once("\n}\n").unwrap();
+    // An arm is one name or several, as in `"list" | "ls" => show_list(engine),`. A long one has a line for each name.
+    let arms = all.lines().filter_map(|line| line.strip_prefix("        "));
+    let arms = arms.filter(|line| line.starts_with('"') || line.starts_with("| \""));
+    let names = arms.map(|line| line.split(" => ").next().unwrap());
+    let names = names.flat_map(|arm| arm.split('"').skip(1).step_by(2));
+    let mut names: Vec<_> = names.map(String::from).collect();
+    // `run` looks at these before.
+    names.extend(between(&source, "*command == \"", '"'));
+    // So does `main`, which calls each of them `word`.
+    let main = read(&root().join("crates/pefleet/src/main.rs"));
+    names.extend(between(&main, "word == \"", '"'));
+    names.extend(["help", "-h", "--help"].map(String::from));
+    names
+}
+
+/// The settings are in a test in `settings.rs`, where the defaults are.
+#[test]
+fn every_command_is_in_the_usage_and_on_the_page() {
+    let commands = commands();
+    for known in ["init", "ls", "extension", "top", "inbox", "--version"] {
+        assert!(
+            commands.iter().any(|name| name == known),
+            "{known} is not found in the source: {commands:?}"
+        );
+    }
+    let first_word = |text: &str| text.split(' ').next().unwrap_or_default().to_string();
+
+    // A command begins after two blanks, and its description after more. Two can share a line: `done <id> / reset <id>`.
+    let usage = read(&root().join("crates/pefleet/src/usage.txt"));
+    let lines = usage.lines().filter_map(|line| line.strip_prefix("  "));
+    let lines = lines.filter(|line| !line.starts_with(' '));
+    let calls = lines.flat_map(|line| line.split("  ").next().unwrap().split(" / "));
+    let in_usage: Vec<_> = calls.map(first_word).collect();
+
+    // The first column of the table. A `|` within a cell has a backslash before it.
+    let page = read(&root().join("docs/REFERENCE.md"));
+    let (_, table) = page.split_once("\n| Command | What it does |\n").unwrap();
+    let (table, _) = table.split_once("\n\n").unwrap();
+    let cells = table.lines().filter_map(|row| row.split(" | ").next());
+    let calls = cells.flat_map(|cell| cell.split('`').skip(1).step_by(2));
+    let on_page: Vec<_> = calls.map(first_word).collect();
+
+    let mut problems = Vec::new();
+    for name in &commands {
+        for (place, named) in [
+            ("crates/pefleet/src/usage.txt", &in_usage),
+            ("the table of commands in docs/REFERENCE.md", &on_page),
+        ] {
+            let there = named.contains(name);
+            match UNNAMED.contains(&name.as_str()) {
+                false if !there => problems.push(format!("`{name}` is not in {place}. Add it.")),
+                true if there => problems.push(format!(
+                    "`{name}` is in {place} now. Good. Remove it from UNNAMED in {}.",
+                    file!()
+                )),
+                _ => {}
+            }
+        }
+    }
+    let gone = UNNAMED
+        .iter()
+        .filter(|name| !commands.iter().any(|c| c == *name));
+    problems.extend(gone.map(|name| {
+        format!(
+            "there is no command `{name}` any more. Remove it from UNNAMED in {}.",
+            file!()
+        )
+    }));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// A person can set what has a default there, and finds it only in the documentation.

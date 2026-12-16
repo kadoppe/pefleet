@@ -77,6 +77,8 @@ A daemon that runs during an update goes on with the old version and its files. 
 
 The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](REFERENCE.md#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable.
 
+The [skills for Claude Code](OPERATING.md#skills-for-claude-code) do not come with pefleet, so update them too. An agent that looks after a queue hears of it from its next `pefleet wait`, and asks you.
+
 ## If the quick start stops
 
 This is about the [quick start in the README](../README.md#quick-start).

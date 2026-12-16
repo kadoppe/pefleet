@@ -40,7 +40,7 @@ line       running  -     ?      -                     -
 tidy       pending  -     -      after:e2e,after:line  -
 guide      pending  -     -      slot                  passed 3 times
 e2e        pending  -     -      after:guide           passed 2 times
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
 $ pefleet change line --after guide
 ! pefleet: line has started (running), so it waits for no other goal any more
 (exit code 1)

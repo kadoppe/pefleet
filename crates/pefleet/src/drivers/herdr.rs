@@ -26,7 +26,7 @@ pub const KIND: Kind = Kind {
 fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
     let inside = needs.environment.get(OsStr::new("HERDR_ENV"));
     Ok(Box::new(Herdr {
-        program: needs.program("PEFLEET_HERDR"),
+        program: needs.terminal("PEFLEET_HERDR"),
         read_lines: needs.values.count("PEFLEET_READ_LINES")?,
         limits: needs.limits(),
         handover_limit: Duration::from_secs(10),

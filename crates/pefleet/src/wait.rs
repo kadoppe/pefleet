@@ -28,10 +28,12 @@ use serde_json::{Value, json};
 
 use crate::cards::{self, Cards, Place};
 use crate::daemon;
+use crate::drivers::Harness;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
 use crate::flock;
 
 const POSITION: &str = "wait.json";
+const OURS: &str = env!("CARGO_PKG_VERSION");
 /// Held for as long as somebody waits. Not the file above, because saving replaces that one.
 const WAITING: &str = "wait.lock";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
@@ -57,6 +59,10 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let file = home.join(POSITION);
     let known = Position::load(&file)?;
     let is_first = known.is_none();
+    let before = known.as_ref().map(|position| position.version.as_deref());
+    let mut updated = before
+        .filter(|before| *before != Some(OURS))
+        .and_then(|before| updated(engine, before));
     // The end of the log comes before the look at the queue. What happens in between is then told twice and not
     // missed.
     let mut position = match known {
@@ -76,6 +82,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     if is_first {
         let mut events = waiting(&queue, now());
         events.extend(shortage(&queue));
+        events.extend(usage_limit(&queue, now()));
         events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
@@ -90,7 +97,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
-        let mut events = position.news(log, me.as_deref())?;
+        let mut events: Vec<Event> = updated.take().into_iter().collect();
+        events.extend(position.news(log, me.as_deref())?);
         events.extend(answers(&mut position));
         let daemon = daemon::running(home).is_some();
         if daemon {
@@ -118,6 +126,24 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         }
         sleep(PAUSE);
     }
+}
+
+/// That this is the first call since an update, from this version if it is known. The agent that reads it may have the
+/// skills of the older one, which do not know this event. So it says all that there is to do.
+fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
+    let settings = &engine.settings;
+    let how = settings.harness().skills_update()?;
+    let before = before.unwrap_or("an older version");
+    let mut text = format!(
+        "pefleet is {OURS} now, and was {before} at the last call. If this session uses its skills, they may be older, because they are updated separately. Then ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
+    );
+    if daemon::running(&settings.home).is_some() {
+        let (stop, start) = (settings.command("stop"), settings.command("start"));
+        text += &format!(
+            ". If the daemon that runs was started before the update, it goes on with the old version until: {stop}, then {start}"
+        );
+    }
+    Some(Event::new("updated", None, now(), text))
 }
 
 /// What an agent has to know after a command of its own: goals are not done, and nobody would hear of them. It may have
@@ -218,6 +244,8 @@ struct Position {
     told_gone: bool,
     /// Answers that wait, and when they were told last
     answers: BTreeMap<String, Time>,
+    /// The pefleet that has written this. `None` if that was 0.13.0 or older. [`Position::save`] puts its own there.
+    version: Option<String>,
 }
 
 impl Position {
@@ -234,6 +262,7 @@ impl Position {
                     told_gone: found["told_gone"] == true,
                     // An older pefleet leaves this out. Then an answer is told once more.
                     answers: serde_json::from_value(found["answers"].clone()).unwrap_or_default(),
+                    version: found["version"].as_str().map(String::from),
                 }))
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -251,7 +280,7 @@ impl Position {
     fn save(&self, file: &Path) -> Result<(), String> {
         let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
         let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
-            "told_gone": self.told_gone, "answers": self.answers});
+            "told_gone": self.told_gone, "answers": self.answers, "version": OURS});
         fs::write(&new, format!("{text}\n"))
             .and_then(|()| fs::rename(&new, file))
             .map_err(|error| {
@@ -312,7 +341,9 @@ impl Position {
             let own_key = format!("{key} author");
             let is_mine = me.is_some() && card.by.as_deref() == me;
             // A worker that has written the card for its gate has declared completion since, and waits for nothing.
-            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+            // The same holds for one that was asked for it at the gate.
+            let is_left = card.stop.as_ref().is_some_and(|stop| stop.after.is_some())
+                || (card.worker.is_some() && card.worker == card.goal);
             let before = |key: &String| self.answers.get(key).copied();
             let is_due = match before(if is_mine { &own_key } else { &key }) {
                 Some(before) => passed(before, TELL_AGAIN),
@@ -473,7 +504,8 @@ impl Event {
             "WATCH" => "watch",
             "ERRAND" if text.starts_with("failed: ") => "errand_failed",
             "ERROR" => "error",
-            "WARN" => "warning",
+            // Only the ones that a person hears of
+            "WARN" | "LIMIT" => "warning",
             _ => return None,
         };
         let goal = goal.filter(|goal| !goal.is_empty());
@@ -569,6 +601,17 @@ fn shortage(queue: &Queue) -> Option<Event> {
     Some(Event::new("warning", None, shortage.since, text))
 }
 
+/// The same for a usage limit. The goals go on by themselves after it.
+fn usage_limit(queue: &Queue, now: Time) -> Option<Event> {
+    let limit = queue.longest_limit()?;
+    Some(Event::new(
+        "warning",
+        None,
+        limit.since,
+        limit.in_words(now),
+    ))
+}
+
 /// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
 fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     let daemon = if daemon { "the" } else { "no" };
@@ -587,7 +630,13 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     };
     let short = queue.shortage();
     let short = short.map_or(String::new(), |short| format!(", and {}", short.in_words()));
-    format!("nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}")
+    let limit = queue.longest_limit();
+    let limit = limit.map_or(String::new(), |limit| {
+        format!(", and {}", limit.in_words(now))
+    });
+    format!(
+        "nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}{limit}"
+    )
 }
 
 #[cfg(test)]
@@ -607,6 +656,12 @@ mod tests {
     fn only_the_start_of_an_entry_says_what_it_is() {
         for (entry, event, goal, text) in [
             ("DONE a", "done", Some("a"), ""),
+            (
+                "LIMIT a: the agent has reached its usage limit",
+                "warning",
+                Some("a"),
+                "the agent has reached its usage limit",
+            ),
             (
                 "MARK a: set to done by a person",
                 "done",
