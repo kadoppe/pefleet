@@ -109,7 +109,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 | | `check` | `doctor` |
 |---|---|---|
-| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings), and for keys in the steps of a goal that pefleet does not know | Can a goal run here and now? |
+| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings), and for keys in the steps of a goal that pefleet does not know. And it names your [notes for the agent](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue), if there are any | Can a goal run here and now? |
 | It looks at | `queue.json`, pipelines, prompts, checks, watchers and `pefleet.conf` | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 
@@ -223,6 +223,7 @@ git config pefleet.home ../notes/pefleet
 - While another git command changes the main checkout, the daemon waits for it, as do `tick`, `accept` and `continue` before they use your files, because git lists new files only at the end. This includes a `git commit -a` whose editor is open. If it takes longer than a minute, pefleet tells you.
 - `pefleet stop` also works if the directory is part of the repository. It refuses only if git tracks `daemon.pid` or `daemon.lock`, which say what process to stop, or the directory itself as a link or a submodule. The daemon ends by itself then, at the latest in its next round.
 - git does not know where every file comes from. If a pull breaks off, or you use `git reset` to leave somebody's branch, files can stay behind that git does not track, and pefleet would use them. Look into `.pefleet` then. And do not start pefleet while a pull is running, because the first look at a command's start does not wait for git.
+- `orchestrator.md` in this directory has your [notes for the agent that looks after the queue](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue), if you have written any.
 - `proposals/` in this directory has what `github/comments` has [proposed and done](OPERATING.md#comments-on-your-pull-requests), in one file for each thread. Do not change these files while a card is open. What is over is removed after 90 days.
 - Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
@@ -290,11 +291,11 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_FOLLOW_APPROVES` | `0` | Open a gate [once the follower says that everything is merged](OPERATING.md#gates-that-open-after-the-merge). Does nothing without `PEFLEET_FOLLOW`. A project cannot set it |
 | `PEFLEET_GITHUB_MERGE_BOTS`, `PEFLEET_GITHUB_MERGE_METHOD`, `PEFLEET_GITHUB_MERGE_UNCHECKED` | empty, empty, `0` | What has to be true before a pull request [is merged](OPERATING.md#merging-what-you-have-allowed) with `github/merge`. A project cannot set them |
 | `PEFLEET_GITHUB_ASK_AGAIN` | `0` | With `1`, the watcher `github/ask-again` [asks for another review](EXTENSIONS.md#asking-for-another-review) without asking you before. A project cannot set it |
-| `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. A project cannot set them |
+| `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. `github/ask-again` [leaves these people out](EXTENSIONS.md#asking-for-another-review) while their comments are open. A project cannot set them |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
-| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker) |
+| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker), and [settings without suggestions](TERMINALS.md#terminals-and-agents) unless yours have `--settings` |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |

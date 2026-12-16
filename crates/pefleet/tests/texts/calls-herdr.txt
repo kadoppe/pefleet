@@ -13,7 +13,7 @@ $ pefleet tick
 agent get pf-a
 workspace create --cwd DIR/repo.worktrees/a --label pefleet:a --no-focus
 worktree open --cwd DIR/repo --path DIR/repo.worktrees/a --label pefleet:a --no-focus
-agent start pf-a --kind claude --pane w1:p1 -- --model opus --allowedTools=Bash(PEFLEET_SANDBOX=DIR pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet card:*) --allowedTools=Edit(/DIR/home/goals/a/notes.md)
+agent start pf-a --kind claude --pane w1:p1 -- --model opus --allowedTools=Bash(PEFLEET_SANDBOX=DIR pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet card:*) --allowedTools=Edit(/DIR/home/goals/a/notes.md) --settings={"env":{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"}}
 agent get pf-a
 pane process-info --pane w1:p1
 agent get pf-a

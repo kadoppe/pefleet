@@ -960,6 +960,9 @@ fn a_card_for_somebody_else_keeps_its_name() {
             .says("web", &wait)
             .contains("nobody has answered a yet")
     );
+    // Whoever waits for a card need not look after the queue, so the notes for that are not named.
+    write(&scene.dir("web/.pefleet/orchestrator.md"), "Be short.");
+    assert_eq!(scene.run_as("me", "web", &wait).err, "");
 }
 
 #[test]

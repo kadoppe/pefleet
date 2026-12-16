@@ -520,8 +520,6 @@ impl Orca {
             }
             None => line += " -u CLAUDE_CONFIG_DIR",
         }
-        // Claude Code proposes the next request in its empty input line, and Orca can take that for a draft.
-        line += " CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false";
         line += &format!(" {} --settings {}", path(agent)?, path(&launch.settings())?);
         for arg in args {
             line += &format!(" {}", quoted(arg)?);
@@ -713,7 +711,7 @@ impl Terminal for Orca {
         if let Some(Found { pid, .. }) = found {
             return Err(still_runs(pid).into());
         }
-        let (agent, launch) = self.reports.prepare(goal, &opening.launch.kind)?;
+        let (agent, launch) = self.reports.prepare(goal, opening.launch)?;
         let line = self.line(opening.dir, &agent, &launch, &opening.launch.args);
         let created = line
             .map_err(|why| (false, why))
