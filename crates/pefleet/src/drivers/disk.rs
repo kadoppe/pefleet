@@ -84,7 +84,7 @@ fn free(path: &Path) -> Option<u64> {
         (about.f_bavail, u64::from(about.f_bsize), about.f_blocks)
     };
     #[cfg(not(target_vendor = "apple"))]
-    #[allow(clippy::unnecessary_cast)] // The types depend on the system.
+    #[allow(clippy::unnecessary_cast, reason = "the types depend on the system")]
     let (blocks, size, all) = {
         // SAFETY: statvfs is a plain C structure, for which all zeros is a valid value.
         let mut about: libc::statvfs = unsafe { zeroed() };

@@ -7,6 +7,9 @@ license = "MIT"
 publish = false
 description = "An orchestrator that drives parallel coding agents from a queue of goals"
 
+[lints]
+workspace = true
+
 [dependencies]
 libc = "0.2"
 pefleet-kernel = { path = "../pefleet-kernel" }

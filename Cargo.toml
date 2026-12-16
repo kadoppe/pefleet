@@ -6,6 +6,15 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.13.0"
 
+# Both crates take these with `lints.workspace = true`. CI makes an error of each warning.
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+mem_forget = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+
 # Never set `panic = "abort"` in a profile. A round catches a panic, so that only one goal suffers from it.
 
 # Backtraces keep their files and lines, and a first build takes about a fifth less CPU time. Only a debugger misses the
