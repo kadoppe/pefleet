@@ -141,10 +141,13 @@ fn to_approve(entry: &Entry) -> String {
         next => format!("Next: {next}."),
     };
     // What the person has written there would get lost without a word.
-    let lost = match entry.comments() {
+    let mut lost = match entry.comments() {
         "" => String::new(),
         comments => format!(" Nobody gets the {comments}."),
     };
+    if entry.is_in_review() {
+        lost += " A review of it is still open.";
+    }
     match entry.value["card"].is_object() {
         true if entry.asks() => {
             format!("Take all recommendations for {name}{commit}? {next}{lost}")

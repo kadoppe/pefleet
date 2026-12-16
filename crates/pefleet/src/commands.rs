@@ -34,7 +34,7 @@ use crate::settings::Settings;
 use crate::{
     adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
     history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
-    queues, review, rounds, sent, state, stop, tidy, times, tokens, top, wait,
+    queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -1173,6 +1173,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     };
     // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
     let text = text_from(&engine.settings, told_here, from_file, "text")?.unwrap_or_default();
+    let left = comments_left(engine, &id);
     change(
         engine,
         &Event::Approve {
@@ -1183,7 +1184,28 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
             stop: None,
             commit,
         },
-    )
+    )?;
+    say_left(left);
+    Ok(())
+}
+
+/// What a person has written in a review that waits at this gate. A decision by command does not have it.
+fn comments_left(engine: &Engine, id: &str) -> Option<String> {
+    let queue = engine.store.read().ok()?;
+    let goal = queue.goal(id)?;
+    let mut all = reviews::of_goal(&engine.settings, id);
+    all.retain(|review| reviews::is_at(goal, review.record.at()));
+    let wait = reviews::with_comments(&all);
+    let files = wait.iter().map(|it| it.said().display().to_string());
+    let files = files.collect::<Vec<_>>().join(" and ");
+    let how_much = || reviews::how_much(&wait);
+    (!wait.is_empty()).then(|| format!("nobody gets the {}: {files}", how_much()))
+}
+
+fn say_left(left: Option<String>) {
+    if let Some(left) = left {
+        complain(&format!("pefleet: {left}"));
+    }
 }
 
 /// The working tree is left alone. The worker addresses the feedback on top of its earlier results.
@@ -1216,6 +1238,7 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     let Some(feedback) = text_from(settings, written, from_file, "feedback")? else {
         return told(REJECT_USAGE);
     };
+    let left = comments_left(engine, id);
     change_and_warn(
         engine,
         id,
@@ -1227,7 +1250,9 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
             stop: None,
             commit: tip_if_known(engine, id),
         },
-    )
+    )?;
+    say_left(left);
+    Ok(())
 }
 
 /// Where the branch of a goal is, or nothing. These commands also have to work if git or the goal is broken.

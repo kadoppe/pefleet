@@ -21,7 +21,7 @@ const TOOL: &str = r#"
 echo "$$ $PEFLEET_SHOW_FROM $PEFLEET_SHOW_TO $PEFLEET_SHOW_FILES" >> "$STUB/shown.log"
 echo "http://localhost:5$$/" > "$PEFLEET_SHOW_ADDRESS"
 finish="$STUB/finish-${PEFLEET_SHOW_TO:-files}"
-until [ -s "$finish" ]; do sleep 0.05; done
+until [ -s "$finish" ]; do [ -d "$STUB" ] || exit 1; sleep 0.05; done
 sed 1d "$finish"
 exit "$(head -n 1 "$finish")"
 "#;
@@ -357,6 +357,11 @@ fn each_part_of_a_split_goal_can_be_reviewed_by_itself() {
         view.wait_until_it_shows("of a-1 (");
         view.wait_until_it_shows("of a-2 (");
         assert_eq!((verdicts(s), s.status("a")), (0, "gate".into()));
+        let about_parts = |record: &Value| {
+            let why = record["ended"]["why"].as_str().unwrap();
+            why.contains("about one part")
+        };
+        assert!(records(s).iter().all(about_parts), "{:?}", records(s));
         s.behave("a", "working");
         press(&mut view, "n");
         view.wait_until_it_shows("with 2 lines from your review in x");
@@ -389,7 +394,7 @@ fn one_key_opens_the_review_and_the_address_is_in_view() {
         assert_eq!(shown(s).len(), 1);
         s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
         press(&mut view, "r");
-        view.wait_until_it_shows("End it and open the work as it is now?");
+        view.wait_until_it_shows("End it and open another one?");
         press(&mut view, "\r");
         s.wait_until("another one is open", || shown(s).len() == 2);
         assert!(!is_alive(s, &shown(s)[0]));
@@ -534,6 +539,12 @@ fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {
         let story = json!({"prologue": {"title": "T", "overview": "O", "key_changes": ["k"], "risks": ["r"]}});
         write_story(&story.to_string());
         assert_eq!(review(), story.to_string());
+        let last = fs::read_dir(s.home().join("reviews/a")).unwrap();
+        let last = last
+            .map(|dir| dir.unwrap().path())
+            .find(|dir| dir.ends_with(format!("{}-3", records(s)[2]["since"])));
+        let said = read(&last.unwrap().join("err"));
+        assert!(said.contains("leaves out 1 of the changed"), "{said}");
         // The worker commits again, for example on an errand. crit itself would take the old story.
         s.git(&format!("-C {tree} commit -q --allow-empty -m later"));
         assert_eq!(review(), "");
@@ -548,4 +559,97 @@ fn with_crit(s: &mut Scene) {
     symlink(root().join("tests/fake-crit"), bin.join("crit")).unwrap();
     let path = s.run_script("printf %s \"$PATH\"", &[]);
     s.set("PATH", &format!("{}:{path}", bin.display()));
+}
+
+#[test]
+fn comments_that_have_waited_go_along_with_those_of_a_later_review() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &usual_gate());
+        let first = tip(s);
+        finish(s, &first, "10\n- first\n");
+        s.run("review a --wait");
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+        let _daemon = waiting_daemon(s);
+        s.behave("a", "working");
+        finish(s, &tip(s), "10\n- second\n");
+        s.run("review a --wait");
+        wait_for_request(s);
+        let request = s.last_request("a");
+        assert!(request.contains("- second"), "{request}");
+        let old = format!("a review of commit {first}");
+        assert!(
+            request.contains(&old) && request.contains("- first"),
+            "{request}"
+        );
+    });
+}
+
+#[test]
+fn comments_that_are_not_in_an_answer_are_not_hidden() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &usual_gate());
+        s.set("PEFLEET_TICK_SECS", "60");
+        let _daemon = waiting_daemon(s);
+        s.run("review a");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("is open in x");
+        view.wait_until_it_shows("y yes");
+        press(&mut view, "y");
+        view.wait_until_it_shows("A review of it is still open.");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("YOUR ANSWER");
+        finish(s, &tip(s), "10\n- late\n");
+        view.wait_until_it_shows("They are not in your answer. u takes that back.");
+        press(&mut view, "u");
+        view.wait_until_it_shows("n sends them to the worker.");
+        // A decision by command does not have them, and says so.
+        s.behave("a", "working");
+        let said = s.run("reject a 'Do it again'");
+        assert!(
+            said.contains("nobody gets the 1 line from your review in x"),
+            "{said}"
+        );
+    });
+}
+
+#[test]
+fn older_work_is_noticed_at_a_gate_that_offers_no_review() {
+    play_on_one_terminal(|s| {
+        at_gate(
+            s,
+            &json!({"name": "look", "type": "gate", "quick_decision": true}),
+        );
+        assert!(!s.run("inbox").contains("REVIEW"));
+        finish(s, &tip(s), "0\n");
+        s.run("review a --wait");
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+        let (mut view, _inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("and the work is at");
+        assert!(!screen.contains("Approve it?"), "{screen}");
+    });
+}
+
+#[test]
+fn another_base_is_another_review_and_what_is_no_address_is_not_shown() {
+    play_on_one_terminal(|s| {
+        at_gate(s, &usual_gate());
+        s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
+        s.run("review a");
+        let said = s.run("review a --base pefleet/a~1");
+        assert!(said.contains("compares with"), "{said}");
+        assert_eq!(shown(s).len(), 1);
+        s.run("review a --base pefleet/a~1 --again");
+        let range = format!(" {} {} ", s.tip("pefleet/a~1").trim(), tip(s));
+        assert!(shown(s)[1].ends_with(&range), "{:?}", shown(s));
+        s.run("review a --end");
+
+        s.extension(
+            "review/x",
+            "echo 'see the window' > \"$PEFLEET_SHOW_ADDRESS\"; exec sleep 30",
+        );
+        let said = s.refused("review a");
+        assert!(said.contains("x has given no address"), "{said}");
+        assert!(s.run("inbox").contains("has given no address"));
+        s.run("review a --end");
+    });
 }

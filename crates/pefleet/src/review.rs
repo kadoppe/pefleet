@@ -16,8 +16,7 @@ use crate::settings::Settings;
 use crate::verdicts::At;
 use crate::{card, stop, top};
 
-const USAGE: &str =
-    "usage: review <id> [--part NAME] [--base REF] [--again] [--wait] | review <id> --end";
+const USAGE: &str = "usage: review <id> [--part NAME] [--base REF] [--again] [--wait] | review <id> --end [--part NAME]";
 /// How long the command waits for the address
 const PATIENCE: Duration = Duration::from_secs(15);
 const PAUSE: Duration = Duration::from_millis(100);
@@ -39,7 +38,7 @@ pub enum Opened {
     Said(String),
     /// It was split into these, and nothing is open yet. The text is why they may not be all.
     Parts(Vec<String>, Option<String>),
-    /// The one that is open shows older work. This is what to ask the person.
+    /// The one that is open shows something else. This is what to ask the person.
     Older(String),
     /// The tool needs the terminal. Nothing was started.
     NeedsTerminal,
@@ -79,9 +78,15 @@ impl Found {
         answer::after_review(settings, new.run(settings, &self.goal, &self.tool))
     }
 
-    /// For a question about a review of older work
+    /// For a question about a review that shows something else
     fn older(&self, open: &Review) -> String {
-        match self.subject.is_change() {
+        let (shown, asked) = (&open.record.subject, &self.subject);
+        match asked.is_change() {
+            true if shown.to == asked.to => format!(
+                "compares with {}, and not with {}",
+                first_seven(&shown.from),
+                first_seven(&asked.from)
+            ),
             true => format!(
                 "shows {}, and the work is at {}",
                 open.record.subject.short(),
@@ -90,6 +95,10 @@ impl Found {
             false => "shows the files as they were before".into(),
         }
     }
+}
+
+fn first_seven(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
 }
 
 /// Fails with what is in the way, for a person.
@@ -169,7 +178,7 @@ pub fn open(
     let tool = &found.tool.name;
     Ok(match found.begin(settings, which.again)? {
         Begun::Older(open) => Opened::Older(format!(
-            "The open review {}. End it and open the work as it is now? Comments that you have not finished there do not come along.",
+            "The open review {}. End it and open another one? Comments that you have not finished there do not come along.",
             found.older(&open)
         )),
         Begun::Open(open) => Opened::Said(match open.address()? {
@@ -229,13 +238,13 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         return told(USAGE);
     };
     let settings = &engine.settings;
-    if let Some(name) = own {
-        return wait_for(settings, id, name);
-    }
     if let Some(own) = engine.asker().and_then(|me| card::worker(engine, &me)) {
         return told(format!(
             "this is the session of the worker of {own}, and only the person or whoever looks after the queue opens a review"
         ));
+    }
+    if let Some(name) = own {
+        return wait_for(settings, id, name);
     }
     if ends {
         if which.base.is_some() || which.again || waits {

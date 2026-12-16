@@ -16,6 +16,7 @@ use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
 use crate::inbox::{given, given_at_gate};
+use crate::options::LONGEST;
 use crate::reviews::{self, How, Review};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
@@ -73,45 +74,68 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     if shown.part.is_some() {
         return Err("They are about one part, and there can be more.".into());
     }
-    let others = reviews::of_stop(settings, at);
-    if others.iter().any(|other| other.is_open) {
-        return Err("Another review of this goal is open.".into());
-    }
-    if daemon::running(&settings.home).is_none() {
-        return Err("No daemon is running.".into());
-    }
-    let cards = Cards::of(settings.given.as_ref())?;
-    let begun = Instant::now();
-    let _locked = cards.lock(|| begun.elapsed() > PATIENCE_OF_REVIEW)?;
-    let queue = settings.store().read()?;
-    let goal = queue.goal(at.goal);
-    let Some(goal) = goal.filter(|goal| reviews::is_at(goal, at)) else {
-        return Err("The goal is not at this gate any more.".into());
+    let is_there = |goal: &Goal| match reviews::is_at(goal, at) {
+        false => Err("The goal is not at this gate any more."),
+        true if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) => {
+            Err("This gate is for questions, so they are for your answer.")
+        }
+        true => Ok(()),
     };
-    if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) {
-        return Err("This gate is for questions, so they are for your answer.".into());
-    }
+    let goal = || {
+        let queue = settings.store().read()?;
+        let goal = queue.goal(at.goal);
+        let goal = goal.ok_or("The goal is not in the queue any more.")?;
+        is_there(goal)?;
+        Ok::<Goal, String>(goal.clone())
+    };
+    // Not under the lock, because git can take long. The verdict names the commit, so a later one is noticed too.
+    let now = goal()?;
     let has_moved = match shown.is_change() {
-        true => facts::hear_branch_tip(settings, goal)? != shown.to,
-        false => facts::artifacts(settings, goal) != shown.files,
+        true => facts::hear_branch_tip(settings, &now)? != shown.to,
+        false => facts::artifacts(settings, &now) != shown.files,
     };
     if has_moved {
         return Err("The work has changed during the review.".into());
     }
-    let commented = [review];
+    let cards = Cards::of(settings.given.as_ref())?;
+    let begun = Instant::now();
+    let _locked = cards.lock(|| begun.elapsed() > PATIENCE_OF_REVIEW)?;
+    goal()?;
+    if daemon::running(&settings.home).is_none() {
+        return Err("No daemon is running.".into());
+    }
+    let all = reviews::of_stop(settings, at);
+    if all.iter().any(|other| other.is_open) {
+        return Err("Another review of this goal is open.".into());
+    }
+    // Also those that have waited until now. Nobody sees them any more once the goal is back.
+    let commented = reviews::with_comments(&all);
+    if commented.is_empty() {
+        return Err("You have finished another review of the same without comments.".into());
+    }
     let reviewed = Reviewed {
-        comments: &reviews::feedback(&commented),
+        comments: &all_comments(&commented)?,
         how_much: &reviews::how_much(&commented),
     };
     let commit = shown.is_change().then_some(&*shown.to);
-    verdicts::put_review(
-        &settings.verdicts,
-        at,
-        &review.record.tool,
-        commit,
-        &reviewed,
-    )?;
+    let tool = &review.record.tool;
+    verdicts::put_review(&settings.verdicts, at, tool, commit, &reviewed)?;
     Ok(())
+}
+
+/// What these reviews say, for the worker. Fails if a request cannot be so long.
+fn all_comments(reviews: &[&Review]) -> Result<String, String> {
+    let text = reviews::feedback(reviews);
+    if text.len() <= LONGEST {
+        return Ok(text);
+    }
+    let files = reviews.iter().map(|it| it.said().display().to_string());
+    let files: Vec<String> = files.collect();
+    Err(format!(
+        "They are too long for a request ({} bytes, at most {LONGEST}). Shorten them, and use pefleet reject with --prompt-file. They are in {}.",
+        text.len(),
+        files.join(" and ")
+    ))
 }
 
 /// The same for a review that has just ended, whatever came of it. What is in the way is written down.
@@ -224,9 +248,11 @@ impl<'a> AtGate<'a> {
     /// finished reviews go along, and are enough.
     fn reject(&self, feedback: &str) -> Result<Value, String> {
         let feedback = feedback.trim();
+        // Under the lock, so that no review ends between the look and the answer
+        let _locked = lock(self.cards)?;
         let all = reviews::of_stop(self.settings, self.at);
         let commented = reviews::with_comments(&all);
-        let comments = reviews::feedback(&commented);
+        let comments = all_comments(&commented)?;
         let how_much = reviews::how_much(&commented);
         let reviewed = (!commented.is_empty()).then_some(Reviewed {
             comments: &comments,
@@ -246,7 +272,6 @@ impl<'a> AtGate<'a> {
             }
             false => Back::Change(feedback),
         };
-        let _locked = lock(self.cards)?;
         self.goal()?;
         self.put(Err(back), reviewed.as_ref())
     }

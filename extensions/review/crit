@@ -97,6 +97,7 @@ esac
 # It also says "approved: false" if it was stopped before the end of the review. But after a real one, its server stays
 # for another round, and only then does it know the session.
 session=$(sed -n 's/.*(session \([0-9a-f]*\).*/\1/p' "$said" | head -n 1)
+if [ -z "$session" ]; then say "crit has not said which session this was. Your comments are still there if you open it again."; exit 1; fi
 if ! comments=$(crit comments --json --session "$session"); then
   say "crit was stopped before you finished the review. Your comments are still there if you open it again."; exit 1
 fi

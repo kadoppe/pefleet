@@ -115,7 +115,7 @@ Keep the long part in a file that the worker can read, and let the text only nam
 
 - **"has given no address":** the tool runs, but has not said where. The text names the file with what the tool has written. `pefleet review ID --end` ends it.
 - **"has ended without a result":** the text has the last lines of what the tool has written. `pefleet doctor` says whether a program is missing that the tool needs.
-- **"whoever waited for it is gone":** the process that waited was killed, or the machine was started again. A server of the tool can still run. crit has kept your comments: open the review again, finish it, and then use `crit stop` if the server stays.
+- **"the process that waited for it is gone":** it was killed, or the machine was started again. A server of the tool can still run. crit has kept your comments: open the review again, finish it, and then use `crit stop` if the server stays.
 
 ## Stall detection
 

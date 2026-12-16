@@ -185,15 +185,15 @@ PEFLEET_REVIEW_TOOL=review/crit
 
 A project cannot set this, because it is your choice. Without it, there is no `r`, and nothing else changes.
 
-- **When you finish with comments, the goal is rejected,** and the worker gets them. Until the next round applies it, `u` in `inbox` takes it back.
+- **When you finish with comments, the goal is rejected,** and the worker gets them, together with those that have waited. Until the next round applies it, `u` in `inbox` takes it back.
 - **When you finish without comments, nothing is approved.** `inbox` asks whether you want to, and `y` does it as always. That also counts if you have pressed "Approve" in the tool.
 - If you end the tool in another way, nothing is passed on, and the goal stays at the gate.
 - **Only one review of the same thing is open at a time.** `r` again shows the address of the one that is open. It goes on if you close `inbox`, and is ended when the goal leaves the gate.
 - **If the work changes during the review,** `inbox` says that the review is about older work, and `r` offers to open it anew. Your comments are then not sent by themselves.
-- **Comments that were not sent wait for you,** and `inbox` says why. `n` sends them, with a text of yours if you want to add one. If you have finished several reviews of the same commit, only the comments of the last one count.
+- **Comments that were not sent wait for you,** and `inbox` says why. `n` sends them, with a text of yours if you want to add one. If you have finished several reviews of the same commit, only the comments of the last one count. `pefleet approve` and `pefleet reject` do not send them, and say so. If a review ends when you have just given an answer, `inbox` says that its comments are not in it, and `u` takes the answer back.
 - If the goal was [split](PIPELINES.md#shipped-pipelines-and-checks), `r` asks which part you want to review. The comments on the parts wait until you press `n`, so that you can finish all of them first.
 
-Without `inbox`, use `pefleet review search`. It prints the address of the review, or opens the tool in your terminal. `--part` chooses a part, `--base REF` compares with another commit than the one at which the branch has left its target, `--again` ends an open review and opens another one, `--wait` stays until it ends, and `--end` ends it. An agent that looks after your queue can open a review for you. A worker cannot.
+Without `inbox`, use `pefleet review search`. It prints the address of the review, or opens the tool in your terminal. `--part` chooses a part, `--base REF` compares with another commit than the one at which the branch has left its target, `--again` ends an open review and opens another one, `--wait` stays until it ends, and `--end` ends it. A tool in a terminal can only be ended there. An agent that looks after your queue can open a review for you. A worker cannot.
 
 ### Which gates offer it
 
@@ -251,6 +251,7 @@ Its exit code says how the review has ended:
 | `10` | The person has finished. The standard output has the comments, as the worker should read them |
 | Anything else | There is no result. The standard error says why |
 
+- Together, the comments can have at most 100,000 bytes, as any text for a worker. Longer ones wait, and `inbox` names the file.
 - There is no time limit. If nobody needs the review any more, the tool gets SIGTERM, and has 5 seconds to end what it has started, such as a server.
 - **There is no exit code for an approval.** You approve in pefleet, so a tool in which other people can press "Approve" opens no gate.
 - **The comments become part of the request to the worker.** So only use a tool in which nobody but you can write.

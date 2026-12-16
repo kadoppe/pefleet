@@ -571,8 +571,8 @@ fn add_verdict(
     if let Some(at) = at
         && !settings.review_tool().is_empty()
     {
-        let is_answered = waiting.is_some();
-        entry["review"] = review(settings, at, work.map(|work| &work.outlook), is_answered);
+        let answer = waiting.as_ref().map(|(own, _)| own);
+        entry["review"] = review(settings, at, work.map(|work| &work.outlook), answer);
     }
     if let Some((own, fate)) = waiting {
         let can_go_back = fate == Fate::Waiting;
@@ -597,10 +597,18 @@ fn add_verdict(
 }
 
 /// Whether the person can open the goal in their review tool, and what has become of the reviews that were opened at this stop.
-/// Once the stop has an answer, only those matter that are still open.
-fn review(settings: &Settings, at: At, outlook: Option<&Outlook>, is_answered: bool) -> Value {
+/// Once the stop has an answer, only those matter that are still open, and comments that are not in the answer.
+fn review(settings: &Settings, at: At, outlook: Option<&Outlook>, answer: Option<&Own>) -> Value {
     let mut all = reviews::of_stop(settings, at);
-    all.retain(|review| review.is_open || !is_answered);
+    if let Some(own) = answer {
+        let is_missing = |review: &Review| {
+            let ended = review.record.ended.as_ref();
+            ended.is_some_and(|ended| {
+                ended.how == How::Comments && (own.reviewed.is_none() || ended.at > own.at)
+            })
+        };
+        all.retain(|review| review.is_open || is_missing(review));
+    }
     let wait = reviews::with_comments(&all);
     let one = |review: &&Review| {
         let record = &review.record;
@@ -621,7 +629,7 @@ fn review(settings: &Settings, at: At, outlook: Option<&Outlook>, is_answered: b
             "part": record.subject.part,
             "commit": record.subject.short(),
             "state": state,
-            "has_moved": outlook.is_some_and(|outlook| outlook.has_moved_since(review)),
+            "has_moved": outlook.and_then(|outlook| outlook.has_moved_since(review)),
             "address": address,
             "trouble": trouble,
             "errors": review.errors(),
@@ -631,11 +639,12 @@ fn review(settings: &Settings, at: At, outlook: Option<&Outlook>, is_answered: b
         })
     };
     let list: Vec<Value> = reviews::to_show(&all).iter().map(one).collect();
-    let has_something = outlook.is_some_and(|outlook| outlook.whole.is_some());
+    let has_something = outlook.is_some_and(|outlook| outlook.offers);
     json!({
-        "offers": !is_answered && (has_something || !list.is_empty()),
+        "offers": answer.is_none() && (has_something || !list.is_empty()),
         "tool": reviews::tool_name(settings),
         "command": settings.command(&format!("review {}", at.goal)),
+        "is_answered": answer.is_some(),
         // What goes along with the next no
         "waits": (!wait.is_empty()).then(|| reviews::how_much(&wait)),
         "list": list,

@@ -97,6 +97,13 @@ impl Entry<'_> {
         self.value["review"]["offers"] == true
     }
 
+    /// Is the person still reviewing it?
+    pub fn is_in_review(&self) -> bool {
+        list(&self.value["review"], "list")
+            .iter()
+            .any(|one| one["state"] == "open")
+    }
+
     /// The comments of reviews that go along with a no, in words. Empty if there are none
     pub fn comments(&self) -> &str {
         text_of(&self.value["review"], "waits")
@@ -478,6 +485,10 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                 );
                 let key = if entry.asks() { "a" } else { "n" };
                 let how = match reading {
+                    _ if review["is_answered"] == true => match entry.offers("back") {
+                        true => "They are not in your answer. u takes that back.".into(),
+                        false => "They are not in your answer.".into(),
+                    },
                     Reading::Open(..) => format!("{key} sends them to the worker."),
                     _ => "They go to the worker with a no in pefleet inbox.".into(),
                 };
@@ -489,7 +500,9 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                 let text = format!(
                     "You have finished the review{of_part} of {shown} in {tool}, without a comment."
                 );
-                let can_approve = part.is_empty() && !has_moved && entry.offers("yes");
+                // Not while nobody knows whether this is still the work.
+                let is_now = one["has_moved"] == false;
+                let can_approve = part.is_empty() && is_now && entry.offers("yes");
                 let ask = match (&reading, can_approve) {
                     (Reading::Open(..), true) if entry.asks() => " Take the recommendations? y",
                     (Reading::Open(..), true) => " Approve it? y",

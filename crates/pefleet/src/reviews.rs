@@ -66,7 +66,7 @@ pub fn tool(settings: &Settings) -> Result<Tool, String> {
     let setting = settings.review_tool();
     if setting.is_empty() {
         return Err(format!(
-            "no review tool is chosen. Set {NAME}, for example to review/crit"
+            "no review tool is chosen. {NAME} names one, and docs/GATES.md says which there are"
         ));
     }
     let path = extension::named(settings, NAME, &setting).map_err(|why| {
@@ -227,57 +227,51 @@ fn change(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Option
 /// How the work is that reviews of a goal are about
 #[derive(Default)]
 pub struct Outlook {
-    /// What a review of the whole would show now. `None` if the gate needs none, or if nobody knows
-    pub whole: Option<Subject>,
-    /// Where the branches of the parts are that somebody has opened
+    /// Does its gate need a look, and is there something to see?
+    pub offers: bool,
+    /// Where the branch of the goal is, and those of the parts that somebody has opened. Without those that nobody knows
     tips: BTreeMap<String, String>,
+    /// The fingerprint of its files
+    files: String,
 }
 
 impl Outlook {
     /// This asks git. Nobody needs it without a review tool.
     pub fn of(settings: &Settings, goal: &Goal) -> Outlook {
-        let Some(look) = wanted(goal).filter(|_| !settings.review_tool().is_empty()) else {
+        if settings.review_tool().is_empty() {
             return Outlook::default();
+        }
+        let shown = wanted(goal).map(|look| subject(settings, goal, look, None));
+        let mut outlook = Outlook {
+            offers: matches!(shown, Some(Ok(Some(_)))),
+            tips: BTreeMap::new(),
+            files: facts::artifacts(settings, goal),
         };
-        let whole = subject(settings, goal, look, None).ok().flatten();
-        let since = Stop::of(goal).and_then(|stop| stop.since);
-        let gate = goal.step_name();
-        let dir = goal.text("repo").or(goal.text("worktree"));
-        let (Some(since), Some(dir)) = (since, dir) else {
-            return Outlook {
-                whole,
-                tips: BTreeMap::new(),
-            };
-        };
-        let at = At {
-            goal: goal.id(),
-            gate: &gate,
-            since,
+        let Some(dir) = goal.text("repo").or(goal.text("worktree")) else {
+            return outlook;
         };
         let repo = Repo {
             git: &settings.git_for_questions(),
             dir: Path::new(dir),
         };
-        let parts = of_stop(settings, at).into_iter();
-        let parts = parts.filter(|review| review.record.subject.part.is_some());
-        let tips = parts.filter_map(|review| {
-            let branch = review.record.subject.branch;
-            let tip = repo.hear_branch_tip(&branch).ok()??;
-            Some((branch, tip))
-        });
-        let tips = tips.collect();
-        Outlook { whole, tips }
+        let reviews = of_goal(settings, goal.id()).into_iter();
+        let reviews = reviews.map(|review| review.record.subject);
+        for shown in reviews.filter(Subject::is_change) {
+            if !outlook.tips.contains_key(&shown.branch)
+                && let Ok(Some(tip)) = repo.hear_branch_tip(&shown.branch)
+            {
+                outlook.tips.insert(shown.branch, tip);
+            }
+        }
+        outlook
     }
 
-    /// Is the work another one by now than this review shows? False if nobody knows
-    pub fn has_moved_since(&self, review: &Review) -> bool {
+    /// Is the work another one by now than this review shows? `None` if nobody knows
+    pub fn has_moved_since(&self, review: &Review) -> Option<bool> {
         let shown = &review.record.subject;
-        match &shown.part {
-            Some(_) => (self.tips.get(&shown.branch)).is_some_and(|tip| *tip != shown.to),
-            None => {
-                let whole = self.whole.as_ref();
-                whole.is_some_and(|whole| whole.is_like(shown) && review.is_older(whole))
-            }
+        match shown.is_change() {
+            true => self.tips.get(&shown.branch).map(|tip| *tip != shown.to),
+            false => Some(self.files != shown.files),
         }
     }
 }
@@ -422,7 +416,10 @@ impl Review {
             record.ended.get_or_insert(Ended {
                 at: record.started_at,
                 how: How::Broken,
-                why: "the process that waited for it is gone".into(),
+                why: match extension::last_words(&extension::read(&dir.join(LOG))) {
+                    none if none.is_empty() => "the process that waited for it is gone".into(),
+                    words => format!("the process that waited for it is gone: {words}"),
+                },
             });
         }
         Some(Review {
@@ -451,21 +448,30 @@ impl Review {
 
     /// All of them. Half a review is worse than a long one.
     pub fn comments(&self) -> String {
-        extension::written(&self.dir.join(OUT))
+        extension::written(&self.said())
     }
 
     pub fn ended(&self, how: How) -> bool {
         self.record.ended.as_ref().is_some_and(|end| end.how == how)
     }
 
-    /// Is the work another one than it shows?
-    pub fn is_older(&self, now: &Subject) -> bool {
+    /// Does it show something else than this, such as older work or the same compared with another commit?
+    pub fn differs_from(&self, now: &Subject) -> bool {
         let shown = &self.record.subject;
-        (&shown.to, &shown.files) != (&now.to, &now.files)
+        (&shown.from, &shown.to, &shown.files) != (&now.from, &now.to, &now.files)
+    }
+
+    /// The file with the comments
+    pub fn said(&self) -> PathBuf {
+        self.dir.join(OUT)
     }
 
     /// Tell the process that waits. It ends the tool.
     pub fn end(&self) -> Result<(), String> {
+        if self.record.terminal {
+            let tool = &self.record.tool;
+            return Err(format!("{tool} is open in a terminal. End it there"));
+        }
         let file = self.dir.join(END);
         let written = File::create(&file);
         written.map_err(|error| format!("cannot write {}: {error}", file.display()))?;
@@ -577,7 +583,7 @@ pub fn is_at(goal: &Goal, at: At) -> bool {
 pub enum Begun {
     /// It is open already, and shows the work as it is.
     Open(Review),
-    /// It is open, and shows older work. Nothing was started.
+    /// It is open, and shows something else, mostly older work. Nothing was started.
     Older(Review),
     New(New),
 }
@@ -603,7 +609,7 @@ pub fn begin(
     private(&dir).map_err(failed)?;
     let _locked = lock(&dir.join("lock"))?;
     if let Some(open) = open(settings, at, subject) {
-        let is_older = open.is_older(subject);
+        let is_older = open.differs_from(subject);
         match again {
             true => open.end()?,
             false if is_older => return Ok(Begun::Older(open)),
