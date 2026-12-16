@@ -2297,6 +2297,21 @@ fn the_file_for_notes_is_allowed_under_its_real_name_too() {
     scene.settings.home = home.clone();
     let real = home.join("goals/a/notes.md");
     assert_eq!(files(&scene), slice::from_ref(&real));
+    // Spelled as a person may do it. Paths that are equal can still look different.
+    let spelled = format!(
+        "{}/.//{}",
+        home.parent().unwrap().display(),
+        home.file_name().unwrap().display()
+    );
+    scene.settings.home = spelled.into();
+    let found = files(&scene);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].as_os_str(), real.as_os_str());
+    fs::remove_dir_all(scene.stage.home().join("rules")).unwrap();
+    let request = scene.request(&goal, What::Step, "").unwrap();
+    assert!(request.contains(&format!("`{}`", real.display())));
+    assert!(home.join("goals/a").is_dir());
+    fs::remove_dir(home.join("goals/a")).unwrap();
     let link = scene.stage.dir.join("link");
     symlink(&home, &link).unwrap();
     scene.settings.home = link.clone();

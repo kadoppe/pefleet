@@ -52,13 +52,17 @@ fn arguments_of_the_goal_come_last() {
 #[test]
 fn a_worker_may_run_the_commands_of_pefleet_and_only_claude_code_is_told_so() {
     let mut agent = claude(Path::new("/"));
-    let allowed = [Permit::Command("pefleet card".into())];
+    let allowed = [
+        Permit::Command("pefleet card".into()),
+        Permit::File("/a/notes.md".into()),
+    ];
     let spec = agent.launch(Some("--allowedTools Edit"), &allowed);
     let args = [
         "--verbose",
         "--allowedTools",
         "Edit",
         "--allowedTools=Bash(pefleet card:*)",
+        "--allowedTools=Edit(//a/notes.md)",
     ];
     assert_eq!(spec.args, args);
     agent.kind = "other".into();

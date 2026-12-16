@@ -82,7 +82,9 @@ impl Requests<'_> {
         // Whoever is told about the directory finds it there. A prompt file or a rule can name it in words of its own.
         let from_file = parts.iter().any(|part| part.file.is_some());
         let names = |dir: String| what != What::Nudge && prompt.contains(&dir);
-        if from_file || self.state(goal).is_ok_and(names) {
+        // The file for notes can be spelled in another way than the directory.
+        let for_notes = asks_for_notes(goal, what) && self.notes(goal).is_some();
+        if from_file || for_notes || self.state(goal).is_ok_and(names) {
             files::goal_state(self.settings, goal.id())?;
         }
         Ok(prompt)
@@ -521,14 +523,11 @@ impl Requests<'_> {
         } else {
             lines.push(format!("- {pushing}"));
         }
-        // Whoever writes a card changes no file. The other requests go on with one that has said it.
-        let begins = matches!(request, What::Step | What::ResumedStep | What::Errand);
-        if begins
-            && !goal.writes_card()
+        if asks_for_notes(goal, request)
             && let Some(notes) = self.notes(goal)
         {
             lines.push(format!(
-                "- Your notes for later steps and for the person go into `{}`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it.",
+                "- Your notes for later steps and for the person go into `{}`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.",
                 notes.display()
             ));
         }
@@ -548,10 +547,12 @@ impl Requests<'_> {
         Ok(lines.join("\n"))
     }
 
-    /// The file for the notes of the worker. A malformed ID has none, and does not keep a goal from its request.
+    /// The file for the notes of the worker. A malformed ID has none, and does not keep a goal from its request. Without
+    /// `.` and doubled slashes, because the path is a pattern in the permission, and Claude Code compares it with a clean one.
     fn notes(&self, goal: &Goal) -> Option<PathBuf> {
         let dir = files::goal_state_path(self.settings, goal.id()).ok()?;
-        Some(self.settings.cwd.join(dir).join(NOTES))
+        let file = self.settings.cwd.join(dir).join(NOTES);
+        Some(file.components().collect())
     }
 
     /// The same file, for the permission of a worker: as a request names it, and without links on the way to the state,
@@ -641,6 +642,12 @@ CARD
   {which}You may run these two commands without being asked, but only as they are here, with nothing before or after them."
         )
     }
+}
+
+/// Does this request ask for notes? Whoever writes a card changes no file, and the other requests go on with one that has
+/// asked already.
+fn asks_for_notes(goal: &Goal, what: What) -> bool {
+    matches!(what, What::Step | What::ResumedStep | What::Errand) && !goal.writes_card()
 }
 
 /// What comes after a yes at the gate that is the step at this position
