@@ -83,7 +83,7 @@ fn the_worker_writes_the_card_that_is_missing_and_the_gate_stays_shut() {
         }
         // It is the person who decides, so the goal stays in their list.
         let shown = s.run("inbox");
-        assert!(shown.starts_with("1 needs you\n"), "{shown}");
+        assert!(shown.contains("\n1 needs you\n"), "{shown}");
         assert!(
             shown.contains("No card yet. The worker has been writing it for "),
             "{shown}"
