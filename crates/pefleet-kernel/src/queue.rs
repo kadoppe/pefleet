@@ -265,6 +265,7 @@ const CHECK_RUN_KEYS: &[(&str, Type)] = &[
     ("started_at", Type::Number),
     ("holds", Type::Texts),
     ("lost", Type::Number),
+    ("nothing_open", Type::Text),
 ];
 const CONDITIONS_KEYS: &[(&str, Type)] = &[
     ("state", Type::Text),
@@ -693,6 +694,7 @@ impl Goal {
             cancelled,
             lost: int(get(record, "lost")),
             stuck: *get(record, "stuck") == true,
+            nothing_open: get(record, "nothing_open").as_str().map(String::from),
         })
     }
     /// The record of a check whose program may be alive. As long as there is one, the goal does not start or
@@ -850,6 +852,15 @@ impl Goal {
         let next = self.step(self.step_idx().checked_add(1)?);
         next.filter(|step| step.is_gate() && !self.has_errand())
     }
+    /// The same, if the goal stops there only if its worker asks something
+    pub fn next_question(&self) -> Option<Step<'_>> {
+        self.next_gate().filter(Step::is_only_if_asked)
+    }
+    /// Is this gate only there for questions of the worker? Not if a person wants to decide at every gate of the goal: then
+    /// it is one like the others.
+    pub fn stops_for_questions(&self, gate: &Step) -> bool {
+        gate.is_only_if_asked() && !self.asks_person()
+    }
     /// The name of the current step, for a text or as a key
     pub fn step_name(&self) -> String {
         self.cur_step().map_or("null".into(), |s| s.name())
@@ -887,6 +898,11 @@ impl Step<'_> {
     }
     pub fn is_gate(&self) -> bool {
         self.get("type") == "gate"
+    }
+    /// A gate for the questions of the worker before it. A goal passes it without a stop if there are none, so it is no
+    /// sign that a person has agreed to the work.
+    pub fn is_only_if_asked(&self) -> bool {
+        self.is_gate() && self.flag("only_if_asked")
     }
     /// A step that a worker does
     pub fn is_work(&self) -> bool {

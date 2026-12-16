@@ -602,3 +602,28 @@ fn a_goal_of_a_theme_in_focus_starts_before_one_that_was_added_earlier() {
         assert_eq!((s.prompts("a"), s.prompts("b")), (0, 1));
     });
 }
+
+/// The file that the first request names for notes
+fn file_for_notes(s: &Scene) -> String {
+    let request = s.last_request("a");
+    let (_, rest) = request.split_once("for the person go into `").unwrap();
+    rest.split_once('`').unwrap().0.into()
+}
+
+#[test]
+fn a_worker_may_write_the_file_for_notes_that_its_request_names() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        let file = file_for_notes(s);
+        assert!(file.ends_with("/goals/a/notes.md"), "{file}");
+        let rule = format!("--allowedTools=Edit(/{file})");
+        let log = match s.terminal {
+            "herdr" => "calls.log".into(),
+            other => format!("{other}-calls.log"),
+        };
+        let calls = fs::read_to_string(s.stage.stub.join(log)).unwrap();
+        assert!(calls.contains(&rule), "no {rule} in\n{calls}");
+    });
+}

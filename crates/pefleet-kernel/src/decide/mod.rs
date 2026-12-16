@@ -546,8 +546,9 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// The worker has met everything its current request demands.
-    fn complete(&mut self, id: &str, commit: &str) {
+    /// The worker has met everything its current request demands. `nothing_open` is the gate where it asks nothing, if it
+    /// has said so.
+    fn complete(&mut self, id: &str, nothing_open: Option<&str>, commit: &str) {
         let now = self.now;
         if self.goal(id).writes_card() {
             return self.card_written(id, commit);
@@ -563,9 +564,34 @@ impl Work<'_> {
             });
             return self.log(format!("ERRAND {id}: done"));
         }
-        self.queue.advance(id, self.config, now);
-        self.update(id, |g| g.mark_reached(commit, now));
+        let to = self.way_on(self.goal(id), nothing_open);
+        self.go_on(id, to, commit);
         self.after_advance(id);
+    }
+
+    /// The position to which a goal goes from a step that is complete: the next one, or the one after a gate where nothing
+    /// is open. The steps can have changed since the worker has said so, and a person can want to decide at every gate.
+    fn way_on(&self, goal: &Goal, nothing_open: Option<&str>) -> usize {
+        let gate = goal.next_question().map(|gate| gate.name());
+        let passes = nothing_open.is_some() && gate.as_deref() == nothing_open;
+        goal.step_idx() + 1 + usize::from(passes && !goal.asks_person())
+    }
+
+    /// Go there. Goals can wait for the gate in between too, so it counts as reached.
+    fn go_on(&mut self, id: &str, to: usize, commit: &str) {
+        let now = self.now;
+        let passed = (self.goal(id).step_idx() + 1..to).filter_map(|i| self.goal(id).step(i));
+        let passed: Vec<String> = passed.map(|gate| gate.name()).collect();
+        self.queue.advance(id, to, self.config, now);
+        self.update(id, |g| {
+            passed
+                .iter()
+                .for_each(|gate| g.mark_passed(gate, commit, now));
+            g.mark_reached(commit, now);
+        });
+        for gate in passed {
+            self.log(format!("SKIP {id}: {gate}, nothing is open"));
+        }
     }
 
     /// Follow up on the new position of a goal. If it goes on with a work step, the worker gets that step now.

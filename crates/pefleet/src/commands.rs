@@ -34,7 +34,7 @@ use crate::settings::Settings;
 use crate::{
     adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
     history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
-    queues, rounds, state, stop, tidy, times, tokens, top, wait,
+    queues, rounds, sent, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -116,6 +116,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "issues",
         "inbox",
         "rm",
+        "preview",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
@@ -174,6 +175,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "times" => show_times(engine, rest),
         "insights" => show_insights(engine, rest),
         "issues" => issues::run(engine, rest),
+        "preview" => sent::run(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),

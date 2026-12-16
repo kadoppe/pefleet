@@ -66,7 +66,7 @@ PEFLEET_BEFORE=/path/to/pefleet-0.10.0-aarch64-apple-darwin/pefleet \
 
 The older program meets the stand-ins of today, and until `s.update()` a test can use only what 0.10.0 has. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal, but only for that older release. If 0.10.0 cannot work with the stand-ins at all any more, put the oldest release that can into the job `update` in `ci.yml`, and say why there.
 
-`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
+`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/fake-cards`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
 
 `tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up. If a busy machine makes tests fail, `cargo test` is the calmer way.
 
@@ -93,7 +93,7 @@ The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is miss
 
 The tests in which the machine sleeps give pefleet another clock with a library, `tests/fake-clock.c`. A static pefleet, like the one for Linux in a release, cannot load it. These tests then pass without testing anything, and only `--nocapture` shows that. CI tests a pefleet that is not static, and sets `FAKE_CLOCK=required`, so that they would fail there instead. On Linux, they need `readelf` from the binutils to tell the two apart.
 
-All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
+All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. The agent calls the pefleet that is tested, also if another one is installed, and it is a no if it has not written the card for the gate. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
 
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list.
 
@@ -245,65 +245,110 @@ The repository is public. Keep names of companies and private projects, internal
 
 ## Making a release
 
-This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
+This is for the maintainer. The workflow "Daily release" on GitHub makes the versions, and there is no other way. It takes what is on `main` at GitHub, gives it a number, and makes the section in `CHANGELOG.md` out of the files in `changelog.d/`. That becomes a commit on the branch `release/next`, which the workflow builds and tests on every platform. Only if all of it passes does the commit land on `main`, and the version is published at once. If something fails before that, `main` is as it was.
 
-1. Be on `main`, up to date with GitHub, and see that CI has passed there. Let nothing land during steps 2 to 4, for example by stopping the daemon of pefleet. Otherwise its code gets into this version and its file in `changelog.d/` does not, or it has to merge and test again.
-2. Find the number and prepare the version:
+**So a push to `main` is the permission to release.** Nobody looks at a version between the push and the people who use pefleet. What should wait is not pushed, or you [hold the release](#holding-a-release).
+
+### What happens at night
+
+All times are in Japan. GitHub can start a run late or drop it.
+
+| Time | What |
+|---|---|
+| 01:30 | Your Mac tries `main` of GitHub with a real terminal, if it is awake and [set up for that](#real-runs-at-night) |
+| 02:43 | "Daily release" |
+| 05:13 | The same again. It does nothing if the first one has released, and otherwise begins anew |
+| 06:23, 07:23 | [The tap](#the-tap) looks for a new version |
+
+The nights begin once the lines with `schedule` in `.github/workflows/daily.yml` are no longer comments. **Commit them yourself,** because GitHub sends the mail about a failed night to whoever last changed them. GitHub can switch them off if nothing happens in the repository for 60 days.
+
+There is no version if nothing is in `changelog.d/`, or if there was one on the same day. The workflow stops, and says why in its summary, in these cases:
+
+- `RELEASE_HOLD` is set.
+- People have to do something after the update. Read that section, and [start the workflow by hand](#starting-it-by-hand) with `read`. No night releases it before that.
+- The newest [real run](#real-runs-at-night) of this commit said no. It asks only at the beginning, so a no that comes later stops nothing.
+- CI is not green, also after one repetition.
+- A release is unfinished.
+
+### Before and after
+
+- **Before you push,** read the new files in `changelog.d/`, because they are the text of the release. `packaging/next-version.sh` prints the number that comes next, and with `--why`, what people have to do after the update. The headings decide [which number goes up](docs/STABILITY.md#which-number-goes-up), but never the first one. No release can do that yet, so 1.0 needs a change of `packaging/next-version.sh`.
+- **If you have changed a driver,** run `cargo build --release` and then `tests/real-run.sh` with that terminal before you push, because at night only tmux is tried. Do not commit the row that it prints: it has the number of the last version. If you want it in the table, run `tests/nightly-real-run.sh` with the terminal after the push, and the release puts it there with the right number.
+- **In the morning,** run `git pull --no-rebase` before you push, because GitHub has commits that you do not have. If a file in `changelog.d/` has a conflict, it was released and then edited here: put only what is new into a new file. After the merge, `git diff origin/main -- CHANGELOG.md` has to be empty.
+- **To hear of new versions,** watch the releases of the repository on GitHub (*Watch → Custom → Releases*).
+
+### Starting it by hand
+
+Under "Actions" on GitHub, or like this:
+
+```bash
+gh workflow run daily.yml -f rehearse=false
+```
+
+- `rehearse` is on if you say nothing: the workflow does everything up to the landing, and publishes nothing.
+- `read=true` says that you have read what people have to do after the update.
+- `again=true` is for a second version on the same day.
+
+To try only whether everything builds and passes, also on another branch, start the workflow "Release". It publishes nothing.
+
+### Holding a release
+
+```bash
+gh variable set RELEASE_HOLD --body "wait for the new driver"
+gh variable delete RELEASE_HOLD
+```
+
+The workflow reads it at the beginning and once more before the landing. While it is set, each run that has something to release fails, and its summary has your reason.
+
+### If it stops
+
+The first line of the summary says why. Usually there is nothing to repair but the reason itself, and the next night begins anew. If a build or a test has failed, see the log of that job. Change nothing in `.github/workflows/` on GitHub while it runs: the release stops then, because GitHub lets no workflow release a commit whose workflows differ from those in `main`.
+
+**If `main` has the version and it is not published,** no later night repairs that. Open the run that the summary names and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, publish the draft yourself, which is complete by then: `gh release edit v1.2.3 --draft=false --latest`. If the summary says that the version is published and something is wrong with `main` or the tag, do what it says there.
+
+The workflow pushes to `main` itself. If you protect that branch, allow it to. The commit of the version has no run of CI, because the workflow has tested it.
+
+### The tap
+
+The tap, the repository `homebrew-tap` of the same owner, fetches each new version by itself. Before it pushes the formula, it installs and tests pefleet with it on Linux. If you do not want to wait, start its workflow by hand:
+
+```bash
+gh workflow run update.yml --repo kadoppe/homebrew-tap
+```
+
+The workflow follows whatever GitHub calls the latest release, also back to an older one. Its source is `packaging/tap-update.yml` here. If you change that, copy it to `.github/workflows/update.yml` in the tap.
+
+If it fails and you cannot wait for a repair, make the formula yourself. From the top of this repository, with the path of your clone of the tap:
+
+```bash
+gh release download v1.2.3 --pattern SHA256SUMS --output - |
+  packaging/formula.sh 1.2.3 > path/to/homebrew-tap/Formula/pefleet.rb
+```
+
+Commit and push it there, and try `brew update && brew upgrade pefleet`.
+
+### Taking a bad release back
+
+Whoever has the version keeps it until there is a newer one: Homebrew does not go back, and an older pefleet may not read the queue of a newer one. **Never delete a release, and never move its tag.** Instead, with 1.2.3 as the bad version and 1.2.2 as the one before:
+
+1. Stop it from spreading, and let no night release the same fault again:
 
    ```bash
-   packaging/next-version.sh         # prints the next version, for example 1.2.3
-   packaging/next-version.sh --why   # prints what people have to do after the update, or nothing
-   packaging/prepare.sh 1.2.3
+   gh release edit v1.2.3 --prerelease
+   gh release edit v1.2.2 --latest
+   gh variable set RELEASE_HOLD --body "1.2.3 is bad"
    ```
 
-   The headings in `changelog.d/` decide [which number goes up](docs/STABILITY.md#which-number-goes-up). Only you can decide on a new first number: give it to `prepare.sh` yourself. `prepare.sh` sets the version in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, and makes the section of the version out of the files in `changelog.d/`, which it removes. It commits nothing. If it fails, it puts all of this back. If it was killed, do that yourself with `git restore Cargo.toml Cargo.lock CHANGELOG.md changelog.d docs/TERMINALS.md`. As a second argument, it takes a file with rows for the table in `docs/TERMINALS.md`, from [real runs](#real-runs-at-night) of the commit that becomes the version. They still have the number from before, and it puts the new one there. A row in another form is left out, and it says so.
-3. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on. If that needs a repair, first take back the version with the same `git restore`, then commit the repair, and begin again with step 1.
-4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `docs/TERMINALS.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
-5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
+   The commands for Linux in `docs/INSTALL.md` take the latest release, so they get the old one again.
+2. Start the workflow of [the tap](#the-tap) by hand, so that new installations with Homebrew get the old one too.
+3. Repair it or revert it on `main`, with a file in `changelog.d/`, and push. If you revert, keep the files in `crates/pefleet/tests/promised/` that the bad version brought, and what they promise: they are out, and CI fails without them. Then release that:
 
    ```bash
-   commit=$(git log -1 --format=%H --grep='^Release 1.2.3$')
-   git push origin "${commit:?there is no such commit}:main" && git tag v1.2.3 "$commit" && git push origin v1.2.3
+   gh variable delete RELEASE_HOLD
+   gh workflow run daily.yml -f rehearse=false -f again=true
    ```
 
-   If this fails, see what GitHub has before you go on: `git fetch origin && git merge-base --is-ancestor "$commit" origin/main && echo there`. If it says `there`, only the tag is missing, so go on with `git tag`, or with the last push if the tag exists here. If it does not, and the reason is that `main` has moved on at GitHub, undo the release with `git revert "$commit"`, which also brings the files back. Then pull and begin again.
-
-6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, installs the packages for Ubuntu and Debian once, and creates a draft. Read the draft when the run is green.
-7. Publish the draft. Before that, nobody can download the archives and packages without an account.
-8. The tap, the repository `homebrew-tap` of the same owner, fetches the new version by itself at about 06:23 and 07:23 in Japan. Before it pushes the formula, it installs and tests pefleet with it on Linux. If you do not want to wait, start its workflow by hand:
-
-   ```bash
-   gh workflow run update.yml --repo kadoppe/homebrew-tap
-   ```
-
-   The workflow follows whatever GitHub calls the latest release, also back to an older one. Its source is `packaging/tap-update.yml` here. If you change that, copy it to `.github/workflows/update.yml` in the tap.
-
-   If it fails and you cannot wait for a repair, make the formula yourself. From the top of this repository, with the path of your clone of the tap:
-
-   ```bash
-   gh release download v1.2.3 --pattern SHA256SUMS --output - |
-     packaging/formula.sh 1.2.3 > path/to/homebrew-tap/Formula/pefleet.rb
-   ```
-
-   Commit and push it there, and try `brew update && brew upgrade pefleet`.
-
-**If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
-
-To try the workflow "Release" without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
-
-**The workflow "Daily release" does steps 1 to 7 by itself,** for what is on `main` at GitHub. It is new, and only a person starts it. The real runs of step 3 stay with you, and the tap does step 8. It builds and tests the commit of the version on the branch `release/next`, and brings it into `main` only after that. So if something fails before, `main` is as it was, and you begin again. Start it under "Actions" on GitHub, with these choices:
-
-- `rehearse` is on at first: it does everything up to the landing, and publishes nothing. **Switch it off for a release.** Nobody looks at a draft then.
-- `read` says that you have read what people have to do after the update. Without it, a version with such a section stops.
-- `again` is for a second release on the same day.
-
-The variable `RELEASE_HOLD` stops it, with the reason that you give: `gh variable set RELEASE_HOLD --body "wait for the new driver"`, and later `gh variable delete RELEASE_HOLD`. It is read at the beginning and once more before the landing.
-
-If the run stops, its summary says why. If a build or a test fails, see the log of that job. Change nothing in `.github/workflows/` on GitHub while it runs: the release stops then, because GitHub lets no workflow release a commit whose workflows differ from those in `main`.
-
-If it says that `main` has the version and it is not published, open that run and click on "Re-run failed jobs", and not on "Re-run all jobs". If that does not help, publish the draft yourself. It is complete by then.
-
-Afterwards, run `git pull --no-rebase`, because GitHub has made commits that you do not have.
+   If people have to do something after the update, `-f read=true` too. Expect 20 minutes to an hour, and start the workflow of the tap again after it.
 
 ### Real runs at night
 
@@ -311,11 +356,11 @@ Afterwards, run `git pull --no-rebase`, because GitHub has made commits that you
 
 | Answer | Status | What it means for a release |
 |---|---|---|
-| YES | `success`, with the row for `docs/TERMINALS.md` as its text | The row can go into the table |
-| NO, and NO again five minutes later | `failure` | This commit should not be released |
+| YES | `success`, with the row for `docs/TERMINALS.md` as its text | The release puts the row into the table, with its own number |
+| NO, and NO again five minutes later | `failure` | No release of this commit begins after that |
 | None, for example because something is missing, GitHub or the build failed, or the Mac slept meanwhile | None | Nothing. The table goes on showing an older version |
 
-A NO can also come from the trial itself, for example if the agent typed something that opened a dialog, if Claude Code has reached a limit of your plan, or if its service is down. The second try helps only if that is over soon. Otherwise, start the script again later: the newest status counts. A terminal with a YES for the same commit, the same version of the terminal and the same one of Claude Code is left out.
+A NO can also come from the trial itself, for example if the agent typed something that opened a dialog or did not write its card for the gate, if Claude Code has reached a limit of your plan, or if its service is down. The second try helps only if that is over soon. Otherwise, start the script again later: the newest status counts. A terminal with a YES for the same commit, the same version of the terminal and the same one of Claude Code is left out.
 
 Only tmux has been made for this so far. Run the other terminals by hand before you push a change to their drivers.
 
@@ -358,7 +403,7 @@ examples/crit-adapter.sh     one for a real tool, crit, that a person starts for
 examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
 examples/review-pr/          the files for reviewing a pull request of somebody else, as docs/EXAMPLES.md describes it
 deny.toml                    what cargo-deny accepts of the dependencies
-packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
+packaging/                   the steps of the daily release, the Homebrew formula, and the package for Ubuntu and Debian.
                              tap-update.yml is the workflow with which the tap fetches a new version.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side
@@ -373,6 +418,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-orca              stand-in for the orca CLI and the shells in its terminals
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
+tests/fake-cards             stand-in for `pefleet card`, as the scripts in extensions/ call it
 tests/fake-crit              stand-in for crit, the review tool of examples/crit-adapter.sh
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system

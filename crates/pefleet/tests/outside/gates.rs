@@ -4,7 +4,8 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::common::{read, root, script};
+use crate::common::{read, root, script, write};
+use crate::inbox::write_card;
 use crate::scene::{Scene, play_on_one_terminal};
 
 #[test]
@@ -771,5 +772,145 @@ fn a_gate_that_needs_only_a_quick_decision_is_not_hidden_behind_a_review() {
             inbox.find("trial").unwrap() < inbox.find("long").unwrap(),
             "{inbox}"
         );
+    });
+}
+
+/// A goal with the design, the gate after it and the implementation of the shipped `full-trunk`. Its worker has the request
+/// for the design, and has written it.
+fn writes_design(s: &mut Scene) {
+    s.repository();
+    let shipped = read(&root().join("pipelines/full-trunk.json"));
+    let shipped: Vec<Value> = serde_json::from_str(&shipped).unwrap();
+    let mut steps = shipped[1..4].to_vec();
+    steps[2].as_object_mut().unwrap().remove("checks");
+    s.steps(&json!(steps));
+    s.run("add a A --steps-file steps.json");
+    s.behave("a", "working");
+    s.run("tick");
+    assert_eq!(s.step("a"), "1/3 design");
+    write(&s.goal_dir("a").join("design.md"), "1. Old or new?");
+}
+
+/// The worker does what its request says if nothing is open.
+#[track_caller]
+fn says_nothing_open(s: &Scene) {
+    let request = s.last_request("a");
+    let line = request
+        .lines()
+        .find(|line| line.ends_with(" --nothing-open"));
+    let (_, command) = line.expect(&request).rsplit_once("pefleet ").unwrap();
+    let said = s.run(command);
+    assert!(said.contains("will go past the gate decisions"), "{said}");
+}
+
+#[test]
+fn a_goal_stops_before_the_code_only_as_long_as_its_worker_asks_something() {
+    play_on_one_terminal(|s| {
+        writes_design(s);
+        write_card(s, "Which format?");
+        let tip = s.tip("pefleet/a");
+        s.run(&format!("card --goal a --commit {} card.json", tip.trim()));
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/3 decisions", "{}", s.log());
+        assert_eq!(s.status("a"), "gate");
+        assert!(s.run("inbox").contains("Which format?"));
+
+        s.behave("a", "working");
+        s.run("reject a '1: the old one'");
+        s.run("tick");
+        assert_eq!(s.step("a"), "1/3 design");
+        let request = s.last_request("a");
+        assert!(request.contains("A person has answered what you asked."));
+        assert!(request.contains("- (from decisions) 1: the old one\n"));
+        assert!(!request.contains("was rejected"), "{request}");
+
+        says_nothing_open(s);
+        s.finish("a");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "3/3 impl", "{}", s.log());
+        assert_eq!(s.status("a"), "running");
+        assert!(s.log().contains("SKIP a: decisions, nothing is open"));
+        s.run("check");
+    });
+}
+
+#[test]
+fn a_question_survives_a_park_and_the_checks_of_the_step() {
+    let ask = |s: &Scene| {
+        write_card(s, "Which format?");
+        let tip = s.tip("pefleet/a");
+        s.run(&format!("card --goal a --commit {} card.json", tip.trim()));
+    };
+    play_on_one_terminal(|s| {
+        writes_design(s);
+        ask(s);
+        let draft = s.worktree("a").join("draft");
+        write(&draft, "");
+        for _ in 0..2 {
+            s.finish("a");
+            s.run("tick");
+        }
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+        fs::remove_file(draft).unwrap();
+        s.run("accept a");
+        assert_eq!(s.step("a"), "2/3 decisions");
+        assert!(s.run("inbox").contains("Which format?"));
+    });
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.extension("own/look", "echo later; exit 30");
+        s.steps(&json!([
+            {"name": "design", "prompt": "D", "checks": ["own/look"]},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "I"},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "working");
+        s.run("tick");
+        says_nothing_open(s);
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.step("a"), "1/3 design", "{}", s.log());
+        ask(s);
+        s.extension("own/look", "exit 0");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/3 decisions", "{}", s.log());
+    });
+}
+
+#[test]
+fn a_goal_goes_on_to_the_code_if_its_worker_asks_nothing() {
+    play_on_one_terminal(|s| {
+        writes_design(s);
+        says_nothing_open(s);
+        s.finish("a");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "3/3 impl", "{}", s.log());
+        assert_eq!(s.notices(), 0, "there was nothing for a person");
+    });
+}
+
+#[test]
+fn a_worker_that_does_not_say_whether_it_asks_something_hears_of_it_once() {
+    play_on_one_terminal(|s| {
+        writes_design(s);
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.step("a"), "1/3 design", "{}", s.log());
+        let request = s.last_request("a");
+        assert!(request.contains("you have not said whether"), "{request}");
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+
+        // A person has read the design, and makes up for it.
+        let said = s.run("card --goal a --nothing-open");
+        assert!(said.contains("accept a"), "{said}");
+        s.run("accept a");
+        assert_eq!(s.step("a"), "3/3 impl", "{}", s.log());
     });
 }

@@ -1,6 +1,7 @@
 //! What happens to goals in Orca when a person quits it, and what pefleet passes on to it.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use serde_json::json;
@@ -238,5 +239,26 @@ fn a_home_that_orca_cannot_pass_on_stops_no_goal() {
         s.run("tick");
         let list = s.run("list");
         assert!(list.contains("running"), "{list}");
+    });
+}
+
+/// Orca takes no argument with a single quote, and this link to the home has one in its name. The goal starts all the same.
+#[test]
+fn a_permission_that_orca_cannot_pass_on_is_left_out() {
+    play_only_on("orca", |s| {
+        s.repository();
+        let (real, home) = (s.stage.dir.join("real"), s.stage.dir.join("it's"));
+        fs::create_dir(&real).unwrap();
+        symlink(&real, &home).unwrap();
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        s.run("init");
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        let list = s.run("list");
+        assert!(list.contains("running"), "{list}");
+        let calls = fs::read_to_string(s.stage.stub.join("orca-calls.log")).unwrap();
+        assert!(calls.contains("/real/goals/a/notes.md)"), "{calls}");
+        assert!(!calls.contains("it's"), "{calls}");
     });
 }

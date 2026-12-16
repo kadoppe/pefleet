@@ -2,7 +2,7 @@
 
 ## Steps and gates
 
-A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves, unless you let it [open by itself](GATES.md#gates-that-open-by-themselves). The same worker does all the steps.
+A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves, unless you let it [open by itself](GATES.md#gates-that-open-by-themselves) or it is only there [for questions](GATES.md#gates-for-questions). The same worker does all the steps.
 
 Put the steps in a JSON file, for example `steps.json`:
 
@@ -30,7 +30,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
 | `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals that are not [urgent](CONCEPTS.md#putting-a-goal-first). Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
-| `gate_again_min` | If a check of this step needs a person and nobody looks for this many minutes, the goal goes [back to its gate](#back-to-the-gate) and gives up its resources. Only for a work step with `resources` of its own, right after a gate |
+| `gate_again_min` | If a check of this step needs a person and nobody looks for this many minutes, the goal goes [back to its gate](#back-to-the-gate) and gives up its resources. Only for a work step with `resources` of its own, right after a gate, but not after one with `only_if_asked` |
 | `checks` | Programs that decide whether the step is complete. See [Checks](EXTENSIONS.md#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request [tells the worker not to](#what-a-worker-reads) |
@@ -38,6 +38,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
 | `quick_decision` | For a gate: `true` says that the person needs only a minute there. See [Quick decisions](#quick-decisions) |
+| `only_if_asked` | For a gate right after a work step: `true` lets the goal stop there only if its worker asks you something. See [Gates for questions](GATES.md#gates-for-questions). Not together with `approve_if` |
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
@@ -78,7 +79,7 @@ pefleet puts the request for a step together from these layers, in this order:
 
 **What wins:** the later part, and the ground rules above all. The request for a step says so itself. The other requests below have fewer parts, and say only that the ground rules count above all. Two things are no contradiction: the goal says what is wanted, and the step which part of it to do now. And what the ground rules only allow, another part can still forbid, such as a rule of yours that says "never push" for a step with `push`.
 
-**The ground rules** say how to declare completion and how to ask for a person, what wins, to do only this step, which branch to use, whether the worker may push, to commit everything (unless `PEFLEET_REQUIRE_COMMIT=0`), to write [the card](#a-card-for-the-gate) if a gate comes next, where the goal comes from, and which files must exist. Without a worktree, they say nothing about the branch and about committing. So a prompt of your own need not say any of this. What you want to add to every request belongs into `rules/all.md`.
+**The ground rules** say how to declare completion and how to ask for a person, what wins, to do only this step, which branch to use, whether the worker may push, to commit everything (unless `PEFLEET_REQUIRE_COMMIT=0`), to put [notes](#notes-of-the-worker) for later steps and for you into `{{state}}/notes.md`, to write [the card](#a-card-for-the-gate) if a gate comes next, where the goal comes from, and which files must exist. Without a worktree, they say nothing about the branch and about committing. So a prompt of your own need not say any of this. What you want to add to every request belongs into `rules/all.md`.
 
 **Pushing.** Without `push`, the ground rules say "Do not push", and no goal, step, rule or feedback can lift that. If a step should push, give it `"push": true`. If you want it once, say it with `continue` or `approve --tell`, in so many words, such as "push the branch to origin". That counts for this one request. If a check then asks for a fix, or the worker has to declare completion again, the request says "Do not push" once more, so a fix stays unpushed until you allow it again. pefleet cannot tell who has run the command, so an agent that looks after your queue can allow it too.
 
@@ -95,6 +96,8 @@ Other requests have fewer layers:
 If a worker is only reminded that it has stopped, it gets one sentence of pefleet and nothing else.
 
 **What pefleet does not see:** the agent also reads files of its own, such as `CLAUDE.md`, and has its own settings. pefleet does not know what is in them, and the request does not mention them.
+
+**To see a request before a worker gets it,** use `pefleet preview search --step impl`, or without any goal `pefleet preview --pipeline full-pr --step impl`. It shows all layers with whose words they are, from which file they come, and whether a file takes the place of another one. For a gate, it shows the errand that its first watcher would send. It changes nothing, and does not look for contradictions.
 
 **If you replace a prompt of a shipped step,** the whole text is yours. Some things in it are needed by a check, another step or a program, so keep them:
 
@@ -126,16 +129,22 @@ The same placeholders count in the `note` of a gate, so it can say where a file 
 
 Rules are text added to the request for each step, and to errands. [What a worker reads](#what-a-worker-reads) says what counts if they contradict something. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
 
+### Notes of the worker
+
+Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to write down what it decided, what it left out and what it could not check. These notes go into `{{state}}/notes.md`, also if your requests do not mention them. They are no condition for completion, and a worker with nothing to say writes none. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
+
 ### A card for the gate
 
 If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the [ground rules](#what-a-worker-reads), so your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
+
+Before a [gate for questions](GATES.md#gates-for-questions), the worker writes a card only if it asks you something. Otherwise it says that nothing is open.
 
 ### Shipped pipelines and checks
 
 | Pipeline | Steps |
 |---|---|
-| `full-pr` | `requirements`, `design`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
-| `full-trunk` | `requirements`, `design`, `impl`, `verify`, `suite`, the gate `await-review`, and `land` |
+| `full-pr` | `requirements`, `design`, the gate `decisions`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
+| `full-trunk` | `requirements`, `design`, the gate `decisions`, `impl`, `verify`, `suite`, the gate `await-review`, and `land` |
 | `quick-pr` | `impl`, `pr`, and the gate `await-review` |
 | `quick-trunk` | `impl`, `suite`, the gate `await-review`, and `land` |
 
@@ -145,7 +154,9 @@ pefleet add search "Build the search API" --pipeline full-pr
 
 The first half of the name says how the work starts: `full` with a design, `quick` with the implementation. The second half says where it ends. `full-pr` was called `overnight` up to version 0.4.0, and `quick-pr` was called `quick`.
 
-All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there.
+At `decisions`, a goal stops only if its worker [has questions about the design](GATES.md#gates-for-questions). If you want to read every design before the code is written, take a pipeline [like this one](EXAMPLES.md#a-feature-whose-design-you-approve).
+
+All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there. It has that [for `notes.md`](#notes-of-the-worker) only.
 
 - **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until it is [cleaned up](WORKTREES.md#cleaning-up), its pull requests are [watched](EXTENSIONS.md#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
 - **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).

@@ -83,7 +83,7 @@ Look in `STATE/pipelines` first. What the person has put there was made for this
 - **How does it begin?** With a design, if there are several good ways or a mistake is hard to take back. Otherwise with the implementation.
 - **Where does it end?** In a pull request or on the local branch. Take what this repository does.
 
-A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
+A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. If `pefleet help` lists `--nothing-open`, the pipelines that begin with `full-` stop before the code only if the worker has a question, and nobody sees the design otherwise. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
 
 **For reviewing a pull request of somebody else,** there is a pipeline to copy, in "Reviewing a pull request of somebody else" in the documentation, if their version has that. It is only for people whom the person trusts.
 
@@ -152,5 +152,5 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
    `add` can also say that the issue lacks something. Then the goal is in the queue. If the brief does not say it either, find it out as above, and give the goal a better brief before it starts. `change` does that, if `pefleet help` says so. If a check of the project refuses the issue, tell the person what it says, and do not switch the check off.
 
-4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown.
+4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown. If `pefleet help` lists `preview`, `pefleet preview ID` shows the request with which its step begins, with the rules and the text of the step around your brief. Use it if you wonder whether these contradict the brief.
 5. Say whether the goals will start by themselves: `pefleet wait --timeout-min 0` says whether a daemon is running, once it has no other news. Call it only if you know that no other session looks after this queue, because it takes the news away from that one. Otherwise say that you have not looked. Do not start a daemon unless the person wants that. The skill `operate` is about this.

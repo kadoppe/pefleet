@@ -300,11 +300,22 @@ fn is_full(commit: &str) -> bool {
 
 /// The key with the fingerprint of the files that the person has seen. Only `inbox` writes it, and it is not promised.
 const FILES: &str = "inbox_files";
+/// The key with what the person has typed as an answer to the questions of a worker, without what stands below it for the
+/// worker. Only `inbox` writes it, and it is not promised either.
+const TYPED: &str = "inbox_text";
 
 /// What the person says yes to: the commit, if the goal has a branch, and the fingerprint of the files of its last step
 pub struct Seen<'a> {
     pub commit: Option<&'a str>,
     pub files: &'a str,
+}
+
+/// What goes back to the worker
+pub enum Back<'a> {
+    /// What has to change
+    Change(&'a str),
+    /// The answer to its questions, and those once more, because a new worker does not know them
+    Answer { typed: &'a str, asked: &'a str },
 }
 
 /// The stop of a goal at a gate that an answer in `inbox` is for
@@ -326,7 +337,10 @@ impl At<'_> {
 #[derive(Debug, PartialEq)]
 pub struct Own {
     pub approves: bool,
-    pub feedback: String,
+    /// Did the worker have questions, so that a text is no rejection?
+    pub answers: bool,
+    /// What the person has typed
+    pub text: String,
     /// When it was written. The file keeps this time wherever it goes.
     pub at: Time,
 }
@@ -391,15 +405,19 @@ impl Files<'_> {
 fn own(file: &Path) -> Option<Own> {
     let at = fs::metadata(file).ok()?.mtime();
     let verdict: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    let typed = verdict[TYPED].as_str();
+    let text = typed.or(verdict["feedback"].as_str());
     Some(Own {
         approves: verdict["verdict"] == "approve",
-        feedback: verdict["feedback"].as_str().unwrap_or_default().into(),
+        answers: typed.is_some(),
+        text: text.unwrap_or_default().into(),
         at,
     })
 }
 
-/// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err` a no with what has to change. The caller has made sure that nobody else answers in `inbox` at this moment.
-pub fn put(dir: &Path, at: At, answer: Result<Seen, &str>) -> Result<Own, String> {
+/// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err`
+/// the work goes back. The caller has made sure that nobody else answers in `inbox` at this moment.
+pub fn put(dir: &Path, at: At, answer: Result<Seen, Back>) -> Result<Own, String> {
     if Files::of(dir).waiting(at).is_some() {
         return Err("It has an answer already.".into());
     }
@@ -413,9 +431,15 @@ pub fn put(dir: &Path, at: At, answer: Result<Seen, &str>) -> Result<Own, String
                 verdict["commit"] = commit.into();
             }
         }
-        Err(feedback) => {
+        Err(back) => {
             verdict["verdict"] = "reject".into();
-            verdict["feedback"] = feedback.into();
+            verdict["feedback"] = match back {
+                Back::Change(text) => text.into(),
+                Back::Answer { typed, asked } => {
+                    verdict[TYPED] = typed.into();
+                    format!("{typed}{asked}").into()
+                }
+            };
         }
     }
     let file = dir.join(at.file());

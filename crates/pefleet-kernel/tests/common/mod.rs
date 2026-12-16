@@ -101,6 +101,12 @@ fn steps(rng: &mut Rng) -> Value {
         }
         steps.push(step);
     }
+    for i in 1..steps.len() {
+        let is_free = steps[i]["type"] == "gate" && steps[i]["approve_if"].is_null();
+        if is_free && steps[i - 1]["type"] != "gate" && rng.chance(50) {
+            steps[i]["only_if_asked"] = true.into();
+        }
+    }
     Value::Array(steps)
 }
 

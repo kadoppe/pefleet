@@ -13,6 +13,28 @@ use crate::scene::{Scene, play, play_on_one_terminal, play_only_on, under_test};
 
 const GOAL: &str = "two-step-trial";
 
+/// The shell in which Claude Code runs commands. The `PATH` is not that of the trial, and an older `pefleet` is first in it,
+/// because the server of the terminal was there before, or because a file of the person says so. After that comes what
+/// the hooks in the settings of the repository have written.
+const SHELL_OF_AGENT: &str = r#"
+unset PEFLEET_SANDBOX PEFLEET_HOME
+export PATH="$STUB/installed:$PATH"
+: > "$STUB/env-file"
+while IFS= read -r hook; do CLAUDE_ENV_FILE="$STUB/env-file" sh -c "$hook" < /dev/null
+done < <(jq -r '.hooks.SessionStart[]?.hooks[]?.command' .claude/settings.json)
+. "$STUB/env-file"
+"#;
+
+/// The `pefleet` that is installed refuses the form of the card.
+const INSTALLED: &str = "#!/bin/bash\necho \"$*\" >> \"$STUB/installed-calls\"\necho 'the card is not JSON' >&2\nexit 1";
+
+/// The last request may ask for a card. Then the worker calls what is in there.
+const WRITES_CARD: &str = r#"
+card=$(awk '/^❯ / {text = ""; on = 0} / pefleet card --goal / {on = 1} on {text = text $0 "\n"} /^CARD$/ {on = 0}
+  END {printf "%s", text}' "$STUB/out/pf-two-step-trial")
+[ -z "$card" ] || bash -c "${card/--commit SHA/--commit $(git rev-parse HEAD)}"
+"#;
+
 /// What a worker does with each request: one more line in a commit, and a record in the transcript of Claude Code
 const WORKS: &str = r#"
 echo "$1" >> greeting.txt && git add greeting.txt && git commit -q -m line
@@ -39,9 +61,43 @@ fn prepared(s: &Scene) {
         &s.stage.stub.join("orca-repos"),
         &format!("{}\n", repo.display()),
     );
-    write(&s.stage.stub.join("on-prompt"), WORKS);
+    works(s, &[SHELL_OF_AGENT, WORKS, WRITES_CARD]);
+    let installed = s.stage.stub.join("installed");
+    fs::create_dir_all(&installed).unwrap();
+    script(&installed.join("pefleet"), INSTALLED);
     // The agent ends with its place. The stand-in for Herdr does not do that by itself.
     s.on_close("rm -f \"$STUB/agents/pf-two-step-trial\"");
+}
+
+/// What the worker does with each request, in a row. Like a real one, it does that after pefleet knows that the request has
+/// arrived, because nobody can write a card before.
+fn works(s: &Scene, parts: &[&str]) {
+    let does = parts.concat();
+    let text = format!(
+        r#"(
+home="$HOME/pefleet-real-run/repo/.pefleet"
+for n in $(seq 300); do
+  [ "$(jq -r '.goals[0] | "\(.status) \(.token)"' "$home/queue.json")" != "running $1" ] || break; sleep 0.1
+done
+{does}
+line="PEFLEET_DONE: {GOAL} $1"
+echo "⏺ $line" >> "$STUB/out/pf-{GOAL}"
+for events in "$home"/workers/{GOAL}/*/events.jsonl; do
+  [ ! -f "$events" ] || jq -cn --arg line "$line" '{{hook_event_name: "Stop", last_assistant_message: $line}}' |
+    '{}' worker-event "$events"
+done
+read -r _ seq < "$STUB/agents/pf-{GOAL}"; echo "idle $((seq + 1))" > "$STUB/agents/pf-{GOAL}"
+) < /dev/null > "$STUB/worker.txt" 2>&1 &"#,
+        under_test().display()
+    );
+    write(&s.stage.stub.join("on-prompt"), &text);
+    s.behave(GOAL, "working");
+}
+
+/// The worker does nothing but this.
+fn only(s: &Scene, behavior: &str) {
+    fs::remove_file(s.stage.stub.join("on-prompt")).unwrap();
+    s.behave(GOAL, behavior);
 }
 
 /// Run it to its end. It has limits of its own.
@@ -100,6 +156,11 @@ fn a_run_in_which_all_goes_well_says_yes_and_cleans_up() {
         let said = ends(s.real_run(&[]), 0);
         assert!(!said.contains("FAIL"), "{said}");
         assert!(said.contains("YES: pefleet "), "{said}");
+        assert!(
+            said.contains("has written the card for the gate with the tested"),
+            "{said}"
+        );
+        assert!(!s.stage.stub.join("installed-calls").exists(), "{said}");
         // The row fits the table for which it is meant.
         let head = "| Terminal | Claude Code | pefleet | System | Day |";
         let page = read(&root().join("docs/TERMINALS.md"));
@@ -214,7 +275,7 @@ fn what_a_night_finds_out_gets_to_github() {
         let told = "-f state=success -f context=real-run/tmux -f description=";
         assert_eq!(last(), format!("{post} {told}{row}"));
 
-        s.behave(GOAL, "human");
+        only(s, "human");
         ends(night(), 1);
         let told = "-f state=failure -f context=real-run/tmux -f description=NO: pefleet ";
         assert!(last().starts_with(&format!("{post} {told}")), "{}", last());
@@ -228,7 +289,7 @@ fn a_worker_that_does_not_get_on_is_a_no_with_the_reason() {
     play(|s| {
         s.run("add mine 'Not for the script'");
         prepared(s);
-        s.behave(GOAL, "human");
+        only(s, "human");
         let said = ends(s.real_run(&["--keep"]), 1);
         assert!(said.contains("please choose an approach"), "{said}");
         assert!(said.contains("\nNO: pefleet "), "{said}");
@@ -273,18 +334,87 @@ fn a_workspace_of_the_repository_with_another_pane_stays() {
     });
 }
 
-/// The worker makes two commits at once and leaves no transcript, Herdr does not list its workspace, and pefleet warns of something.
+#[test]
+fn a_gate_without_a_card_is_a_no_with_the_reason() {
+    play_on_one_terminal(|s| {
+        prepared(s);
+        let no_for = |why: &str| {
+            let said = ends(s.real_run(&[]), 1);
+            let mut failed = said.lines().filter(|line| line.starts_with("FAIL"));
+            let first = failed.next().unwrap_or_default();
+            assert!(first.contains("card for the gate"), "{said}");
+            assert!(first.contains(why), "no {why:?} in {said}");
+            assert_eq!(failed.next(), None, "{said}");
+            assert!(said.contains("\nNO: pefleet "), "{said}");
+        };
+        works(s, &[SHELL_OF_AGENT, WORKS]);
+        no_for("has not called the tested pefleet");
+
+        let wrong = WRITES_CARD.replace("$(git rev-parse HEAD)", "0000000");
+        works(s, &[SHELL_OF_AGENT, WORKS, &wrong]);
+        no_for("refused it: pefleet: you have read 0000000");
+
+        let later = "git commit -q --amend -m later\n";
+        works(s, &[SHELL_OF_AGENT, WORKS, WRITES_CARD, later]);
+        no_for("it is about the commit ");
+
+        // The installed one knows the form, but is not the one that is tested.
+        let other = format!("exec '{}' \"$@\"", under_test().display());
+        script(
+            &s.stage.stub.join("installed/pefleet"),
+            &format!("#!/bin/bash\n{other}"),
+        );
+        let (path, _) = SHELL_OF_AGENT.split_once(": >").unwrap();
+        works(s, &[path, WORKS, WRITES_CARD]);
+        no_for("another pefleet than the tested one");
+    });
+}
+
+/// Herdr takes the first request, and the agent does not get it.
+#[test]
+fn a_request_that_arrives_at_the_second_attempt_is_no_no() {
+    play_on_one_terminal(|s| {
+        prepared(s);
+        s.behave(GOAL, "nodeliver");
+        let mut command = s.real_run(&[]);
+        let running = Started(command.stdout(Stdio::piped()).spawn().unwrap());
+        // pefleet looks at the agent again once the first attempt is over, and for some seconds before the second one.
+        s.wait_until("the end of the first attempt", || {
+            let calls = s.stage.calls("calls.log");
+            let mut calls = calls.iter();
+            calls.any(|call| call.starts_with("agent prompt "))
+                && calls.any(|call| call.starts_with("agent get "))
+        });
+        s.behave(GOAL, "working");
+        s.wait_until("the second attempt", || s.prompts(GOAL) == 2);
+        let output = running.output();
+        let said = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{said}");
+        let line = said.lines().find(|line| line.contains("second attempt"));
+        let line = line.unwrap_or_else(|| panic!("not said: {said}"));
+        assert!(
+            line.ends_with("cannot confirm that the prompt arrived (attempt 1)"),
+            "{said}"
+        );
+        assert!(said.contains("no other warnings"), "{said}");
+    });
+}
+
+/// The worker makes two commits at once and leaves no card and no transcript, Herdr does not list its workspace, and pefleet warns of something.
 #[test]
 fn each_thing_that_is_not_as_expected_is_named() {
     play_on_one_terminal(|s| {
         prepared(s);
         let twice = "for n in 1 2; do git commit -q --allow-empty -m $n; done; echo > greeting.txt
             git add greeting.txt; git commit -q --amend -m 2; rm -f \"$STUB\"/open/*
+            echo '2026-01-01 00:00:00 WARN a: cannot confirm that the prompt arrived (attempt 1)' >> ~/pefleet-real-run/repo/.pefleet/pefleet.log
             echo '2026-01-01 00:00:00 WARN made up' >> ~/pefleet-real-run/repo/.pefleet/pefleet.log";
         write(&s.stage.stub.join("on-prompt"), twice);
+        s.behave(GOAL, "done");
         let said = ends(s.real_run(&[]), 1);
         for part in [
             "at the gate with 2 commits",
+            "card for the gate is missing",
             "done with 4 commits",
             "tokens cannot be read",
             "did not list the place",
@@ -295,6 +425,7 @@ fn each_thing_that_is_not_as_expected_is_named() {
                 .any(|line| line.starts_with("FAIL") && line.contains(part));
             assert!(found, "no {part:?} in {said}");
         }
+        assert!(said.contains("only at the second attempt"), "{said}");
     });
 }
 
@@ -323,7 +454,7 @@ fn a_run_that_is_cut_off_at_its_very_beginning_leaves_no_daemon() {
     play_on_one_terminal(|s| {
         s.run("add mine 'Not for the script'");
         prepared(s);
-        s.behave(GOAL, "working");
+        only(s, "working");
         let mut running = start_with_usual_signals(s.real_run(&[]).stdout(Stdio::piped()));
         // The output of the daemon goes there, so it has just begun.
         let begun = place(s).join("repo/.pefleet/run.txt");
@@ -346,7 +477,7 @@ fn a_damaged_worktree_does_not_lead_to_the_repository_around_it() {
         run_git(around, &["init", "-q"]);
         commit(around, "mine.txt");
         write(&around.join("mine.txt"), "changed");
-        s.behave(GOAL, "human");
+        only(s, "human");
         ends(s.real_run(&["--keep"]), 1);
         fs::remove_file(place(s).join("repo.worktrees").join(GOAL).join(".git")).unwrap();
         ends(s.real_run(&[]), 2);
@@ -382,7 +513,7 @@ fn a_run_that_takes_too_long_or_is_cut_off_closes_its_worker() {
     play_on_one_terminal(|s| {
         s.run("add mine 'Not for the script'");
         prepared(s);
-        s.behave(GOAL, "working");
+        only(s, "working");
         let mut command = s.real_run(&[]);
         command.env("REAL_RUN_LIMIT_SECS", "2");
         let said = ends(command, 1);
@@ -416,6 +547,18 @@ fn all_that_a_person_has_to_do_is_said_before_anything_starts() {
         // This is where the person has to start the agent once.
         assert!(place(s).join("repo/.claude/settings.json").exists());
         nothing_else_is_left(s);
+    });
+}
+
+/// The agent would find another pefleet.
+#[test]
+fn a_directory_that_cannot_be_in_a_path_is_refused() {
+    play_on_one_terminal(|s| {
+        let mut command = s.real_run(&[]);
+        command.env("REAL_RUN_DIR", s.stage.dir.join("a:b"));
+        let said = ends(command, 2);
+        assert!(said.contains("with a colon"), "{said}");
+        assert_eq!(s.opened(), 0);
     });
 }
 

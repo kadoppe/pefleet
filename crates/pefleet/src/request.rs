@@ -19,6 +19,9 @@ use crate::settings::Settings;
 pub const DONE_MARK: &str = "PEFLEET_DONE";
 pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
 
+/// The file for notes in the directory of a goal
+const NOTES: &str = "notes.md";
+
 /// The first line of every request except for a nudge. An agent can take the first character of what is typed as a
 /// sign of its own: an `!` made the whole request a shell command. So the words of a person never come first. The
 /// line begins with a letter, because that is no such sign.
@@ -79,7 +82,9 @@ impl Requests<'_> {
         // Whoever is told about the directory finds it there. A prompt file or a rule can name it in words of its own.
         let from_file = parts.iter().any(|part| part.file.is_some());
         let names = |dir: String| what != What::Nudge && prompt.contains(&dir);
-        if from_file || self.state(goal).is_ok_and(names) {
+        // The file for notes can be spelled in another way than the directory.
+        let for_notes = asks_for_notes(goal, what) && self.notes(goal).is_some();
+        if from_file || for_notes || self.state(goal).is_ok_and(names) {
             files::goal_state(self.settings, goal.id())?;
         }
         Ok(prompt)
@@ -179,10 +184,30 @@ impl Requests<'_> {
             }
         }
         parts.extend(self.rules(goal, of_step("name"))?);
-        let feedback = goal.pending_feedback();
-        if !feedback.is_empty() {
-            parts.push(Part::frame("\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n"));
-            for entry in feedback {
+        let question = goal.next_question();
+        let question = question.filter(|gate| goal.stops_for_questions(gate));
+        let asked_at = question.map(|gate| gate.name());
+        let is_answer = |entry: &&Value| {
+            let from = get(entry, "from").as_str();
+            from.is_some() && from == asked_at.as_deref()
+        };
+        let feedback = goal.pending_feedback().into_iter();
+        let (answers, rejections): (Vec<_>, Vec<_>) = feedback.partition(is_answer);
+        for (what, entries) in [
+            (
+                "This step was rejected. Continue from your earlier work and address the following.",
+                rejections,
+            ),
+            (
+                "A person has answered what you asked. Put the answers into your result as decided. What they do not mention is as you recommended. If nothing is open now, say so as the rules describe.",
+                answers,
+            ),
+        ] {
+            if entries.is_empty() {
+                continue;
+            }
+            parts.push(Part::frame(format!("\n--- Feedback ---\n{what}\n")));
+            for entry in entries {
                 let (from, text) = (
                     or_nothing(get(entry, "from")),
                     or_nothing(get(entry, "text")),
@@ -481,8 +506,11 @@ impl Requests<'_> {
                     git: self.git,
                     dir: Path::new(worktree),
                 };
-                match repo.hear_current_branch() {
-                    Ok(Some(current)) if current == branch => {
+                // In a preview, the worktree may not be there yet. It will be on its branch.
+                let current = repo.dir.is_dir().then(|| repo.hear_current_branch());
+                match current {
+                    None => {}
+                    Some(Ok(Some(current))) if current == branch => {
                         let others = goal.other_branches();
                         let others: Vec<_> = others
                             .filter(|other| other != branch && repo.has_branch(other))
@@ -494,14 +522,14 @@ impl Requests<'_> {
                             );
                         }
                     }
-                    Ok(current) => {
+                    Some(Ok(current)) => {
                         let current = current.as_deref().unwrap_or("a detached HEAD");
                         rule += &format!(
                             " The worktree is on {current} now, so switch back to {branch} first."
                         );
                     }
                     // The worker can look for itself. Without a request, the goal would be parked.
-                    Err(_) => {
+                    Some(Err(_)) => {
                         rule += &format!(
                             " If the worktree is on another branch, switch back to {branch} first."
                         );
@@ -518,6 +546,14 @@ impl Requests<'_> {
         } else {
             lines.push(format!("- {pushing}"));
         }
+        if asks_for_notes(goal, request)
+            && let Some(notes) = self.notes(goal)
+        {
+            lines.push(format!(
+                "- Your notes for later steps and for the person go into `{}`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.",
+                notes.display()
+            ));
+        }
         if let Some(gate) = goal.next_gate() {
             lines.push(self.gate_rule(goal, &gate));
         }
@@ -532,6 +568,30 @@ impl Requests<'_> {
             lines.extend(artifacts.iter().map(|path| format!("  - {path}")));
         }
         Ok(lines.join("\n"))
+    }
+
+    /// The file for the notes of the worker. A malformed ID has none, and does not keep a goal from its request. Without
+    /// `.` and doubled slashes, because the path is a pattern in the permission, and Claude Code compares it with a clean one.
+    fn notes(&self, goal: &Goal) -> Option<PathBuf> {
+        let dir = files::goal_state_path(self.settings, goal.id()).ok()?;
+        let file = self.settings.cwd.join(dir).join(NOTES);
+        Some(file.components().collect())
+    }
+
+    /// The same file, for the permission of a worker: as a request names it, and without links on the way to the state,
+    /// because Claude Code 2.1.348 wants both allowed. Links further in are not followed. A worker could have made one, and
+    /// the permission would be for another file.
+    pub fn notes_files(&self, goal: &Goal) -> Vec<PathBuf> {
+        let Some(named) = self.notes(goal) else {
+            return Vec::new();
+        };
+        let home = self.settings.cwd.join(&self.settings.home);
+        let real = fs::canonicalize(&home).ok().and_then(|real| {
+            let inside = named.strip_prefix(&home).ok()?;
+            Some(real.join(inside))
+        });
+        let real = real.filter(|real| *real != named);
+        [named].into_iter().chain(real).collect()
     }
 
     /// Every way in which a request can call `card`, for the permission of a worker. That counts from its start on, and a
@@ -552,8 +612,10 @@ impl Requests<'_> {
     /// queue, also if git does not say which one this is.
     fn card_command(&self, goal: &Goal) -> String {
         let settings = self.settings;
-        let dir = alt(goal.get("worktree"), goal.get("cwd"));
-        let dir = Path::new(dir.as_str().unwrap_or("."));
+        // In a preview, the worktree may not be there. It will belong to the repository of the goal.
+        let worktree = goal.text("worktree").map(Path::new);
+        let dir = worktree.filter(|worktree| worktree.is_dir());
+        let dir = dir.unwrap_or_else(|| Path::new(goal.text("cwd").unwrap_or(".")));
         let common = |dir| Repo { git: self.git, dir }.common();
         let finds_queue = || match (common(dir), common(&settings.cwd)) {
             (None, None) => dir == settings.cwd,
@@ -566,14 +628,42 @@ impl Requests<'_> {
         }
     }
 
+    /// How the worker says that it asks nothing at the gate after its step
+    pub fn nothing_open(&self, goal: &Goal) -> String {
+        format!(
+            "{} --goal {} --nothing-open",
+            self.card_command(goal),
+            goal.id()
+        )
+    }
+
     /// What a worker has to know about the gate after its step, and the card that it has to write for it
     fn gate_rule(&self, goal: &Goal, gate: &Step) -> String {
         let then = after_yes(goal, goal.step_idx() + 1);
         let note = gate_note(goal, gate, self.settings);
+        if goal.stops_for_questions(gate) {
+            return self.question_rule(goal, &gate.name(), &then, &note);
+        }
         format!(
             "- After this step, the goal waits for a person at the gate `{}`. After a yes, {then}.{note} Write the card from which they decide, after your last commit and before you declare completion. {} If you commit again before you have declared completion of this step, write the card again. If the command fails and the card is not the reason, go on without one, and do not ask a person because of it.",
             gate.name(),
             self.card_form(goal)
+        )
+    }
+
+    /// The same for a gate that is only there for questions. There, a goal without a card would look like one whose worker
+    /// has forgotten it.
+    fn question_rule(&self, goal: &Goal, gate: &str, then: &str, note: &str) -> String {
+        format!(
+            "- After this step, the goal stops at the gate `{gate}` only if you ask something. After a yes there, or without a stop, {then}.{note} Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
+
+  If something is open, write the card. {} In `decide`, number the questions, with the options of each. In `recommend`, use the same numbers, with the reason and what it costs to change later. In your result, say what you recommend as if it were decided, and mark it \"asked the person\" with the same number. Write the card after your last change, because a yes counts only for the files as they were then.
+
+  If nothing is open, run this, also without being asked: {}
+
+  Do one of the two before you declare completion, then declare as usual. If the command fails, ask for a human decision, and name the reason.",
+            self.card_form(goal),
+            self.nothing_open(goal)
         )
     }
 
@@ -605,6 +695,12 @@ CARD
   {which}You may run these two commands without being asked, but only as they are here, with nothing before or after them."
         )
     }
+}
+
+/// Does this request ask for notes? Whoever writes a card changes no file, and the other requests go on with one that has
+/// asked already.
+fn asks_for_notes(goal: &Goal, what: What) -> bool {
+    matches!(what, What::Step | What::ResumedStep | What::Errand) && !goal.writes_card()
 }
 
 /// What comes after a yes at the gate that is the step at this position

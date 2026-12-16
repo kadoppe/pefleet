@@ -114,9 +114,7 @@ impl Queue {
             };
             let kind = match goal.status() {
                 Status::Done { .. } => continue,
-                _ if goal.needs_a_person() || goal.for_person().is_some() => {
-                    &mut entry.for_a_person
-                }
+                _ if goal.for_person().is_some() => &mut entry.for_a_person,
                 Status::Pending => &mut entry.not_started,
                 _ => &mut entry.under_way,
             };

@@ -14,7 +14,7 @@ use pefleet_kernel::limit::UsageLimit;
 use pefleet_kernel::past::{Past, Stay};
 use pefleet_kernel::text::AT_DIALOG;
 use pefleet_kernel::times::{Move, present};
-use pefleet_kernel::{Config, ForPerson, Goal, Queue, Status, Time};
+use pefleet_kernel::{Config, ForPerson, ForWhat, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::drivers::{Act, Call, Harness, Mark};
@@ -447,21 +447,21 @@ pub fn next_move(goal: &Goal, config: &Config) -> Value {
 /// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
 pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
     let id = goal.id();
-    let words = match goal.status() {
-        // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
-        _ if goal.has_errand() => vec![],
-        Status::Gate { .. } if !goal.asks_conditions() => vec!["approve"],
-        Status::Park { .. } if goal.check_run().is_some() => vec![],
-        Status::Park { ready_at, .. } => {
+    // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
+    let needs = goal.for_person().filter(|needs| needs.errand.is_none());
+    let words = match needs.map(|needs| needs.why) {
+        Some(ForWhat::Gate) => vec!["approve"],
+        Some(ForWhat::Park | ForWhat::Ready) if goal.check_run().is_some() => vec![],
+        Some(why @ (ForWhat::Park | ForWhat::Ready)) => {
             let mut words = vec!["accept"];
-            words.retain(|_| ready_at.is_some());
+            words.retain(|_| why == ForWhat::Ready);
             // Another goal can have its resources by now, if parked goals do not keep them.
             if queue.waiting_on(goal, config).is_empty() {
                 words.push("continue");
             }
             words
         }
-        _ => vec![],
+        Some(ForWhat::Dialog | ForWhat::Watch | ForWhat::Check) | None => vec![],
     };
     let words = words.into_iter();
     words
@@ -502,55 +502,37 @@ fn doing(goal: &Goal, work: &Work) -> Option<Value> {
     Some(json!({"tool": call.tool, "at": at, "open": open.is_some(), "text": call.text}))
 }
 
-/// What only a person can do for a goal. During an errand, that is at most to answer its worker.
-pub fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
-    if goal.has_errand() && goal.at_dialog().is_none() {
-        return None;
-    }
-    need(settings, queue, goal)
+/// What a person can do for a goal now, and nobody else. During an errand, that is at most to answer its worker.
+fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
+    let needs = goal.for_person().filter(ForPerson::is_now)?;
+    Some(in_words(settings, queue, goal, &needs))
 }
 
-/// The same as if there was no errand
-pub fn need(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
-    let (why, since) = match (goal.for_person(), goal.status()) {
-        (Some((ForPerson::Dialog, since)), _) => ("dialog", since),
-        (Some((ForPerson::Gate, since)), _) => ("gate", since),
-        (Some((ForPerson::Park, since)), _) => ("park", since),
-        (Some((ForPerson::Ready, since)), _) => ("ready", since),
-        // Its conditions are being asked.
-        (None, Status::Gate { .. }) => return None,
-        // A note of a watcher stays until it finds nothing wrong any more.
-        (None, Status::Done { .. })
-            if !goal.watchers().is_empty()
-                && goal
-                    .get("watching")
-                    .as_object()
-                    .is_some_and(|w| !w.is_empty()) =>
-        {
-            ("watch", None)
-        }
-        _ => ("check", None),
+/// What only a person can do for a goal, as programs get it
+pub fn in_words(settings: &Settings, queue: &Queue, goal: &Goal, needs: &ForPerson) -> Value {
+    let about = || list::for_a_person(settings, queue, goal, needs);
+    let (why, text) = match needs.why {
+        ForWhat::Dialog => ("dialog", Some(AT_DIALOG.into())),
+        ForWhat::Gate => ("gate", about()),
+        ForWhat::Park => ("park", about()),
+        ForWhat::Ready => ("ready", about()),
+        ForWhat::Watch => ("watch", about()),
+        ForWhat::Check => ("check", stuck_check(goal)),
     };
-    let text = match why {
-        "check" => Some(stuck_check(goal)?),
-        "dialog" => Some(AT_DIALOG.into()),
-        _ => list::for_a_person(settings, queue, goal),
-    };
-    let gate = goal.cur_step().filter(|_| why == "gate");
-    let gate = gate.map(|gate| gate.name());
-    let commit = gate.as_ref().map(|gate| {
-        let reached = get(goal.get("reached"), gate);
+    // A gate that comes after a dialog is not what the person can decide about.
+    let gate = needs.gate.as_ref().filter(|_| needs.why == ForWhat::Gate);
+    let name = gate.and_then(|gate| gate.name.as_ref());
+    let commit = name.map(|name| {
+        let reached = get(goal.get("reached"), name);
         alt(get(reached, "commit"), &Value::Null)
     });
-    Some(json!({"why": why, "since": since, "text": text,
-        "gate": gate, "commit": commit,
-        "quick_decision": why == "gate" && goal.needs_quick_decision()}))
+    json!({"why": why, "since": needs.since, "text": text, "gate": name, "commit": commit,
+        "quick_decision": gate.is_some_and(|gate| gate.quick)})
 }
 
-/// A check that does not end, although nobody waits for its answer any more. It keeps its resources. A goal that still
-/// needs the answer is parked for that.
+/// What to do about a check that does not end
 fn stuck_check(goal: &Goal) -> Option<String> {
-    let check = goal.check_run().filter(|check| check.stuck)?;
+    let check = goal.running_check().filter(|check| check.stuck)?;
     Some(format!(
         "the check {} has lost its pefleet and does not end. End by hand whatever still uses check-runs/{}.lock",
         check.name, check.run

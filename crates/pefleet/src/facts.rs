@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pefleet_kernel::cards::{Card, Fit};
+use pefleet_kernel::cards::{Asks, Card, Fit};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{
@@ -266,6 +266,7 @@ pub fn supply(
             facts.git_silent |= found.is_err();
             facts.uncommitted = Some(found.unwrap_or_default());
         }
+        Need::Asks => facts.asks = Some(asks(settings, goal)),
         Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
     }
     Ok(())
@@ -406,17 +407,27 @@ fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
     })
 }
 
+/// What the worker has said about the gate after its step. If nobody can read it, it has said nothing.
+fn asks(settings: &Settings, goal: &Goal) -> Asks {
+    let kept = || {
+        let cards = Cards::of(settings.given.as_ref())?;
+        let place = CardPlace::of(settings)?;
+        Ok::<_, String>(cards.kept(&place.card(goal.id(), true, 0)))
+    };
+    kept().map_or(Asks::Unsaid, |kept| Asks::of(goal, &kept))
+}
+
 /// The completion conditions that are not met. `None` if git does not answer.
 fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String> {
     if goal.writes_card() {
         return Ok(unmet_card(settings, goal));
     }
     let git = settings.git_for_questions();
-    let artifacts = Requests {
+    let requests = Requests {
         settings,
         git: &git,
-    }
-    .artifacts(goal)?;
+    };
+    let artifacts = requests.artifacts(goal)?;
     let dir = alt(goal.get("workdir"), goal.get("cwd"));
     let dir = Path::new(dir.as_str().unwrap_or("."));
     let mut unmet: Vec<String> = artifacts
@@ -425,6 +436,16 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String
         .filter(|path| !path.exists())
         .map(|path| format!("missing artifact: {}", path.display()))
         .collect();
+    let question = goal.next_question();
+    // With `ask_person`, the goal stops there anyway.
+    if question.is_some_and(|gate| goal.stops_for_questions(&gate))
+        && asks(settings, goal) == Asks::Unsaid
+    {
+        unmet.push(format!(
+            "you have not said whether a person has to decide something before the work goes on. If so, write the card as the rules of this step describe. If not, run: {}",
+            requests.nothing_open(goal)
+        ));
+    }
     let Some(worktree) = goal.text("worktree").filter(|_| settings.require_commit) else {
         return Ok(Some(unmet));
     };

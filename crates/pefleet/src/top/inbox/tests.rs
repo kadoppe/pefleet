@@ -1193,6 +1193,46 @@ fn at_a_gate_no_needs_a_text_which_is_not_the_one_for_the_agent() {
 }
 
 #[test]
+fn at_a_gate_for_questions_a_text_is_the_answer_and_yes_takes_the_recommendations() {
+    let mut view = View::new((140, 40));
+    view.entries(0)[0]["verdict"]["asks"] = true.into();
+    view.draw();
+    let text = view.press(Key::Char('y'));
+    let question = "Take all recommendations for web/search at 3f2a9c1? Next: land.";
+    assert!(text.contains(question), "{text}");
+    assert_eq!(view.say("\r", None), [own("search", "Yes")]);
+    // Both keys are for the same text, and both send it to the worker.
+    view.say("a1: the old one\x1b", None);
+    let text = view.press(Key::Char('n'));
+    for what in ["Your answer for the worker of web/search", "1: the old one"] {
+        assert!(text.contains(what), "no {what:?} in\n{text}");
+    }
+    let sent = own("search", "Reject(\"1: the old one\")");
+    let refused = view.say("\r", Some("Not now."));
+    assert_eq!(refused, std::slice::from_ref(&sent));
+    assert_eq!(view.say("\x1ba\r", None), [sent]);
+    assert!(
+        view.text()
+            .contains("Its worker gets this with the next round.")
+    );
+
+    // What was taken back is there again, for whichever key.
+    let entry = &mut view.entries(0)[0];
+    entry["keys"] = json!({"yes": false, "no": false, "options": [], "text": false, "back": true});
+    entry["answered"] =
+        json!({"state": "to_apply", "given": {"answer": "text", "text": "2: both", "at": NOW - 8}});
+    assert!(view.text().contains("2: both"));
+    view.say("u", None);
+    let entry = &mut view.entries(0)[0];
+    entry["keys"] = json!({"yes": true, "no": true, "options": [], "text": true, "back": false});
+    entry["answered"] = Value::Null;
+    view.say("a", None);
+    assert!(
+        matches!(&view.reader.mode, Mode::Write(held, field) if held.rejects && field.text() == "2: both")
+    );
+}
+
+#[test]
 fn work_that_changes_while_somebody_reads_gets_no_yes_until_they_look_again() {
     let mut view = View::new((140, 40));
     view.draw();

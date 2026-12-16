@@ -3,6 +3,7 @@
 mod common;
 
 use common::play::{Player, Turn, value};
+use pefleet_kernel::cards::Asks;
 use pefleet_kernel::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,8 @@ const SHUT: &[&str] = &[
 #[derive(Default)]
 struct Witness {
     tokens: HashSet<Value>,
+    /// What the worker has said about the gate after its step, by goal and token
+    asks: HashMap<(String, Value), Asks>,
     /// The checks that let a request pass, by goal and token. There is an entry once the declaration was accepted.
     passed: HashMap<(String, Value), HashSet<usize>>,
     /// How often each event was accepted, and goals became done
@@ -138,6 +141,7 @@ fn invariants_hold_in_random_sequences() {
         "a late answer",
         "A NEW WORKER",
         "A USAGE LIMIT",
+        "NOTHING IS OPEN",
         "approve",
         "reject",
         "continue",
@@ -391,6 +395,7 @@ fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
 impl Witness {
     fn begin(&mut self, player: &Player) {
         self.tokens.clear();
+        self.asks.clear();
         self.passed.clear();
         self.spent.clear();
         self.asked.clear();
@@ -705,6 +710,9 @@ impl Witness {
             }
             let at_gate = matches!(goal.status(), Status::Gate { .. });
             assert!(at_gate || goal.get("released").is_null(), "a stale key");
+            if let Some(before) = before {
+                self.check_passed(event, before, goal);
+            }
 
             // 13. A goal that nobody has looked at goes back to its gate with empty hands, and only a person gets it
             //     on from there. Wherever else it goes, nobody has to look any more.
@@ -1300,6 +1308,40 @@ impl Witness {
         }
     }
 
+    /// 16. A goal passes a gate without a stop only if that is one for questions, its worker has said that there are none,
+    ///     and no person wants to decide at every gate. It leaves no approval behind.
+    fn check_passed(&mut self, event: &Event, before: &Goal, goal: &Goal) {
+        let request = (goal.id().to_string(), before.get("token").clone());
+        match event {
+            Event::Observed {
+                goal: id, facts, ..
+            }
+            | Event::Accept {
+                goal: id, facts, ..
+            } if id == goal.id() => {
+                if let Some(asks) = facts.asks {
+                    self.asks.insert(request.clone(), asks);
+                }
+            }
+            Event::CheckAnswered { goal: id, .. } if id == goal.id() => {}
+            _ => return,
+        }
+        let is_done = matches!(goal.status(), Status::Done { .. });
+        // A goal can also go back to its gate.
+        let passed = (goal.step_idx() + usize::from(is_done)).saturating_sub(before.step_idx());
+        if passed < 2 {
+            return;
+        }
+        assert_eq!(passed, 2, "more than one gate at once");
+        let gate = before.next_question().expect("a gate for questions");
+        assert!(!before.asks_person(), "a person wants to decide");
+        assert_eq!(self.asks.get(&request), Some(&Asks::Nothing));
+        assert_eq!(before.get("approvals"), goal.get("approvals"));
+        let arrival = &goal.get("reached")[gate.name()];
+        assert_eq!(arrival["commit"], "c0ffee", "the gate counts as reached");
+        self.saw("NOTHING IS OPEN");
+    }
+
     /// 2. A goal is done only after its conditions and checks, an approval of its last gate, or `finish`.
     fn check_done(&mut self, event: &Event, before: Option<&Goal>, goal: &Goal) {
         let done = |g: &Goal| matches!(g.status(), Status::Done { .. });
@@ -1308,7 +1350,9 @@ impl Witness {
         }
         *self.seen.entry("DONE".into()).or_default() += 1;
         let before = before.expect("a goal does not begin as done");
-        let last = before.step_idx() + 1 == before.step_count();
+        // The worker can have said that nothing is open at the last gate.
+        let passes = before.next_question().is_some() && goal.step_idx() == before.step_idx() + 1;
+        let last = before.step_idx() + usize::from(passes) + 1 == before.step_count();
         let checks = before.duty().checks.as_array().unwrap().len();
         match event {
             Event::Finish { .. } => {}

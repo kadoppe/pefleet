@@ -40,6 +40,14 @@ Usage: pefleet <command> [arguments]
                            Changes nothing. Ends with 1 if something would stop a goal
   issues [--json]          show the open issues that are accepted, and those that goals were made from. Changes
                            nothing, here or at the tracker. Needs PEFLEET_TRACKER
+  preview <id> [--step STEP]
+                           show the request with which a step begins, and whose words each part is: those of the
+                           goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about the
+                           current step, or at a gate the next one. For a gate, it shows what its first watcher
+                           would send. A worker that has the step already gets less with `continue`
+  preview --pipeline NAME [--step STEP]
+                           the same for a goal that would be added here with this pipeline. Without --step, it is
+                           about its first step
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
   start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
@@ -85,6 +93,9 @@ Usage: pefleet <command> [arguments]
                            `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
                            "title: ...", or is - for the standard input. --commit is the one that you have read, and
                            is required if the goal has a branch. --from says where to answer
+  card --goal ID --nothing-open
+                           for the worker at the step before a gate with only_if_asked: no person has to decide
+                           anything, so the goal goes past that gate. Without this and without a card, it is parked
   card <name> [--from TEXT] [--as-is] FILE
                            the same for a question of your own. --as-is stores a card without asking the program in
                            PEFLEET_CARD_CHECK about its text

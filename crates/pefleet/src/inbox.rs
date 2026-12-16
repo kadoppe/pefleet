@@ -19,13 +19,13 @@ use pefleet_kernel::cards::{self, Answer, Card, Fit, Kind, Stop};
 use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
-use pefleet_kernel::{Goal, Queue, Status, Time};
+use pefleet_kernel::{Goal, OnErrand, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::cards::{Cards, counts, id};
 use crate::engine::now;
 use crate::settings::Settings;
-use crate::state::{QueueFile, commands, diff, need, needs_person, next_move};
+use crate::state::{QueueFile, commands, diff, in_words, next_move};
 use crate::verdicts::{At, Fate, Files, Own};
 use crate::{daemon, facts, files, stop};
 
@@ -350,13 +350,12 @@ fn of_queue(
     for goal in queue.goals() {
         let id = goal.id();
         let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
-        let needs = match elsewhere {
-            // Also during an errand, so that nothing is missing in the count
-            Some(_) => need(settings, queue, goal),
-            // The person still has to decide, and sees that the card is on its way.
-            None if goal.writes_card() => need(settings, queue, goal),
-            None => needs_person(settings, queue, goal),
-        };
+        let needs = goal.for_person().filter(|needs| {
+            // If somebody else has the next move, also during an errand, so that nothing is missing in the count. During one
+            // for the card, the person still has to decide, and sees that it is on its way.
+            needs.is_now() || elsewhere.is_some() || needs.errand == Some(OnErrand::Card)
+        });
+        let needs = needs.map(|needs| in_words(settings, queue, goal, &needs));
         // Also while a yes or no waits to be applied, so that the person can take it back
         let needs = needs.or_else(|| gates.still_answered(goal));
         let Some(needs) = needs else {
@@ -546,11 +545,19 @@ fn add_verdict(
     let waiting = at.and_then(|at| gates.files.waiting(at));
     entry["keys"]["yes"] = (waiting.is_none() && not_yes.is_none()).into();
     entry["keys"]["no"] = (waiting.is_none() && not_no.is_none()).into();
+    let asks = goal
+        .cur_step()
+        .is_some_and(|gate| goal.stops_for_questions(&gate));
+    if asks {
+        // A text is the answer to what the worker asks, so it goes there, and not to an agent.
+        entry["keys"]["text"] = entry["keys"]["no"].clone();
+    }
     entry["commit"] = tip.into();
     entry["files"] = work.map(|work| work.files.as_str()).into();
     entry["verdict"] = json!({
         "home": gates.home,
         "gate": gate,
+        "asks": asks,
         "since": since,
         "next": goal.step(goal.step_idx() + 1).map(|step| step.name()),
         "back_to": back_to,
@@ -581,8 +588,12 @@ fn add_verdict(
 
 /// A yes or no at a gate as the view has it, like [`given`]
 pub fn given_at_gate(own: &Own) -> Value {
-    let answer = if own.approves { Kind::Yes } else { Kind::No };
-    json!({"answer": answer, "option": null, "text": own.feedback, "at": own.at, "via": ""})
+    let answer = match own.approves {
+        true => Kind::Yes,
+        false if own.answers => Kind::Text,
+        false => Kind::No,
+    };
+    json!({"answer": answer, "option": null, "text": own.text, "at": own.at, "via": ""})
 }
 
 /// An answer as the view has it. It remembers those that it has taken itself, and compares them with this.
