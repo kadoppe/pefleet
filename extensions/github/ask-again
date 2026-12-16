@@ -5,8 +5,8 @@
 # pefleet-changes: asks a person, and then asks for another review on GitHub
 #
 #   PEFLEET_GITHUB_ASK_AGAIN   1: ask without a card, unless somebody has a thread on GitHub that nobody has answered
-#
-# Whoever has comments that github/comments still deals with is left out, because that one asks them itself after a change.
+#   PEFLEET_GITHUB_COMMENT_PEOPLE   as for github/comments. If that one has looked at the goal, those of these people are left
+#                              out who have comments without a reaction or an end. It asks them itself after a change
 #
 # An agent can read what this prints, so it has only fixed sentences, numbers and logins.
 # shellcheck disable=SC2016  # nearly every $ in single quotes is one of jq
@@ -159,7 +159,8 @@ left_behind() {
 }
 # Take those out of people who were asked, or about whom the person has decided
 drop_handled() { people=$(jq -c --argjson entry "$entry" 'map(select(.id | IN($entry.handled[]) | not))' <<<"$people") || exit 1; }
-# Take those out of people who have comments that github/comments still deals with. They are not noted as handled, so they
+# Take those out of people who have comments that are still open for github/comments, also if it has given up on one and
+# told the person. They are not noted as handled, so they
 # come back after that. Nothing tells an extension what else is at its gate, but github/comments keeps a note about each
 # goal that it has looked at.
 leave_to_comments() {
@@ -345,7 +346,10 @@ while IFS= read -r url <&3; do
   leave_to_comments
   if [ "$state" = open ]; then
     # A yes to this card would be about something else.
-    if [ "$people" = "[]" ] || ! is '.card != null and .card.head == .head' <<<"$entry"; then close; note '.card = null'; fi
+    if [ "$people" = "[]" ] || ! is '.card != null and .card.head == .head' <<<"$entry"; then
+      # If this ends between the two, the closed card must not look like one that the person has closed.
+      note 'if .card then .card.asked = false else . end'; close; note '.card = null'
+    fi
   elif is '.card != null' <<<"$entry"; then
     # Somebody has closed it, and that is no yes. If it was never asked, it is asked below.
     if is '.card.head != .head' <<<"$entry"; then note '.card = null'

@@ -1628,6 +1628,9 @@ test_github_ask_again_leaves_out_whose_comments_are_dealt_with() {
 test_github_ask_again_closes_the_card_if_there_are_comments_now() {
   left_behind_with_comments; twice; answers 20; change_pull 12 ".talk.comments = [$(says_on K1 alice wish)]"; again; answers 0; closed ""; requests ""
   change_pull 12 '.talk.comments = []'; again; answers 20
+  # Killed right after it has closed the card. That is no answer of the person.
+  change_pull 12 ".talk.comments = [$(says_on K3 alice wish)]"; local path="$PATH"; jq_dies_at '.card = null'; again; ok test -e "$T/died"; closed ""; PATH="$path"
+  again; answers 0; change_pull 12 '.talk.comments = []'; again; answers 20
   # A yes that was given before the next look stands.
   change_pull 12 ".talk.comments = [$(says_on K2 alice wish)]"; card_says yes; again; answers 0; requests alice; closed "Asked alice for another review of #12."
 }
