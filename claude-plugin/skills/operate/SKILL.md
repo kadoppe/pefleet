@@ -1,6 +1,7 @@
 ---
 name: operate
 description: "Look after a queue of pefleet for a person: see how its goals are doing, start and stop the daemon, wait for events, judge results at gates, deal with parked goals, and report. Use when the person asks about the state of pefleet or its goals, wants to take over or run a queue, wants to approve, reject or resume a goal, or wants the pull requests of goals merged. Not for a worker that pefleet has started."
+allowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)
 ---
 
 # Look after a queue of pefleet
@@ -27,7 +28,7 @@ You do the looking, and the person decides. A goal that waits for a person block
 - Change it only after a yes to the exact words, and keep it short. What pefleet shows itself (the state of goals, what has happened, what waits) does not belong there, nor does a rule for every queue.
 - Workers do not get it. What they need belongs into their goals.
 
-**What is needed only in some situations is in files next to this one,** in `${CLAUDE_SKILL_DIR}`. **Read all of the file before you do what the table names, and again after your context was compacted.** A summary does not replace it. If the file is not there, this skill was updated: call it again.
+**What is needed only in some situations is in files next to this one,** in `${CLAUDE_SKILL_DIR}`. **Read all of the file before you do what the table names, and again after your context was compacted.** A summary does not replace it. If you may not read it, or it is not there because this skill was updated, call this skill again and then read it. If that does not help, tell the person, and do not go on from memory.
 
 | Read | When |
 |---|---|

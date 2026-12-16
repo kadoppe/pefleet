@@ -255,8 +255,8 @@ fn texts(skill: &Path) -> Vec<(String, String)> {
 }
 
 /// What may be in `SKILL.md` of `operate`, in bytes. After a compaction, Claude Code keeps the first 5,000 tokens of a
-/// skill. How many bytes a token has depends on the model and the text: about 4 in plain English, and fewer with many
-/// names, paths and backticks. With this limit, it would still fit at 2.8, so nobody has to count tokens.
+/// skill. How many bytes a token has depends on the model and the text. For this one, it was about 3 with Opus 5.5, and
+/// plain English has more. With this limit, it still fits at 2.8, so nobody has to count tokens.
 const LONGEST_OPERATE: usize = 14_000;
 
 #[test]
@@ -271,11 +271,13 @@ fn the_skill_operate_survives_a_compaction() {
     );
 }
 
-/// An agent opens such a file only if the table of the skill says when.
+/// An agent opens such a file only if the table of the skill says when. Without the line at the top, Claude Code asks the
+/// person before it reads one, because the plugin is outside of their project. The second slash makes the path absolute.
 #[test]
 fn the_skill_operate_says_when_to_read_each_file_next_to_it() {
     let texts = texts(&root().join("claude-plugin/skills/operate"));
     let (_, skill) = texts.iter().find(|(name, _)| name == "SKILL.md").unwrap();
+    assert!(skill.contains("\nallowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)\n---\n"));
     let (_, table) = skill.split_once("\n| Read | When |\n|---|---|\n").unwrap();
     let rows = table.lines().take_while(|line| line.starts_with('|'));
     let mut named: Vec<_> = rows

@@ -76,7 +76,7 @@ Ask once for adding the goal and starting the daemon. After the yes, write the s
 What can happen on the way:
 
 - **The worker asks for something.** This is what permissions look like in practice. Say where it is. The person answers there, and you never do.
-- **The goal is parked,** which means that it waits because something is wrong. Explain the reason that `list` gives. If the setup has failed, its output is in `STATE/setup`. Repair the setting with the person, restart the daemon if `pefleet.conf` has changed, and use `pefleet continue`. For everything else, read [parked.md](../operate/parked.md) of the skill `operate`. It is `${CLAUDE_SKILL_DIR}/../operate/parked.md`.
+- **The goal is parked,** which means that it waits because something is wrong. Explain the reason that `list` gives. If the setup has failed, its output is in `STATE/setup`. Repair the setting with the person, restart the daemon if `pefleet.conf` has changed, and use `pefleet continue`. For everything else, call the skill `operate` and read its [parked.md](../operate/parked.md).
 
 ## 6. At the gate
 
