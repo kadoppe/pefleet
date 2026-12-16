@@ -224,36 +224,114 @@ fn in_the_view_a_question_goes_to_the_worker_and_its_answer_comes_back() {
     });
 }
 
+/// The file that `inbox` writes for an answer, for the stop where the goal is
+fn file_of_inbox(s: &Scene, goal: &str, verdict: &str, text: &str) -> (String, String) {
+    let since = s.goal(goal)["gate_since"].clone();
+    let name = format!("inbox-{goal}-{since}.json");
+    let file = json!({"goal": goal, "gate": "look", "since": since, "verdict": verdict,
+        "feedback": text, "source": "inbox"});
+    (name, file.to_string())
+}
+
 #[test]
 fn a_question_in_the_view_that_comes_too_late_says_why() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);
-        let verdict = json!({"goal": "search", "gate": "look", "since": s.goal("search")["gate_since"],
-            "verdict": "ask", "feedback": "Why?", "source": "inbox"});
-        let name = format!(
-            "verdicts/inbox-search-{}.json",
-            s.goal("search")["gate_since"]
-        );
-        write(&s.home().join(name), &verdict.to_string());
+        let (name, file) = file_of_inbox(s, "search", "ask", "Why?");
+        write(&s.home().join("verdicts").join(name), &file);
+        // Whoever was faster does not make it go away, however much later that was.
+        thread::sleep(Duration::from_millis(1100));
         s.run("ask search 'First'");
         s.set("PEFLEET_MAX_ERRANDS", "0");
         s.run("tick");
         let shown = s.run("inbox");
-        assert!(
-            shown.contains("THIS QUESTION WAS NOT ASKED\n  Why?\n"),
-            "{shown}"
-        );
-        // The other one has failed too, and says so for itself.
-        assert!(
-            shown.contains("No answer: PEFLEET_MAX_ERRANDS is 0"),
-            "{shown}"
-        );
+        for what in [
+            "THIS QUESTION WAS NOT ASKED\n  Why?\n",
+            "No answer: PEFLEET_MAX_ERRANDS is 0",
+        ] {
+            assert!(shown.contains(what), "no {what:?} in\n{shown}");
+        }
         s.set("PEFLEET_MAX_ERRANDS", "1");
-        // Later than the file, which keeps its time in seconds
-        thread::sleep(Duration::from_millis(1100));
-        s.run("ask search 'Second'");
+        s.run("ask search 'Why?'");
         let shown = s.run("inbox");
         assert!(!shown.contains("WAS NOT ASKED"), "{shown}");
+    });
+}
+
+#[test]
+fn a_process_that_dies_after_it_has_asked_does_not_make_a_second_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.behave("search", "working");
+        s.run("ask search Why");
+        s.run("tick");
+        // What is left if it ends before it can put the file away. No process has this number.
+        let (name, file) = file_of_inbox(s, "search", "ask", "Why");
+        let claim = format!("verdicts/.taking.2147483647.{name}");
+        write(&s.home().join(claim), &file);
+        s.run("tick");
+        let log = s.log();
+        assert!(log.contains("is taken up again"), "{log}");
+        assert!(!log.contains("VERDICT ignored"), "{log}");
+        assert!(!s.run("inbox").contains("WAS NOT ASKED"));
+        assert_eq!(s.prompts("search"), 2, "the goal and the question");
+    });
+}
+
+#[test]
+fn an_old_answer_is_none_to_the_next_question() {
+    play_on_one_terminal(|s| {
+        asked(s);
+        answer_as_the_request_says(s, ANSWER);
+        s.finish("search");
+        s.run("tick");
+        s.run("ask search 'Who uses it?'");
+        s.run("tick");
+        for _ in 0..2 {
+            s.finish("search");
+            s.run("tick");
+        }
+        assert_eq!(results(s), ["done", "failed"], "{}", s.log());
+        let shown = s.run("ask search");
+        assert!(
+            shown.contains("question: Who uses it?\nno answer, as of "),
+            "{shown}"
+        );
+        assert_eq!(s.log().matches("REPLY search").count(), 1, "{}", s.log());
+    });
+}
+
+#[test]
+fn a_no_in_the_middle_of_a_round_comes_before_the_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.run("add other A --steps-file steps.json");
+        s.behave("other", "commit:other.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("other"), "2/3 look", "{}", s.log());
+        s.behave("other", "working");
+        s.behave("search", "working");
+        s.set("PEFLEET_MAX_ERRANDS", "2");
+        s.run("ask other Why");
+        s.run("ask search Why");
+        let (name, file) = file_of_inbox(s, "other", "reject", "Not yet");
+        let from = s.dir().join("no.json");
+        write(&from, &file);
+        let to = s.home().join("verdicts");
+        fs::create_dir_all(&to).unwrap();
+        // While the round asks git about one of them, the person answers at the other.
+        let action = format!("cp '{}' '{}/{name}'", from.display(), to.display());
+        s.before_git("refs/heads/pefleet/search", 1, &action);
+        s.run("tick");
+        assert_eq!(
+            s.goal("search")["errand"]["kind"],
+            "question",
+            "{}",
+            s.log()
+        );
+        assert_eq!(s.step("other"), "1/3 impl", "{}", s.log());
+        assert!(!s.log().contains("ERRAND other"), "{}", s.log());
     });
 }
 
@@ -288,7 +366,7 @@ fn if_the_worker_is_gone_a_new_one_answers_if_that_is_allowed() {
 }
 
 #[test]
-fn only_whoever_looks_after_the_queue_asks_and_only_the_worker_answers() {
+fn only_whoever_looks_after_the_queue_asks_and_only_a_question_gets_an_answer() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);
         for line in ["ask", "ask --all", "ask ''"] {

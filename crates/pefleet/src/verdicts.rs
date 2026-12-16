@@ -5,7 +5,8 @@
 //! Each file is claimed with a rename first, so that a daemon and a `tick` running at the same time do not
 //! apply one verdict twice. Applied files move to `applied/`, the others to `ignored/` along with the reason. If a
 //! process ends while it has one, the next round of another one puts the file back. The verdict may have been applied
-//! by then, and the goal is not at that stop any more. So the rules refuse it the second time.
+//! by then, and the goal is not at that stop any more. So the rules refuse it the second time. After a question, the goal
+//! is still there, and the rules take the same words for the same question.
 
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};

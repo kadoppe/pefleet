@@ -86,6 +86,11 @@ impl Work<'_> {
             )));
         }
         if goal.answers_question() || goal.question_wished().is_some() {
+            // Also if a process has ended before it could say that it has passed this on
+            if goal.question() == Some(text) {
+                self.reply(format!("{id}: its worker has been asked this already"));
+                return Ok(());
+            }
             return Err(Refusal::no(format!(
                 "the worker of {id} has another question to answer first, so nothing was asked"
             )));

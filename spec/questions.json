@@ -115,6 +115,51 @@
     "refuse": {"kind": "no", "text": "the worker of a has another question to answer first, so nothing was asked"}
   },
   {
+    "name": "the same question again before it is sent, such as from a process that has ended: it is asked once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t1", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "question_wish": {"text": "Why is it\nlike that?", "at": 9000}}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": " Why is it\nlike that? ", "by": {"source": "human", "via": "cli"}},
+    "do": [{"reply": "a: its worker has been asked this already"}]
+  },
+  {
+    "name": "the same question again while it is answered",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": 9900}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "ask_worker", "goal": "a", "text": "Why is it\nlike that?", "by": {"source": "human", "via": "cli"}},
+    "do": [{"reply": "a: its worker has been asked this already"}]
+  },
+  {
+    "name": "pefleet has stopped while it sent the question, and it has not arrived: the person hears that there is no answer",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 1000, "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}, {"name": "two", "prompt": "do two"}], "workdir": "/w", "token": "t2", "warnings": [{"step": "look", "check": "c/a", "text": "x", "at": 900}], "reached": {"look": {"at": 1000, "commit": "abc"}}, "watched_at": 1000, "started_at": 9900, "nudges": 0, "errand": {"kind": "question", "watcher": "pefleet", "key": "question:t2", "text": "Why is it\nlike that?", "commit": "abc", "at": 9900, "sender": 77, "sent_at": null}, "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question"}]}
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "arrived": false},
+    "change": {
+      "a": {
+        "set": {
+          "errands": [{"key": "question:t2", "watcher": "pefleet", "gate": "look", "at": 9900, "kind": "question", "result": "failed", "ended_at": 10000, "why": "pefleet stopped while it sent the errand (it may or may not have arrived)"}],
+          "question_failed": {"at": 10000, "why": "pefleet stopped while it sent the errand (it may or may not have arrived)", "text": "Why is it\nlike that?", "commit": "abc"}
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: no answer: pefleet stopped while it sent the errand (it may or may not have arrived)"},
+      {"notify": {"title": "pefleet: no answer about a", "body": "pefleet stopped while it sent the errand (it may or may not have arrived)"}}
+    ]
+  },
+  {
     "name": "a question while the card is written: it waits",
     "now": 10000,
     "queue": {

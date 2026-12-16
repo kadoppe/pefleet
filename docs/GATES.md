@@ -71,7 +71,7 @@ The goal stays at its gate. The worker gets an [errand](EXTENSIONS.md#watching-g
 
 - **pefleet does not guess whether a text is a question.** What you send with `ask` is one, and what you send with `reject` is an order.
 - **The daemon sends the question,** in the next round with room for it: `PEFLEET_MAX_ERRANDS` counts it too. `list` and `inbox` say how far it is.
-- **Until the worker has the question,** you can approve and reject as always, and the question goes away with that. Then `approve` and `y` are refused until it has answered, and `reject` cancels the errand.
+- **Until the worker has the question,** you can approve and reject as always, and the question goes away with that. In `inbox`, take it back with `u` first, or wait for the next round. Once the worker has it, `approve` and `y` are refused until it has answered, and `reject` cancels the errand.
 - **One question at a time for each goal.** The answers stay until the goal leaves the gate. No later step gets them. If one leads to a change, say so with `reject` or `approve --tell`.
 - **If the worker is gone,** the command says so. With `PEFLEET_ERRAND_NEW_WORKER=1`, [a new one starts](EXTENSIONS.md#if-the-worker-is-gone) and reads the goal, its notes and the work, unless there are uncommitted changes. It did not do the work itself, so it can only say what it finds.
 - **If there is no answer,** you are notified with the reason, and nothing is tried again until somebody asks again. If the worker is only busy, or the terminal or git gives no answer, the next rounds try again until the timeout of the goal.

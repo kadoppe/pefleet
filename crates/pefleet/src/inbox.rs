@@ -623,7 +623,7 @@ fn add_verdict(
             "start": start,
         });
     } else if let Some((own, Fate::Ignored(why))) = at.and_then(|at| gates.files.ignored(at))
-        && !(own.does == Does::Asks && has_asked_since(entry, own.at))
+        && !(own.does == Does::Asks && was_asked(entry, &own.text))
     {
         // It needs the person again, also if an agent has an answer for later.
         let answered = entry["answered"]["given"]["at"].as_i64();
@@ -635,13 +635,16 @@ fn add_verdict(
     }
 }
 
-/// Has a question reached the worker's queue after this time? Then nobody has to hear of an earlier one that did not.
-fn has_asked_since(entry: &Value, at: Time) -> bool {
-    let current = &entry["question"]["since"];
-    let last = entry["talk"].as_array().and_then(|said| said.last());
-    let last = last.map_or(&Value::Null, |said| &said["asked_at"]);
-    let is_later = |since: &Value| since.as_i64().is_some_and(|since| since > at);
-    is_later(current) || is_later(last)
+/// Was the worker asked the same at this stop all the same? Then nobody has to hear that it did not count. Times would not
+/// tell, because another question can have come in between, and the person has to hear of that.
+fn was_asked(entry: &Value, text: &str) -> bool {
+    let is_it = |asked: &Value| {
+        asked
+            .as_str()
+            .is_some_and(|asked| asked.trim() == text.trim())
+    };
+    let said = entry["talk"].as_array().into_iter().flatten();
+    is_it(&entry["question"]["text"]) || said.into_iter().any(|said| is_it(&said["question"]))
 }
 
 /// An answer at a gate as the view has it, like [`given`]. A question is no kind of answer to a card.
