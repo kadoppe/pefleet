@@ -267,7 +267,7 @@ An extension can say two things about itself in comments that begin with `#`. Th
 
 If it uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs it. A daemon keeps its version until you restart it.
 
-**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `trunk/land`, `github/pr` and [`github/merge`](OPERATING.md#merging-what-you-have-allowed) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
+**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review) and [`github/merge`](OPERATING.md#merging-what-you-have-allowed) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
 
 ### Trying one
 
@@ -410,7 +410,9 @@ Without its worker, a goal is not watched, unless you set `PEFLEET_ERRAND_NEW_WO
 | `github/conflicts` | an open pull request of the goal conflicts with its base. A new commit on either side makes it a new problem | GitHub is still computing whether it can be merged |
 | `github/ci` | a check failed on an open pull request. Cancelled runs do not count. A new commit on the pull request makes it a new problem | any check on an open pull request is still running |
 
-Both look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. All pull requests with the same trouble go into one errand and one key, so if one of them is merged, closed or recovers, the rest counts as a new problem too. Without that file there is nothing to watch. The gates of `full-pr` and `quick-pr` have both watchers. For a gate of your own:
+A third one, [`github/ask-again`](#asking-for-another-review), sends no errand, but asks you a question. No shipped pipeline has it.
+
+The two above look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. All pull requests with the same trouble go into one errand and one key, so if one of them is merged, closed or recovers, the rest counts as a new problem too. Without that file there is nothing to watch. The gates of `full-pr` and `quick-pr` have both watchers. For a gate of your own:
 
 - An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
 - Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one. It leaves out pull requests from forks, unless the fork is a git remote of the repository.
@@ -422,6 +424,26 @@ For a conflict, the worker merges the base into the lowest open branch and that 
 
 `PEFLEET_GITHUB_RETRY_SECS` is for `github/conflicts`, and for [`github/mergeable` and `github/merge`](OPERATING.md#merging-what-you-have-allowed). GitHub works out whether a pull request can be merged only when somebody asks. If it is not ready, the watcher asks again after this many seconds, `2` by default. After three tries in all, it looks again at the next interval. `github/mergeable` tries five times, and then ends with `30`. The waiting counts towards `PEFLEET_EXTENSION_TIMEOUT_SECS`. This setting [can still change](STABILITY.md#not-yet).
 
-Both watchers and the checks `github/pr` and `github/screenshots` use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
+All three watchers and the checks `github/pr` and `github/screenshots` use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
 
-If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out` and `<goal>.github.ci.out`.
+If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out`, `<goal>.github.ci.out` and `<goal>.github.ask-again.out`.
+
+### Asking for another review
+
+After a push, a review can be left behind: alice has approved an older commit, or wanted changes that are there by now, and nothing on GitHub asks alice to look again. The watcher `github/ask-again` finds these people, and asks you in [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) with one question for each pull request. `y` asks them for another review, on GitHub and with your login. `n` asks nobody until there is another commit. This [can still change](STABILITY.md#not-yet).
+
+```json
+{ "name": "await-review", "type": "gate",
+  "watch": ["github/conflicts", "github/ci", "github/ask-again"], "watch_checks": ["github/pr"] }
+```
+
+Name it last, because an errand of the others leads to another commit. Like them, it needs the `prs.json` of `github/pr`.
+
+- **Whom it finds:** people who may push to the repository, if their last review that is more than a comment is for another commit than the newest one, and nobody has asked them since. A review that was dismissed counts too. Bots, teams and you do not. Nor does an approval if only the base branch was merged in since.
+- **When it asks:** once the checks have passed, as `github/ci` sees them, and not at the first look at a new commit. So it can take two intervals of `PEFLEET_WATCH_SECS` after a push. If a check fails that nobody will repair, there is no question, unless you name that check in `PEFLEET_GITHUB_CI_IGNORE`.
+- **The question is about one commit.** It is closed when there is another one, and a new one comes later. An answer to the old one asks nobody. It is also closed if nobody is left to ask. If you answer with a text, nobody is asked either.
+- **Nobody is asked twice about the same commit,** even if somebody takes the request back.
+- **A request holds up [the merge with `github/merge`](OPERATING.md#merging-what-you-have-allowed)** until that person has answered, also if their old approval still stands. If you take the request back on GitHub, it can go on.
+- With `PEFLEET_GITHUB_ASK_AGAIN=1`, it asks them without asking you. The exception is somebody with a thread on the pull request that is not resolved and that nobody has answered: that is still a question for you. The default is `0`, and a project cannot set it.
+
+The login needs the permission to ask for reviews. If GitHub refuses, you are told once, and have to ask there yourself. As with every watcher, nothing happens while the worker is busy or gone, [unless you have allowed a new one](#if-the-worker-is-gone). Your answer waits until then.

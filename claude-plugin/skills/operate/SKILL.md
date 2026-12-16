@@ -135,6 +135,8 @@ Only if the person wants pull requests merged. If `pefleet extension run github/
 
 "Merging what you have allowed" in the documentation has the conditions and the settings.
 
+If the watcher `github/ask-again` is at the gate, it asks the person in `pefleet inbox` whether to ask reviewers again after a push. Do not ask these reviewers yourself meanwhile, and do not answer for the person. If they are tired of the question, `PEFLEET_GITHUB_ASK_AGAIN=1` asks without it. That writes to their colleagues after every push, so only they decide it.
+
 ## Cards
 
 If `pefleet help` lists `card`, write a card for everything that the person has to decide: each gate after you have looked at it, each parked goal that you ask about, and each question of your own, such as whether you may delete something. The chat scrolls away, and the person has other sessions.

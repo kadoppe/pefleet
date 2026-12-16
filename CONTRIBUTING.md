@@ -347,6 +347,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-orca              stand-in for the orca CLI and the shells in its terminals
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
+tests/fake-cards             stand-in for pefleet card, for tests/extensions.sh
 tests/fake-crit              stand-in for crit, the review tool of examples/crit-adapter.sh
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system

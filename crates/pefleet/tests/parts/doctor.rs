@@ -989,6 +989,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Check of an issue: ",
                 "# Follower: ",
                 "# For a person: ",
+                "# Helper: ",
             ];
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
