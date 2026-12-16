@@ -253,6 +253,9 @@ pub struct Move {
     /// - `fix`: a check has asked for a fix. The goal stays where it is.
     pub event: String,
     pub goal: String,
+    /// The theme that the goal has now. An older pefleet did not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// The step and the state until now, as in `land/waiting`. None if the goal was not under way
     pub was: Option<String>,
     /// Since when it was there. None if it was not under way, or if nobody knows. If `was` and this are not what the
@@ -293,6 +296,7 @@ impl Move {
             at: now,
             event: event.into(),
             goal: goal.id().into(),
+            theme: goal.theme().map(String::from),
             since: place.as_ref().and_then(|_| up_to(was, now).start),
             was: place.map(|was| was.state.at(&was.step)),
             step: to
@@ -303,9 +307,11 @@ impl Move {
             gate: goal.step(index).is_some_and(|step| step.is_gate()),
             quick_decision: to.as_ref().is_some_and(|to| to.state == State::Gate)
                 && goal.needs_quick_decision(),
-            resources: match on_errand || goal.keeps_at_gate() {
-                true => goal.needs_after_work(),
-                false => goal.needs(),
+            resources: match on_errand {
+                // It takes none for the card, so it has only what its gate keeps.
+                true if goal.writes_card() && !goal.keeps_at_gate() => Vec::new(),
+                false if !goal.keeps_at_gate() => goal.needs(),
+                _ => goal.needs_after_work(),
             },
             state: to.map(|to| to.state),
             commit: arrival(was, goal, now),
@@ -378,10 +384,11 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
 impl Queue {
     /// How many goals have not started although their `after` is met. See [`Move::ready`].
     pub(crate) fn ready_to_start(&self) -> usize {
-        // More slots would not help those that wait for room on a disk.
+        // More slots would not help those that wait for room on a disk or for the end of a usage limit.
         let is_short = self.shortage().is_some();
         let ready = |goal: &&Goal| {
-            goal.status() == Status::Pending && self.unmet_after(goal).is_empty() && !is_short
+            let is_new = goal.status() == Status::Pending && self.unmet_after(goal).is_empty();
+            is_new && !is_short && !self.waits_behind_limit(goal)
         };
         self.goals().iter().filter(ready).count()
     }

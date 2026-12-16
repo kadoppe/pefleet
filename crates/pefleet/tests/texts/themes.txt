@@ -1,0 +1,175 @@
+$ pefleet focus
+Nothing is in focus
+Not in focus: docs (1 open), inbox (2 open)
+$ pefleet focus fixes,inbox
+In focus: fixes, inbox
+No open goal has the theme fixes
+idea waits for tags, which is not in focus
+! TIME FOCUS fixes, inbox (before: nothing)
+$ pefleet add new x --theme inbox
+Added new
+Its theme inbox is in focus
+$ pefleet add other x --first
+Added other
+It has no theme, so goals of these go first: fixes, inbox
+other is now ahead of tags, idea, card, new
+These go first all the same, because their theme is in focus: new. Only the person can change that, with focus or urgent
+The next round starts it (use run or tick if no daemon is running)
+! TIME CHANGE other: added ahead of tags, idea, card, new
+$ pefleet add wrong x --theme In box
+! wrong: malformed theme: In box
+(exit code 1)
+$ pefleet change other --theme fixes --first
+other has the theme fixes now
+Its theme fixes is in focus
+other is first already
+The next round starts it (use run or tick if no daemon is running)
+! TIME CHANGE other: theme fixes (before: none)
+$ pefleet change tags --no-theme
+tags has no theme now
+It has no theme, so goals of these go first: fixes, inbox
+Waiting for: slot
+! TIME CHANGE tags: theme none (before: docs)
+$ pefleet list
+ID     STATUS   STEP  QUIET  WAITING-ON  THEME  NOTE
+other  pending  -     -      (ready)     fixes  -
+tags   pending  -     -      slot        -      -
+idea   pending  -     -      after:tags  inbox  -
+card   park     -     -      -           inbox  why
+new    pending  -     -      (ready)     inbox  -
+! In focus: fixes, inbox
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+$ pefleet next
+other
+new
+tags
+$ pefleet focus
+1. fixes  1 open: 1 not started
+2. inbox  3 open: 2 not started, 1 waits for a person
+Not in focus: 1 open without a theme
+$ pefleet check
+OK: DIR/home
+SANDBOX DIR
+$ pefleet change tags --theme 
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+(exit code 1)
+$ pefleet change tags --theme docs --no-theme
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+(exit code 1)
+$ pefleet change tags --theme
+! pefleet: unknown option, or one without a value: --theme
+! usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
+(exit code 1)
+$ pefleet focus 
+! pefleet: usage: focus [THEME,THEME... | --off]
+(exit code 1)
+$ pefleet focus ,
+! pefleet: usage: focus [THEME,THEME... | --off]
+(exit code 1)
+$ pefleet focus fixes inbox
+! pefleet: usage: focus [THEME,THEME... | --off]
+(exit code 1)
+$ pefleet focus --of
+! pefleet: usage: focus [THEME,THEME... | --off]
+(exit code 1)
+$ pefleet focus --off inbox
+! pefleet: usage: focus [THEME,THEME... | --off]
+(exit code 1)
+$ pefleet focus In box
+! pefleet: malformed theme: In box
+(exit code 1)
+$ pefleet focus inbox,inbox
+! pefleet: inbox is named twice
+(exit code 1)
+$ pefleet focus --off
+Nothing is in focus. The order of the queue counts
+! TIME FOCUS nothing (before: fixes, inbox)
+$ pefleet focus --off
+Nothing is in focus. The order of the queue counts
+
+=== pefleet.log
+TIME FOCUS fixes, inbox (before: nothing)
+TIME CHANGE other: added ahead of tags, idea, card, new
+TIME CHANGE other: theme fixes (before: none)
+TIME CHANGE tags: theme none (before: docs)
+TIME FOCUS nothing (before: fixes, inbox)
+
+=== queue.json
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "other",
+      "prompt": "x",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "pending",
+      "theme": "fixes"
+    },
+    {
+      "id": "tags",
+      "prompt": "x",
+      "status": "pending",
+      "passed": 1
+    },
+    {
+      "id": "idea",
+      "prompt": "x",
+      "status": "pending",
+      "theme": "inbox",
+      "after": [
+        "tags"
+      ],
+      "passed": 1
+    },
+    {
+      "id": "card",
+      "prompt": "x",
+      "status": "park",
+      "park_reason": "why",
+      "theme": "inbox",
+      "passed": 1
+    },
+    {
+      "id": "new",
+      "prompt": "x",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "pending",
+      "theme": "inbox",
+      "passed": 1
+    }
+  ]
+}
+
+=== with a focus that cannot be read
+$ pefleet focus
+Nothing is in focus
+Not in focus: fixes (1 open), inbox (3 open), 1 open without a theme
+! cannot read queue.json: focus: not an array of strings. Until that is repaired, nothing is in focus. Set it again with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus THEME,THEME, or take it away with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus --off
+$ pefleet list
+ID     STATUS   STEP  QUIET  WAITING-ON  THEME  NOTE
+other  pending  -     -      (ready)     fixes  -
+tags   pending  -     -      (ready)     -      -
+idea   pending  -     -      after:tags  inbox  -
+card   park     -     -      -           inbox  why
+new    pending  -     -      slot        inbox  -
+! cannot read queue.json: focus: not an array of strings. Until that is repaired, nothing is in focus. Set it again with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus THEME,THEME, or take it away with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus --off
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
+$ pefleet check
+! pefleet: cannot read queue.json: focus: not an array of strings
+(exit code 1)
+$ pefleet next
+other
+tags
+new
+$ pefleet focus inbox
+In focus: inbox
+These go first now: new
+idea waits for tags, which is not in focus
+! TIME FOCUS inbox (before: something that could not be read)
+$ pefleet check
+OK: DIR/home
+SANDBOX DIR

@@ -5,6 +5,10 @@
 //!
 //! `spec/` at the top of the repository describes the rules as data, and `tests/spec.rs` runs that.
 
+#![forbid(unsafe_code)]
+// Not in the tests, where a panic is the right end. `expect` is fine, because it says what was expected.
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 pub mod card_times;
 pub mod cards;
 pub mod compare;
@@ -17,6 +21,7 @@ pub mod follow;
 pub mod insights;
 pub mod issues;
 pub mod json;
+pub mod limit;
 mod line;
 pub mod past;
 pub mod problems;
@@ -25,6 +30,7 @@ pub mod rules;
 pub mod sleeps;
 pub mod status;
 pub mod text;
+pub mod themes;
 pub mod tidying;
 pub mod times;
 pub mod usage;
@@ -34,7 +40,7 @@ pub use config::Config;
 pub use decide::decide;
 pub use effect::{Decision, Effect, Kind, Need, Refusal, What};
 pub use event::{
-    Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Spot, Transcript, Worker,
+    Answer, By, Event, Fact, Facts, Origin, Over, Record, Said, Screen, Spot, Transcript, Worker,
 };
 pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
 pub use rules::{ForPerson, Opening};

@@ -1,0 +1,681 @@
+[
+  {
+    "name": "a person sets the focus. No goal moves, and the reply says who goes first, which theme has no goal, and what is waited for",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "tags", "prompt": "do tags", "status": "pending"},
+        {"id": "pr", "prompt": "do pr", "status": "pending", "theme": "inbox"},
+        {"id": "card", "prompt": "do card", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}], "theme": "inbox"},
+        {"id": "idea", "prompt": "do idea", "status": "pending", "after": ["tags", "pr"], "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "focus", "themes": ["fixes", "inbox"]},
+    "top": {"focus": ["fixes", "inbox"]},
+    "own": true,
+    "do": [
+      {"log": "FOCUS fixes, inbox (before: nothing)"},
+      {"reply": "In focus: fixes, inbox"},
+      {"reply": "No open goal has the theme fixes"},
+      {"reply": "These go first now: card, pr"},
+      {"reply": "idea waits for tags, which is not in focus"}
+    ]
+  },
+  {
+    "name": "another focus takes the place of the whole list",
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "docs"}
+      ]
+    },
+    "event": {"type": "focus", "themes": ["docs"]},
+    "top": {"focus": ["docs"]},
+    "do": [
+      {"log": "FOCUS docs (before: fixes, inbox)"},
+      {"reply": "In focus: docs"},
+      {"reply": "These go first now: a"}
+    ]
+  },
+  {
+    "name": "another order is another focus. Of a theme, those that wait for a person are open, but not in line",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox", "fixes"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "parked_at": 5, "theme": "inbox"},
+        {"id": "b", "prompt": "do b", "status": "done", "theme": "fixes"}
+      ]
+    },
+    "event": {"type": "focus", "themes": ["fixes", "inbox"]},
+    "top": {"focus": ["fixes", "inbox"]},
+    "do": [
+      {"log": "FOCUS fixes, inbox (before: inbox, fixes)"},
+      {"reply": "In focus: fixes, inbox"},
+      {"reply": "No open goal has the theme fixes"}
+    ]
+  },
+  {
+    "name": "the same focus again changes nothing, and says the same",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "focus", "themes": ["inbox"]},
+    "do": [
+      {"reply": "In focus: inbox"},
+      {"reply": "These go first now: a"}
+    ]
+  },
+  {
+    "name": "without a focus, the queue has no key for it",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "focus", "themes": []},
+    "top_unset": ["focus"],
+    "do": [
+      {"log": "FOCUS nothing (before: inbox)"},
+      {"reply": "Nothing is in focus. The order of the queue counts"}
+    ]
+  },
+  {
+    "name": "nothing was in focus anyway",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "focus", "themes": []},
+    "do": [{"reply": "Nothing is in focus. The order of the queue counts"}]
+  },
+  {
+    "name": "nothing can be the name of a theme too",
+    "now": 10000,
+    "queue": {
+      "goals": []
+    },
+    "event": {"type": "focus", "themes": ["nothing"]},
+    "top": {"focus": ["nothing"]},
+    "do": [
+      {"log": "FOCUS nothing (before: nothing)"},
+      {"reply": "In focus: nothing"},
+      {"reply": "No open goal has the theme nothing"}
+    ]
+  },
+  {
+    "name": "a focus that cannot be read is replaced",
+    "now": 10000,
+    "queue": {
+      "focus": "inbox",
+      "goals": []
+    },
+    "event": {"type": "focus", "themes": ["inbox"]},
+    "top": {"focus": ["inbox"]},
+    "do": [
+      {"log": "FOCUS inbox (before: something that could not be read)"},
+      {"reply": "In focus: inbox"},
+      {"reply": "No open goal has the theme inbox"}
+    ]
+  },
+  {
+    "name": "or taken away",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox", 5],
+      "goals": []
+    },
+    "event": {"type": "focus", "themes": []},
+    "top_unset": ["focus"],
+    "do": [
+      {"log": "FOCUS nothing (before: something that could not be read)"},
+      {"reply": "Nothing is in focus. The order of the queue counts"}
+    ]
+  },
+  {
+    "name": "a goal that waits for two steps of the same one is named once, and one that has started does not wait any more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b", "b@two"], "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "running", "after": ["b"], "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "focus", "themes": ["inbox"]},
+    "top": {"focus": ["inbox"]},
+    "do": [
+      {"log": "FOCUS inbox (before: nothing)"},
+      {"reply": "In focus: inbox"},
+      {"reply": "a waits for b, which is not in focus"}
+    ]
+  },
+  {
+    "name": "a theme has a name like an ID",
+    "now": 10000,
+    "queue": {
+      "goals": []
+    },
+    "event": {"type": "focus", "themes": ["inbox", "In box"]},
+    "refuse": {"kind": "no", "text": "malformed theme: In box"}
+  },
+  {
+    "name": "a theme is in the focus once",
+    "now": 10000,
+    "queue": {
+      "goals": []
+    },
+    "event": {"type": "focus", "themes": ["inbox", "fixes", "inbox"]},
+    "refuse": {"kind": "no", "text": "inbox is named twice"}
+  },
+  {
+    "name": "the focus needs a queue that can be read",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "focus", "themes": ["inbox"]},
+    "refuse": {"kind": "damaged", "text": "duplicate ID: a"}
+  },
+  {
+    "name": "a goal of a theme in focus starts before one that was added earlier",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "without a focus, the theme says nothing about the order",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "what it waits for stays in force, and another goal gets the slot",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["a"], "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "with a focus that cannot be read, the order of the queue counts",
+    "now": 10000,
+    "queue": {
+      "focus": {"inbox": 1},
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a new goal of a theme in focus",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "inbox"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending", "theme": "inbox"}],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "Its theme inbox is in focus"}
+    ]
+  },
+  {
+    "name": "a new goal of a theme that is known and not in focus",
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "theme": "docs"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "docs"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending", "theme": "docs"}],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "Its theme docs is not in focus, so goals of these go first: fixes, inbox"}
+    ]
+  },
+  {
+    "name": "a theme that no other goal has can be a typing mistake, so the others are named",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "docs"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "pending", "theme": "docs"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "inbx"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending", "theme": "inbx"}],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "inbx is a new theme. The others: docs, inbox"}
+    ]
+  },
+  {
+    "name": "a new theme that is not in focus either",
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "docs"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "inbx"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending", "theme": "inbx"}],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "Its theme inbx is not in focus, so goals of these go first: fixes, inbox"},
+      {"reply": "inbx is a new theme. The others: fixes, inbox, docs"}
+    ]
+  },
+  {
+    "name": "the first theme of all is no mistake",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "inbox"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending", "theme": "inbox"}],
+    "do": [{"reply": "Added n"}]
+  },
+  {
+    "name": "a new goal without a theme, while something is in focus",
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": []
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending"}],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "It has no theme, so goals of these go first: fixes, inbox"}
+    ]
+  },
+  {
+    "name": "a new goal without a theme, and nothing is in focus",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending"}],
+    "do": [{"reply": "Added n"}]
+  },
+  {
+    "name": "a goal with a malformed theme is not added",
+    "now": 10000,
+    "queue": {
+      "goals": []
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "In box"}},
+    "refuse": {"kind": "no", "text": "n: malformed theme: In box"}
+  },
+  {
+    "name": "first means first among those outside of the focus",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "card", "prompt": "do card", "status": "pending", "theme": "inbox"},
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "x", "prompt": "do x", "status": "pending", "urgent_at": 5, "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending"}, "place": "first"},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending"}],
+    "change": {"card": {"set": {"passed": 1}}, "b": {"set": {"passed": 1}}, "x": {"set": {"passed": 1}}},
+    "order": ["n", "card", "b", "x"],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "It has no theme, so goals of these go first: inbox"},
+      {"log": "CHANGE n: added ahead of card, b, x"},
+      {"reply": "n is now ahead of card, b, x"},
+      {"reply": "These go first all the same, because they are urgent: x"},
+      {"reply": "These go first all the same, because their theme is in focus: card. Only the person can change that, with focus or urgent"},
+      {"reply": "Waiting for: slot"}
+    ]
+  },
+  {
+    "name": "the same for a goal whose theme is later in the focus",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {
+      "focus": ["fixes", "inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "fixes"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "n", "prompt": "do n", "status": "pending", "theme": "inbox"}, "place": {"ahead_of": "a"}},
+    "added": [{"id": "n", "prompt": "do n", "status": "pending", "theme": "inbox"}],
+    "change": {"a": {"set": {"passed": 1}}, "b": {"set": {"passed": 1}}},
+    "order": ["n", "a", "b"],
+    "do": [
+      {"reply": "Added n"},
+      {"reply": "Its theme inbox is in focus"},
+      {"log": "CHANGE n: added ahead of a, b"},
+      {"reply": "n is now ahead of a, b"},
+      {"reply": "These go first all the same, because their theme is earlier in the focus: a. Only the person can change that, with focus or urgent"},
+      {"reply": "Waiting for: slot"}
+    ]
+  },
+  {
+    "name": "a goal that is first already hears of those that go first all the same",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "do": [
+      {"reply": "a is first already"},
+      {"reply": "These go first all the same, because their theme is in focus: b. Only the person can change that, with focus or urgent"}
+    ]
+  },
+  {
+    "name": "one that is ahead of another already hears only of that one",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"},
+        {"id": "c", "prompt": "do c", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": {"ahead_of": "c"}},
+    "do": [{"reply": "a is ahead of c already"}]
+  },
+  {
+    "name": "a goal of a later group goes behind all the same, whatever its theme is",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "waiting", "step": 1, "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]},
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "These go first all the same, because they are further on: b"},
+      {"reply": "Waiting for: slot"}
+    ]
+  },
+  {
+    "name": "a goal gets a theme, and is the next one",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "inbox"},
+    "change": {"a": {"set": {"theme": "inbox"}}},
+    "moves": [],
+    "own": true,
+    "do": [
+      {"log": "CHANGE a: theme inbox (before: none)"},
+      {"reply": "a has the theme inbox now"},
+      {"reply": "Its theme inbox is in focus"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a goal gets another theme",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "docs"},
+    "change": {"a": {"set": {"theme": "docs"}}},
+    "do": [
+      {"log": "CHANGE a: theme docs (before: inbox)"},
+      {"reply": "a has the theme docs now"},
+      {"reply": "Its theme docs is not in focus, so goals of these go first: inbox"},
+      {"reply": "docs is a new theme. The others: inbox"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a goal loses its theme",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "change": {"a": {"unset": ["theme"]}},
+    "do": [
+      {"log": "CHANGE a: theme none (before: inbox)"},
+      {"reply": "a has no theme now"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a goal has this theme already",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "inbox"},
+    "do": [{"reply": "a has the theme inbox already"}]
+  },
+  {
+    "name": "a goal has no theme already",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "do": [
+      {"reply": "a has no theme already"},
+      {"reply": "It has no theme, so goals of these go first: inbox"}
+    ]
+  },
+  {
+    "name": "the theme of a running goal decides about its next steps",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "inbox"},
+    "change": {"a": {"set": {"theme": "inbox"}}},
+    "do": [
+      {"log": "CHANGE a: theme inbox (before: none)"},
+      {"reply": "a has the theme inbox now"},
+      {"reply": "Its theme inbox is in focus"}
+    ]
+  },
+  {
+    "name": "no theme is ahead of an urgent goal",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "urgent_at": 5},
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "docs"},
+    "change": {"a": {"set": {"theme": "docs"}}},
+    "do": [
+      {"log": "CHANGE a: theme docs (before: none)"},
+      {"reply": "a has the theme docs now"},
+      {"reply": "docs is a new theme. The others: inbox"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the theme counts for the answer about the place",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending", "theme": "inbox"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first", "theme": "inbox"},
+    "order": ["a", "b"],
+    "change": {"a": {"set": {"theme": "inbox"}}, "b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: theme inbox (before: none)"},
+      {"reply": "a has the theme inbox now"},
+      {"reply": "Its theme inbox is in focus"},
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a done goal keeps its theme",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "docs"},
+    "refuse": {"kind": "no", "text": "a is done"}
+  },
+  {
+    "name": "a goal does not get a malformed theme",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "In box"},
+    "refuse": {"kind": "no", "text": "a: malformed theme: In box"}
+  },
+  {
+    "name": "a malformed theme can be repaired",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": "In box"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": "inbox"},
+    "change": {"a": {"set": {"theme": "inbox"}}},
+    "do": [
+      {"log": "CHANGE a: theme inbox (before: In box)"},
+      {"reply": "a has the theme inbox now"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "also one that is empty",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "theme": ""}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "change": {"a": {"unset": ["theme"]}},
+    "do": [
+      {"log": "CHANGE a: theme none (before: none)"},
+      {"reply": "a has no theme now"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a malformed theme makes the whole queue invalid, so it can also be taken from a done goal",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "theme": "In\nbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "change": {"a": {"unset": ["theme"]}},
+    "do": [{"log": "CHANGE a: theme none (before: In\\nbox)"}, {"reply": "a has no theme now"}]
+  },
+  {
+    "name": "a done goal does not lose one that is fine",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "refuse": {"kind": "no", "text": "a is done"}
+  }
+]

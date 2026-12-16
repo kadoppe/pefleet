@@ -66,8 +66,8 @@ fi
 { mkdir -p "$DIR" && : > "$DIR/$MARK"; } || not_ready "cannot write into $DIR"
 DIR=$(cd "$DIR" && pwd -P)
 REPO="$DIR/repo"; WORKTREE="$DIR/repo.worktrees/$GOAL"; BRANCH="pefleet/$GOAL"
-# With this, git is not asked for another place, and no other queue is touched
-export PEFLEET_HOME="$REPO/.pefleet"
+# With these, git is not asked for another place, no other queue is touched, and nobody gets a notification
+export PEFLEET_SANDBOX="$DIR" PEFLEET_HOME="$REPO/.pefleet"
 QUEUE="$PEFLEET_HOME/queue.json"; LOG="$PEFLEET_HOME/pefleet.log"
 
 # Never taken over: two runs could do that at the same moment
@@ -193,18 +193,10 @@ close_repository() {
   return "$again"
 }
 
-# Each daemon leaves a note about its queue, for `pefleet top --all`
-forget_queue() {
-  local note state="$HOME/.local/state"
-  case "${XDG_STATE_HOME:-}" in /*) state="$XDG_STATE_HOME" ;; esac
-  for note in "$state"/pefleet/queues/*.json; do
-    [ ! -f "$note" ] || ! jq -e --arg home "$PEFLEET_HOME" '.home == $home' "$note" >/dev/null 2>&1 || rm -f "$note"
-  done
-}
-
 # A new repository with one commit. Its settings let the agent do what the goal needs, and nothing else.
 new_repository() {
-  rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt" "${DIR:?}/answer.txt"
+  rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt" "${DIR:?}/answer.txt" \
+    "${DIR:?}/state" "${DIR:?}/tmp" "${DIR:?}/notifications.log"
   mkdir -p "$REPO/.claude" && cd "$REPO" && git init -q . && git symbolic-ref HEAD refs/heads/main &&
     git config user.name "pefleet real run" && git config user.email real-run@example.invalid &&
     git config commit.gpgsign false && git config core.hooksPath /dev/null &&
@@ -218,7 +210,6 @@ if [ -e "$QUEUE" ]; then
   close_worker || not_ready "something of an earlier run is still there. Close its worker in $TERMINAL, remove $DIR/repo and $DIR/repo.worktrees, and try again"
 fi
 close_repository || [ "$TERMINAL" != herdr ] || not_ready "a workspace of an earlier run may still be there"
-forget_queue
 new_repository || not_ready "cannot make a repository in $DIR"
 
 steps="$DIR/steps.json"
@@ -233,7 +224,7 @@ prepared() {
   "$PEFLEET" init && cat > "$PEFLEET_HOME/pefleet.conf" <<CONF &&
 PEFLEET_BACKEND=$TERMINAL
 PEFLEET_AGENT_ARGS="--model haiku"
-PEFLEET_NOTIFY=true
+PEFLEET_TRANSCRIPT_ROOT="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
 PEFLEET_TICK_SECS=2
 PEFLEET_MIN_FREE_GB=0
 PEFLEET_DIALOG_SECS=30
@@ -284,7 +275,6 @@ finish() {
     say "" "The worker could not be closed. Close it in $TERMINAL: $(goal agent) (its place: $(goal workspace))"
   fi
   [ "$failed" -ne 0 ] && [ -n "$keep" ] || close_repository
-  forget_queue
   if [ "$failed" -ne 0 ]; then
     say "" "The last lines of the log:"; tail -n 8 "$LOG" 2>/dev/null | sed 's/^/  /'
     say "" "The log and the notes are in $PEFLEET_HOME until the next run."

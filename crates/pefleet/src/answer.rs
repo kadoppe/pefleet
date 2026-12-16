@@ -18,7 +18,6 @@ use crate::engine::now;
 use crate::inbox::{given, given_at_gate};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::store::Store;
 use crate::verdicts::{self, At, Seen};
 use crate::{daemon, facts, stop};
 
@@ -113,10 +112,7 @@ impl<'a> AtGate<'a> {
                 "No daemon is running, so nothing was answered. Start one: {start}"
             ));
         }
-        let store = Store {
-            path: self.settings.queue.clone(),
-        };
-        let queue = store.read()?;
+        let queue = self.settings.store().read()?;
         let goal = queue.goal(self.at.goal);
         let is_there = |goal: &&Goal| {
             matches!(goal.status(), Status::Gate { .. })
@@ -130,6 +126,9 @@ impl<'a> AtGate<'a> {
 
     fn approve(&self) -> Result<Value, String> {
         let no_errand = |goal: &Goal| match goal.has_errand() {
+            true if goal.writes_card() => Err(
+                "Its worker is on the errand for the card, which has to end first. Nothing was approved.",
+            ),
             true => Err(
                 "Its worker is on an errand, which can still change the work. Nothing was approved.",
             ),

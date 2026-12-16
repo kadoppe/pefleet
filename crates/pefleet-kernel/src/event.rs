@@ -206,6 +206,28 @@ pub enum Event {
         uncommitted: Option<usize>,
     },
 
+    /// There may be room to have the card written that somebody has asked for.
+    WriteCard {
+        goal: String,
+        seen: Stamp,
+        /// Is there a card by now that nobody wants to be replaced?
+        has_card: bool,
+        /// Why nobody can tell that now
+        #[serde(default)]
+        unknown: Option<String>,
+        facts: Facts,
+        token: Token,
+        /// The PID of the caller
+        sender: u32,
+    },
+
+    /// Where the branch is after an errand for a card that has failed
+    CardLeft {
+        goal: String,
+        seen: Stamp,
+        commit: String,
+    },
+
     // --- People ---
     /// A command needs `seen`, unless there is no such goal. A verdict needs `stop`, and nothing compares its `seen`.
     Approve {
@@ -257,6 +279,15 @@ pub enum Event {
     AskPerson {
         goal: String,
     },
+    /// The goal is at a gate without a card, and its worker is to write one. `seen` is needed unless there is no such goal.
+    AskCard {
+        goal: String,
+        #[serde(default)]
+        seen: Option<Stamp>,
+        /// Also if there is one about older work
+        #[serde(default)]
+        again: bool,
+    },
     Finish {
         goal: String,
     },
@@ -271,6 +302,11 @@ pub enum Event {
     Urgent {
         goal: String,
         on: bool,
+    },
+    /// Which themes go first, in this order. This replaces the whole list, and without any, the order of the queue counts.
+    /// Only a command of a person leads to this. It is about no goal, so it has no stamp.
+    Focus {
+        themes: Vec<String>,
     },
 
     // --- The queue ---
@@ -295,6 +331,10 @@ pub enum Event {
         not_after: Vec<String>,
         #[serde(default)]
         prompt: Option<String>,
+        /// An empty one takes the theme away. It decides about the next steps too, so it can change until the goal is
+        /// done.
+        #[serde(default)]
+        theme: Option<String>,
         #[serde(default)]
         place: Option<Spot>,
         /// A whole pipeline. The rules decide which of its steps the goal gets.
@@ -383,9 +423,11 @@ impl Event {
             Event::Continue { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
+            | Event::AskCard { .. }
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Focus { .. }
             | Event::Add { .. }
             | Event::Change { .. }
             | Event::Adopt { .. }
@@ -407,6 +449,8 @@ impl Event {
             | Event::CheckAnswered { .. }
             | Event::CheckOver { .. }
             | Event::Look { .. }
+            | Event::WriteCard { .. }
+            | Event::CardLeft { .. }
             | Event::WatchAnswered { .. }
             | Event::AskConditions { .. }
             | Event::ConditionsAnswered { .. }
@@ -562,6 +606,25 @@ pub struct Transcript {
     /// Has the worker asked its model for something, without an answer so far?
     #[serde(default)]
     pub model: bool,
+    /// What its model has said last, if the agent shows that
+    #[serde(default)]
+    pub said: Option<Said>,
+}
+
+/// What the model of a worker has said last
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Said {
+    Answer {
+        at: Time,
+    },
+    /// Nothing, because a usage limit is reached, and nobody has asked again since.
+    Limit {
+        at: Time,
+        /// When it ends, if the agent says so
+        #[serde(default)]
+        until: Option<Time>,
+    },
 }
 
 /// What the worker has written in the agreed format, with the token of its current request. The last line counts.
@@ -657,15 +720,19 @@ impl Event {
             | Event::Observed { .. }
             | Event::StartCheck { .. }
             | Event::Look { .. }
+            | Event::WriteCard { .. }
+            | Event::CardLeft { .. }
             | Event::AskConditions { .. }
             | Event::Approve { .. }
             | Event::Reject { .. }
             | Event::Continue { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
+            | Event::AskCard { .. }
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Focus { .. }
             | Event::Change { .. }
             | Event::Add { .. }
             | Event::Adopt { .. }

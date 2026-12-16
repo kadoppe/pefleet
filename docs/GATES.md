@@ -24,6 +24,7 @@ pefleet reject search - < review.txt
 
 - Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
 - **With `--tell`, the gate opens at once,** and the text becomes a part of the request for the next step that has a worker. If another gate comes before that step, the text waits until that one has opened too. The answer names the step. If no such step follows, nobody would read the text, so pefleet refuses and approves nothing.
+- The text stands [near the end of the request](PIPELINES.md#what-a-worker-reads), as additional instructions, and counts over the goal, the step, the rules and feedback. It can also allow a push in a step without `push`, if it says so in so many words, but only [for this request](PIPELINES.md#what-a-worker-reads). Feedback from `reject` cannot.
 - The text is no condition, and nothing checks whether the worker has followed it. If you want to see the result before the goal goes on, use `reject`.
 - **Before a step that [lands the work](PIPELINES.md#landing-on-the-trunk), use `reject --to impl` if the code has to change.** With `--tell`, the worker would make the change while it lands, and `trunk/land` then parks the goal so that you look again. Until you have, no other goal lands.
 - `--prompt-file FILE` takes the text [from a file](REFERENCE.md#a-text-from-a-file).
@@ -44,7 +45,7 @@ A gate can name **conditions**, programs that look at the result in your place. 
 - **The shipped conditions look at the result, and not at the commits on the way to it.** If the worker commits a password and removes it again, it is still in the history that lands.
 - **Some documents are instructions.** Agents follow `CLAUDE.md`, prompts and everything that these name, and some programs read Markdown files or have them built in. pefleet knows only the usual names. You have to name the others in `PEFLEET_GATE_PROTECTED`.
 - **What a worker says is no evidence.** That all tests passed, or that users have to do nothing, is its own word. `suite/ran` only looks for a note of the worker. If it matters, let a [check](EXTENSIONS.md#checks) of your own run the tests in the step before the gate.
-- **This is no protection against a hostile agent.** There is no sandbox. A worker without permission checks can run `pefleet approve`, write a verdict, or change `queue.json` and the conditions. What this does is keep the normal work of a worker, such as edits, commits and merges, from opening a gate that should stay shut.
+- **This is no protection against a hostile agent.** Nothing confines a worker, not even [`PEFLEET_SANDBOX`](REFERENCE.md#trying-things-in-a-sandbox). One without permission checks can run `pefleet approve`, write a verdict, or change `queue.json` and the conditions. What this does is keep the normal work of a worker, such as edits, commits and merges, from opening a gate that should stay shut.
 
 **To switch it on,** name the conditions in the gate. For example, copy `quick-trunk.json` to `.pefleet/pipelines/` and change its gate, to let documents land while code waits for you:
 
@@ -242,6 +243,6 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `conditions`, `ask_person`, `look` | See below |
 | `next_move` | Who has the next move, if a [follower](OPERATING.md#who-has-the-next-move) has said it: `next`, `text`, `url`, `since` and `at`. `null` without one, before its first answer, and if there is nothing to follow |
 
-All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from`, `conditions`, `ask_person`, `look`, `next_move` and `quick_decision`, which can still change.
+All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for [what can still change](STABILITY.md#output-that-can-still-change).
 
 `conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.

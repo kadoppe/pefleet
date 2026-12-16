@@ -49,6 +49,8 @@ Yours comes first, then what the project brings, then what comes with pefleet.
 
 So everybody can replace a check of the team on their own machine. What has to hold for everybody belongs into CI. `pefleet check` lists what of yours takes the place of something of the project.
 
+What counts if a prompt, a rule and the other parts of a request contradict each other is in [What a worker reads](PIPELINES.md#what-a-worker-reads).
+
 ### Settings of a project
 
 `settings.conf` is not a script. Each line is `NAME=value`, and the value is taken as it is, without quotes, variables or commands. A comment needs a line of its own that begins with `#`.
@@ -70,7 +72,7 @@ It cannot choose the agent or its arguments, the terminal, or the programs that 
 ### What `allow` does not cover
 
 - **What a check or the setup calls in the worktree.** If a check runs `make test`, the worker can change the Makefile. What a worker must not change belongs into `.pefleet-project`.
-- **A worker that wants to get around it.** There is no sandbox. A worker without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
+- **A worker that wants to get around it.** Nothing confines a worker, not even [`PEFLEET_SANDBOX`](REFERENCE.md#trying-things-in-a-sandbox). One without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
 - **Other files of the repository that programs read by themselves,** such as `.claude/`.
 - **Files that match a pattern later.** `.env*` also copies the `.env.production` of next month. And `.gitignore`, which nobody has to allow, decides with the patterns what is copied. The one of the branch that a goal starts from [has to ignore it too](WORKTREES.md#copying-untracked-files).
 

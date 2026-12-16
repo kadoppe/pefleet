@@ -1,6 +1,8 @@
 //! Who is next. All goals that could go on stand in one line, and nobody takes what a goal ahead in it needs.
 //! `rules.rs` says what a goal holds and needs by itself.
 
+use std::cmp::Ordering;
+
 use crate::config::Config;
 use crate::event::Spot;
 use crate::queue::{Goal, Queue};
@@ -11,8 +13,18 @@ use crate::waits::{Wait, sorted};
 /// How long a goal waits before the other attempt, if its worker could not start for a reason that may pass
 pub(crate) const START_AGAIN_SECS: i64 = 60;
 
-/// The place of a goal in the line. The lowest comes first, and within a class, the place in the queue decides.
-type Rank = (Class, usize);
+/// The place of a goal in the line: its class, the place of its theme in the focus, and its place in the queue. The lowest
+/// comes first.
+type Rank = (Class, usize, usize);
+
+/// Which goals go before another one wherever that is in the queue, by the reason for it
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct FirstAllTheSame<'a> {
+    pub urgent: Vec<&'a str>,
+    pub further_on: Vec<&'a str>,
+    /// Their theme is in the focus, and that of the goal is later there or not at all.
+    pub in_focus: Vec<&'a str>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Class {
@@ -66,7 +78,8 @@ impl Goal {
         let stopped = match self.status() {
             // Its conditions answer without a person.
             Status::Gate { .. } if self.asks_conditions() => false,
-            Status::Gate { errand: None, .. } | Status::Park { .. } => true,
+            Status::Gate { .. } => !self.has_repair(),
+            Status::Park { .. } => true,
             _ => false,
         };
         stopped || self.has_stuck_check()
@@ -76,7 +89,7 @@ impl Goal {
 impl Queue {
     /// The goals that wait for their turn, in this order. If a goal needs something that only a person can free, it
     /// is not in line: nobody knows when that will be, so the others do not keep clear for it. Neither is one that cannot
-    /// start for lack of disk space. As long as one place
+    /// start for lack of disk space or because of a usage limit. As long as one place
     /// is not held like that, it gets free without a person. What `moving` holds does not count there, because it
     /// is about to go on.
     fn in_line(&self, moving: Option<&Goal>, config: &Config) -> Vec<(Rank, &Goal)> {
@@ -93,9 +106,10 @@ impl Queue {
                 Status::Pending => has_room && self.unmet_after(g).is_empty(),
                 _ => false,
             })
+            .filter(|(_, g)| self.limit_for(g, config).is_none())
             .filter(|(_, g)| g.running_check().is_none())
             .filter(|(_, g)| g.lacks(config).iter().all(|r| !blocked.contains(r)))
-            .map(|(place, g)| ((g.class(), place), g))
+            .map(|(place, g)| ((g.class(), self.focus_place(g), place), g))
             .collect();
         line.sort_by_key(|(rank, _)| *rank);
         line
@@ -110,7 +124,8 @@ impl Queue {
     /// `goal` can be a copy that is at another step already. Its place in line depends on that.
     fn ahead_of(&self, goal: &Goal, config: &Config) -> Vec<&Goal> {
         let place = self.goals().iter().position(|g| g.id() == goal.id());
-        let rank = (goal.class(), place.unwrap_or(usize::MAX));
+        let place = place.unwrap_or(usize::MAX);
+        let rank = (goal.class(), self.focus_place(goal), place);
         let line = self.in_line(Some(goal), config).into_iter();
         line.filter(|(other, g)| g.id() != goal.id() && *other < rank)
             .map(|(_, g)| g)
@@ -151,21 +166,29 @@ impl Queue {
         started.for_each(|g| g.del(&["passed"]));
     }
 
-    /// Which of these are in line at the moment and go before a goal wherever it is in the queue: the urgent ones, and
-    /// those that are further on
+    /// Which of these are in line at the moment and go before a goal wherever it is in the queue
     pub(crate) fn first_all_the_same<'a>(
         &self,
         goal: &Goal,
         among: &'a [String],
         config: &Config,
-    ) -> (Vec<&'a str>, Vec<&'a str>) {
+    ) -> FirstAllTheSame<'a> {
         let line = self.in_line(None, config);
-        let before = among.iter().filter(|id| {
-            let mut line = line.iter();
-            line.any(|((class, _), g)| g.id() == **id && *class < goal.class())
-        });
-        let is_urgent = |id: &&str| self.goal(id).is_some_and(Goal::is_urgent);
-        before.map(String::as_str).partition(is_urgent)
+        let (own_class, own_place) = (goal.class(), self.focus_place(goal));
+        let mut first = FirstAllTheSame::default();
+        for id in among {
+            let Some(((class, place, _), _)) = line.iter().find(|(_, g)| g.id() == id) else {
+                continue;
+            };
+            let group = match class.cmp(&own_class) {
+                Ordering::Less if *class == Class::Urgent => &mut first.urgent,
+                Ordering::Less => &mut first.further_on,
+                Ordering::Equal if *place < own_place => &mut first.in_focus,
+                _ => continue,
+            };
+            group.push(id);
+        }
+        first
     }
 
     /// What the goal cannot have: the resources of which others hold all places, or would if each goal in `ahead`
@@ -212,6 +235,7 @@ impl Queue {
             _ => false,
         });
         let waits = waits.filter(|g| g.is_urgent() && g.running_check().is_none());
+        let waits = waits.filter(|g| self.limit_for(g, config).is_none());
         let waits: Vec<&Goal> = waits
             .filter(|g| g.lacks(config).iter().all(|n| !elsewhere.contains(n)))
             .collect();
@@ -253,12 +277,13 @@ impl Queue {
     }
 
     /// The goal whose worker did not start and has waited long enough for the other attempt. It has kept its slot and its
-    /// resources. If the clock was set back, it does not wait for the old time.
+    /// resources. If the clock was set back, it does not wait for the old time. It does wait for the end of a usage limit.
     pub(crate) fn next_start_again(&self, config: &Config, now: Time) -> Option<&Goal> {
         let is_due = |at: Time| at <= now || at > now + START_AGAIN_SECS;
         self.goals().iter().find(|g| {
             let at = g.failed_start().and_then(|failed| failed.again_at);
-            at.is_some_and(is_due) && (config.max_parallel > 0 || g.has_errand())
+            let may = config.max_parallel > 0 || g.has_errand();
+            at.is_some_and(is_due) && may && self.limit_for(g, config).is_none()
         })
     }
 
@@ -285,12 +310,17 @@ impl Queue {
     }
 
     /// What a goal waits for that has not started or waits for its turn. Besides what `waiting_on` says, this can be
-    /// a slot or room on the disk. It is empty for the goals in `next_round`, which the caller asks for once.
+    /// a slot, room on the disk or the end of a usage limit. It is empty for the goals in `next_round`, which the caller asks for once.
     pub fn waits_for(&self, goal: &Goal, next_round: &[String], config: &Config) -> Vec<Wait> {
         let mut on = self.waiting_on(goal, config);
         let is_new = goal.status() == Status::Pending && self.unmet_after(goal).is_empty();
         if is_new && self.shortage().is_some() {
             on.push(Wait::Disk);
+            on = sorted(on);
+        }
+        let in_turn = is_new || matches!(goal.status(), Status::Waiting { .. });
+        if in_turn && self.limit_for(goal, config).is_some() {
+            on.push(Wait::UsageLimit);
             on = sorted(on);
         }
         if on.is_empty() && !next_round.iter().any(|id| id == goal.id()) {

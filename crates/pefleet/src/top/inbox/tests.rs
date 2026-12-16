@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
-use super::{Act, Look, Mode, Reader, Say, draw, entries, in_words, queue_names};
+use super::{Act, Look, Mode, Reader, Say, WIDE, draw, entries, in_words, queue_names, title};
 use crate::screen::{Grid, Key};
 
 /// Two queues and a question that belongs to none, all of them made up
@@ -61,6 +61,7 @@ impl View {
 
     fn draw(&mut self) -> Grid {
         let look = Look {
+            sandbox: false,
             size: self.size,
             now: self.now,
             clock: "23:41",
@@ -279,6 +280,190 @@ fn a_list_without_enough_room_says_how_many_are_missing() {
     assert!(view.text().contains("more above"));
 }
 
+/// A view with so many entries of each rank and nothing else. Their names begin with the rank.
+fn of_ranks(size: (usize, usize), ranks: &[(i64, usize)]) -> View {
+    let mut view = View::new(size);
+    view.objects.truncate(1);
+    let one = view.entries(0)[1].clone();
+    view.entries(0).clear();
+    for (rank, many) in ranks {
+        for n in 0..*many {
+            let mut entry = one.clone();
+            entry["name"] = format!("r{rank}-{n}").into();
+            entry["rank"] = (*rank).into();
+            entry["since"] = (NOW - 100).into();
+            view.entries(0).push(entry);
+        }
+    }
+    view
+}
+
+/// What the list shows, without the first line, the keys and the text beside it: the titles, the ranks of the entries
+/// with the place of the chosen one among them, and the last line if it counts what is missing
+fn listed(view: &mut View) -> (Vec<String>, Option<String>) {
+    let text = view.text();
+    // Beside the text, there is a line of air above the list.
+    let top = if view.size.0 >= WIDE { 2 } else { 1 };
+    let lines = text.lines().skip(top).take(view.size.1 - top - 1);
+    let lines = lines.map(|line| line.split('│').next().unwrap().trim_end().to_string());
+    let mut lines: Vec<String> = lines.take_while(|line| !line.starts_with('─')).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let is_count = |line: &mut String| line.contains(" more ");
+    let count = lines.pop_if(is_count);
+    (lines, count)
+}
+
+/// Go down and up again through the whole list. At each entry, look whether the list says what it has to.
+fn walk(view: &mut View, ranks: &[(i64, usize)]) {
+    let all: Vec<i64> = ranks
+        .iter()
+        .flat_map(|(rank, many)| vec![*rank; *many])
+        .collect();
+    let last = all.len() - 1;
+    view.draw();
+    for at in (0..=last).chain((0..last).rev()) {
+        if at > view.reader.at {
+            view.press(Key::Down);
+        } else if at < view.reader.at {
+            view.press(Key::Up);
+        }
+        let (lines, count) = listed(view);
+        let shown = format!("{:?}, at {at}:\n{}\n{count:?}", view.size, lines.join("\n"));
+        let (mut under, mut titles, mut entries, mut chosen) = ("", Vec::new(), Vec::new(), None);
+        for line in lines.iter().filter(|line| !line.is_empty()) {
+            let rank = line
+                .trim_start_matches(['▌', ' '])
+                .strip_prefix('r')
+                .and_then(|rest| rest.split('-').next()?.parse::<i64>().ok());
+            match rank {
+                None => {
+                    under = line.trim();
+                    titles.push(under);
+                }
+                Some(rank) => {
+                    assert_eq!(under, title(rank), "{shown}");
+                    if line.starts_with('▌') {
+                        chosen = Some(entries.len());
+                    }
+                    entries.push(rank);
+                }
+            }
+        }
+        let chosen = chosen.unwrap_or_else(|| panic!("nothing is chosen in {shown}"));
+        assert_eq!(lines[0].trim(), title(entries[0]), "{shown}");
+        assert!(lines[1].contains(&format!("r{}-", entries[0])), "{shown}");
+        let mut once = titles.clone();
+        once.dedup();
+        assert_eq!(once, titles, "{shown}");
+        let above = at - chosen;
+        let below = all.len() - above - entries.len();
+        assert_eq!(all[above..above + entries.len()], entries, "{shown}");
+        let expected = match (above, below) {
+            (0, 0) => None,
+            (0, below) => Some(format!(" {below} more below")),
+            (above, 0) => Some(format!(" {above} more above")),
+            (above, below) => Some(format!(" {above} more above, {below} below")),
+        };
+        assert_eq!(count, expected, "{shown}");
+        // What needs nothing from the person is only there if they have gone to it, or all that needs them is there too.
+        if all[at] < 3 && entries.iter().any(|rank| *rank >= 3) {
+            assert_eq!(above, 0, "{shown}");
+        }
+    }
+}
+
+#[test]
+fn a_list_keeps_its_titles_however_long_it_is() {
+    // 24 lines without the first one and the keys are 22.
+    let fits = [(1, 2), (2, 7), (3, 5), (4, 1)];
+    let mut view = of_ranks((50, 24), &fits);
+    let (lines, count) = listed(&mut view);
+    assert_eq!((lines.len(), count), (22, None));
+    walk(&mut view, &fits);
+
+    let too_long = [(1, 2), (2, 7), (3, 5), (4, 2)];
+    let mut view = of_ranks((50, 24), &too_long);
+    let (lines, count) = listed(&mut view);
+    assert!(lines.contains(&" YOU HAVE ANSWERED".into()), "{lines:?}");
+    assert_eq!(count.as_deref(), Some(" 2 more below"));
+    walk(&mut view, &too_long);
+
+    // Several screens. Alone, above the text and beside it, also in the smallest terminals
+    let long = [(0, 1), (1, 6), (2, 27), (3, 12), (4, 13), (5, 2), (6, 1)];
+    for size in [
+        (50, 24),
+        (80, 24),
+        (140, 67),
+        (140, 24),
+        (100, 16),
+        (60, 16),
+        (40, 8),
+    ] {
+        let mut view = of_ranks(size, &long);
+        view.reader.shows_all = true;
+        walk(&mut view, &long);
+    }
+}
+
+#[test]
+fn the_last_one_that_needs_the_person_comes_before_what_is_closed() {
+    let mut view = of_ranks((140, 67), &[(2, 34), (3, 12), (4, 30)]);
+    view.draw();
+    for _ in 0..33 {
+        view.press(Key::Down);
+    }
+    let (lines, _) = listed(&mut view);
+    let many = |rank: &str| lines.iter().filter(|line| line.contains(rank)).count();
+    assert_eq!(many("r2-"), 34, "{lines:?}");
+}
+
+#[test]
+fn far_below_what_needs_the_person_the_next_entries_are_in_view_too() {
+    let mut view = of_ranks((50, 24), &[(2, 3), (4, 40)]);
+    view.draw();
+    view.say("Gkkkkkkkkkkkkkkk", None);
+    let (lines, _) = listed(&mut view);
+    let chosen = lines.iter().position(|line| line.starts_with('▌')).unwrap();
+    assert!(chosen + 5 < lines.len(), "{lines:?}");
+}
+
+#[test]
+fn the_list_stays_at_its_end_when_the_last_entry_goes_while_somebody_writes_about_it() {
+    let mut view = of_ranks((140, 24), &[(2, 30)]);
+    view.draw();
+    view.say("Gn", None);
+    assert!(matches!(view.reader.mode, Mode::Write(..)));
+    let chosen = view.reader.chosen.clone().unwrap();
+    let name = chosen.split('\n').nth(2).unwrap().to_string();
+    view.entries(0).retain(|entry| entry["name"] != *name);
+    let text = view.text();
+    assert!(
+        text.contains("more above") && !text.contains(" below"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_long_list_fits_into_every_height_also_below_a_question() {
+    for height in 1..50 {
+        for keys in ["y", "GG", "jjjn"] {
+            let mut view = of_ranks((140, 40), &[(1, 3), (2, 9), (3, 9)]);
+            view.draw();
+            view.say(keys, None);
+            // The terminal gets smaller while the question is there.
+            for width in [40, 60, 100] {
+                view.size = (width, height);
+                let text = view.text();
+                // With room for only one of the two, the question is below the text, and there is no list.
+                let has_list = height >= 8 && (!view.reader.open || width >= 60 && height >= 16);
+                assert_eq!(text.contains('▌'), has_list, "{width}x{height}:\n{text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn doubts_about_a_card_stand_above_its_text() {
     let mut view = View::new((140, 40));
@@ -354,6 +539,45 @@ fn a_worker_at_a_dialog_needs_no_card() {
     let text = view.text();
     assert!(text.contains("Answer it there."), "{text}");
     assert!(!text.contains("No card."), "{text}");
+}
+
+#[test]
+fn a_card_that_was_asked_for_says_how_far_it_is() {
+    let errand = |state: &str| json!({"state": state, "since": NOW - 300, "why": "git broke"});
+    let begun = "No card yet. The worker has been writing it for 5m.";
+    for (state, said, kind) in [
+        ("asked", "No card yet. It was asked for 5m ago", "card…"),
+        ("starting", "No card yet. A new worker is starting", "card…"),
+        ("writing", begun, "card…"),
+        (
+            "failed",
+            "No card. The worker was asked for one, but: git broke",
+            "gate",
+        ),
+    ] {
+        let mut objects = objects();
+        let entry = objects[0]["entries"][1].as_object_mut().unwrap();
+        assert!(entry["card"].is_null() && entry["needs_person"]["why"] == "gate");
+        entry.insert("card_errand".into(), errand(state));
+        let text = in_words(&objects.iter().collect::<Vec<_>>(), NOW);
+        assert!(text.contains(said), "no {said:?} in\n{text}");
+
+        let mut view = View::new((140, 40));
+        view.objects = objects;
+        let text = view.text();
+        let line = text.lines().find(|line| line.contains("help-typo"));
+        assert!(line.is_some_and(|line| line.contains(kind)), "{text}");
+
+        // One that is about older work is still there to read. One that is right says it all.
+        let entry = &mut view.entries(0)[0];
+        entry["card_errand"] = errand(state);
+        for (fit, says) in [("changed", true), ("now", false)] {
+            view.entries(0)[0]["fit"] = fit.into();
+            let text = in_words(&view.objects.iter().collect::<Vec<_>>(), NOW);
+            assert_eq!(text.contains("No new card"), says, "{text}");
+            assert!(text.contains("Let search include tags?"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -823,6 +1047,17 @@ fn in_a_terminal_of_an_agent_nothing_can_be_answered() {
     assert!(
         !text.contains("y yes") && !text.contains("a write"),
         "{text}"
+    );
+}
+
+#[test]
+fn the_theme_of_a_goal_is_behind_its_name() {
+    let mut view = View::new((140, 40));
+    assert!(!view.text().contains("theme"));
+    view.entries(0)[0]["theme"] = "inbox".into();
+    assert!(
+        view.text()
+            .contains("web/search · theme inbox · at await-review for 2h00 · 3f2a9c1")
     );
 }
 

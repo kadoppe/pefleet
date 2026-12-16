@@ -36,6 +36,7 @@ static NO_TURNS: BTreeMap<String, usize> = BTreeMap::new();
 
 fn look(object: &Value) -> Look<'static> {
     Look {
+        sandbox: false,
         size: SIZE,
         now: object["as_of"].as_i64().unwrap(),
         age: 0,
@@ -376,6 +377,12 @@ fn what_is_missing_is_said() {
     let grid = draw(&full);
     find(&grid, "✖ little disk space");
     find(&grid, "no new goal starts until 6 GB are free");
+
+    let mut limited = object();
+    limited["usage_limit"] = json!({"text": "the agent has reached its usage limit"});
+    let grid = draw(&limited);
+    find(&grid, "✖ usage limit");
+    find(&grid, "the agent has reached its usage limit");
 
     let empty = json!({"as_of": 1797172200, "daemon": {"since": 1797172100}, "goals": []});
     let grid = draw(&empty);
@@ -1023,12 +1030,69 @@ fn a_goal_says_what_it_waits_for_and_what_it_does() {
         let page = [Page::Goal(name.into())];
         super::draw(&jam, &sized(&jam, (80, 24)), &page).grid
     };
+    let mut limited = jam.clone();
+    let faq = goals_of(&mut limited)
+        .iter_mut()
+        .find(|goal| goal["goal"] == "faq");
+    let since = jam["as_of"].as_i64().unwrap() - 7200;
+    faq.unwrap()["usage_limit"] = json!({"since": since, "until": null, "again_at": since + 9000,
+        "text": "the agent has reached its usage limit"});
+    let page = [Page::Goal("faq".into())];
+    let faq = super::draw(&limited, &sized(&limited, (80, 24)), &page).grid;
+    find(&faq, "(usage limit 2h00)");
+    find(&faq, "LIMIT    the agent has reached its usage limit");
+    let all = super::draw(&limited, &sized(&limited, (190, 44)), &[]).grid;
+    find(&all, "usage limit 2h00");
+    assert!(!all.text().contains("quiet 4m"));
+
     let faq = open("faq");
     find(&faq, "DOES     bash Run the tests (quiet 4m)");
     find(&faq, "LOOK     look at '=pf-faq'");
     let waits = "WAITS    suite, which dark-mode has; land, which dark-mode has";
     find(&open("cart"), waits);
     find(&open("delivery-times"), "WAITS    wish-list; login");
+}
+
+#[test]
+fn the_focus_is_the_last_fact_of_the_first_line() {
+    let mut jam = jam();
+    let before = line_with(&small(&jam), "slots");
+    jam["focus"] = json!(["fixes", "inbox"]);
+    let wide = (120, 24);
+    let line = line_with(&picture(&jam, &sized(&jam, wide)), "slots");
+    assert!(line.contains("focus fixes, inbox"), "{line}");
+    find(&draw(&jam), "│ focus fixes, inbox");
+    // It goes first if there is no room, and as a whole.
+    jam["focus"] = json!(["fixes", "inbox", "a-theme-with-a-long-name", "another-one"]);
+    assert_eq!(line_with(&small(&jam), "slots"), before);
+    // Each of several queues has its own.
+    let mut web = jam.clone();
+    web["queue"] = json!({"name": "web", "home": "/a/web/.pefleet", "call": "pefleet"});
+    jam["queue"] = json!({"name": "app", "home": "/a/app/.pefleet", "call": "pefleet"});
+    let all = merged(&[&web, &jam], 0);
+    assert!(!picture(&all, &sized(&all, wide)).text().contains("focus"));
+    assert!(!draw(&all).text().contains("focus"));
+}
+
+#[test]
+fn a_goal_says_its_theme_and_the_place_of_that() {
+    let mut jam = jam();
+    let mut opened = |theme: Value, place: Value| {
+        let mut goals = goals_of(&mut jam).iter_mut();
+        let cart = goals.find(|goal| goal["goal"] == "cart").unwrap();
+        (cart["theme"], cart["focus_place"]) = (theme, place);
+        let page = [Page::Goal("cart".into())];
+        super::draw(&jam, &sized(&jam, (80, 24)), &page).grid
+    };
+    for place in ["1st", "2nd", "3rd", "4th", "12th", "21st"] {
+        let number: i64 = place[..place.len() - 2].parse().unwrap();
+        let text = format!("THEME    inbox, {place} in focus");
+        find(&opened("inbox".into(), number.into()), &text);
+    }
+    let docs = line_with(&opened("docs".into(), Value::Null), "THEME");
+    assert_eq!(docs.trim(), "THEME    docs");
+    let none = opened(Value::Null, Value::Null);
+    assert!(!none.text().contains("THEME"));
 }
 
 #[test]

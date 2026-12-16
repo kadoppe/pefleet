@@ -36,6 +36,7 @@ Every file except `states.json`, `views.json`, `problems.json`, `insights.json`,
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions and followers there, in `opened`, with the ID and the `repo` of the goal |
+| `top_unset` | The keys beside `goals` that are gone afterwards |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
 | `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
@@ -71,12 +72,16 @@ the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
+`focus` is about no goal. It carries `themes`, the names of those whose goals go first, and the key `focus` of the queue keeps them. `themes.json` has the cases about it, and about the key `theme` of a goal. How the line looks with a focus is in `views.json`.
+
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
 
 `slept` is about no goal. It says for how many seconds the machine was asleep, and the key `slept` of the queue keeps that. Every limit for a worker or a check leaves that time out,
 and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
+
+A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}}`, or `{"limit": {"at": 1, "until": 2}}` if it has reached a usage limit. `until` is missing if the agent does not say when that ends. The goal then gets the key `usage_limit` and waits. `limit.json` has the cases about it. `agent` of `config` stands for the program with its arguments. Only goals with the same one and the same `agent_args` share a limit.
 
 `follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. With `follow_approves` of `config`, an entry with `over` opens the gate if its `commit` is the one that `tips` has for the goal, where its branch is now. `name` is the follower, for the record. If something speaks against it, `next_move` has the reason in `held`, and an entry without its goal in `tips` is skipped. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
 
@@ -126,6 +131,13 @@ This file is about an errand of a goal at a gate whose worker is gone, with `err
 Then `launched_at` of its `errand` is `null`. It is the time at which the worker was there afterwards, and missing in an errand that needed no new one.
 `new_worker` is on the goal until a request has arrived there, and stays in the entry of `errands`.
 
+## `card-errands.json`
+
+This file is about the card that the worker of a goal at a gate writes because somebody has asked for it. `ask_card` puts `card_wish` on the goal, with the time in `at`, and `again` if a card about older work is to be replaced too.
+Rounds say `write_card` for such a goal, with `has_card` if nobody needs one any more, and `unknown` with the reason if nobody can tell. If the worker is free, the wish becomes an errand with `"kind": "card"`. Its `commit` is where the branch was then.
+`tried_at` of a wish is when a round could first not reach the worker. `card_failed` says when and why there will be no card, until somebody asks again or the goal leaves the gate. If an errand has failed, its `commit` is there too, until a round has said with `card_left` where the branch is now.
+A wish that waits for room, or for another errand, loses its `tried_at`.
+
 ## Refusals
 
 | `kind` | Meaning | Also given |
@@ -168,6 +180,7 @@ and at least one of these:
 | `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step with its placeholders replaced |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
+| `themes` | The themes that the focus or a goal names, with what their open goals are doing: those in focus first, with their `place` there, and those without a theme last. |
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. [docs/REPORTS.md](../docs/REPORTS.md#where-the-time-goes) explains the keys |

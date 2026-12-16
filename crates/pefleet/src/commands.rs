@@ -24,17 +24,17 @@ use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
-    need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
-    until_option, unused, with_terminals, with_text,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, change, explained, failure, finish,
+    need_named_terminal, need_one_text, need_queue, no_queue, read_pipeline, read_steps, separated,
+    text_and_options, text_from, told, until_option, unused, with_terminals, with_text,
 };
+use crate::sandbox::Sandbox;
 use crate::screen;
 use crate::settings::Settings;
-use crate::store::Store;
 use crate::{
-    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, history,
-    inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds,
-    state, stop, tidy, times, tokens, top, wait,
+    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
+    history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
+    queues, rounds, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -42,7 +42,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
 const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
@@ -186,12 +186,20 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
+        "focus" => focus::run(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
-        "start" => start_daemon(engine),
+        "start" => {
+            need_named_terminal(&engine.settings)?;
+            start_daemon(engine)
+        }
         "stop" => stop_daemon(engine),
-        "tick" => tick(engine),
+        "tick" => {
+            need_named_terminal(&engine.settings)?;
+            tick(engine)
+        }
         "run" => {
+            need_named_terminal(&engine.settings)?;
             need_sound_queue(engine)?;
             let settings = &engine.settings;
             rounds::note_panics(settings.home.clone(), settings.log.clone());
@@ -199,7 +207,10 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         }
         "continue" => resume(engine, rest),
         "accept" => accept(engine, rest),
-        "adopt" => adopt::run(engine, rest),
+        "adopt" => {
+            need_named_terminal(&engine.settings)?;
+            adopt::run(engine, rest)
+        }
         "card" => card::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
@@ -215,7 +226,10 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
     let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
-    let mut wishes = top::Wishes::default();
+    let mut wishes = top::Wishes {
+        sandbox: engine.settings.sandbox().is_some(),
+        ..top::Wishes::default()
+    };
     while let Some(option) = options.pop() {
         match option {
             "--still" => wishes.still = true,
@@ -307,6 +321,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     need_nothing("inbox", rest.len())?;
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
     let is_of_agent = engine.is_of_agent();
+    let sandbox = engine.settings.sandbox().cloned();
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
     let git = engine.settings.git();
@@ -374,9 +389,22 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             edit: &edit,
         });
         let _open = answering.and_then(|_| places.cards.hold_open());
-        return ended(top::inbox::run(eyes, local_time, &show_diff, answering));
+        return ended(top::inbox::run(
+            eyes,
+            sandbox.is_some(),
+            local_time,
+            &show_diff,
+            answering,
+        ));
     }
-    say(top::inbox::text(eyes)?.trim_end());
+    let text = top::inbox::text(eyes)?;
+    if let Some(sandbox) = sandbox {
+        say(&format!(
+            "SANDBOX {}: queues outside of it are not shown",
+            sandbox.dir().display()
+        ));
+    }
+    say(text.trim_end());
     Ok(())
 }
 
@@ -437,6 +465,11 @@ fn init(engine: &Engine) -> Done {
     let cannot =
         |path: &Path, error| Failure::Told(format!("cannot create {}: {error}", path.display()));
     fs::create_dir_all(home).map_err(|error| cannot(home, error))?;
+    if engine.settings.sandbox().is_some() {
+        // First, because a queue without it is refused
+        let mark = Sandbox::mark(home);
+        fs::write(&mark, "").map_err(|error| cannot(&mark, error))?;
+    }
     let file = OpenOptions::new().write(true).create_new(true).open(path);
     let mut file = file.map_err(|error| match error.kind() {
         ErrorKind::AlreadyExists => Failure::Told(format!("already exists: {}", path.display())),
@@ -463,12 +496,6 @@ fn recover_check(engine: &Engine, id: &str) {
     let _ = engine.recover_check(id);
 }
 
-/// Change the queue, and do what follows from it.
-fn change(engine: &Engine, event: &Event) -> Done {
-    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
-    finish(engine, engine.follow(settled)).map(drop)
-}
-
 // --- Adding -----------------------------------------------------------------------
 
 /// What a person has typed behind `add`
@@ -493,7 +520,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let mut from_file = None;
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
-    let (mut branch, mut agent_args) = ("", "");
+    let (mut branch, mut agent_args, mut theme) = ("", "", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
@@ -511,6 +538,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
             "--backend" => &mut backend,
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
+            "--theme" => &mut theme,
             "--after" => {
                 after.extend(separated(options.value_of(option)?));
                 continue;
@@ -597,6 +625,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
         ("backend", backend),
         ("branch", branch),
         ("agent_args", agent_args),
+        ("theme", theme),
     ] {
         if !value.is_empty() {
             set(key, json!(value));
@@ -633,11 +662,14 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         from,
         again,
     } = new_goal(&engine.settings, words)?;
-    // Before the lock, because the tracker can take its time
-    if let Some(url) = from {
-        goal.insert("from".into(), issues::admitted(&engine.settings, &url)?);
-    }
     let id = text(get(&Value::Object(goal.clone()), "id"));
+    let mut remark = None;
+    // Before the lock, because the tracker and the check can take their time
+    if let Some(url) = from {
+        let issue = issues::admitted(&engine.settings, &url, &id)?;
+        goal.insert("from".into(), issue.from);
+        remark = issue.remark;
+    }
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
         unused(&engine.settings, &id)?;
@@ -659,7 +691,12 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),
     })?;
-    finish(engine, engine.follow(added)).map(drop)
+    let followed = engine.follow(added);
+    // The goal is in the queue now, whatever came after that. Programs read the other output.
+    if let Some(remark) = remark {
+        complain(&remark);
+    }
+    finish(engine, followed).map(drop)
 }
 
 // --- Looking ----------------------------------------------------------------------
@@ -674,6 +711,12 @@ fn show_list(engine: &Engine) -> Done {
     }
     if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
         complain(&sums);
+    }
+    if let Some(focus) = list::focus(&queue) {
+        complain(&focus);
+    }
+    if let Some(why) = focus::unreadable(engine, &queue) {
+        complain(&why);
     }
     if let Err(why) = queue.check_usable() {
         // A daemon would not start either.
@@ -698,11 +741,15 @@ fn check(engine: &Engine) -> Done {
     let (queue, found) = queue_check::inspect(engine)?;
     let mut lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
     lines.extend(queue.check_taken().err());
+    lines.extend(queue.check_focus().err());
     if !lines.is_empty() {
         return told(lines.join("\n"));
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));
+    if let Some(sandbox) = engine.settings.sandbox() {
+        say(&format!("SANDBOX {}", sandbox.dir().display()));
+    }
     for line in files::own_beside_project(&engine.settings) {
         say(&line);
     }
@@ -891,10 +938,7 @@ fn state_of(settings: &Settings, ask: &state::Ask) -> (Value, Option<String>) {
     });
     // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
     let queue = match settings.queue.is_file() {
-        true => Store {
-            path: settings.queue.clone(),
-        }
-        .read(),
+        true => settings.store().read(),
         false => Err(no_queue(settings)),
     };
     let daemon = daemon::running(&settings.home);
@@ -1405,27 +1449,36 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
-    let goal = queue.goal(&id).filter(parked);
+    // One that waits for the end of a usage limit has its worker too.
+    let resumable = |goal: &&Goal| parked(goal) || goal.waits_for_reset().is_some();
+    let goal = queue.goal(&id).filter(resumable);
+    let stays = match goal.is_some_and(|goal| parked(&goal)) {
+        true => "The goal stays parked",
+        false => "The goal goes on waiting for the end of the usage limit",
+    };
     if let Some(why) = goal.and_then(|goal| facts::without_terminal(&engine.settings, goal)) {
         return told(format!(
-            "{id}: {why}. The goal stays parked. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
+            "{id}: {why}. {stays}. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
         ));
     }
     // If it is there, the goal must not get a second one.
     let no_answer = || {
         told(format!(
-            "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+            "{id}: {}, so nobody knows whether its worker is still there. {stays}. Try again when the terminal answers",
             facts::NO_ANSWER
         ))
     };
-    let mut alive = false;
+    // If it can be resumed only by now, nobody has looked for its worker. A request to one that is gone does no harm, and a
+    // second worker would.
+    let mut alive = goal.is_none();
     if let Some(goal) = goal {
         match facts::presence(&engine.settings, goal) {
             Presence::Alive { .. } => match facts::intruder(&engine.settings, goal) {
                 Ok(None) => alive = true,
                 Ok(Some(why)) => {
                     let why = facts::then_continue(&engine.settings, goal, &why);
-                    return told(format!("{id}: the goal stays parked, because {why}"));
+                    let stays = stays.replacen('T', "t", 1);
+                    return told(format!("{id}: {stays}, because {why}"));
                 }
                 Err(NoAnswer) => return no_answer(),
             },

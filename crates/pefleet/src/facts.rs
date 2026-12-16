@@ -6,13 +6,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pefleet_kernel::cards::{Card, Fit};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript, Worker as State};
+use pefleet_kernel::{
+    Facts, Goal, Need, Queue, Record, Said, Screen, Time, Transcript, Worker as State,
+};
 
+use crate::cards::{Cards, Place as CardPlace};
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
-use crate::drivers::{Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace};
+use crate::drivers::{
+    self, Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace,
+};
 use crate::files;
 use crate::queues::fingerprint;
 use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
@@ -172,6 +178,18 @@ pub fn hear_branch_tip(settings: &Settings, goal: &Goal) -> Result<String, Strin
     Ok(repo.hear_branch_tip(branch)?.unwrap_or_default())
 }
 
+/// The commit of the work that somebody has to decide about. Fails also if git names none although there is a branch: a git
+/// that was killed looks like that, and a card would look old then.
+pub fn commit_of_work(settings: &Settings, goal: &Goal) -> Result<String, String> {
+    let tip = hear_branch_tip(settings, goal)?;
+    match goal.text("branch") {
+        Some(branch) if tip.is_empty() => {
+            Err(format!("git does not say where the branch {branch} is"))
+        }
+        _ => Ok(tip),
+    }
+}
+
 /// The commit that is checked out in the worktree of a goal, or nothing
 pub fn head(settings: &Settings, goal: &Goal) -> String {
     let Some(worktree) = goal.text("worktree") else {
@@ -272,11 +290,16 @@ fn record(harness: &dyn Harness, goal: &Goal) -> Record {
         let background = harness.background(&session);
         let tools = harness.open_calls(&session).join(",");
         let model = harness.awaits_model(&session);
+        let said = harness.said(&session).map(|said| match said {
+            drivers::Said::Answer { at } => Said::Answer { at },
+            drivers::Said::Limit { at, until } => Said::Limit { at, until },
+        });
         Some(Transcript {
             tools,
             background: !background.commands.is_empty(),
             agents: !background.agents.is_empty(),
             model,
+            said,
             // After the rest. If the worker goes on in the meantime, the time is new, and nothing looks like a stall.
             last: harness.last_record(&session)?,
             path: session.to_string_lossy().into_owned(),
@@ -321,8 +344,73 @@ fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
     })
 }
 
+/// What there is to read for whoever decides about a goal at its gate
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoundCard {
+    /// None, or one for another stop
+    Missing,
+    /// The person has answered one, and nobody has read that. It must not get lost, so no other card can take its place.
+    Answered,
+    /// One about older work
+    Changed,
+    Fits,
+}
+
+/// The card of a goal at a gate. Fails if git gives no answer, or if nobody can say where the cards are.
+pub fn card_of(settings: &Settings, goal: &Goal) -> Result<FoundCard, String> {
+    fit_of(settings, goal, stored_card(settings, goal)?)
+}
+
+/// Fails if nobody can read it.
+fn stored_card(settings: &Settings, goal: &Goal) -> Result<Option<Card>, String> {
+    let cards = Cards::of(settings.given.as_ref())?;
+    cards.look(&CardPlace::of(settings)?.card(goal.id(), true, 0))
+}
+
+/// Fails if git gives no answer.
+fn fit_of(settings: &Settings, goal: &Goal, card: Option<Card>) -> Result<FoundCard, String> {
+    let Some(card) = card else {
+        return Ok(FoundCard::Missing);
+    };
+    if card.waiting_answer().is_some() {
+        return Ok(FoundCard::Answered);
+    }
+    // Then nobody has to ask git.
+    if card.fit(Some(goal), None, None) == Fit::Over {
+        return Ok(FoundCard::Missing);
+    }
+    let tip = commit_of_work(settings, goal)?;
+    let files = artifacts(settings, goal);
+    Ok(match card.fit(Some(goal), Some(&tip), Some(&files)) {
+        Fit::Now => FoundCard::Fits,
+        Fit::Changed => FoundCard::Changed,
+        Fit::Over => FoundCard::Missing,
+    })
+}
+
+/// What is missing of the card that the worker was asked for. Nothing else counts: what is uncommitted can be of the person,
+/// and the worker would commit it or take it back if it heard of that.
+fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
+    let gate = goal.step_name();
+    let card = match stored_card(settings, goal) {
+        Ok(card) => card,
+        // Waiting would not help, as it does with git.
+        Err(why) => return Some(vec![format!("the card cannot be read: {why}")]),
+    };
+    Some(match fit_of(settings, goal, card).ok()? {
+        FoundCard::Fits | FoundCard::Answered => Vec::new(),
+        FoundCard::Missing => vec![format!("there is no card for the gate {gate}")],
+        FoundCard::Changed => vec![format!(
+            "the card for the gate {gate} is about older work, so write it again"
+        )],
+    })
+}
+
 /// The completion conditions that are not met. `None` if git does not answer.
 fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String> {
+    if goal.writes_card() {
+        return Ok(unmet_card(settings, goal));
+    }
     let git = settings.git_for_questions();
     let artifacts = Requests {
         settings,

@@ -72,7 +72,7 @@ fn no_command_has_what_zsh_reads_in_another_way() {
 #[test]
 fn every_example_makes_a_queue_that_is_valid() {
     for (title, blocks) in examples() {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         let repo = stage.dir.join("repo");
         repository(&repo);
         let bin = stage.dir.join("bin");
