@@ -6,7 +6,7 @@ use pefleet_kernel::follow::{self, Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, one_line, waiting_for};
 use pefleet_kernel::waits::{Wait, in_words};
-use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
+use pefleet_kernel::{AtGate, ForPerson, ForWhat, Goal, Queue, Status, Time};
 
 use crate::drivers::Presence;
 use crate::facts;
@@ -146,17 +146,21 @@ fn note(
     turn: Option<&Turn>,
     now: Time,
 ) -> Option<String> {
-    if let Some(why) = why_parked(goal) {
+    let needs = goal.for_person();
+    let why = needs.as_ref().map(|needs| needs.why);
+    if let Some(why) = why_parked(goal, why) {
         return Some(why);
     }
     let limit = goal.usage_limit().map(|limit| limit.in_words(now));
     match goal.status() {
         Status::Launching | Status::Running { .. } if limit.is_some() => limit,
-        Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
-        Status::Gate { since, .. } => {
+        Status::Gate { .. } => {
+            let Some(AtGate { since, quick, .. }) = needs.and_then(|needs| needs.gate) else {
+                return Some("asking its conditions".into());
+            };
             let step = goal.cur_step();
             let lead = turn.and_then(|turn| turn.lead.clone());
-            let what = match goal.needs_quick_decision() {
+            let what = match quick {
                 true => QUICK_DECISION,
                 false => "review",
             };
@@ -219,7 +223,7 @@ fn note(
         Status::Waiting { .. } if !goal.pending_feedback().is_empty() => {
             Some("has feedback to address".into())
         }
-        Status::Running { .. } if goal.at_dialog().is_some() => dialog(goal, now),
+        Status::Running { .. } if why == Some(ForWhat::Dialog) => dialog(goal, now),
         Status::Running { .. } if long_quiet && !goal.get("command_wait").is_null() => {
             Some(waiting_for(&text(goal.get("command_wait"))))
         }
@@ -381,14 +385,16 @@ pub fn focus(queue: &Queue) -> Option<String> {
 pub fn quick(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
     let mut goals: Vec<(Option<Time>, &str)> = Vec::new();
     for goal in queue.goals() {
-        let Some((ForPerson::Gate, since)) = goal.for_person() else {
+        let needs = goal.for_person();
+        let needs = needs.filter(|needs| needs.why == ForWhat::Gate && needs.is_now());
+        let Some(gate) = needs.and_then(|needs| needs.gate) else {
             continue;
         };
         // Without a follower, or before its first answer, nobody else can have the next move.
         let is_yours =
             turn(settings, goal, now).is_none_or(|turn| ["you", "?"].contains(&turn.who));
-        if goal.needs_quick_decision() && !goal.has_errand() && is_yours {
-            goals.push((since, goal.id()));
+        if gate.quick && is_yours {
+            goals.push((gate.since, goal.id()));
         }
     }
     goals.sort_by_key(|(since, _)| *since);
@@ -415,9 +421,13 @@ fn dialog(goal: &Goal, now: Time) -> Option<String> {
 
 /// What a person has to know to decide about a goal at a gate, a parked one, or one whose watcher asks for them. It is
 /// NOTE without what the status of the goal says, and without the request to its worker. Asks no terminal.
-pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<String> {
-    let at_gate = matches!(goal.status(), Status::Gate { .. });
-    let mut notes: Vec<String> = match why_parked(goal) {
+pub fn for_a_person(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    needs: &ForPerson,
+) -> Option<String> {
+    let mut notes: Vec<String> = match why_parked(goal, Some(needs.why)) {
         Some(why) => return Some(why),
         None => [
             goal.look_again(),
@@ -426,7 +436,7 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
         ]
         .into_iter()
         .flatten()
-        .filter(|_| at_gate)
+        .filter(|_| needs.why == ForWhat::Gate)
         .collect(),
     };
     notes.extend(Some(goal.warned()).filter(|warned| !warned.is_empty()));
@@ -437,12 +447,9 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
     (!notes.is_empty()).then(|| notes.join("; "))
 }
 
-fn why_parked(goal: &Goal) -> Option<String> {
+fn why_parked(goal: &Goal, needs: Option<ForWhat>) -> Option<String> {
     let reason = goal.get("park_reason");
-    if matches!(goal.status(), Status::Park { .. })
-        && !goal.get("done_ready_at").is_null()
-        && !reason.is_null()
-    {
+    if needs == Some(ForWhat::Ready) && !reason.is_null() {
         return Some(format!(
             "meets its completion conditions (check, then accept or done). Parked because: {}",
             text(reason)

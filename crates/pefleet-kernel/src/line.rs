@@ -69,11 +69,12 @@ impl Goal {
         }
     }
 
-    fn has_stuck_check(&self) -> bool {
+    pub(crate) fn has_stuck_check(&self) -> bool {
         self.running_check().is_some_and(|check| check.stuck)
     }
 
-    /// Does nothing happen to the goal until a person acts?
+    /// Does nothing happen to the goal until a person acts? The order of goals depends on this. What people see is
+    /// `for_person`, which also has a worker at a dialog, who can go on by itself, and a gate whose errand has not ended.
     pub(crate) fn needs_a_person(&self) -> bool {
         let stopped = match self.status() {
             // Its conditions answer without a person.

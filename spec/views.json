@@ -1816,6 +1816,15 @@
         {"id": "parked", "prompt": "x", "status": "park", "park_reason": "why", "parked_at": 9300},
         {"id": "ready", "prompt": "x", "status": "park", "park_reason": "why", "parked_at": 9300, "done_ready_at": 9400},
         {"id": "unknown", "prompt": "x", "status": "park", "park_reason": "why"},
+        {
+          "id": "quick", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "quick_decision": true}]
+        },
+        {
+          "id": "card-asks", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100, "dialog_since": 9950,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}],
+          "errand": {"kind": "card", "key": "k", "watcher": "pefleet", "text": "write it", "at": 9200, "sent_at": 9201}
+        },
         {"id": "done", "prompt": "x", "status": "done", "done_at": 9000},
         {
           "id": "done-asks", "prompt": "x", "status": "done", "done_at": 9000, "dialog_since": 9950,
@@ -1825,16 +1834,82 @@
     },
     "for_person": {
       "works": null,
-      "asks": ["dialog", 9950],
-      "gate": ["gate", 9100],
-      "errand": ["gate", 9100],
-      "errand-asks": ["dialog", 9950],
+      "asks": {"why": "dialog", "since": 9950, "gate": null, "errand": null},
+      "gate": {"why": "gate", "since": 9100, "gate": {"name": "look", "since": 9100, "quick": false}, "errand": null},
+      "errand": {"why": "gate", "since": 9100, "gate": {"name": "look", "since": 9100, "quick": false}, "errand": "repair"},
+      "errand-asks": {"why": "dialog", "since": 9950, "gate": {"name": "look", "since": 9100, "quick": false}, "errand": "repair"},
       "conditions": null,
-      "parked": ["park", 9300],
-      "ready": ["ready", 9300],
-      "unknown": ["park", null],
+      "parked": {"why": "park", "since": 9300, "gate": null, "errand": null},
+      "ready": {"why": "ready", "since": 9300, "gate": null, "errand": null},
+      "unknown": {"why": "park", "since": null, "gate": null, "errand": null},
+      "quick": {"why": "gate", "since": 9100, "gate": {"name": "look", "since": 9100, "quick": true}, "errand": null},
+      "card-asks": {"why": "dialog", "since": 9950, "gate": {"name": "look", "since": 9100, "quick": false}, "errand": "card"},
       "done": null,
-      "done-asks": ["dialog", 9950]
+      "done-asks": {"why": "dialog", "since": 9950, "gate": null, "errand": "repair"}
+    }
+  },
+  {
+    "name": "what only a person can do: the note of a watcher counts as long as it looks after the goal, and a check that does not end comes last",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "watched", "prompt": "x", "status": "done", "step": 1, "done_at": 9000, "workdir": "/w", "watching": {"w/x": {"note": "look"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        },
+        {
+          "id": "repairs", "prompt": "x", "status": "done", "step": 1, "done_at": 9000, "workdir": "/w", "watching": {"w/x": {"note": "look"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 9200, "sent_at": 9201}
+        },
+        {
+          "id": "cleaned", "prompt": "x", "status": "done", "step": 1, "done_at": 9000, "watching": {"w/x": {"note": "look"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        },
+        {
+          "id": "all-well", "prompt": "x", "status": "done", "step": 1, "done_at": 9000, "workdir": "/w", "watching": {},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        },
+        {
+          "id": "watched-stuck", "prompt": "x", "status": "done", "step": 1, "done_at": 9000, "workdir": "/w", "watching": {"w/x": {"note": "look"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r1", "token": "t1", "stuck": true}
+        },
+        {
+          "id": "done-stuck", "prompt": "x", "status": "done", "done_at": 9000,
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r2", "token": "t1", "stuck": true}
+        },
+        {
+          "id": "works-stuck", "prompt": "x", "status": "running", "started_at": 9000, "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r3", "token": "t1", "stuck": true}
+        },
+        {
+          "id": "checks", "prompt": "x", "status": "running", "started_at": 9000, "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r4", "token": "t1"}
+        },
+        {
+          "id": "parked-stuck", "prompt": "x", "status": "park", "park_reason": "why", "parked_at": 9300, "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r5", "token": "t1", "stuck": true}
+        },
+        {
+          "id": "conditions-stuck", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "approve_if": ["c/a"]}],
+          "conditions": {"gate": "look", "since": 9100, "state": "due"},
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r6", "token": "t1", "stuck": true}
+        }
+      ]
+    },
+    "for_person": {
+      "watched": {"why": "watch", "since": null, "gate": null, "errand": null},
+      "repairs": {"why": "watch", "since": null, "gate": null, "errand": "repair"},
+      "cleaned": null,
+      "all-well": null,
+      "watched-stuck": {"why": "watch", "since": null, "gate": null, "errand": null},
+      "done-stuck": {"why": "check", "since": null, "gate": null, "errand": null},
+      "works-stuck": {"why": "check", "since": null, "gate": null, "errand": null},
+      "checks": null,
+      "parked-stuck": {"why": "park", "since": 9300, "gate": null, "errand": null},
+      "conditions-stuck": {"why": "check", "since": null, "gate": null, "errand": null}
     }
   },
   {
@@ -2282,7 +2357,7 @@
       ]
     },
     "claimable": ["b"],
-    "for_person": {"a": ["gate", 1000]}
+    "for_person": {"a": {"why": "gate", "since": 1000, "gate": {"name": "look", "since": 1000, "quick": false}, "errand": "card"}}
   },
   {
     "name": "an errand for a card changes nothing about who has the next move",

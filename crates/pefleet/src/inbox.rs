@@ -19,13 +19,13 @@ use pefleet_kernel::cards::{self, Answer, Card, Fit, Kind, Stop};
 use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::fmt_secs;
-use pefleet_kernel::{Goal, Queue, Status, Time};
+use pefleet_kernel::{Goal, OnErrand, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::cards::{Cards, counts, id};
 use crate::engine::now;
 use crate::settings::Settings;
-use crate::state::{QueueFile, commands, diff, need, needs_person, next_move};
+use crate::state::{QueueFile, commands, diff, in_words, next_move};
 use crate::verdicts::{At, Fate, Files, Own};
 use crate::{daemon, facts, files, stop};
 
@@ -350,13 +350,12 @@ fn of_queue(
     for goal in queue.goals() {
         let id = goal.id();
         let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
-        let needs = match elsewhere {
-            // Also during an errand, so that nothing is missing in the count
-            Some(_) => need(settings, queue, goal),
-            // The person still has to decide, and sees that the card is on its way.
-            None if goal.writes_card() => need(settings, queue, goal),
-            None => needs_person(settings, queue, goal),
-        };
+        let needs = goal.for_person().filter(|needs| {
+            // If somebody else has the next move, also during an errand, so that nothing is missing in the count. During one
+            // for the card, the person still has to decide, and sees that it is on its way.
+            needs.is_now() || elsewhere.is_some() || needs.errand == Some(OnErrand::Card)
+        });
+        let needs = needs.map(|needs| in_words(settings, queue, goal, &needs));
         // Also while a yes or no waits to be applied, so that the person can take it back
         let needs = needs.or_else(|| gates.still_answered(goal));
         let Some(needs) = needs else {
