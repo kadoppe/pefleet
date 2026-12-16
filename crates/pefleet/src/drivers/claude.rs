@@ -20,9 +20,10 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::program::{End, Program};
+use super::reports;
 use super::{
     Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Permit,
     Probe, Request, Running, Said, last_words, not_found, version_in,
@@ -78,6 +79,13 @@ fn is_literal(path: &str) -> bool {
     !path.contains(['*', '?', '[', ']', '{', '}', '!', '\\'])
         && !path.contains(char::is_control)
         && !after.contains([' ', ','])
+}
+
+/// Claude Code proposes the next request in its empty input line. A person can take that for the text of somebody, and so
+/// can Orca. The documentation says that this variable goes before the setting `promptSuggestionEnabled`, and that `env`
+/// in these settings goes before the variables of the shell and the settings of the person.
+fn no_suggestions() -> Value {
+    json!({"env": {"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}})
 }
 
 fn asker(id: &str) -> Option<String> {
@@ -167,15 +175,20 @@ impl Harness for ClaudeCode {
 
     /// `--allowedTools` adds to the settings of the person and to the same option in their arguments, and what they deny
     /// stays denied (tried with 2.1.347). It is one word with a `=`, because without that it would take the words after it.
+    ///
+    /// Nobody promises what a second `--settings` does to the first, so there are none if the person has their own.
     fn launch(&self, own_args: Option<&str>, allowed: &[Permit]) -> LaunchSpec {
-        let words = self.args.split_whitespace();
         let own = own_args.unwrap_or_default().split_whitespace();
+        let words = self.args.split_whitespace().chain(own);
+        let words: Vec<String> = words.map(String::from).collect();
+        let settings = self.is_claude() && !reports::has_settings(&words);
         let allowed = allowed.iter().filter(|_| self.is_claude());
         let allowed = allowed.filter_map(rule);
         let allowed = allowed.map(|rule| format!("--allowedTools={rule}"));
         LaunchSpec {
             kind: self.kind.clone(),
-            args: words.chain(own).map(String::from).chain(allowed).collect(),
+            args: words.into_iter().chain(allowed).collect(),
+            settings: settings.then(no_suggestions),
         }
     }
 

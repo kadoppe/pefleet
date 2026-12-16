@@ -229,7 +229,8 @@ impl Terminal for Rex {
         let dir = opening.dir.to_string_lossy();
         let mut args = vec!["new", opening.label, "--cwd", &dir, "--keep-open", "--json"];
         args.extend(["--", &opening.launch.kind]);
-        args.extend(opening.launch.args.iter().map(String::as_str));
+        let own = opening.launch.all_args();
+        args.extend(own.iter().map(String::as_str));
         let (end, out) = self.program.limited(&args, &self.limits.change());
         let answer = json(&out, "/initial_windows/0/block_ids/0");
         let pane =

@@ -62,7 +62,20 @@ pub struct Worker<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub kind: String,
+    /// Without `settings`
     pub args: Vec<String>,
+    /// What the agent gets with `--settings`, a JSON object. It takes this option only once, so a terminal that has
+    /// settings of its own for the agent puts these into them. `None` if there must be none.
+    pub settings: Option<serde_json::Value>,
+}
+
+impl LaunchSpec {
+    /// All arguments, for a terminal that has no settings of its own for the agent
+    pub fn all_args(&self) -> Vec<String> {
+        let settings = self.settings.iter();
+        let settings = settings.map(|settings| format!("--settings={settings}"));
+        self.args.iter().cloned().chain(settings).collect()
+    }
 }
 
 /// What a worker may do without asking a person, on top of what that person allows
@@ -713,6 +726,7 @@ pub trait Harness: Send + Sync {
 
     /// The arguments of the setting, and after them those of the goal, so that these win. What is `allowed` comes
     /// last. It is left out for an agent about which nothing is known, and if the agent would take it for something else.
+    /// An agent about which nothing is known gets no settings either.
     fn launch(&self, own_args: Option<&str>, allowed: &[Permit]) -> LaunchSpec;
 
     /// The program of the agent as it is now. `None` if it cannot be found.

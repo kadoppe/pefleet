@@ -621,6 +621,8 @@ You have read all that is posted, except for these fixed parts: `Answered by an 
 - **The worker is busy, or gone** without `PEFLEET_ERRAND_NEW_WORKER=1`. No watcher runs then, so no reply is posted either.
 - **The pull request is merged or closed, or the goal is done.** The cards are closed, and nothing more is done.
 
+If the gate also has [`github/ask-again`](EXTENSIONS.md#asking-for-another-review), that watcher leaves out whoever has comments here that are not dealt with.
+
 After a change, the card for the gate is about older work, and `inbox` says so. `pefleet card --ask ID` gets a new one.
 
 Trouble is in NOTE in `list`, and you are notified of it only once until it is over. What was done and what was not is on the closed cards. `pefleet extension run github/comments --goal ID --watch --for-real` shows what the watcher answers now, and it does whatever is due. The worker uses your login, so nothing but its instructions keeps it from posting by itself. We have not tried this on GitHub Enterprise. All of this [can still change](STABILITY.md#not-yet).

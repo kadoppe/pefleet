@@ -58,6 +58,7 @@ fn start_in(t: &dyn Terminal, dir: &Path, old: &Place) -> (Result<Place, String>
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec!["--model".into(), "opus".into()],
+        settings: None,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -79,6 +80,7 @@ fn start_again(
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec![],
+        settings: None,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -848,6 +850,49 @@ fn herdr_that_refuses_to_type_is_believed() {
     }
 }
 
+/// The agent takes `--settings` once. In tmux and Orca, that is the file with the hooks.
+#[test]
+fn the_agent_gets_the_settings_of_its_launch() {
+    let settings = json!({"env": {"A": "b c"}});
+    let spec = LaunchSpec {
+        kind: "claude".into(),
+        args: vec!["--model".into(), "opus".into()],
+        settings: Some(settings.clone()),
+    };
+    for kind in [Kind::Herdr, Kind::Rex, Kind::Tmux, Kind::Orca] {
+        let stage = Stage::new();
+        let opening = Opening {
+            label: "pefleet:a",
+            dir: &stage.dir,
+            old: at(&NOWHERE),
+            launch: &spec,
+        };
+        let t = terminal(kind, &stage);
+        launch(&*t, &opening, None, &pace(), &mut |_| {}).unwrap();
+        let (log, is_word) = match kind {
+            Kind::Herdr => ("calls.log", true),
+            Kind::Rex => ("rex-calls.log", true),
+            Kind::Tmux => ("tmux-calls.log", false),
+            Kind::Orca => ("orca-calls.log", false),
+        };
+        let calls = read(&stage.stub.join(log));
+        assert!(calls.contains("--model opus"), "{calls}");
+        let word = format!("--model opus --settings={settings}");
+        assert_eq!(calls.contains(&word), is_word, "{calls}");
+        if is_word {
+            continue;
+        }
+        assert!(!calls.contains("--settings="), "{calls}");
+        let launches = fs::read_dir(stage.home().join("workers/a")).unwrap();
+        let launches: Vec<_> = launches.map(|launch| launch.unwrap().path()).collect();
+        assert_eq!(launches.len(), 1, "{launches:?}");
+        let file = read(&launches[0].join("settings.json"));
+        let file: serde_json::Value = serde_json::from_str(&file).unwrap();
+        assert_eq!(file["env"], settings["env"]);
+        assert!(file["hooks"]["Stop"].is_array(), "{file}");
+    }
+}
+
 #[test]
 fn herdr_that_cannot_list_the_worktree_does_no_harm() {
     let stage = Stage::new();
@@ -855,6 +900,7 @@ fn herdr_that_cannot_list_the_worktree_does_no_harm() {
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec![],
+        settings: None,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -904,6 +950,7 @@ fn herdr_agent(stage: &Stage) -> Place {
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec![],
+        settings: None,
     };
     let old = Worker {
         name: "helper",
@@ -1340,6 +1387,7 @@ fn tmux_runs_only_claude_code_without_settings_of_its_own() {
         tmux.refuses(&LaunchSpec {
             kind: kind.into(),
             args,
+            settings: None,
         })
     };
     assert_eq!(refuses("/opt/claude", &["--model", "opus"]), None);
@@ -1615,6 +1663,7 @@ fn tmux_gets_every_argument_as_it_is() {
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: vec!["one;".into(), "a;b".into()],
+        settings: None,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -1690,6 +1739,7 @@ fn open_in_orca(orca: &Orca, dir: &Path, args: &[&str]) -> Result<Place, String>
     let spec = LaunchSpec {
         kind: "claude".into(),
         args: args.iter().map(|arg| arg.to_string()).collect(),
+        settings: None,
     };
     orca.open(&Opening {
         label: "pefleet:a",
@@ -1725,7 +1775,7 @@ fn orca_line_means_the_same_in_every_shell() {
     // The same line with an agent that tells what it got
     let said = stage.dir.join("said");
     let tells = format!(
-        "#!/bin/bash\nprintf '%s|' \"$CLAUDE_CONFIG_DIR\" \"${{TMUX-none}}\" \"${{PEFLEET_HOME-none}}\" \"$CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION\" \"${{@:3}}\" > '{}'",
+        "#!/bin/bash\nprintf '%s|' \"$CLAUDE_CONFIG_DIR\" \"${{TMUX-none}}\" \"${{PEFLEET_HOME-none}}\" \"${{@:3}}\" > '{}'",
         said.display()
     );
     script(&stage.dir.join("tells"), &tells);
@@ -1758,7 +1808,7 @@ fn orca_line_means_the_same_in_every_shell() {
             continue;
         };
         shells += 1;
-        let expected = "/my own ~|none|none|false|--model|a b|!x $(y) ; #z & \"q\"|-é|";
+        let expected = "/my own ~|none|none|--model|a b|!x $(y) ; #z & \"q\"|-é|";
         assert_eq!(read(&said), expected, "{shell}: {text}");
         assert_eq!(output.stdout, b"", "{shell} has to end: {text}");
         fs::remove_file(&said).unwrap();
@@ -1794,6 +1844,7 @@ fn orca_runs_only_claude_code_without_settings_of_its_own() {
         orca.refuses(&LaunchSpec {
             kind: kind.into(),
             args,
+            settings: None,
         })
     };
     assert_eq!(refuses("/opt/claude", &["--model", "opus"]), None);

@@ -7,7 +7,8 @@
 //!
 //! Every start of an agent has a directory of its own, `workers/<goal>/<launch>/` in `PEFLEET_HOME`:
 //!
-//! - `settings.json` registers the hooks. The agent gets it with `--settings`, in addition to the user's own.
+//! - `settings.json` registers the hooks, and has the settings of the [`LaunchSpec`]. The agent gets it with
+//!   `--settings`, in addition to the user's own.
 //! - `events.jsonl` has one line for each event.
 //! - `agent.json` says how to ask for the list.
 
@@ -69,10 +70,15 @@ pub fn unsuitable(launch: &LaunchSpec) -> Option<String> {
             "need Claude Code (PEFLEET_AGENT_KIND=claude), not {kind}. Use another terminal for other agents"
         ));
     }
-    let own = |arg: &String| arg == "--settings" || arg.starts_with("--settings=");
-    launch.args.iter().any(own).then(|| {
+    has_settings(&launch.args).then(|| {
         "cannot have --settings in their arguments, because pefleet uses it for its hooks".into()
     })
+}
+
+/// Does a person give the agent settings with its arguments?
+pub(super) fn has_settings(args: &[String]) -> bool {
+    let is = |arg: &String| arg == "--settings" || arg.starts_with("--settings=");
+    args.iter().any(is)
 }
 
 /// Does this variable describe the session in which pefleet itself runs? Outside of a session such variables are
@@ -207,7 +213,8 @@ impl Reports {
     }
 
     /// Find the agent, and make the directory for a new start of it.
-    pub fn prepare(&self, goal: &str, kind: &str) -> Result<(PathBuf, Launch), StartError> {
+    pub fn prepare(&self, goal: &str, spec: &LaunchSpec) -> Result<(PathBuf, Launch), StartError> {
+        let kind = &spec.kind;
         let agent = self.search(kind).ok_or_else(|| StartError::Ended {
             why: format!("cannot find the agent in PATH: {kind}"),
             at_once: false,
@@ -230,12 +237,21 @@ impl Reports {
         };
         let launch = Launch { dir };
         self.check_version(&agent, &launch.dir)
-            .and_then(|()| Ok(self.write_files(&launch, &agent).map_err(failed)?))
+            .and_then(|()| {
+                Ok(self
+                    .write_files(&launch, &agent, spec.settings.as_ref())
+                    .map_err(failed)?)
+            })
             .inspect_err(|_| launch.remove())?;
         Ok((agent, launch))
     }
 
-    fn write_files(&self, launch: &Launch, agent: &Path) -> std::io::Result<()> {
+    fn write_files(
+        &self,
+        launch: &Launch,
+        agent: &Path,
+        settings: Option<&Value>,
+    ) -> std::io::Result<()> {
         let hook = json!({
             "type": "command",
             "command": self.pefleet.to_string_lossy(),
@@ -245,7 +261,8 @@ impl Reports {
         let hooks = HOOKS
             .iter()
             .map(|&event| (event.to_string(), json!([{"hooks": [hook]}])));
-        let settings = json!({"hooks": Map::from_iter(hooks)});
+        let mut settings = settings.cloned().unwrap_or_else(|| json!({}));
+        settings["hooks"] = Map::from_iter(hooks).into();
         let path = |path: &OsStr| path.to_string_lossy().into_owned();
         let about = json!({
             "program": path(agent.as_os_str()),

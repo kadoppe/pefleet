@@ -355,9 +355,10 @@ impl Terminal for Herdr {
         let pane = worker.place.pane().unwrap_or_default();
         let mut args = vec!["agent", "start", worker.name, "--kind", &launch.kind];
         args.extend(["--pane", pane]);
-        if !launch.args.is_empty() {
+        let own = launch.all_args();
+        if !own.is_empty() {
             args.push("--");
-            args.extend(launch.args.iter().map(String::as_str));
+            args.extend(own.iter().map(String::as_str));
         }
         let (end, out) = self.program.limited(&args, &self.limits.change());
         if end == End::Exited(0) {
