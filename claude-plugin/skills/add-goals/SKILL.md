@@ -83,7 +83,7 @@ Look in `STATE/pipelines` first. What the person has put there was made for this
 - **How does it begin?** With a design, if there are several good ways or a mistake is hard to take back. Otherwise with the implementation.
 - **Where does it end?** In a pull request or on the local branch. Take what this repository does.
 
-A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
+A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. If `pefleet help` lists `--nothing-open`, the pipelines that begin with `full-` stop before the code only if the worker has a question, and nobody sees the design otherwise. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
 
 **For reviewing a pull request of somebody else,** there is a pipeline to copy, in "Reviewing a pull request of somebody else" in the documentation, if their version has that. It is only for people whom the person trusts.
 
