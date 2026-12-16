@@ -350,8 +350,10 @@ impl Requests<'_> {
                 };
                 match repo.hear_current_branch() {
                     Ok(Some(current)) if current == branch => {
-                        let mut others = files::other_branches(self.settings, goal);
-                        others.retain(|other| repo.has_branch(other));
+                        let others = goal.other_branches();
+                        let others: Vec<_> = others
+                            .filter(|other| other != branch && repo.has_branch(other))
+                            .collect();
                         if !others.is_empty() {
                             rule += &format!(
                                 " This goal has also worked on other branches: {}. The worktree is back on {branch}, which may lack some of that work.",

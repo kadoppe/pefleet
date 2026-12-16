@@ -36,7 +36,8 @@
 | `continue <id> [text]` | Resume a parked goal, or let one that waits for the end of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) try again now. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
-| `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
+| `focus [THEME,THEME... \| --off]` | Let the goals of these themes go first, in this order, or of none. The list takes the place of the old one. Without it, show what is in focus, and the other themes. Only for a person to decide. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
+| `change <id> [options]` | Change what a goal waits for, its prompt, its theme, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id> [--keep]` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted, the place of its worker is closed, and its worktree is removed if [nothing is only there](WORKTREES.md#removing-a-goal). The branch stays. `--keep` leaves the worker and the worktree as they are. Also deletes the directory of a goal that has left the queue |
@@ -71,6 +72,7 @@ Options of `add`:
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
+| `--theme NAME` | What the goal is about. Goals of a theme in focus go first. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
 | `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
@@ -124,7 +126,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 ## queue.json
 
-To change what a goal waits for, its prompt, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
+To change what a goal waits for, its prompt, its theme, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
 
 **The form of this file belongs to the version that you use,** and [can change with any other](STABILITY.md#never). Programs should read [`state`](REPORTS.md#the-whole-queue-for-other-programs) or [`gates`](GATES.md#gate-verdicts-from-other-tools) instead.
 
@@ -138,6 +140,7 @@ To change what a goal waits for, its prompt, its steps or its place, use [`chang
 | `base` | Ref the branch starts from |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
 | `agent_args` | Extra arguments for the agent of this goal, separated by spaces |
+| `theme` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal. Absent if it has none |
 | `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |
 | `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
@@ -193,6 +196,7 @@ Beside `goals`, there are seven more keys of pefleet:
 - `disk` says why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left: the `path` that is on that disk, the `limit` in bytes, and since when (`since`). `told_at` is when you were last notified. It is there alone once there is enough room.
 - `usage_limit` says in `told` when you were last notified of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit), and of which end, for each kind of agent. Whether a limit holds is not in there, but follows from the goals.
 - `follow` says when the [follower](OPERATING.md#who-has-the-next-move) was last asked (`at`), and why it was broken the last time (`broken`), if it was.
+- `focus` is an array with the [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first. It is absent if there is none.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
 
 ## Where the state is
@@ -278,6 +282,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](GATES.md#gates-that-open-by-themselves). With `0`, every gate waits for a person, also with `PEFLEET_FOLLOW_APPROVES=1` |
 | `PEFLEET_TRACKER` | empty | The program that asks about [issues](ISSUES.md#switching-it-on), such as `tracker/github`. Empty means that there are none. The settings of that program are on the same page |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people [whose issues count](ISSUES.md#whose-text-counts), separated by blanks. Empty means nobody |
+| `PEFLEET_ISSUE_CHECK` | `issue/form` | The program that says [what an issue lacks](ISSUES.md#what-an-issue-should-say) when a goal is made from it with `--from`. `0` switches it off. A project cannot set this, but can [replace the program](ISSUES.md#a-check-of-your-own) |
 | `PEFLEET_FOLLOW` | empty | The program that says [who has the next move](OPERATING.md#who-has-the-next-move) at the gates, such as `follow/github`. Empty means that nobody asks. A project cannot set it |
 | `PEFLEET_FOLLOW_APPROVES` | `0` | Open a gate [once the follower says that everything is merged](OPERATING.md#gates-that-open-after-the-merge). Does nothing without `PEFLEET_FOLLOW`. A project cannot set it |
 | `PEFLEET_GITHUB_MERGE_BOTS`, `PEFLEET_GITHUB_MERGE_METHOD`, `PEFLEET_GITHUB_MERGE_UNCHECKED` | empty, empty, `0` | What has to be true before a pull request [is merged](OPERATING.md#merging-what-you-have-allowed) with `github/merge`. A project cannot set them |

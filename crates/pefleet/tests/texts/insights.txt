@@ -171,6 +171,24 @@ CARDS                                   BEFORE  AFTER       DIFFERENCE
 gates without a card, per goal done     -       10m00s (3)  -
 
 (N) is the number of goals that waited, of visits that ended, of answers, or of gates without a card. - is not known, or there is nothing to divide by.
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:50
+Cannot tell what to change: 3 of at least 5 goals came to another step or state. Try a longer time with --since
+40m00s, 3 goals done after `look`
+The history begins at 2026-12-12 20:10:00
+
+No goal under way waited for anything
+
+SLOTS   all taken 0% of the time (limit 7): nobody worked
+PERSON  1h30m at gates, 0s parked. No goal under way waited for what parked goals held
+        30m00s of the time at gates was for quick decisions (1 goal)
+        30m00s  r1 at the gate look
+        30m00s  r2 at the gate look
+        30m00s  trial at the gate look, a quick decision
+CARDS   3 gates waited 1h30m without a card, 30m00s at most
+
+THEME     GOALS  DONE  WORK  WAITED  PERSON
+docs      2      2     0s    0s      1h00m
+no theme  1      1     0s    0s      30m00s
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:59
 Cannot tell what to change: for 11% of the time of goals under way, nobody knows where they were
 49m00s, no goal done

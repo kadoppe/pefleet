@@ -2,7 +2,7 @@
 //!
 //! The stand-ins are described in `tests/fake-herdr`, which also plays the workers of the other terminals. Helpers
 //! that can fail have `track_caller`, so that a failure names the line of the test.
-#![allow(dead_code)] // tests that are still to come need some of it
+#![allow(dead_code, reason = "tests that are still to come need some of it")]
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};

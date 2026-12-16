@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use common::{Outcome, Stage, put, run};
+use common::{Outcome, Stage, put, read, run, write};
 use serde_json::{Value, json};
 
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.\n";
@@ -119,4 +119,62 @@ fn a_goal_at_a_dialog_waits_for_a_person() {
     assert_eq!(first.out, format!("{}\n{}\n", event("a"), event("b")));
     let second = wait(&stage, &[]);
     assert!(second.out.contains("a (dialog for "), "{}", second.out);
+}
+
+/// `wait.json` says which pefleet has written it. Up to 0.13.0, it did not.
+#[test]
+fn the_first_call_after_an_update_says_how_to_update_the_skills() {
+    let ours = env!("CARGO_PKG_VERSION");
+    let stage = Stage::new();
+    let gate = json!([{"id": "a", "type": "gate"}]);
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "gate", "gate_since": 5, "steps": gate}]),
+    );
+    // A queue that nobody has waited for was not updated.
+    let first = wait(&stage, &[]);
+    assert!(!first.out.contains("updated"), "{}", first.out);
+
+    let file = stage.home().join("wait.json");
+    let log = stage.home().join("pefleet.log");
+    let by = |version: Option<&str>| {
+        let mut position: Value = serde_json::from_str(&read(&file)).unwrap();
+        assert_eq!(position["version"], ours);
+        match version {
+            Some(version) => position["version"] = json!(version),
+            None => drop(position.as_object_mut().unwrap().remove("version")),
+        }
+        write(&file, &position.to_string());
+    };
+    for (version, said) in [
+        (Some("0.1.2"), "was 0.1.2 at"),
+        // Also back to an older one
+        (Some("99.0.0"), "was 99.0.0 at"),
+        (None, "was an older version at"),
+    ] {
+        by(version);
+        // It comes before other news. And another log is no update, so it is not told twice.
+        write(&log, &format!("2026-12-13 10:00:00 DONE {}\n", said.len()));
+        let told = wait(&stage, &["--json"]).out.replace(":NOW", ":0");
+        let events: Vec<Value> = told
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let kinds: Vec<_> = events.iter().map(|event| &event["event"]).collect();
+        assert_eq!(kinds, ["updated", "done"], "{told}");
+        assert_eq!(events[0]["goal"], Value::Null);
+        let text = events[0]["text"].as_str().unwrap();
+        for part in [
+            &format!("pefleet is {ours} now, and {said} the last call"),
+            "`claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`",
+            "/reload-plugins",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(!text.contains("daemon"), "none is running: {text}");
+        write(&log, "2026-12-13 10:00:00 INFO another log\n");
+        let next = wait(&stage, &[]).out;
+        assert!(next.contains("timeout"), "{next}");
+        assert!(!next.contains("updated"), "{next}");
+    }
 }

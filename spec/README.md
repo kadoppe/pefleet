@@ -36,6 +36,7 @@ Every file except `states.json`, `views.json`, `problems.json`, `insights.json`,
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions and followers there, in `opened`, with the ID and the `repo` of the goal |
+| `top_unset` | The keys beside `goals` that are gone afterwards |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
 | `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
@@ -70,6 +71,8 @@ the record goes away, and the log says so. Nothing else happens.
 `launch_failed` says with `may_pass` whether the same start can work in a moment. Then the goal stays as it is and gets `failed_start`, with the `token` that it had, `why`, and `again_at`, when `start` launches it again. That takes `again_at` away, and the next failure is the last one. As long as `again_at` is there, nobody is at the launch. `launch.json` has the cases about it.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
+`focus` is about no goal. It carries `themes`, the names of those whose goals go first, and the key `focus` of the queue keeps them. `themes.json` has the cases about it, and about the key `theme` of a goal. How the line looks with a focus is in `views.json`.
 
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
 
@@ -177,6 +180,7 @@ and at least one of these:
 | `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step with its placeholders replaced |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
+| `themes` | The themes that the focus or a goal names, with what their open goals are doing: those in focus first, with their `place` there, and those without a theme last. |
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. [docs/REPORTS.md](../docs/REPORTS.md#where-the-time-goes) explains the keys |

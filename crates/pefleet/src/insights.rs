@@ -79,6 +79,7 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     lines.extend(longest(found));
     lines.extend(cards(found));
     lines.extend(again(found));
+    lines.extend(themes(found));
     let (not_now, to_try): (Vec<&Suggestion>, Vec<&Suggestion>) = found
         .suggestions
         .iter()
@@ -298,6 +299,28 @@ fn longest(found: &Insights) -> Vec<String> {
         .lines()
         .map(|line| format!("        {line}"))
         .collect()
+}
+
+/// The table of the themes, if there are any
+fn themes(found: &Insights) -> Vec<String> {
+    if found.themes.is_empty() {
+        return Vec::new();
+    }
+    let head = ["THEME", "GOALS", "DONE", "WORK", "WAITED", "PERSON"];
+    let rows = found.themes.iter().map(|sums| {
+        let secs = [sums.working_secs, sums.waited_secs, sums.person_secs];
+        let [work, waited, person] = secs.map(fmt_secs);
+        let theme = sums.theme.as_deref().unwrap_or("no theme");
+        let (goals, done) = (sums.goals.to_string(), sums.done.to_string());
+        vec![theme.into(), goals, done, work, waited, person]
+    });
+    let rows: Vec<Vec<String>> = [head.map(String::from).to_vec()]
+        .into_iter()
+        .chain(rows)
+        .collect();
+    let table = align(&rows);
+    let lines = table.lines().map(String::from);
+    [String::new()].into_iter().chain(lines).collect()
 }
 
 /// How long decisions waited, as far as the cards say. Nothing if there was nothing to write a card about

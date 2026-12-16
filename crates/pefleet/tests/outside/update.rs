@@ -1,5 +1,6 @@
 //! An update from an older release, with its real program. `PEFLEET_BEFORE` is the path of that one, and without it, these
-//! tests pass without testing anything. CI names the newest release.
+//! tests pass without testing anything. CI names the newest release, and 0.10.0 for people
+//! who skip versions. So before `update()`, a test can use only what 0.10.0 has.
 //!
 //! The older program meets the stand-ins of today. `tests/upgrade.rs` has a queue of
 //! `pefleet.sh`, from before 0.4.0.

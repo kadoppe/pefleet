@@ -40,7 +40,7 @@ fn goal(id: &str, status: &str, step: usize, place: Option<(&str, i64)>, more: V
 }
 
 fn object(settings: &Settings, goals: &Value, past: &Past, ask: &Ask) -> Value {
-    let queue = Queue::from_json(json!({"goals": goals})).unwrap();
+    let queue = Queue::from_json(json!({"focus": ["fixes", "inbox"], "goals": goals})).unwrap();
     let sessions = &mut Sessions::default();
     state::object(settings, Ok(&queue), past, Some(42), sessions, NOW, ask)
 }
@@ -165,14 +165,14 @@ fn scene(stage: &Stage) -> (Value, Past) {
             "waiting",
             3,
             Some(("waiting", DAY + 9100)),
-            json!({})
+            json!({"theme": "inbox"})
         ),
         goal(
             "after",
             "pending",
             0,
             None,
-            json!({"after": ["stopped", "next@land"], "passed": 3})
+            json!({"after": ["stopped", "next@land"], "passed": 3, "theme": "docs"})
         ),
     ]);
     let lines = [

@@ -2,7 +2,7 @@
 //!
 //! Tests run as threads of one process, so nothing is set in the environment of that process. What a
 //! program needs comes with its `Program`.
-#![allow(dead_code)] // each test file uses only a part
+#![allow(dead_code, reason = "each test file uses only a part")]
 
 pub mod pty;
 

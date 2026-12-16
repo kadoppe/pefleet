@@ -582,3 +582,16 @@ fn a_goal_with_a_key_that_nobody_knows_goes_on() {
         assert_eq!(s.status("a"), "done");
     });
 }
+
+#[test]
+fn a_goal_of_a_theme_in_focus_starts_before_one_that_was_added_earlier() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_MAX_PARALLEL", "1");
+        s.run("focus inbox");
+        s.run("add a A");
+        s.run("add b B --theme inbox");
+        s.run("tick");
+        assert_eq!((&*s.status("a"), &*s.status("b")), ("pending", "running"));
+        assert_eq!((s.prompts("a"), s.prompts("b")), (0, 1));
+    });
+}
