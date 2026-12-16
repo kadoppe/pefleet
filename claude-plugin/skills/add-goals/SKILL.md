@@ -43,6 +43,15 @@ One goal is one result that a person can look at and accept or refuse by itself.
 
 `after` is not for importance: a goal that waits for no reason makes everything slower. A few conflicting lines are no reason either, and `resources` do not prevent conflicts: the second goal still starts without the work of the first.
 
+If `pefleet help` lists `focus`:
+
+**Give each goal the theme that its subject belongs to,** with `--theme`. `pefleet focus` shows the themes that there are. Take one of them if it fits. Make up a new one only if several goals will share it, and leave it out if none fits. A theme says what a goal is about, not how important it is: never choose one because it is in focus.
+
+If the person says that something has to come first, ask whether they mean this goal or everything of this kind:
+
+- **This goal:** use `--first`. If the answer says that others go first all the same because of the focus, tell the person, and change neither the theme nor the focus for that by yourself.
+- **Everything of this kind:** propose a focus, and set it only after a yes.
+
 ## 4. Choose a pipeline
 
 Look in `STATE/pipelines` first. What the person has put there was made for this project. For the others, see "Shipped pipelines and checks" in the documentation, and ask two questions:
@@ -95,7 +104,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
 ## 7. Show them, then add them
 
-1. **Show the goals before you add any:** for each the ID, the result in one line, the pipeline, what it waits for, how it is checked, and what you assumed. Offer the whole briefs. If a daemon is running, a goal can start as soon as it is added, so this is the moment for corrections.
+1. **Show the goals before you add any:** for each the ID, the result in one line, the pipeline, what it waits for, how it is checked, and what you assumed. Offer the whole briefs. If a daemon is running, a goal can start as soon as it is added, so this is the moment for corrections. If `pefleet help` lists `focus`, also say the theme of each goal, and which goals will wait behind the focus.
 2. If the person has asked for no questions, add what is clear. Leave out what contradicts a decision, and report both.
 3. Add them, the ones that others wait for first. Write each brief to a file in the temporary directory of your session, or elsewhere outside the repository, with your tool for files and not with a command, so that quotes, `$` and backticks stay as they are. pefleet reads it once, so the file can go afterwards.
 

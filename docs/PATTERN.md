@@ -1248,6 +1248,28 @@ is no option for the mark when a goal is added, so that an agent that adds goals
 No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
 orchestrator cannot tell a worker with a shell from a person.
 
+Often it is not one goal that comes first but a subject, such as everything about one part of the program. On one day, 21 of
+about 25 new goals were put ahead of others. Then being first means little, each goal is passed again by the next ones,
+and others have to be moved by hand. So a goal can have a theme, and the person says which themes are in focus. That also
+counts for goals that come later. In the records of two days, about half of the times that one goal was put ahead of another,
+it was a goal of the same one subject that passed one outside of it.
+
+A theme is only a name. With a state, steps or an end of its own, it would be a second kind of goal, and every place that
+lists goals would need an exception. A goal has one theme and not several, because with two it is unclear which one gives the
+place, and its time would count twice. The focus is a list and no number for each theme, for the reason given above, and it
+is in the queue and not in the settings: it changes while the daemon runs, and the order has to follow from the queue alone.
+It moves no goal. Otherwise each later goal would have to be moved too, and nobody could take the focus back.
+
+The focus orders goals within each group of the line, and not across groups. If new goals in focus started before others land
+or go on, those would keep their working trees for longer, and conflicts would grow. Among urgent goals it does not count,
+because a person has named these one by one. It also goes before a place that was given with the goal: if `--first` went past the
+focus, each such goal would undo a part of what it is for. The answer says so, because people expect something else. What a
+goal in focus waits for does not come into focus by itself. As with urgent goals, the command names it, and the person decides.
+
+The price is paid outside of the focus. Goals under way there can be passed at a shared resource for as long as
+goals in focus keep coming, and nothing prevents that. The focus also stays when no goal of its themes is open. If it ended by itself, the
+next goal of the theme would wait, and that is what it is there against.
+
 ### Changing goals that are in the queue
 
 Plans change while a queue runs: a goal turns out to need another one first, or something new is more pressing.
