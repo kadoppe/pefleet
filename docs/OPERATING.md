@@ -643,4 +643,4 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `no_daemon` | No daemon is running |
 | `timeout` | Nothing happened within the limit. It always comes alone |
 
-These keys and events [keep their meaning](STABILITY.md), except for the key `quick_decision` and the events `opened`, `next`, `answer` and `closed`, which can still change. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+These keys and events [keep their meaning](STABILITY.md), except for [what can still change](STABILITY.md#output-that-can-still-change). Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
