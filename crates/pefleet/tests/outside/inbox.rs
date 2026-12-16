@@ -1187,6 +1187,8 @@ fn at_a_gate_for_questions_the_worker_gets_the_answer_with_what_it_has_asked() {
                       This was recommended:\n\n> 1: the new\n> 2: no\n";
         assert!(request.contains(answer), "{request}");
 
+        // While it counts as launching, there is nothing to decide about it.
+        s.wait_until("the worker is at it", || s.status("search") == "running");
         ask(s, "1. Really?");
         s.wait_until("it asks again", || s.step("search") == "2/3 decisions");
         view.wait_until_it_shows("1. Really?");
