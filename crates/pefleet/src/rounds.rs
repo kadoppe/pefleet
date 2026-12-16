@@ -6,6 +6,8 @@ use std::panic;
 use std::path::PathBuf;
 use std::process;
 
+use pefleet_kernel::cards;
+use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
 use pefleet_kernel::text::one_line;
@@ -15,6 +17,7 @@ use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
 use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, Fault, Refused, Trouble, now, write_entry};
+use crate::facts::FoundCard;
 use crate::project::{self, Standing};
 use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
@@ -85,6 +88,8 @@ impl Engine {
         // Before the watchers, which can use up the time of a round
         self.follow_gates();
         self.watch_goals();
+        // After the watchers, so that a repair gets the room before a card does
+        self.write_cards();
         cut
     }
 
@@ -299,6 +304,104 @@ impl Engine {
             goal: id.into(),
             seen: seen.clone(),
             facts: known.facts.clone(),
+        })?;
+        Ok(())
+    }
+
+    /// Have the cards written that a person has asked for, as far as there is room. They come in the order in which the
+    /// person sees their goals.
+    fn write_cards(&self) {
+        let Some(queue) = self.look() else {
+            return;
+        };
+        let waits = queue.waits(&self.settings.kernel);
+        let wanted = queue.goals().iter();
+        let wanted = wanted.filter(|goal| goal.card_wished().is_some());
+        let mut wanted: Vec<&Goal> = wanted.collect();
+        wanted.sort_by_key(|goal| {
+            let holds_up = !waits.holds_up(goal.id()).is_empty();
+            let elsewhere = match goal.waits_elsewhere(&self.settings.kernel, now()) {
+                None => 0,
+                Some(Turn::Worker) => 2,
+                Some(_) => 1,
+            };
+            let rank = cards::rank(goal, holds_up);
+            (elsewhere, rank, goal.int("gate_since"))
+        });
+        let start = now();
+        let limit = self.settings.tick.as_secs_f64();
+        for goal in wanted {
+            if (now() - start) as f64 > limit || self.is_over() {
+                return;
+            }
+            let id = goal.id();
+            let what = format!("{id}: asking for its card");
+            if self.end(&what, contain(|| self.write_card(id))) {
+                // Nobody else would ever pick up an errand that was being sent.
+                let what = format!("{id}: giving up its errand");
+                self.end(&what, contain(|| self.give_up_errand(id)));
+            }
+        }
+        self.each(Goal::card_left_work, "comparing its work", |id| {
+            self.compare_work(id)
+        });
+    }
+
+    /// Has an errand for a card that has failed changed the work? If git does not answer, the next round asks again.
+    fn compare_work(&self, id: &str) -> Chain<()> {
+        let queue = self.read()?;
+        let Some(goal) = queue.goal(id).filter(|goal| goal.card_left_work()) else {
+            return Ok(());
+        };
+        let Ok(commit) = facts::commit_of_work(&self.settings, goal) else {
+            return Ok(());
+        };
+        let seen = goal.stamp();
+        self.answer(queue, id, &|_| Event::CardLeft {
+            goal: id.into(),
+            seen: seen.clone(),
+            commit: commit.clone(),
+        })?;
+        Ok(())
+    }
+
+    fn write_card(&self, id: &str) -> Chain<()> {
+        let queue = self.read()?;
+        let due = |goal: &&Goal| {
+            let is_free = !goal.has_errand() && !goal.asks_conditions();
+            goal.card_wished().is_some() && is_free
+        };
+        let Some(goal) = queue.goal(id).filter(due) else {
+            return Ok(());
+        };
+        let config = &self.settings.kernel;
+        let is_new = goal.get("card_wish").get("tried_at").is_none();
+        if is_new && config.max_errands > 0 && !queue.card_blockers(goal, config).is_empty() {
+            // Nothing can come of it, so nobody has to ask git in every round.
+            return Ok(());
+        }
+        let (has_card, unknown) = match facts::card_of(&self.settings, goal) {
+            Ok(FoundCard::Missing) => (false, None),
+            Ok(FoundCard::Changed) => (!goal.wants_new_card(), None),
+            Ok(FoundCard::Fits | FoundCard::Answered) => (true, None),
+            Err(why) => (false, Some(why)),
+        };
+        let seen = goal.stamp();
+        // A person can have said yes since the round began, also in this moment. With the errand, that would wait for a
+        // card that nobody needs any more.
+        verdicts::apply(self);
+        let queue = self.read()?;
+        if queue.goal(id).map(Goal::stamp) != Some(seen.clone()) {
+            return Ok(());
+        }
+        self.answer(queue, id, &|known| Event::WriteCard {
+            goal: id.into(),
+            seen: seen.clone(),
+            has_card,
+            unknown: unknown.clone(),
+            facts: known.facts.clone(),
+            token: known.token.clone(),
+            sender: process::id(),
         })?;
         Ok(())
     }

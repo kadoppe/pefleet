@@ -1,0 +1,99 @@
+# The tap fetches a new version of pefleet by itself, so no other repository needs a key for it.
+#
+# This file is made in the repository of pefleet, as packaging/tap-update.yml, and tested there. In the repository
+# homebrew-tap, it is .github/workflows/update.yml. Change it there only as a copy of this one.
+name: Update
+
+on:
+  # 06:23 and 07:23 in Japan. GitHub can start a run late or drop it, so there are two.
+  schedule:
+    - cron: '23 21,22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# The second run waits for the first
+concurrency:
+  group: update
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    name: Update the formula
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The branch as it is now. Without `ref`, a run that had to wait or is repeated would get the commit from when it
+      # was asked for. No token stays behind, because the program that is tried below could read it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          path: tap
+          persist-credentials: false
+      # Any other version counts, and not only a higher one: when a bad release is taken back, the latest is an older one.
+      - name: Look for another version
+        id: look
+        run: |
+          # Without a tag, this is the one that GitHub calls the latest
+          tag=$(gh release view --repo github.com/kadoppe/pefleet --json tagName --jq .tagName)
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The latest release of pefleet has the tag '$tag', which is no version"
+            exit 1
+          fi
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' tap/Formula/pefleet.rb)
+          if [ -z "$version" ]; then
+            echo "::error::Formula/pefleet.rb has no line with the version"
+            exit 1
+          fi
+          if [ "$tag" = "v$version" ]; then
+            echo "The formula has $version, which is the latest release. There is nothing to do."
+          else
+            echo "The formula has $version, and the latest release is $tag."
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # The template and the script of that version, because a later one can need other archives
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.look.outputs.tag
+        with:
+          repository: ${{ github.repository_owner }}/pefleet
+          ref: refs/tags/${{ steps.look.outputs.tag }}
+          path: pefleet
+          persist-credentials: false
+      - name: Make the formula
+        if: steps.look.outputs.tag
+        run: |
+          gh release download "$TAG" --repo github.com/kadoppe/pefleet --pattern SHA256SUMS --output - |
+            pefleet/packaging/formula.sh "${TAG#v}" > tap/Formula/pefleet.rb
+        env:
+          TAG: ${{ steps.look.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+      # Homebrew is on the machine, but not in PATH. It must not update itself here, which would touch its copy of the tap.
+      - name: Install it and try it
+        if: steps.look.outputs.tag
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv bash)"
+          brew tap kadoppe/tap
+          cp tap/Formula/pefleet.rb "$(brew --repository kadoppe/tap)/Formula/pefleet.rb"
+          brew install kadoppe/tap/pefleet
+          brew test kadoppe/tap/pefleet
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+      # If somebody else has pushed meanwhile, this fails, and the next run begins from there.
+      - name: Commit and push it
+        if: steps.look.outputs.tag
+        run: |
+          cd tap
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "pefleet ${TAG#v}" Formula/pefleet.rb
+          gh auth setup-git
+          git push origin "HEAD:$GITHUB_REF"
+        env:
+          TAG: ${{ steps.look.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}

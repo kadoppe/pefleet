@@ -38,7 +38,7 @@ idea   pending  -     -      after:tags  inbox  -
 card   park     -     -      -           inbox  why
 new    pending  -     -      (ready)     inbox  -
 ! In focus: fixes, inbox
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 other
 new
@@ -49,6 +49,7 @@ $ pefleet focus
 Not in focus: 1 open without a theme
 $ pefleet check
 OK: DIR/home
+SANDBOX DIR
 $ pefleet change tags --theme 
 ! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--theme NAME | --no-theme] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
@@ -147,7 +148,7 @@ TIME FOCUS nothing (before: fixes, inbox)
 $ pefleet focus
 Nothing is in focus
 Not in focus: fixes (1 open), inbox (3 open), 1 open without a theme
-! cannot read queue.json: focus: not an array of strings. Until that is repaired, nothing is in focus. Set it again with: PEFLEET_HOME=DIR/home pefleet focus THEME,THEME, or take it away with: PEFLEET_HOME=DIR/home pefleet focus --off
+! cannot read queue.json: focus: not an array of strings. Until that is repaired, nothing is in focus. Set it again with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus THEME,THEME, or take it away with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus --off
 $ pefleet list
 ID     STATUS   STEP  QUIET  WAITING-ON  THEME  NOTE
 other  pending  -     -      (ready)     fixes  -
@@ -155,8 +156,8 @@ tags   pending  -     -      (ready)     -      -
 idea   pending  -     -      after:tags  inbox  -
 card   park     -     -      -           inbox  why
 new    pending  -     -      slot        inbox  -
-! cannot read queue.json: focus: not an array of strings. Until that is repaired, nothing is in focus. Set it again with: PEFLEET_HOME=DIR/home pefleet focus THEME,THEME, or take it away with: PEFLEET_HOME=DIR/home pefleet focus --off
-! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+! cannot read queue.json: focus: not an array of strings. Until that is repaired, nothing is in focus. Set it again with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus THEME,THEME, or take it away with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet focus --off
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet start
 $ pefleet check
 ! pefleet: cannot read queue.json: focus: not an array of strings
 (exit code 1)
@@ -171,3 +172,4 @@ idea waits for tags, which is not in focus
 ! TIME FOCUS inbox (before: something that could not be read)
 $ pefleet check
 OK: DIR/home
+SANDBOX DIR

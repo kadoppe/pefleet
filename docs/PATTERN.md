@@ -491,8 +491,8 @@ is touched.
 The same goes for a worktree on another branch, with one exception. A step that may end on another
 branch can leave the worktree there, and then a person sends the goal back to a step that may not.
 That is no accident, and nobody has to look at it. So the queue records on which branches the goal
-has ended a step, and the worker of a split names its branches in `segments.json`. From one of
-these, pefleet switches back by itself if everything is committed, because then nothing can get lost.
+has ended a step. From one of these, pefleet switches back by itself if everything is committed,
+because then nothing can get lost.
 Any other branch may belong to a person who works there, so the goal is parked.
 
 Once there is a record of the worktree, the record counts and not the location that follows from the
@@ -1024,6 +1024,27 @@ once more before the goal is parked. The timeout may come first.
 The format of these records is not promised either. Without them, or if anything else follows the
 request, the normal rule applies. There is one exception: some versions write a prompt after the
 request that it belongs to, but with an earlier time.
+
+### A usage limit is not a stall
+
+A worker whose model refuses to answer because a limit is used up is idle and silent, too. In one night, four goals
+met a weekly limit. Each got a nudge, met the limit again and was parked, and each free slot went to the next goal,
+which did the same.
+
+**That a limit holds is not stored by itself.** It follows from the goals whose workers have met it and have had no
+answer since. So it ends when the first of them gets one, also if that is days before the time that the agent named,
+which has happened. And if the last of these goals is parked, reset or removed, nothing is left behind that would hold
+up the others: the next start is the try.
+
+**The goal stays `running` and keeps its slot.** Nothing else could use it, because a new worker would meet the same
+limit. Its request is in the session, so a short message is enough to go on.
+
+**A round does not start others in the moment in which it lets the first ones go on.** Until one has an answer, nobody
+knows whether the limit is over, so goals that try count as goals at the limit.
+
+**What the driver reports is a fact: the model has answered, or it has not, until when.** The format of the record stays
+in the driver, and so do the names of the limits. The kernel does not know which of them are for one model only. It
+takes goals with the same program and arguments for one kind.
 
 ### A dialog is not a stall
 
@@ -1612,6 +1633,29 @@ not widen any permission. But the feedback of a rejection ends up in the prompt 
 anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
 feedback.
 
+### Why decisions are cards with an answer
+
+With several agents side by side, the work soon waits for the person more than for the agents. A list of what waits
+says where to look, but not what to decide. If the person has to find that out from a terminal or a diff each time,
+the list only makes the queue in front of them visible. So the agent is asked to do that part: it writes a card with a
+fixed set of texts, and the person reads the same things in the same order for every project.
+
+The person reads the cards in one view, `pefleet inbox`, and can answer there. Such an answer has a fixed form too:
+yes, no, one of the options, or a text. It belongs to one question, which is a card or one stop of a goal at a gate,
+so whoever reads it need not guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies
+itself. pefleet does not know what follows from any other answer, so it leaves that to the reader: an agent, or the
+program that has asked, such as a watcher. The card names such a program, and then no agent reads the answer.
+
+Work can change between reading and answering. A yes at a gate therefore counts only for the commit that the view has
+shown, if the goal has a branch, and for the files that the last step had to write. Any other answer is not refused
+because the work has changed. An agent that reads one to a card about a goal is told whether the work is still what
+the card is about, if pefleet can tell. A program has to look at the work itself. The command `approve` does not know
+what the person has read, so it takes the commit that the branch is at when it is called.
+
+An answer does not prove that the work is right. The person may have read only the card, and the first card is from
+the worker, about its own work. So the checks and the diff are still needed. An answer does not prove who gave it
+either. The next section says why, and has the other details.
+
 ### Saying what a person has to decide
 
 A person who looks after several projects does not read along. When a goal reaches a gate, they have forgotten
@@ -1700,6 +1744,34 @@ write too. A password or a signature in between would be in their reach as well.
 view takes none in a terminal that an agent has opened, and it says which answers it has not taken itself. That
 protects from mistakes and makes a forged answer visible, but it stops nobody who wants to deceive. A lock has to be
 where the worker has no login.
+
+### Trying something apart from the real queues
+
+Queues of one person share a list, cards and notifications, because the person has one view for all of them. So a
+queue that somebody has made only to try something would be in that view too, and the trial would see the real cards.
+An agent that tests pefleet does this all day.
+
+`PEFLEET_SANDBOX` names a directory that holds all of it. It is a variable and not an option, because the daemon,
+checks and setup commands inherit it. One call without the option would be enough to reach the real queues.
+
+pefleet does not guess that a queue is a trial. For a guess, there is only a `PEFLEET_HOME` that the list does not
+know, and a real queue looks the same before the first start of its daemon. A wrong guess hides a goal that waits for
+the person.
+
+For the same reason, what leads out of the sandbox is refused and not bent into it, and an empty value is refused too:
+it is what a shell gives for a misspelled name. A warning would come too late, because the file is written by then.
+
+`init` marks the queue of a sandbox. A queue without the mark is refused, because the directory that somebody names can
+be that of a real project, and a copy of a real queue has goals whose worktrees and branches are the real ones. Where
+the goals are is looked at each time the queue is read, and not only when one starts: cleaning up deletes more than
+starting does.
+
+It is no protection, and workers do not even get the variable. Only the command for their card names it. A terminal cannot be put into a directory either, so a
+sandbox has no default for it, and somebody has to name one.
+
+Outside of a sandbox, a view still runs the `pefleet.conf` of every queue that it shows. That file says where the queue
+is, who waits for whom and how to look at a worker. If the daemon wrote these values down instead, they would be missing
+from an older daemon and wrong after a change.
 
 ### Gates that take a minute
 
@@ -1833,6 +1905,20 @@ The errand is open before the worker starts, with its key, and the goal does not
 crash in the middle, the next daemon finds an errand that has failed, and not a goal in a state of its own. The new worker does not take up
 the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
 damage it. The session can also be the reason why the worker ended.
+
+**A person can ask for an errand too: for the card that a goal at its gate does not have.** The worker knows the work best,
+and is idle. It is the same record, with the same token, declaration, nudge and timeout, but it changes nothing, and that decides the rest:
+
+- It needs no resources, no watchers and no checks, and leaves the warnings and the time of arrival at the gate alone. It is complete
+  when there is a card about the work as it is now.
+- Uncommitted changes do not count. They can be those of the person, and a worker that heard of them would commit them or take them back.
+- Nobody can hold a worker back from a commit. So the errand keeps the commit at which it began, and the person hears if the branch
+  has moved. The yes is refused meanwhile, as in every errand.
+- The command only notes the wish, and the rounds send the errand. So there is one place that sends, the limit holds for many wishes
+  too, and one that waits survives a crash. The wish is for this stop: it goes with the gate, or once somebody has written a card.
+- Nothing asks by itself, and a failure is not tried again by itself. A card costs the tokens for reading the work, and only
+  the person knows whether they need it.
+- A worker does not replace the card of somebody who has looked at its work.
 
 ### Who has the next move
 
@@ -2005,6 +2091,24 @@ Which events count follows from one rule: those for which a person gets a notifi
 that something went wrong or came to its end. A gate that opened without a person is there too, because no notification
 tells of it. A nudge is not among them, because the orchestrator deals
 with it by itself.
+
+One event is about the agent and not about the goals: that the program was updated. The agent has read its
+instructions before that, and they are updated in another way. So the file with the position also says which version has
+written it, and the first call of another one ends with this event. Its text has to be enough by itself, because the
+instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
+nothing, so it does not know what was there before.
+
+### What the issue behind a goal says
+
+A goal that is made from an issue is seldom better than the issue. If that does not say when the work is done, the worker
+guesses, and a person finds out at the gate. So `add` has a program look at the issue and says what is missing.
+
+**It says so and does not refuse.** The prompt may have what the issue lacks, and a short idea must stay possible. Only a
+check that a project has written can refuse. It is a help for whoever writes the goal and no guard, so if it is broken, the
+goal is added, and `add` says that nobody has looked.
+
+**Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
+answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
 
 ### Taking over work in progress
 

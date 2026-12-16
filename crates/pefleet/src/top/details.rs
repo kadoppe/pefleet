@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::choice::Page;
 use super::full::{AMBER, Area, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, panel};
 use super::object::{self, Steps, at_dialog, holds_up, list, number, text, words};
-use super::panels::{doing, needs, quiet};
+use super::panels::{doing, needs, stillness};
 use super::rows::{Place, Row, clear, keys, piece, put, wrap};
 use super::small::{DIFF, KEYS, mark};
 use crate::screen::{Color, Grid, Style, columns};
@@ -255,6 +255,7 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
             ("resource", _) => format!("{resource}, which {goals} has"),
             ("turn", _) => format!("{resource}, behind {goals}"),
             ("slot" | "check", _) => format!("a {}", text(wait, "kind")),
+            ("usage_limit", _) => "the end of the usage limit".into(),
             ("disk", _) => "room on the disk".into(),
             (other, _) => other.into(),
         }
@@ -265,13 +266,16 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
     }
     let (tool, what) = doing(goal);
     if !tool.is_empty() {
-        let quiet =
-            quiet(object, goal).map_or(String::new(), |quiet| format!(" (quiet {})", ago(quiet)));
+        let still = stillness(object, goal, look.now);
+        let still = still.map_or(String::new(), |still| format!(" ({still})"));
         rest.extend(about(
             "DOES",
-            wrapped(&format!("{tool} {what}{quiet}")),
+            wrapped(&format!("{tool} {what}{still}")),
             INK,
         ));
+    }
+    if let Some(limit) = goal["usage_limit"]["text"].as_str() {
+        rest.extend(about("LIMIT", wrapped(limit), AMBER));
     }
     if holds_up(goal) > 0 {
         rest.extend(about(

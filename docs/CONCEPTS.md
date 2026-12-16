@@ -57,6 +57,7 @@ WAITING-ON can show:
 | `check` | A [check](EXTENSIONS.md#checks) of the goal itself has not ended yet |
 | `slot` | Only a slot is missing |
 | `disk` | [Little disk space](OPERATING.md#when-little-disk-space-is-left) is left, so no new goal starts |
+| `usage-limit` | The agent has reached its [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit). The worker of this goal has met it, or a new one would |
 | `(ready)` | The next round starts it, unless something changes before that |
 
 For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`, or `waiting for a quick decision for 3h12m` if its pipeline [says so](PIPELINES.md#quick-decisions). This includes [errands](EXTENSIONS.md#watching-goals-that-wait). If the gate has [conditions](GATES.md#gates-that-open-by-themselves), it also says that they are being asked, or why they leave the gate to you. After an opening without you, it names the gate and the conditions.

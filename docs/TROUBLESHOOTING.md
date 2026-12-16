@@ -107,6 +107,7 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 
 A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message. See [A worker at a dialog](OPERATING.md#a-worker-at-a-dialog).
 
+- A worker that has reached a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) has not stalled. It gets no nudge, and its goal waits until the limit is over.
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
 - Another agent that the worker has started in the background counts in the same way, without a process to look for. Until it ends, a declaration does not count either.

@@ -16,7 +16,6 @@ use crate::drivers::{
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
-use crate::files;
 use crate::request::Requests;
 use crate::settings::Settings;
 
@@ -93,6 +92,10 @@ impl Engine {
             let why = format!("the working directory does not exist: {}", cwd.display());
             return self.failed(queue, id, &seen, &why);
         }
+        // Also if somebody has written the goal into the queue by hand
+        if let Err(why) = self.need_inside(goal, &cwd) {
+            return self.failed(queue, id, &seen, &why);
+        }
         // Before the worktree and its setup, which can take long
         if let Some(why) = facts::without_terminal(&self.settings, goal) {
             return self.failed(queue, id, &seen, &why);
@@ -136,6 +139,21 @@ impl Engine {
             seen: seen.clone(),
             token: known.token.clone(),
         })
+    }
+
+    /// Fails if the goal would leave the sandbox, if there is one.
+    fn need_inside(&self, goal: &Goal, cwd: &Path) -> Result<(), String> {
+        let settings = &self.settings;
+        let Some(sandbox) = settings.sandbox() else {
+            return Ok(());
+        };
+        sandbox.need("the directory of the goal", cwd)?;
+        for key in ["worktree", "workdir"] {
+            if let Some(dir) = goal.text(key) {
+                sandbox.need(&format!("the {key} of the goal"), &settings.cwd.join(dir))?;
+            }
+        }
+        settings.need_repository_inside(&settings.git_for_questions(), cwd)
     }
 
     /// Prepare the place of a worker and start it. Returns the reason if that does not work.
@@ -370,7 +388,7 @@ pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf
         branch: branch_of(settings, Some(goal), goal.id()),
         recorded: goal.text("worktree").map(PathBuf::from),
         may_stray: goal.may_stray(),
-        other_branches: files::other_branches(settings, goal),
+        other_branches: goal.other_branches().collect(),
         adopted: !goal.get("adopted").is_null(),
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),
