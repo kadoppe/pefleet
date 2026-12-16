@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use pefleet_kernel::follow::{self, Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
-use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, waiting_for};
+use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, one_line, waiting_for};
 use pefleet_kernel::waits::in_words;
 use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 
@@ -192,6 +192,7 @@ fn note(
             }
             Some(note)
         }
+        Status::Launching => starts_again(goal, now),
         Status::Waiting { .. } if !goal.pending_feedback().is_empty() => {
             Some("has feedback to address".into())
         }
@@ -211,6 +212,20 @@ fn note(
         }
         _ => None,
     }
+}
+
+/// Why the worker of a goal is not there yet, if its start has failed and there is another attempt
+fn starts_again(goal: &Goal, now: Time) -> Option<String> {
+    let failed = goal.failed_start()?;
+    let when = match failed.again_at {
+        Some(at) if at > now => format!("in {}", fmt_secs(at - now)),
+        Some(_) => "in the next round".into(),
+        None => "now".into(),
+    };
+    Some(format!(
+        "the agent did not start, another attempt {when}: {}",
+        one_line(&failed.why).trim_end()
+    ))
 }
 
 /// Who has the next move at a gate, as the follower has said
@@ -422,6 +437,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
             false => "working on",
         };
         notes.push(format!("{doing} an errand from {watcher}: {line}"));
+        notes.extend(starts_again(goal, now));
         notes.extend(dialog(goal, now));
     }
     notes.extend(found_by_watchers(settings, queue, goal));

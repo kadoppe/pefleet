@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::card_times::{self, CardInsights, Halt, Record};
 use crate::config::Config;
 use crate::json::{get, items, text};
 use crate::past::{Hole, Past, Run, Stay};
@@ -67,6 +68,8 @@ pub struct Insights {
     pub slots: Slots,
     pub not_started: NotStarted,
     pub person: Person,
+    /// How long decisions waited, as far as the cards say. None if nobody knows that for all of the period
+    pub cards: Option<CardInsights>,
     pub steps: Vec<StepInsights>,
     pub suggestions: Vec<Suggestion>,
 }
@@ -319,8 +322,15 @@ fn counts<T>(secs: i64, goals: &BTreeSet<T>) -> bool {
 
 /// Look at a period. `queue` is how things are now, and was read at the time `as_of`. `past` has to be all of the
 /// history, because a goal can have waited since before the period. If it has lines from after `as_of`, these are right
-/// and not the queue.
-pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: Time) -> Insights {
+/// and not the queue. `cards` is None if they could not be read.
+pub fn find(
+    past: &Past,
+    queue: &Queue,
+    cards: Option<&Record>,
+    config: &Config,
+    asked: Period,
+    as_of: Time,
+) -> Insights {
     let begin = past.since.map_or(asked.from, |since| since.max(asked.from));
     let known = past.since.is_some() && begin < asked.to;
     let period = match known {
@@ -330,7 +340,14 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
         },
         false => asked,
     };
-    let Places { stays, holes, now } = places(past, queue, period, as_of);
+    let Places {
+        stays,
+        halts,
+        holes,
+        now,
+    } = places(past, queue, period, as_of);
+    // Without a history, nobody knows which cards were answered with a decision.
+    let cards = cards.filter(|_| known);
     let runs = limits(past, config, period);
     let mut found = Insights {
         from: period.from,
@@ -347,6 +364,7 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
         slots: Slots::default(),
         not_started: NotStarted::default(),
         person: Person::default(),
+        cards: cards.and_then(|cards| card_times::find(cards, &halts, past, queue, period)),
         steps: Vec::new(),
         suggestions: Vec::new(),
     };
@@ -409,6 +427,8 @@ impl Stay {
 struct Places {
     /// Where goals were in the period, in the order in which they came there
     stays: Vec<Stay>,
+    /// When goals were at gates or parked, at any time
+    halts: Vec<Halt>,
     /// When nobody knows it
     holes: Vec<Hole>,
     /// Where they are now, also if they came there after the period
@@ -477,14 +497,20 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
 
     let now = stays.iter().filter(|stay| stay.to.is_none());
     let now = now.cloned().collect();
-    stays.retain(|stay| stay.within(period) > 0);
     stays.sort_by(|a, b| (a.from, &a.goal).cmp(&(b.from, &b.goal)));
+    let halts = card_times::halts(&stays);
+    stays.retain(|stay| stay.within(period) > 0);
     for hole in &mut holes {
         hole.from = hole.from.max(period.from);
         hole.to = hole.to.min(period.to);
     }
     holes.retain(|hole| hole.from < hole.to);
-    Places { stays, holes, now }
+    Places {
+        stays,
+        halts,
+        holes,
+        now,
+    }
 }
 
 /// The daemon whose settings counted at a time: the one that runs, or the last one

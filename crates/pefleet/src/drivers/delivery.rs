@@ -40,10 +40,55 @@ pub fn launch(
     checkout: Option<&Checkout>,
     pace: &Pace,
     tell: Tell,
-) -> Result<Place, String> {
+) -> Result<Place, StartError> {
     let place = terminal.open(opening)?;
-    tell(Fact::Place(place.clone()));
+    start_in(terminal, opening, place, checkout, (3, pace), tell)
+}
+
+/// One more attempt a while after [`launch`] has failed for a reason that may pass. `opening.old` has the place in which
+/// that one left the goal. An agent that is there by now is used, and no other one starts beside it. Nothing is started if
+/// nobody can tell that nothing runs there.
+pub fn launch_again(
+    terminal: &dyn Terminal,
+    opening: &Opening,
+    checkout: Option<&Checkout>,
+    pace: &Pace,
+    tell: Tell,
+) -> Result<Place, StartError> {
+    let old = opening.old.place;
+    match terminal.state(&opening.old) {
+        Presence::NoAnswer => {
+            return Err(StartError::Passing {
+                why: "cannot start the agent again: the terminal does not answer".into(),
+                may_run: true,
+            });
+        }
+        Presence::Alive { .. } => {
+            terminal.wait_for_input(&opening.old)?;
+            return Ok(old.clone());
+        }
+        Presence::Gone => {}
+    }
+    let place = terminal.open_again(opening)?;
+    start_in(terminal, opening, place, checkout, (1, pace), tell)
+}
+
+/// Start the agent in a place that is there, with at most so many attempts.
+fn start_in(
+    terminal: &dyn Terminal,
+    opening: &Opening,
+    place: Place,
+    checkout: Option<&Checkout>,
+    (attempts, pace): (u32, &Pace),
+    tell: Tell,
+) -> Result<Place, StartError> {
+    // After a failed attempt, it can be the old one.
+    let is_new = place != *opening.old.place;
+    if is_new {
+        tell(Fact::Place(place.clone()));
+    }
     if let Some(Checkout { repo, worktree }) = checkout
+        && is_new
         && let Err(why) = terminal.file_under(opening.label, repo, worktree)
     {
         tell(Fact::Log(Level::Info, why));
@@ -56,8 +101,12 @@ pub fn launch(
     loop {
         match terminal.start(&worker, opening.launch) {
             Ok(()) => return Ok(place),
-            Err(StartError::Retry(_)) if attempt < 3 => attempt += 1,
-            Err(StartError::Retry(why) | StartError::Final(why)) => return Err(why),
+            Err(StartError::Retry(_) | StartError::Ended { at_once: true, .. })
+                if attempt < attempts =>
+            {
+                attempt += 1;
+            }
+            Err(why) => return Err(why),
         }
         sleep(pace.before_retry);
     }

@@ -258,19 +258,19 @@ With a [follower](#who-has-the-next-move), a gate is in the list only if the nex
 - **"The work has changed since this was written"** means that the branch has another commit than the one that the author has read, or that a file such as a design is different. Ask for a new card before you say yes. git is asked every 30 seconds at most, so this can come late. If git does not answer, the text says so, and the list does not wait for it.
 - **A gate is listed all the same** as long as the follower has not answered about it, and if pefleet itself has something for you: a watcher asks for you, its errand has not helped, or you have to [look again](PIPELINES.md#back-to-the-gate). So is one that waits for its worker if the worker has got no errand for three times `PEFLEET_WATCH_SECS` (15 minutes), for example because it is at a dialog, or because no watcher of the gate sees a problem. NEXT MOVE in the text has what the follower has said. If that changes while you look, the goal leaves the list, and the last lines say so. It is `new` when it comes back.
 - **If the follower is broken,** or has said nothing for more than three times `PEFLEET_WATCH_SECS`, what it has said last still counts, and a line with `!` at the top says so. Look with `h` then.
-- **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. One with an answer stays until an agent has read that.
+- **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. If it has the name of a goal beside its own, it goes when that goal is done or no longer in the queue. One with an answer stays until an agent has read that.
 - **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
 - If its output goes to a program or a file, it prints everything once and ends. What is hidden has a line each at the end.
 
 #### Answering
 
-What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) goes to pefleet, and no agent is needed for that.
+What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) goes to pefleet, and no agent is needed for that. If a card says that a program such as `github/comments` acts on your answer, that [program](EXTENSIONS.md#asking-a-person) reads it, and no agent looks at it before.
 
 | Key | What it does |
 |---|---|
 | `y`, `n` | Yes or no. At a gate, `n` asks what has to change |
-| `1` to `6` | One of the options, if the card has some. Then there is no yes or no |
+| `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
 
@@ -284,7 +284,7 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 - Esc closes the place and keeps what you have written until you leave `inbox`.
 - Input methods, such as those for Japanese, work here. Everywhere else, letters are keys, so switch to plain letters first.
 
-**What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
+**What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. A program only looks from time to time, so there it takes at least 15 minutes, and the entry says when to expect it. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.
 
 ##### Yes and no at a gate
 
@@ -346,6 +346,7 @@ CARD
 ```
 
 - All of the keys are required except `more`, which has links and files, and `options`, with 2 to 6 answers to choose from. An option is one line of at most 100 characters. A card about a gate can have none.
+- `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
 - **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one.
@@ -353,13 +354,66 @@ CARD
 - **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
+- If you have [a checker for the text of cards](#a-checker-for-the-text-of-cards), it can refuse one. `--as-is` stores the card without it.
+- **A program that asks** has to say so with `--to`, and can let its question end with a goal. See [Asking a person](EXTENSIONS.md#asking-a-person).
 - `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 
+#### A checker for the text of cards
+
+A program of yours can look at the text of each card before it is stored, for example for long sentences or words that you do not want to read. If it finds something, the card is refused, and the agent has to write it better. pefleet comes with no such program. Name yours in `pefleet.conf`:
+
+```bash
+PEFLEET_CARD_LANGUAGE=Japanese
+PEFLEET_CARD_CHECK=card/japanese
+```
+
+This is the file `.pefleet/extensions/card/japanese`, an [extension](EXTENSIONS.md) that can be executed. pefleet does not know which one fits which language: each queue has its own `pefleet.conf`, and a program for several languages can read `PEFLEET_CARD_LANGUAGE`. A project cannot set either of the two.
+
+**A linter needs a small script around it.** Most of them end with `1` if they find something. For pefleet, `1` means that the program is broken, and the card is stored. So the script has to make `10` out of it. It also takes the texts out of the JSON, and names the key in each finding.
+
+This one needs no linter. It finds sentences with more than 120 characters:
+
+```bash
+#!/usr/bin/env bash
+# pefleet-needs: jq
+set -euo pipefail   # an error ends this with a code that pefleet calls broken, never with "fine"
+long=$(jq -r '.card | {about, decide, recommend, unsure} | to_entries[] | .key as $key | .value // ""
+  | split("[.!?]\\s+|[。！？\\n]"; null)[] | select(length > 120)
+  | "\($key): a sentence has \(length) characters. Split it: \(.)"')
+if [ -n "$long" ]; then
+  echo "$long"
+  exit 10           # the agent gets what this has printed
+fi
+```
+
+It is called as `NAME check`, at the top of the main checkout, with all settings in its environment and none about a goal. Without a queue, that is where the queue would be looked for, such as the top of the repository. Its standard input is one object with the texts of the card, and nothing else about it. All keys are there. `blocks` can be `null`, and `more` and `options` can be empty:
+
+```json
+{"card": {"title": "Let search include tags?", "about": "...", "decide": "...", "recommend": "...", "unsure": "...",
+  "blocks": null, "more": ["https://example.com/web/issues/12"], "options": []}}
+```
+
+| It ends with | What becomes of the card |
+|---|---|
+| `0` | It is stored. Print nothing |
+| `10` | It is refused, and the agent gets the standard output, up to 4,000 characters. An earlier card with that name stays. Write a line for each finding, beginning with the key |
+| `30` | The program cannot tell now. The card is stored, with a warning to the agent |
+| Other, `10` without a text, or no end within `PEFLEET_EXTENSION_TIMEOUT_SECS` | The program is broken. The card is stored, with a warning to the agent. The same goes if there is no such program. `doctor` notices that too |
+
+- **It cannot change the card.** A yes of yours covers what the card says, so the agent has to have written it. A program that polishes a text can print its proposal and end with `10`. It must also end with `0` once the text is good enough.
+- **The agent can store a card against the findings,** with `--as-is`. Otherwise it would have to change a command or a name because a program does not know it.
+- **What it prints is an instruction to an agent,** as for a [check](EXTENSIONS.md#three-mistakes).
+- **If somebody changes, answers or closes the card of that name meanwhile,** the new text is refused, and the agent has to look first.
+- **The question of a [program](EXTENSIONS.md#asking-a-person) is not checked,** because nobody is there to write it anew.
+- If the program asks a service, the text of your cards leaves your machine.
+
+To try one: `jq '{card: .}' card.json | PEFLEET_CARD_LANGUAGE=Japanese .pefleet/extensions/card/japanese check; echo $?`. This passes on only the keys that are in the file, and no other settings.
+
 #### Reading an answer
 
-`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. If a worker has written it before its gate, everybody hears at once, because that worker does not wait. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer.
+`pefleet wait` ends with the event `answer` when the person has answered a card of the queue. The session that has written the card hears of it at once, and everybody else after 2 minutes. If a worker has written it before its gate, everybody hears at once, because that worker does not wait. It comes again every 10 minutes until somebody has read the answer. A session that has asked one thing can use `pefleet wait --card NAME`. This takes no news away from others, and ends with `closed` if the card goes without an answer. `wait` never says anything about a card for a [program](EXTENSIONS.md#asking-a-person), because that one reads its answer itself.
 
 ```bash
 pefleet card --take release-date
@@ -377,6 +431,7 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 | `at`, `via` | When and where the person has answered |
 | `taken_at` | When this session has read it before, or `null`. Then it may have begun already |
 | `name`, `goal`, `card` | What the question was |
+| `with` | The goal with which the question ends, or `null` |
 
 - **An answer is for one use.** Another session is refused after that. `--again` is for taking over from one that is gone: find out first what it has done.
 - **Then close the card** with `--say` and what came of it, in at most 500 characters.
@@ -547,6 +602,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 - **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
 - **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and whether [little disk space](#when-little-disk-space-is-left) is left, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **Your own commands** do not end it, if the agent is Claude Code. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Subagents belong to their session, and so does a program that the agent itself has started and that gives commands. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, which Claude Code gives to every command, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
+- **If nobody waits**, `add`, `approve`, `reject`, `continue` and `accept` say so on the standard error, in one line with the command, as long as a goal is not done. An agent whose context was compacted may have forgotten that it looks after the queue. Only an agent whose session pefleet knows gets this line, so a person in a terminal does not. It is a hint and changes nothing. `wait --card` does not count, because it tells nothing about goals.
 - **Two at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. If no new goal starts because of little disk space, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.

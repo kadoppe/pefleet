@@ -19,6 +19,8 @@ pub const ANSWER: usize = 4000;
 /// How many options a card can have, and the most characters of one
 const OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
 const OPTION: usize = 100;
+/// The most characters of the name of a program that reads an answer
+const PROGRAM: usize = 60;
 
 /// What has to be in a card, and what it says
 const REQUIRED: [(&str, &str); 5] = [
@@ -61,6 +63,9 @@ pub struct Text {
     /// The ways to choose from, if the answer is not yes or no
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// The number of the option that a yes stands for, from 1 on. The answer that is kept is that option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<usize>,
 }
 
 /// The other form of what an author writes: each text begins on a line of its own with its key and a colon, and goes on
@@ -70,7 +75,7 @@ pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
     let keys = REQUIRED.map(|(key, _)| key);
     let key_of = |line: &str| {
         let (key, rest) = line.split_once(':')?;
-        let mut known = keys.into_iter().chain(["blocks", "more", "options"]);
+        let mut known = keys.into_iter().chain(["blocks", "more", "options", "yes"]);
         Some((known.find(|known| *known == key)?, rest.trim().to_string()))
     };
     let mut texts: Vec<(&str, String)> = Vec::new();
@@ -94,6 +99,11 @@ pub fn from_lines(written: &str) -> Option<Result<Value, String>> {
                 let lines = lines.map(|line| line.strip_prefix("- ").unwrap_or(line));
                 lines.filter(|line| !line.is_empty()).collect()
             }
+            // A number. What is none is refused where the keys are checked.
+            "yes" => text
+                .trim()
+                .parse()
+                .map_or_else(|_| text.trim().into(), |yes: u64| yes.into()),
             _ => Value::from(text.trim()),
         };
         (key.to_string(), value)
@@ -124,7 +134,7 @@ impl Text {
         let known = |key: &&String| {
             let mut required = REQUIRED.iter();
             required.any(|(name, _)| name == key)
-                || ["blocks", "more", "options"].contains(&key.as_str())
+                || ["blocks", "more", "options", "yes"].contains(&key.as_str())
         };
         let unknown = written.keys().filter(|key| !known(key));
         wrong.extend(unknown.map(|key| format!("a card has no key {}", visible(key))));
@@ -203,12 +213,29 @@ fn optional(written: &Map, about_goal: bool) -> Vec<String> {
             ));
         }
     }
+    if let Some(yes) = written.get("yes").filter(|yes| !yes.is_null()) {
+        let options = written.get("options").and_then(Value::as_array);
+        let count = options.map_or(0, Vec::len) as u64;
+        if !yes.as_u64().is_some_and(|yes| (1..=count).contains(&yes)) {
+            wrong.push("yes has to be the number of one of the options, from 1 on".into());
+        }
+    }
     wrong
 }
 
 /// May a question that is about no goal have this name? The same characters as in the ID of a goal
 pub fn is_name(name: &str) -> bool {
     is_id(name, 29) && !name.contains('\n')
+}
+
+/// May a program that reads an answer itself have this name? Such as that of an extension. It can be shown, and put into a
+/// command, as it is.
+pub fn is_program(name: &str) -> bool {
+    name.len() <= PROGRAM
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
 }
 
 /// Where a goal has stopped for a person, or will stop next
@@ -334,6 +361,12 @@ pub struct Card {
     /// The goal whose worker has written it. Usually, that is whoever looks after the queue, and there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+    /// The program that reads the answer itself. Then it is for no agent. This avoids accidents, and protects from nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The goal that a question belongs to. It is no card about that goal, but ends with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
     /// The oldest first. Only the last one can still wait for somebody to take it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
@@ -357,11 +390,20 @@ pub enum Fit {
 }
 
 impl Card {
-    /// `goal` is the one of that name in its queue now. `tip` is the commit of its branch and `files` the fingerprint,
+    /// The goal that decides whether this card is over, if there is one
+    pub fn about(&self) -> Option<&str> {
+        self.goal.as_deref().or(self.with.as_deref())
+    }
+
+    /// `goal` is the one of [`Card::about`] in its queue now. `tip` is the commit of its branch and `files` the fingerprint,
     /// both empty if there is none. What nobody knows at the moment is `None`, and says nothing against the card.
     pub fn fit(&self, goal: Option<&Goal>, tip: Option<&str>, files: Option<&str>) -> Fit {
         if self.goal.is_none() {
-            return Fit::Now;
+            let is_done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
+            return match self.with.is_some() && goal.is_none_or(is_done) {
+                true => Fit::Over,
+                false => Fit::Now,
+            };
         }
         let stop = self.stop.as_ref();
         if !stop.is_some_and(|stop| goal.is_some_and(|goal| stop.holds_for(goal))) {

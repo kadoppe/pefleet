@@ -37,6 +37,8 @@ const LEAST_OF_NAME: usize = 4;
 const OLD: i64 = 60;
 /// After how many seconds the view says that nobody has read an answer
 const UNREAD: i64 = 120;
+/// The same for a program that reads the answer itself. It only looks from time to time.
+const UNREAD_BY_PROGRAM: i64 = 900;
 /// How long after a question has appeared no key counts. A text that is pasted or meant for another window can have an
 /// enter in it, and that must not answer anything.
 const GUARD: Duration = Duration::from_millis(300);
@@ -159,6 +161,19 @@ impl Entry<'_> {
 
     fn options(&self) -> Vec<&str> {
         words(&self.value["keys"], "options")
+    }
+
+    /// The option that a yes stands for, from 1 on
+    fn yes_is(&self) -> Option<usize> {
+        let number = usize::try_from(number(&self.value["keys"], "yes_is")?).ok()?;
+        (1..=self.options().len())
+            .contains(&number)
+            .then_some(number)
+    }
+
+    /// The program that reads the answer itself, so that no agent does
+    fn program(&self) -> Option<&str> {
+        self.value["card"]["to"].as_str()
     }
 
     /// The name for the list, in this many columns. That of the queue is there as a whole or not at all, because half of
@@ -346,6 +361,11 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
         pages.rows.push(Vec::new());
         pages.warn(0, "The goal has moved on.");
     }
+    if value["with_is_over"] == true {
+        let goal = entry.other(text_of(card, "with"));
+        pages.rows.push(Vec::new());
+        pages.warn(0, &format!("The goal {goal} is over."));
+    }
     if let Some(goal) = card["worker"].as_str() {
         let worker = entry.other(goal);
         let text =
@@ -435,6 +455,7 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     pages.part("YOUR ANSWER", &in_short(given), INK);
     let at = before(&given["at"]);
     let from = text_of(&entry.value["card"], "from");
+    let can_take_back = matches!(reading, Reading::Open(..)) && entry.offers("back");
     let is_old = now - number(given, "at").unwrap_or(now) >= UNREAD;
     let (state, is_bad) = match text_of(answered, "state") {
         "to_apply" | "applying" if answered["start"].is_string() => {
@@ -450,6 +471,10 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
         }
         "to_apply" => (format!("{at} ago. The next round applies it."), false),
         "applying" => (format!("{at} ago. pefleet is applying it."), false),
+        "waiting" if entry.program().is_some() => {
+            let waits = now - number(given, "at").unwrap_or(now);
+            waits_for_program(entry, waits, can_take_back)
+        }
         "waiting" if is_old => (
             format!(
                 "Nobody has read this for {at}. Is the session \"{from}\" still running? A new one starts with: pefleet orchestrate"
@@ -492,6 +517,48 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     pages.part("WHAT CAME OF IT", text_of(answered, "report"), INK);
 }
 
+/// What to expect of the program that reads an answer, and whether something is wrong with that
+fn waits_for_program(entry: &Entry, waits: i64, can_take_back: bool) -> (String, bool) {
+    let program = entry.program().unwrap_or_default();
+    let reader = &entry.value["reader"];
+    let back = if can_take_back {
+        " u takes it back until then."
+    } else {
+        ""
+    };
+    if entry.value["with_is_gone"] == true {
+        let text =
+            format!("Not read yet, and {program} may never read it, because its goal is gone.");
+        let back = if can_take_back {
+            " u takes it back."
+        } else {
+            ""
+        };
+        return (text + back, true);
+    }
+    let start = text_of(reader, "start");
+    if !start.is_empty() {
+        let text = format!("Nobody reads this: no daemon is running. Start it with: {start}");
+        return (text, true);
+    }
+    let every = number(reader, "every");
+    if waits >= UNREAD_BY_PROGRAM.max(every.unwrap_or(0).saturating_mul(3)) {
+        let doubt = match text_of(&entry.value["card"], "with") {
+            "" => format!("Does {program} still run?"),
+            goal => format!("Does {} have its worker?", entry.other(goal)),
+        };
+        return (
+            format!("Nobody has read this for {}. {doubt}", ago(waits)),
+            true,
+        );
+    }
+    let when = match every {
+        Some(secs) => format!("{program} reads this within about {}.", ago(secs)),
+        None => format!("{program} reads this itself."),
+    };
+    (when + back, false)
+}
+
 /// The last lines about a card: where the person can answer it
 fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     if entry.value["closed_at"].is_i64() {
@@ -510,6 +577,14 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     }
     pages.rows.push(Vec::new());
     let text = match reading {
+        _ if entry.program().is_some() => {
+            let program = entry.program().unwrap_or_default();
+            let acts = format!("{program} acts on your answer. No agent reads it before.");
+            match reading {
+                Reading::Printed => format!("Answer in pefleet inbox. {acts}"),
+                _ => acts,
+            }
+        }
         Reading::Open(..) if offers_choice => format!("Answer here, or {chat}"),
         Reading::Open(..) if is_gate && !entry.offers("back") => {
             format!("Or say yes or no {chat}")
@@ -567,11 +642,18 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         };
         format!(" · by {session}\"{}\"", text_of(card, "from"))
     });
+    let with = card["with"].as_str();
+    let with = with.map(|goal| format!(" · {}", entry.other(goal)));
     let commit = match entry.commit() {
         "" => String::new(),
         commit => format!(" · {commit}"),
     };
-    format!("{} · {how}{commit}{}", entry.name, by.unwrap_or_default())
+    format!(
+        "{}{} · {how}{commit}{}",
+        entry.name,
+        with.unwrap_or_default(),
+        by.unwrap_or_default()
+    )
 }
 
 /// What is wrong with the queues, as far as that keeps something away from the person
@@ -1025,6 +1107,8 @@ impl Reader {
                 self.note = (!why.is_empty()).then(|| why.into());
                 return Act::Nothing;
             }
+            // As that number, so that the person sees what it means before it is sent.
+            'y' if entry.yes_is().is_some() => Say::Option(entry.yes_is().unwrap_or_default()),
             'u' if entry.offers("back") => return Act::Give(true),
             'a' if entry.offers("text") => return self.write(Held::of(entry)),
             '1'..='9' => {
@@ -1194,7 +1278,10 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     let back_to = text_of(&held.value["verdict"], "back_to");
                     format!("Send {} back to {back_to}. What has to change?", entry.name)
                 }
-                false => format!("To the agent, about \"{}\"", entry.title()),
+                false => {
+                    let to = entry.program().unwrap_or("the agent");
+                    format!("To {to}, about \"{}\"", entry.title())
+                }
             };
             let title = match note {
                 Some(note) => format!("! {note}"),
@@ -1397,6 +1484,9 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
     if let Some(entry) = chosen.filter(|_| reader.can_answer && reader.reads) {
         let has_yes = entry.offers("yes") && !reader.has_changed;
         help.extend(has_yes.then_some((2, ("y", "yes"))));
+        const YES_IS: [&str; 7] = ["", "as 1", "as 2", "as 3", "as 4", "as 5", "as 6"];
+        let yes_is = entry.yes_is().and_then(|number| YES_IS.get(number));
+        help.extend(yes_is.map(|what| (2, ("y", *what))));
         help.extend(entry.offers("no").then_some((2, ("n", "no"))));
         const PICK: [&str; 7] = ["", "1", "1-2", "1-3", "1-4", "1-5", "1-6"];
         let pick = PICK.get(entry.options().len());

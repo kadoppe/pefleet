@@ -83,7 +83,7 @@ impl Terminal for Plain {
         Look::Fine("plain".into())
     }
 
-    fn open(&self, opening: &Opening) -> Result<Place, String> {
+    fn open(&self, opening: &Opening) -> Result<Place, StartError> {
         self.called(&format!("workspace create {}", opening.label));
         // No place is used twice.
         let calls = self.stub.join("calls.log");
@@ -101,6 +101,10 @@ impl Terminal for Plain {
         self.called(&format!("agent start {}", worker.name));
         write(&self.file("out", worker.name), "");
         write(&self.file("agents", worker.name), "idle 1\n");
+        Ok(())
+    }
+
+    fn wait_for_input(&self, _: &Worker) -> Result<(), StartError> {
         Ok(())
     }
 
