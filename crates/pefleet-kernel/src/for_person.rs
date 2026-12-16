@@ -112,11 +112,13 @@ impl Goal {
     /// Do all notes of watchers say that the watcher itself is broken or could not run? Then none has found anything.
     pub fn watchers_only_failed(&self) -> bool {
         let found = self.get("watching").as_object();
-        // The last one is what the note is about. With a request, something was found that an errand did not fix.
-        let failed = |about: &Value| {
-            let told = items(get(about, "told")).last();
-            told.is_some_and(|kind| kind == "broken") && get(about, "request").is_null()
-        };
-        found.is_some_and(|found| !found.is_empty() && found.values().all(failed))
+        found.is_some_and(|found| !found.is_empty() && found.values().all(is_broken))
     }
+}
+
+/// Is the note of a watcher about the watcher itself?
+pub(crate) fn is_broken(about: &Value) -> bool {
+    // The last one is what the note is about. With a request, something was found that an errand did not fix.
+    let told = items(get(about, "told")).last();
+    told.is_some_and(|kind| kind == "broken") && get(about, "request").is_null()
 }

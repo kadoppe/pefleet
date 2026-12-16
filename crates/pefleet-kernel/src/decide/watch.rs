@@ -4,6 +4,7 @@ use super::round::Look;
 use super::{Done, Work, stale};
 use crate::effect::{Effect, Need, Refusal, What};
 use crate::event::{Answer, Facts, Worker};
+use crate::for_person::is_broken;
 use crate::json::{Map, get, items};
 use crate::queue::{Goal, Stamp, object_at};
 use crate::status::Status;
@@ -283,7 +284,7 @@ impl Work<'_> {
             let found = object_at(g.object("watching"), name);
             found.insert("note".into(), text.clone().into());
             found.insert("told".into(), told.clone().into());
-            if !is_known {
+            if !is_known || kind == "broken" {
                 found.remove("request");
             }
         });
@@ -307,7 +308,9 @@ impl Work<'_> {
         let goal = self.goal(id);
         // The reason why an errand failed says more, so it stays.
         let found = get(goal.get("watching"), name);
-        let noted = !get(found, "note").is_null();
+        // That the watcher was broken is over: it has found this.
+        let was_broken = is_broken(found);
+        let noted = !get(found, "note").is_null() && !was_broken;
         let kept = !get(found, "request").is_null();
         let is_new = |e: &Value| get(e, "key") == key && *get(e, "told") != true;
         let news = items(goal.get("errands")).iter().any(is_new);
@@ -340,7 +343,6 @@ const DIR: &str = "its directory";
 
 /// What is missing at a gate, and what the person can do. Not shortened, because a command in it has to be whole.
 fn without_dir(goal: &Goal) -> String {
-    let id = goal.id();
     let known = |key| goal.text(key).filter(|text| !text.is_empty());
     let dir = known("worktree").or(known("workdir")).unwrap_or(".");
     let back = match (known("repo"), known("worktree"), known("branch")) {
@@ -351,7 +353,7 @@ fn without_dir(goal: &Goal) -> String {
         }
         _ => "put it back".into(),
     };
-    format!("{dir} is gone. If its work is over: pefleet done {id}. Otherwise {back}")
+    format!("{dir} is gone. If the work is over, mark the goal as done. Otherwise {back}")
 }
 
 const NO_REQUEST: &str = "it is broken: it asked for a fix without a key and a request";

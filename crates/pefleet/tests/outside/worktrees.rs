@@ -1530,7 +1530,9 @@ fn a_person_hears_once_that_the_worktree_of_a_goal_at_a_gate_is_gone() {
         assert_eq!(s.notices(), notices + 1, "{}", s.log());
         let table = s.run("list");
         assert!(
-            table.contains("is gone. If its work is over: pefleet done a. Otherwise put it back: "),
+            table.contains(
+                "is gone. If the work is over, mark the goal as done. Otherwise put it back: "
+            ),
             "{table}"
         );
         assert!(!s.log().contains("it is broken"), "{}", s.log());
@@ -1548,5 +1550,23 @@ fn a_person_hears_once_that_the_worktree_of_a_goal_at_a_gate_is_gone() {
         assert!(s.worktree("a").is_dir());
         assert!(s.goal("a")["watching"]["its directory"].is_null());
         assert_eq!(s.notices(), notices + 1, "{}", s.log());
+    });
+}
+
+#[test]
+fn a_gate_without_watchers_also_shows_that_the_worktree_is_gone() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([{"name": "impl", "prompt": "IMPL"}, {"name": "review", "type": "gate"}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        fs::remove_dir_all(s.worktree("a")).unwrap();
+        s.run("tick");
+        for view in ["list", "inbox", "state"] {
+            let shown = s.run(view);
+            assert!(shown.contains("its directory: "), "{view}: {shown}");
+        }
     });
 }

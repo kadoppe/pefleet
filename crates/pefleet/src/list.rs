@@ -442,7 +442,7 @@ pub fn for_a_person(
     };
     notes.extend(Some(goal.warned()).filter(|warned| !warned.is_empty()));
     notes.extend(why_not_opened(goal));
-    if !goal.watchers().is_empty() {
+    if !goal.watchers().is_empty() || at_gate(goal) {
         notes.extend(found_by_watchers(settings, queue, goal));
     }
     (!notes.is_empty()).then(|| notes.join("; "))
@@ -491,7 +491,10 @@ fn card_notes(goal: &Goal, now: Time) -> Vec<String> {
 /// What there is to say about a goal that watchers look after
 fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Vec<String> {
     if goal.watchers().is_empty() {
-        return Vec::new();
+        return match at_gate(goal) {
+            true => found_by_watchers(settings, queue, goal),
+            false => Vec::new(),
+        };
     }
     let mut notes = Vec::new();
     if goal.has_repair() {
@@ -535,6 +538,11 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
         }
     }
     notes
+}
+
+/// There, a goal without watchers can have a note too: that its directory is gone.
+fn at_gate(goal: &Goal) -> bool {
+    matches!(goal.status(), Status::Gate { .. })
 }
 
 fn found_by_watchers(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {

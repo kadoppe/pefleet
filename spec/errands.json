@@ -1818,10 +1818,10 @@
       ]
     },
     "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
-    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w t is gone. If its work is over: pefleet done a. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"}}}}},
+    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w t is gone. If the work is over, mark the goal as done. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"}}}}},
     "do": [
-      {"log": "WATCH a: its directory: /w t is gone. If its work is over: pefleet done a. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"},
-      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w t is gone. If its work is over: pefleet done a. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"}}
+      {"log": "WATCH a: its directory: /w t is gone. If the work is over, mark the goal as done. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w t is gone. If the work is over, mark the goal as done. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"}}
     ]
   },
   {
@@ -1850,10 +1850,10 @@
       ]
     },
     "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
-    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w is gone. If its work is over: pefleet done a. Otherwise put it back"}}}}},
+    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}}}},
     "do": [
-      {"log": "WATCH a: its directory: /w is gone. If its work is over: pefleet done a. Otherwise put it back"},
-      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w is gone. If its work is over: pefleet done a. Otherwise put it back"}}
+      {"log": "WATCH a: its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}
     ]
   },
   {
@@ -1943,10 +1943,10 @@
       ]
     },
     "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "broken", "message": "it is broken", "facts": {"dir": false}, "token": "t2", "sender": 7},
-    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w is gone. If its work is over: pefleet done a. Otherwise put it back"}}}}},
+    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}}}},
     "do": [
-      {"log": "WATCH a: its directory: /w is gone. If its work is over: pefleet done a. Otherwise put it back"},
-      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w is gone. If its work is over: pefleet done a. Otherwise put it back"}}
+      {"log": "WATCH a: its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}
     ]
   },
   {
@@ -1962,6 +1962,38 @@
     },
     "event": {"type": "watch_answered", "goal": "a", "index": 1, "name": "w/y", "answer": "broken", "message": "no", "facts": {"dir": true}, "token": "t2", "sender": 7},
     "change": {"a": {"set": {"watching": {"w/y": {"note": "no ", "told": ["person", "broken"]}}}}},
+    "do": []
+  },
+  {
+    "name": "a watcher that was broken finds the same again: the note says what it has found",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watched_at": 9990,
+          "watching": {"w/x": {"note": "no ", "told": ["broken"]}}, "errands": [{"key": "k", "result": "done", "told": true}],
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "fix", "message": "k\nfix it", "facts": {"dir": true}, "token": "t2", "sender": 7},
+    "change": {"a": {"set": {"watching": {"w/x": {"note": "an errand did not fix this: fix it", "told": ["broken"], "request": "fix it"}}}}},
+    "do": []
+  },
+  {
+    "name": "and if it is broken again, nothing of that is left",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watched_at": 9990,
+          "watching": {"w/x": {"note": "an errand did not fix this: fix it", "told": ["broken"], "request": "fix it"}}, "errands": [{"key": "k", "result": "done", "told": true}],
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "broken", "message": "no", "facts": {"dir": true}, "token": "t2", "sender": 7},
+    "change": {"a": {"set": {"watching": {"w/x": {"note": "no ", "told": ["broken"]}}}}},
     "do": []
   }
 ]
