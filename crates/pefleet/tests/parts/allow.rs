@@ -42,7 +42,7 @@ impl Scene {
     }
 
     fn on(backend: &'static str) -> Self {
-        let stage = Stage::new();
+        let stage = Stage::outside();
         repository(&stage.dir.join("repo"));
         let scene = Scene { stage, backend };
         write(&scene.repo().join(".git/info/exclude"), ".pefleet/\n");
@@ -278,7 +278,7 @@ fn a_project_without_the_directory_notices_nothing() {
     );
     assert!(!s.home().join("project").exists());
     // Outside of a repository
-    let outside = Stage::new();
+    let outside = Stage::outside();
     let mut command = outside.command(executable(), "herdr");
     command.arg("init");
     assert_eq!(outcome(&outside, command, "").code, Some(0));
@@ -291,7 +291,7 @@ fn a_project_without_the_directory_notices_nothing() {
 #[test]
 fn git_is_asked_once_whether_the_project_brings_something() {
     let s = Scene::new();
-    let outside = Stage::new();
+    let outside = Stage::outside();
     let bin = s.stage.dir.join("counts");
     let (_, file) = git_that_counts(&bin);
     let list = |stage: &Stage, mut command: Command| {

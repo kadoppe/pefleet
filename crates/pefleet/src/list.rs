@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use pefleet_kernel::follow::{self, Next, NextMove};
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{QUICK_DECISION, fmt_secs, one_line, waiting_for};
-use pefleet_kernel::waits::in_words;
+use pefleet_kernel::waits::{Wait, in_words};
 use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 
 use crate::drivers::Presence;
@@ -65,6 +65,8 @@ fn row(
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
         let on = in_words(&queue.waits_for(goal, next_round, &settings.kernel));
         if on.is_empty() { "(ready)".into() } else { on }
+    } else if goal.waits_for_reset().is_some() {
+        Wait::UsageLimit.to_string()
     } else if let Some(turn) = &turn {
         turn.who.into()
     } else {
@@ -136,7 +138,9 @@ fn note(
     if let Some(why) = why_parked(goal) {
         return Some(why);
     }
+    let limit = goal.usage_limit().map(|limit| limit.in_words(now));
     match goal.status() {
+        Status::Launching | Status::Running { .. } if limit.is_some() => limit,
         Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
@@ -154,7 +158,7 @@ fn note(
             }
             if step.as_ref().is_some_and(|step| step.flag("hold")) {
                 // An errand holds them in any case.
-                note += match goal.keeps_at_gate() || goal.has_errand() {
+                note += match goal.keeps_at_gate() || goal.has_repair() {
                     true => " (holding resources)",
                     false if goal.look_again().is_some() => " (without its resources)",
                     false => " (without its resources: another goal had them)",
@@ -184,6 +188,9 @@ fn note(
             if let Some(reason) = why_not_opened(goal) {
                 note += &format!(" ({reason})");
             }
+            for card in card_notes(goal, now) {
+                note += &format!("; {card}");
+            }
             for watch in watch_notes(settings, queue, goal, now) {
                 note += &format!("; {watch}");
             }
@@ -192,7 +199,12 @@ fn note(
             }
             Some(note)
         }
-        Status::Launching => starts_again(goal, now),
+        Status::Launching => {
+            let held = goal
+                .waits_to_start_again()
+                .then(|| held_by_limit(settings, queue, goal, now));
+            held.flatten().or_else(|| starts_again(goal, now))
+        }
         Status::Waiting { .. } if !goal.pending_feedback().is_empty() => {
             Some("has feedback to address".into())
         }
@@ -206,12 +218,20 @@ fn note(
             notes.extend(watch_notes(settings, queue, goal, now));
             (!notes.is_empty()).then(|| notes.join("; "))
         }
-        // WAITING-ON says `disk`.
+        // WAITING-ON says `disk` or `usage-limit`.
         Status::Pending if queue.unmet_after(goal).is_empty() => {
-            queue.shortage().map(|shortage| shortage.in_words())
+            let shortage = queue.shortage().map(|shortage| shortage.in_words());
+            shortage.or_else(|| held_by_limit(settings, queue, goal, now))
         }
+        Status::Waiting { .. } => held_by_limit(settings, queue, goal, now),
         _ => None,
     }
+}
+
+/// The limit that keeps a goal from starting or going on
+fn held_by_limit(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Option<String> {
+    let limit = queue.limit_for(goal, &settings.kernel)?;
+    Some(limit.in_words(now))
 }
 
 /// Why the worker of a goal is not there yet, if its start has failed and there is another attempt
@@ -250,7 +270,7 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         follow::Turn::Worker => "its worker",
         follow::Turn::Unknown => "?",
     };
-    if goal.has_errand() {
+    if goal.has_repair() {
         // What was merged stays so. Any other move can be another one after the errand.
         let known = goal.next_move(&settings.kernel);
         let merged = known.filter(|known| known.next == Some(Next::Over));
@@ -420,13 +440,36 @@ fn why_not_opened(goal: &Goal) -> Option<String> {
     (reason != goal.warned() && Some(&reason) != goal.look_again().as_ref()).then_some(reason)
 }
 
+/// What there is to say about the card that somebody has asked the worker for
+fn card_notes(goal: &Goal, now: Time) -> Vec<String> {
+    if goal.writes_card() {
+        let note = match goal.errand_launching() {
+            true => "a new worker starts to write the card",
+            false => "its worker writes the card",
+        };
+        let mut notes = vec![note.to_string()];
+        notes.extend(starts_again(goal, now));
+        notes.extend(dialog(goal, now));
+        notes.extend(goal.usage_limit().map(|limit| limit.in_words(now)));
+        return notes;
+    }
+    if goal.card_wished().is_some() {
+        return vec!["a card was asked for".into()];
+    }
+    let failure = goal.card_failure();
+    failure
+        .map(|(_, why)| format!("its worker wrote no card: {why}"))
+        .into_iter()
+        .collect()
+}
+
 /// What there is to say about a goal that watchers look after
 fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Vec<String> {
     if goal.watchers().is_empty() {
         return Vec::new();
     }
     let mut notes = Vec::new();
-    if goal.has_errand() {
+    if goal.has_repair() {
         let errand = goal.get("errand");
         let watcher = text(get(errand, "watcher"));
         let request = text(get(errand, "text"));
@@ -439,6 +482,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
         notes.push(format!("{doing} an errand from {watcher}: {line}"));
         notes.extend(starts_again(goal, now));
         notes.extend(dialog(goal, now));
+        notes.extend(goal.usage_limit().map(|limit| limit.in_words(now)));
     }
     notes.extend(found_by_watchers(settings, queue, goal));
     if !goal.has_errand() {

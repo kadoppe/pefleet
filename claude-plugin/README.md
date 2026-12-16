@@ -18,7 +18,9 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
 
 ## Changing the skills
 
-- Use only what the latest release of pefleet has, because people get the skills from `main` and pefleet from a release. For anything newer, write "if `pefleet help` lists it".
+- Use only what the latest release of pefleet has, because people get the skills from `main` and pefleet from a release. For anything newer, write "if `pefleet help` lists it", or for a setting, "if it is among the settings in the documentation of their version".
+- Whatever an agent should use needs its name in a skill, with when to use it. A test, `crates/pefleet/tests/parts/skills.rs`, finds each command, option, event of `wait` and setting that no skill names. If agents need not know it, put it into the list there, with the reason. The events belong into "Wait without polling" in `operate`.
+- `operate` has to stay short. After Claude Code has compacted a conversation, only the first 5,000 tokens of a skill are left, so what must not be lost stands near its top.
 - Do not repeat options, defaults or formats. Name the section of the documentation that has them.
 - "Before you begin" is the same in all skills, and a test compares them. Change it everywhere. What only some skills need stands below it, under "For this skill".
 - What a worker may do is explained in `setup` and in `learn`, in the same words, and a test compares them. Change both.

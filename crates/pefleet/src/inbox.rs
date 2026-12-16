@@ -310,7 +310,7 @@ fn why_doubtful(
 /// Who has the next move at the gate, for the view. `null` if nobody has said it
 fn next(settings: &Settings, goal: &Goal, is_elsewhere: bool) -> Value {
     let turn = goal.turn(&settings.kernel);
-    if turn.is_some() && goal.has_errand() {
+    if turn.is_some() && goal.has_repair() {
         return json!({"who": turn, "text": "Its worker is on an errand."});
     }
     let mut next = next_move(goal, &settings.kernel);
@@ -353,6 +353,8 @@ fn of_queue(
         let needs = match elsewhere {
             // Also during an errand, so that nothing is missing in the count
             Some(_) => need(settings, queue, goal),
+            // The person still has to decide, and sees that the card is on its way.
+            None if goal.writes_card() => need(settings, queue, goal),
             None => needs_person(settings, queue, goal),
         };
         // Also while a yes or no waits to be applied, so that the person can take it back
@@ -392,6 +394,7 @@ fn of_queue(
             "look": if has_place { facts::how_to_look(settings, goal) } else { None },
             "diff": diff(goal),
             "card": card,
+            "card_errand": card_errand(settings, goal, gates.has_daemon),
             "fit": card.map(|card| {
                 let tip = work.and_then(|work| work.tip.as_deref());
                 card.fit(Some(goal), tip, work.map(|work| work.files.as_str()))
@@ -410,6 +413,25 @@ fn of_queue(
         entries.push(entry);
     }
     entries
+}
+
+/// What has become of the card that somebody has asked the worker for. `null` if nobody has
+fn card_errand(settings: &Settings, goal: &Goal, has_daemon: bool) -> Value {
+    if goal.writes_card() {
+        let state = match goal.errand_launching() {
+            true => "starting",
+            false => "writing",
+        };
+        return json!({"state": state, "since": goal.get("errand")["at"]});
+    }
+    if let Some(at) = goal.card_wished() {
+        let start = (!has_daemon).then(|| settings.command("start"));
+        return json!({"state": "asked", "since": at, "start": start});
+    }
+    match goal.card_failure() {
+        Some((at, why)) => json!({"state": "failed", "since": at, "why": why}),
+        None => Value::Null,
+    }
 }
 
 /// An entry that is known only from its card: a question that is about no goal, or a goal of which nobody knows how it is
@@ -489,6 +511,9 @@ fn add_verdict(
     let tip = work.and_then(|work| work.tip.as_deref());
     let approve = settings.command(&format!("approve {}", goal.id()));
     let not_yes = match tip {
+        _ if goal.writes_card() => Some(
+            "Its worker is on the errand for the card. You can say yes when that has ended.".into(),
+        ),
         _ if since.is_none() => Some(format!(
             "Nobody knows since when it waits, so this works only with: {approve}"
         )),

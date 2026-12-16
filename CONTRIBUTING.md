@@ -8,7 +8,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program.
 
 ## Reporting a problem or an idea
 
-[Open an issue](https://github.com/kadoppe/pefleet/issues/new/choose). There is a short form for each of the two. Logs and queues can contain private things, so read what you paste. For a vulnerability, follow [SECURITY.md](SECURITY.md) instead.
+[Open an issue](https://github.com/kadoppe/pefleet/issues/new/choose). There is a form for each of the two, and most of its fields are optional. Those at the end help whoever does the work: when it is done, what is out of scope, and what is already decided. Logs and queues can contain private things, so read what you paste. For a vulnerability, follow [SECURITY.md](SECURITY.md) instead.
 
 **The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works. pefleet can [check it](docs/ISSUES.md#whose-text-counts) for goals that are added with `--from`, if it is set up for that.
 
@@ -101,6 +101,19 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 **Never use `pkill` or `killall`,** and end only processes that you started, by their PID. macOS takes options after the pattern as more patterns, and one such call ended programs all over a machine.
 
+### Trying it by hand
+
+Do that in a [sandbox](docs/REFERENCE.md#trying-things-in-a-sandbox), so that neither your queues nor your `inbox` notice it. Take a new directory for each try, and call the program that you have built by its full path, because an older one ignores the variable:
+
+```bash
+pefleet=$PWD/target/debug/pefleet
+mkdir -p target/scratch/try1 && cd target/scratch/try1
+export PEFLEET_SANDBOX=$PWD
+"$pefleet" init && "$pefleet" inbox
+```
+
+A sandbox does not replace the terminal. To start workers, name a stand-in from `tests/` in `PEFLEET_BACKEND` and the setting for its program, such as `PEFLEET_HERDR`. The tests run in sandboxes too. Those about what is outside of one use `Stage::outside()`, with a state directory of their own.
+
 ## What a change needs
 
 - **Tests that fail without it.** Try that for each new one.
@@ -113,7 +126,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **Nothing that breaks what people use in scripts.** [docs/STABILITY.md](docs/STABILITY.md) says what may not change. The files in `crates/pefleet/tests/promised/` stand for these people: **one that was in a release is never edited.** A version before a release, such as `1.2.3-rc.1`, does not count. Something new that is promised gets a new one, whose name begins like that of another file of its kind, such as `check-` or `names-`. `cargo test` tries all of them, and `packaging/promised.sh` compares them with the newest release. CI runs both.
-- **A look at the skills** in `claude-plugin/skills/`, if you change a command or a key. They also use some that are not promised: `list`, `next`, `issues`, `allow`, `times`, `insights --json`, `base_commit`, `feedback` and the text of a goal in `queue.json`, the IDs in `history.jsonl`, and the words at the beginning of a line of the log. `give-feedback` reads the sessions of Claude Code with a script of its own, so a change of their format concerns that too.
+- **The skills** in `claude-plugin/skills/`, in the same change, if an agent should use what is new, such as a command, an option, an event of `wait` or a setting. What no skill names is not used. Say when to use it, as [Changing the skills](claude-plugin/README.md#changing-the-skills) describes. If agents need not know it, put it into the list in `crates/pefleet/tests/parts/skills.rs`, with the reason. `cargo test` finds what is in neither. Look at the skills too if you change a command or a key. They use some that are not promised: `list`, `next`, `issues`, `allow`, `times`, `insights --json`, `base_commit`, `feedback` and the text of a goal in `queue.json`, the IDs in `history.jsonl`, and the words at the beginning of a line of the log. `give-feedback` reads the sessions of Claude Code with a script of its own, so a change of their format concerns that too.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
@@ -216,8 +229,16 @@ The repository is public. Keep names of companies and private projects, internal
 This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
 
 1. Be on `main`, up to date with GitHub, and see that CI has passed there. Let nothing land during steps 2 to 4, for example by stopping the daemon of pefleet. Otherwise its code gets into this version and its file in `changelog.d/` does not, or it has to merge and test again.
-2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on.
-3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version.
+2. Find the number and prepare the version:
+
+   ```bash
+   packaging/next-version.sh         # prints the next version, for example 1.2.3
+   packaging/next-version.sh --why   # prints what people have to do after the update, or nothing
+   packaging/prepare.sh 1.2.3
+   ```
+
+   The headings in `changelog.d/` decide [which number goes up](docs/STABILITY.md#which-number-goes-up). Only you can decide on a new first number: give it to `prepare.sh` yourself. `prepare.sh` sets the version in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, and makes the section of the version out of the files in `changelog.d/`, which it removes. It commits nothing. If it fails, it puts all of this back. If it was killed, do that yourself with `git restore Cargo.toml Cargo.lock CHANGELOG.md changelog.d`.
+3. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on. If that needs a repair, first take back the version with the same `git restore`, then commit the repair, and begin again with step 1.
 4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `docs/TERMINALS.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
 5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
 
