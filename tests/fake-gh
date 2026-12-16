@@ -16,7 +16,7 @@
 #               squash. An array as for moves
 #   unread      for the same query, what errors is for `moves`
 #   behind      for the query `behind` of github/ask-again: whatever is different from a pull request of ada that nobody has
-#               reviewed, in the form of the API. An array as for moves. `unread` counts here too
+#               reviewed, in the form of the API. An array as for moves. `viewer` is the login that asks, ada by default. `unread` counts here too
 #   stack       for the query `stack`. If $STUB/gh-no-stack exists, this GitHub does not know the field
 #
 # The mutation `merge` merges, unless the commit is another one. What $STUB/gh-merge says: refuse (GitHub does), lost (it is
@@ -147,7 +147,7 @@ reviewing() {
   trap hint EXIT
   if [ "$what" = behind ]; then
     [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
-    out=$(jq -c --arg u "$url" '[.[] | select(.url == $u)][0] | {data: {viewer: {login: "ada"}, resource: (if . == null then null else
+    out=$(jq -c --arg u "$url" '[.[] | select(.url == $u)][0] | {data: {viewer: {login: (.viewer // "ada")}, resource: (if . == null then null else
         {id: "PR_\(.url | split("/") | last)", number: (.url | split("/") | last | tonumber), title: "EVIL title", body: "EVIL body", state, headRefOid, baseRefName,
           mergeable: (if .mergeable | type == "string" then .mergeable else "MERGEABLE" end), baseRef: {target: {oid: (.baseTip // ("b" * 40))}}, author: {login: "ada"},
           reviewRequests: {nodes: []}, reviewThreads: {nodes: []}, reviews: {nodes: []}} + (.behind | if type == "array" then .[0] else . end) end)}}

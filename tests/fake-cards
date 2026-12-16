@@ -28,7 +28,7 @@ is() { jq -e "$@" "$file" >/dev/null; }
 change() { jq "$@" "$file" > "$file.tmp" && mv "$file.tmp" "$file"; }
 unread='(.closed | not) and (.answers != []) and .answers[-1].taken_at == null'
 case "$what" in
-  state) jq -c '{state: (if .none then "none" elif .closed then "closed" elif .answers == [] then "open" elif .answers[-1].taken_at == null then "answered" else "taken" end)}' "$file" ;;
+  state) jq -c '{state: (if .none then "none" elif .closed then "closed" elif .answers == [] then "open" elif .answers[-1].taken_at == null then "answered" else "taken" end), with: (.with // null)}' "$file" ;;
   ask)
     [ -n "$from" ] || no "fake-cards: no --from"
     card=$(cat)

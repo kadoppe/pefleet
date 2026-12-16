@@ -545,10 +545,11 @@ test_github_ask_again_only_people_who_are_left_behind() {
     reviewed 12 "$(said_by alice CHANGES_REQUESTED "$OLD")"; change_pull 12 ".behind.reviews.nodes[0] |= ($filter)"; twice; answers 0 ""; eq "" "$OUT"
   done
   reviewed 12 "$(said_by alice APPROVED "$OLD")"; change_pull 12 '.behind.author.login = "alice"'; twice; answers 0
-  change_pull 12 '.behind.author.login = "ada" | .behind.viewer = 1 | .behind.reviewRequests = {nodes: [{requestedReviewer: null}, {requestedReviewer: {}}, {requestedReviewer: {login: "alice"}}]}'; twice; answers 0
+  change_pull 12 '.behind.author.login = "ada" | .behind.reviewRequests = {nodes: [{requestedReviewer: null}, {requestedReviewer: {}}, {requestedReviewer: {login: "alice"}}]}'; twice; answers 0
   reviewed 12 "$(said_by alice APPROVED "$head" 2)" "$(said_by alice CHANGES_REQUESTED "$OLD" 1)"; twice; answers 0
   ng grep -q -- '--from' "$STUB/cards.log"
   reviewed 12 "$(said_by alice CHANGES_REQUESTED "$OLD" 1)" "$(said_by alice APPROVED "$head" 2)"; twice; answers 0
+  reviewed 12 "$(said_by alice APPROVED "$OLD")"; change_pull 12 '.viewer = "alice"'; twice; answers 0; change_pull 12 'del(.viewer)'
   # The last one counts, and one that was dismissed is one too. The name of a team may be missing.
   reviewed 12 "$(said_by alice DISMISSED "$OLD" 2)" "$(said_by alice APPROVED "$OLD" 1)"; change_pull 12 '.unread = [["reviewRequests", "nodes", 0, "requestedReviewer"]]'
   again; answers 20; has "$(shown about)" "that was dismissed"; has "$(shown recommend)" "Yes."
@@ -586,7 +587,7 @@ test_github_ask_again_about_several_people() {
 test_github_ask_again_fits_into_a_card() {
   left_behind; local i many=(); for i in {10..22}; do many+=("$(said_by "$(printf 'l%.0s' {1..37})$i" CHANGES_REQUESTED "$OLD")"); done
   reviewed 12 "${many[@]}"; for i in {1..12}; do push "EVIL$i"$'\033'" $(printf 'x%.0s' {1..200})"; done
-  change_pull 12 '.behind.reviewThreads = {nodes: [.behind.reviews.nodes[].author.login | {isResolved: false, start: {nodes: [{author: {login: .}}]}, end: {nodes: [{author: {login: .}}]}}]}'
+  change_pull 12 '.behind.reviewThreads = {nodes: [.behind.reviews.nodes[].author.login | {isResolved: false, start: {nodes: [{author: {login: .}}]}, "end": {nodes: [{author: {login: .}}]}}]}'
   twice; answers 20; has "$(shown about)" "And 5 more."; eq 10 "$(grep -c '^- .* EVIL' <<<"$(shown about)")"; has "$(shown about)" "12 commits ago"; ng grep -q $'\033' <<<"$(shown about)"
 }
 
@@ -653,6 +654,9 @@ test_github_ask_again_if_the_goal_has_begun_again() {
   left_behind_and_asked; local old; old=$(the_card); export BASE; BASE=$(tip pefleet/a); sed "s/ask12-[0-9a-f]*/ask12-00000000/" "$S/ask-again.json" > "$T/notes"
   mv "$T/notes" "$S/ask-again.json"; mv "$old" "$STUB/cards/ask12-00000000.json"; twice; answers 20
   eq "true 1" "$(jq .closed "$STUB/cards/ask12-00000000.json") $(jq -s 'map(select(.closed == false)) | length' "$STUB"/cards/*.json)"
+  # The note names the card of another goal.
+  jq '.with = "b" | .closed = false' "$STUB/cards/ask12-00000000.json" > "$STUB/cards/ask12-11111111.json"
+  sed "s/ask12-[0-9a-f]*/ask12-11111111/" "$S/ask-again.json" > "$T/notes"; mv "$T/notes" "$S/ask-again.json"; again; eq false "$(jq .closed "$STUB/cards/ask12-11111111.json")"
 }
 
 test_github_ask_again_goes_on_after_a_crash() {
@@ -674,8 +678,8 @@ test_github_ask_again_without_a_card() {
   change_pull 12 'del(.behind.reviewRequests)'; again; answers 0; requests alice; ng grep -q -- '--from' "$STUB/cards.log"
   # Whoever waits for an answer on GitHub is not asked unseen.
   reviewed 12 "$(said_by alice APPROVED "$OLD")" "$(said_by bob CHANGES_REQUESTED "$OLD")" "$(said_by carol APPROVED "$OLD")"; push other
-  change_pull 12 'def thread($r; $a; $b): {isResolved: $r, start: {nodes: [{author: {login: $a}}]}, end: {nodes: [{author: {login: $b}}]}};
-    .behind.reviewThreads = {nodes: [thread(false; "bob"; "bob"), thread(true; "carol"; "carol"), thread(false; "carol"; "ada"), {isResolved: false, start: {nodes: []}, end: {nodes: []}}]}'
+  change_pull 12 'def thread($r; $a; $b): {isResolved: $r, start: {nodes: [{author: {login: $a}}]}, "end": {nodes: [{author: {login: $b}}]}};
+    .behind.reviewThreads = {nodes: [thread(false; "bob"; "bob"), thread(true; "carol"; "carol"), thread(false; "carol"; "ada"), {isResolved: false, start: {nodes: []}, "end": {nodes: []}}]}'
   twice; answers 20; requests "alice alice carol"; eq "Ask bob again to review #12?" "$(shown title)"; has "$(shown unsure)" "1 thread of bob has no answer yet."
   # Switched on while there is a card
   change_pull 12 'del(.behind.reviewThreads)'; again; answers 0; requests "alice alice carol bob"; closed ""

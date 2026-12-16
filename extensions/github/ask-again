@@ -67,9 +67,9 @@ nobody() {
 
 # --- The card -------------------------------------------------------------------------------------------------------
 card() { "${PEFLEET_PROGRAM:?}" card "$@" 2>"$err"; }
-# Set state to that of the card: none, open, answered, taken or closed
+# Set state to that of the card: none, open, answered, taken or closed. with: the goal that it is about
 look() {
-  if ! state=$(card --state "$name") || ! state=$(jq -e -r .state <<<"$state"); then broken "pefleet card does not work: $(reason)"; fi
+  if ! state=$(card --state "$name") || ! with=$(jq -r '.with // ""' <<<"$state") || ! state=$(jq -e -r .state <<<"$state"); then broken "pefleet card does not work: $(reason)"; fi
 }
 # Set said to the answer. The program gets the same one each time.
 take() { said=$(card --take "$name" --to github/ask-again) || later "the answer about #$number cannot be read now: $(reason)"; state=taken; }
@@ -296,10 +296,10 @@ while IFS= read -r url <&3; do
   number=$(jq -n -r --argjson pr "$pr" --argjson entry "$entry" '$pr.number // $entry.number') || exit 1
   name_of; mine="$name"; name=$(jq -r '.name? // ""' <<<"$entry") || exit 1
   if [ "$name" != "$mine" ]; then
-    # The goal has begun again, and its old question is over.
+    # The goal has begun again, and its old question is over. A worker can write the note, so it may name no card of another goal.
     if [[ "$name" =~ ^ask[0-9]+-[0-9a-f]{8}$ ]]; then
       look
-      case "$state" in answered|taken) take; close "$(nobody ", because the goal has begun again.")" ;; open) close ;; esac
+      [ "$with" != "${PEFLEET_GOAL_ID:-}" ] || case "$state" in answered|taken) take; close "$(nobody ", because the goal has begun again.")" ;; open) close ;; esac
     fi
     [ "$entry" = null ] || { forget; entry=null; }
     name="$mine"
