@@ -1120,10 +1120,11 @@ fn a_yes_opens_the_gate_and_a_no_sends_the_work_back_with_the_text() {
         };
         s.wait_until("the yes is applied", || applied().is_some());
         assert_eq!(s.step("search"), "3/3 again");
-        assert!(
+        // The log comes after the file.
+        s.wait_until("the log has the yes", || {
             s.log()
                 .contains("VERDICT search: approved gate look (by inbox, inbox-search-")
-        );
+        });
         let file = applied().unwrap().unwrap();
         let verdict = std::fs::read_to_string(file.path()).unwrap();
         let verdict: Value = serde_json::from_str(&verdict).unwrap();

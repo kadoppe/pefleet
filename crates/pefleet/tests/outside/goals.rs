@@ -280,6 +280,13 @@ fn continue_goes_on_with_the_step_that_was_parked() {
 
         s.behave("a", "done");
         s.run("continue a 'use approach A'");
+        let request = s.last_request("a");
+        let said = "\n--- Additional instructions ---\nuse approach A\n";
+        assert!(request.contains(said), "{request}");
+        assert!(
+            request.contains("Do not push, unless the additional instructions directly above"),
+            "{request}"
+        );
         assert_eq!(s.status("a"), "running");
         assert_eq!(s.step("a"), "2/2 impl");
         s.run("tick");

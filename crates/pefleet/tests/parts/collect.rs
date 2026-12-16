@@ -361,14 +361,90 @@ fn a_version_that_cannot_be_prepared_changes_nothing() {
     }
 }
 
+/// `docs/TERMINALS.md` with these rows in its table
+fn terminals(rows: &[&str]) -> String {
+    let rows = rows.join("\n");
+    format!(
+        "| | Herdr | tmux |\n|---|---|---|\n| tmux 1.0 | a | b |\n\n\
+         | Terminal | Claude Code | pefleet | System | Day |\n|---|---|---|---|---|\n{rows}\n\nMore about tmux.\n"
+    )
+}
+
+const HERDR: &str = "| Herdr 0.9.5 | 2.1.347 | 0.8.0 | macOS | 2026-01-01 |";
+const TMUX: &str = "| tmux 3.8a | 2.1.347 | 0.8.0 | macOS | 2026-01-01 |";
+const ORCA: &str = "| Orca | not run yet | | | |";
+
+/// Like `run`, for `prepare.sh` with a file that has these rows
+fn prepare(dir: &Temp, version: &str, rows: &str) -> (bool, String) {
+    write(&dir.join("rows.txt"), rows);
+    let mut command = Command::new("bash");
+    let command = command.args(["packaging/prepare.sh", version, "rows.txt"]);
+    let output = command.current_dir(&**dir).output().unwrap();
+    let said = [output.stdout, output.stderr].concat();
+    (output.status.success(), String::from_utf8(said).unwrap())
+}
+
+/// The runs were made before the number went up. Claude Code could have the same one.
+#[test]
+fn rows_of_real_runs_take_the_place_of_the_old_ones() {
+    let dir = workspace("0.9.0", "", &[("a.md", ADDED)]);
+    let page = dir.join("docs/TERMINALS.md");
+    write(&page, &terminals(&[HERDR, TMUX, ORCA]));
+    let rows = "| tmux 3.9 | 0.9.0 | 0.9.0 | macOS | 2026-02-02 |\n\n| Orca 1.4.309 | 2.1.348 | 0.9.0 | Linux | 2026-02-02 |";
+    // GitHub gives the newest one first.
+    let rows = format!("{rows}\n| tmux 3.8b | 2.1.348 | 0.9.0 | macOS | 2026-02-01 |\n");
+    let (good, said) = prepare(&dir, "0.10.0", &rows);
+    assert!(good && said.matches("Left out").count() == 1, "{said}");
+    let tmux = "| tmux 3.9 | 0.9.0 | 0.10.0 | macOS | 2026-02-02 |";
+    let orca = "| Orca 1.4.309 | 2.1.348 | 0.10.0 | Linux | 2026-02-02 |";
+    assert_eq!(read(&page), terminals(&[HERDR, tmux, orca]));
+}
+
+/// Whoever can set a status could write anything into the document otherwise. It does not hold up a release.
+#[test]
+fn a_row_in_another_form_is_left_out() {
+    let good = "| tmux 3.9 | 2.1.348 | 0.9.0 | macOS | 2026-02-02 |";
+    for wrong in [
+        "All is well",
+        &good.replace("3.9", "[3.9](https://example.com)"),
+        &good.replace("0.9.0", "0.8.0"),
+        &good.replace("0.9.0", "0x9.0"),
+        &good.replace("tmux", "screen"),
+        &good.replace("macOS", "macOS 27"),
+        &format!("{good} more"),
+        &format!(" {good}"),
+        &format!("{good}\r"),
+        // There is no row for it
+        &good.replace("tmux", "Rex"),
+    ] {
+        let dir = workspace("0.9.0", "", &[("a.md", ADDED)]);
+        let page = dir.join("docs/TERMINALS.md");
+        let before = terminals(&[HERDR, TMUX, ORCA]);
+        write(&page, &before);
+        let (good, said) = prepare(&dir, "0.10.0", wrong);
+        assert!(good && said.contains("Left out"), "{wrong}: {said}");
+        assert_eq!(read(&page), before, "{wrong}");
+        assert_eq!(read(&dir.join("Cargo.toml")), cargo_toml("0.10.0"));
+    }
+    // Without any, the page is not needed.
+    let dir = workspace("0.9.0", "", &[("a.md", ADDED)]);
+    let (good, said) = prepare(&dir, "0.10.0", "");
+    assert!(good, "{said}");
+}
+
 #[test]
 fn a_failure_after_the_files_are_collected_brings_them_back() {
     let dir = workspace("0.9.0", "", &[("a.md", ADDED), ("b.md", FIXED)]);
+    let page = dir.join("docs/TERMINALS.md");
+    write(&page, &terminals(&[TMUX]));
     let collect = dir.join("packaging/collect.sh");
-    let script = read(&collect) + "[ ! -e changelog.d/a.md ] && echo collected >&2\nexit 1\n";
+    let script = read(&collect)
+        + "[ ! -e changelog.d/a.md ] && grep -q 'tmux 3.9' docs/TERMINALS.md && echo collected >&2\nexit 1\n";
     write(&collect, &script);
-    let (good, said) = run(&dir, "prepare.sh", "0.10.0");
+    let row = "| tmux 3.9 | 2.1.348 | 0.9.0 | macOS | 2026-02-02 |";
+    let (good, said) = prepare(&dir, "0.10.0", row);
     assert!(!good && said.contains("collected"), "{said}");
+    assert_eq!(read(&page), terminals(&[TMUX]));
     assert!(said.contains("are as before"), "{said}");
     assert_eq!(read(&dir.join("Cargo.toml")), cargo_toml("0.9.0"));
     assert_eq!(read(&dir.join("Cargo.lock")), cargo_lock("0.9.0"));

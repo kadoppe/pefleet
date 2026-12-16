@@ -65,7 +65,7 @@ This is what keeps it free of input and output:
 | `facts.rs` | Looking up what the kernel asks for, without judging it |
 | `space.rs` | How much room there is on the disks that goals use. Whether it is enough is in `disk.rs` of the kernel |
 | `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
-| `request.rs` | The text that a worker gets |
+| `request.rs` | The text that a worker gets, as a list of parts. Each has its [layer](PIPELINES.md#what-a-worker-reads), and what is sent is the parts in a row |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
 | `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. Also what `rm` ends for a goal that a person has taken out of the queue. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |

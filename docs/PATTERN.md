@@ -474,7 +474,8 @@ to the declaration and the artifacts. If they are not met, the worker is asked o
 then the goal is parked, just as with a missing artifact.
 
 The prompt tells the worker that its directory is a worktree used only for this goal, that changes
-have to be committed to its branch, and that it must not switch branches or push.
+have to be committed to its branch, and that it must not switch branches or push. Without a worktree, it
+still says whether the worker may push.
 
 Some steps need more. One that opens a pull request has to push, and one that splits the work ends on
 another branch. Both are permissions of a single step, so that the rule stays in force everywhere
@@ -1192,6 +1193,24 @@ Still, each request is written so that it works without that context. It contain
 whole goal and the prompt of the current step. A worker can be lost on the way, and its replacement
 does not know what happened in earlier steps.
 
+A request has text from several people: whoever added the goal, the pipeline, the project, the user, and whoever
+rejected or resumed the goal. They do not know of each other, so they can contradict each other, and an agent then
+picks one. So the request for a step says what wins: the later part. That fits the order in which people speak. What was said
+last, by somebody who has seen the most, comes last.
+
+The ground rules of the orchestrator come at the very end and count above everything. They have what the orchestrator
+itself relies on, such as the form of the declaration, the branch and the card for the gate. A project that
+replaces every request must not lose that, so there is no file for them, and nothing can be added. At the end is also the
+best place for the token, because the worker needs it last. What only a single check needs, such as the record of the
+tested commit, is not in them but in the request of the step. Otherwise every worker would read about files that its
+pipeline does not have. The price is that whoever replaces such a request has to keep that part.
+
+One ground rule can be lifted: a person who resumes a goal or approves a gate can ask for a push. Otherwise the worker
+would have to refuse the very person it works for. The exception is in the request only if such a text is too,
+and it names the place: directly above the ground rules, where nobody else can write. So a heading that looks the same,
+in a goal or in the output of a check, is not meant. That is an instruction to the agent and no lock. The orchestrator cannot tell
+whether a person or their agent ran the command. The same is true of an approval.
+
 Completion is decided per step, with the same three conditions: declaration, artifacts, commits.
 Each step has a new token, so the declaration of one step is never read as that of the next.
 
@@ -1872,6 +1891,17 @@ before the rest is known.
 The worker gets the names and links of the failed checks, and not the logs. Strangers can write into
 logs and descriptions, and what a watcher prints is an instruction.
 
+Comments are different, because their text is the whole point. So the worker gets it, but only in a file, only from
+people whom the person has listed by ID, and with the request to propose and not to obey. A proposal is a card, and
+the person decides about each thread. Only then is something changed, and only a script posts, word by word what was on the
+card. It compares the card with its own file first, because a worker could have written to either. This avoids
+accidents and is no lock: the worker has the login of the person.
+
+Whether a comment is dealt with is not in a list of pefleet's, but on GitHub, as a 👀 of the person. They can set it
+or take it away by hand, the reviewer sees it, and no second record can differ from it. The reply goes out before the 👀.
+A crash in between leaves a reply without its mark, and the last line of the reply says which decision it belongs to, so
+it is found and not posted again. The other way round, a comment could be lost without a word.
+
 A request that cannot be sent yet, because a resource is taken, is thrown away. By the time there is
 room, the problem may be gone or another one. The watcher is asked again instead.
 
@@ -2248,8 +2278,8 @@ gates. It does not do the following.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
   it.
-- **Watching anything but conflicts and CI on GitHub.** The watchers that come with it look at these
-  two. Review comments and other services need a watcher of your own.
+- **Watching anything but pull requests on GitHub.** The watchers that come with it look at conflicts, CI and
+  comments there. Other services need a watcher of your own.
 - **A limit on errands.** The key keeps a goal from getting two errands for the same problem. A worker
   whose fixes never work makes a new problem with every push, and gets an errand for each.
 - **Splitting up work.** There is no way to have an agent propose goals from a large request and

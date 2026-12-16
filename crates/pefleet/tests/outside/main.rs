@@ -7,8 +7,10 @@ mod common;
 mod scene;
 mod space;
 
+mod ask_again;
 mod card_errands;
 mod change;
+mod comments;
 mod daemon;
 mod errands;
 mod extensions;
