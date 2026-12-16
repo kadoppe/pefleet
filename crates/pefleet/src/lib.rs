@@ -22,6 +22,7 @@ pub mod extension;
 pub mod facts;
 pub mod files;
 pub mod flock;
+mod focus;
 mod follow;
 pub mod history;
 mod inbox;

@@ -1420,6 +1420,61 @@ fn what_change_says_and_writes() {
 }
 
 #[test]
+fn what_is_said_about_themes() {
+    let stage = Stage::new();
+    let goals = json!([
+        {"id": "tags", "prompt": "x", "status": "pending", "theme": "docs"},
+        {"id": "idea", "prompt": "x", "status": "pending", "theme": "inbox", "after": ["tags"]},
+        {"id": "card", "prompt": "x", "status": "park", "park_reason": "why", "theme": "inbox"}
+    ]);
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[
+        &["focus"],
+        &["focus", "fixes,inbox"],
+        &["add", "new", "x", "--theme", "inbox"],
+        &["add", "other", "x", "--first"],
+        &["add", "wrong", "x", "--theme", "In box"],
+        &["change", "other", "--theme", "fixes", "--first"],
+        &["change", "tags", "--no-theme"],
+        &["list"],
+        &["next"],
+        &["focus"],
+        &["check"],
+        &["change", "tags", "--theme", ""],
+        &["change", "tags", "--theme", "docs", "--no-theme"],
+        &["change", "tags", "--theme"],
+        &["focus", ""],
+        &["focus", ","],
+        &["focus", "fixes", "inbox"],
+        &["focus", "--of"],
+        &["focus", "--off", "inbox"],
+        &["focus", "In box"],
+        &["focus", "inbox,inbox"],
+        &["focus", "--off"],
+        &["focus", "--off"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+
+    // Somebody has edited the file, and only the order depends on this.
+    let mut queue: Value = serde_json::from_str(&read(&stage.home().join("queue.json"))).unwrap();
+    queue["focus"] = json!("inbox");
+    write(&stage.home().join("queue.json"), &queue.to_string());
+    let commands: &[&[&str]] = &[
+        &["focus"],
+        &["list"],
+        &["check"],
+        &["next"],
+        &["focus", "inbox"],
+        &["check"],
+    ];
+    text += "\n=== with a focus that cannot be read\n";
+    text += &session(&stage, "herdr", commands);
+    expect("themes.txt", &text);
+}
+
+#[test]
 fn what_change_says_about_steps() {
     let stage = Stage::new();
     let pipeline = |name: &str, steps: &Value| {

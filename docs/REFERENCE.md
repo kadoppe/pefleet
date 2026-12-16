@@ -35,7 +35,8 @@
 | `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
-| `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
+| `focus [THEME,THEME... \| --off]` | Let the goals of these themes go first, in this order, or of none. The list takes the place of the old one. Without it, show what is in focus, and the other themes. Only for a person to decide. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
+| `change <id> [options]` | Change what a goal waits for, its prompt, its theme, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id> [--keep]` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted, the place of its worker is closed, and its worktree is removed if [nothing is only there](WORKTREES.md#removing-a-goal). The branch stays. `--keep` leaves the worker and the worktree as they are. Also deletes the directory of a goal that has left the queue |
@@ -70,6 +71,7 @@ Options of `add`:
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
+| `--theme NAME` | What the goal is about. Goals of a theme in focus go first. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
 | `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
@@ -137,6 +139,7 @@ To change what a goal waits for, its prompt, its steps or its place, use [`chang
 | `base` | Ref the branch starts from |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
 | `agent_args` | Extra arguments for the agent of this goal, separated by spaces |
+| `theme` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal. Absent if it has none |
 | `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |
 | `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
@@ -182,13 +185,14 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, there are six more keys of pefleet:
+Beside `goals`, there are seven more keys of pefleet:
 
 - `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version [notifies you once](OPERATING.md#the-daemon) and does nothing until it is [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `disk` says why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left: the `path` that is on that disk, the `limit` in bytes, and since when (`since`). `told_at` is when you were last notified. It is there alone once there is enough room.
 - `follow` says when the [follower](OPERATING.md#who-has-the-next-move) was last asked (`at`), and why it was broken the last time (`broken`), if it was.
+- `focus` is an array with the [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first. It is absent if there is none.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
 
 ## Where the state is

@@ -68,6 +68,7 @@ const LAYERS: &[&[&str]] = &[
         "card",
         "change",
         "doctor",
+        "focus",
         "issues",
         "orchestrate",
         "top",

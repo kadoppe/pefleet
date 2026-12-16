@@ -16,6 +16,8 @@ use crate::tidy;
 /// How many goals the line about quick decisions names
 const NAMED: usize = 5;
 const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
+/// The position of the last one
+const NOTE: usize = 5;
 
 /// How long a worker has been silent
 struct Quiet {
@@ -26,7 +28,16 @@ struct Quiet {
 }
 
 pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
-    let head = HEAD.map(String::from);
+    // Nobody who uses no themes needs a column for them.
+    let has_themes = queue.goals().iter().any(|goal| goal.theme().is_some());
+    let with_theme = |row: [String; 6], theme: &str| {
+        let mut row = Vec::from(row);
+        if has_themes {
+            row.insert(NOTE, theme.into());
+        }
+        row
+    };
+    let head = with_theme(HEAD.map(String::from), "THEME");
     // Asked for all goals at once, because git is
     let over = match settings.tidy {
         true => tidy::notes(settings, queue, now),
@@ -37,13 +48,13 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     let rows = goals.map(|goal| {
         let mut row = row(settings, queue, goal, &next_round, now);
         if let Some(over) = over.get(goal.id()) {
-            let note = &mut row[5];
+            let note = &mut row[NOTE];
             *note = match note.as_str() {
                 "-" => over.clone(),
                 _ => format!("{note}; {over}"),
             };
         }
-        row
+        with_theme(row, goal.theme().unwrap_or("-"))
     });
     let rows = std::iter::once(head).chain(rows);
     let rows: Vec<Vec<String>> = rows
@@ -337,6 +348,12 @@ pub fn sums(settings: &Settings, queue: &Queue, now: Time) -> Option<String> {
         };
     }
     (!line.is_empty()).then_some(line)
+}
+
+/// One line with the themes that go first. `None` if there are none
+pub fn focus(queue: &Queue) -> Option<String> {
+    let focus = queue.focus();
+    (!focus.is_empty()).then(|| format!("In focus: {}", focus.join(", ")))
 }
 
 /// One line with the goals that a person can decide about in a minute. They can be far down in the table, which has the

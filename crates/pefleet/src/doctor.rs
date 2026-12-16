@@ -21,7 +21,7 @@ use crate::request::Requests;
 use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::{
-    allow, card_check, conf, daemon, facts, files, follow, launch, queue_check, space, stop,
+    allow, card_check, conf, daemon, facts, files, focus, follow, launch, queue_check, space, stop,
     tracker,
 };
 
@@ -270,6 +270,11 @@ fn look_at_queue(engine: &Engine, conf_is_fine: bool, report: &mut Report) -> Op
             }
             // Only new goals from issues need this record.
             if let Err(why) = queue.check_taken() {
+                report.add(Scope::Later, Obstacle { why, repair });
+            }
+            // Only the order of goals depends on this one.
+            if let Err(why) = queue.check_focus() {
+                let repair = focus::repair(engine);
                 report.add(Scope::Later, Obstacle { why, repair });
             }
             Some(queue)

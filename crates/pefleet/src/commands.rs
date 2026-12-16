@@ -32,9 +32,9 @@ use crate::screen;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, history,
-    inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check, queues, rounds,
-    state, stop, tidy, times, tokens, top, wait,
+    adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
+    history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
+    queues, rounds, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -42,7 +42,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
 const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
@@ -186,6 +186,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
+        "focus" => focus::run(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
         "start" => start_daemon(engine),
@@ -493,7 +494,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let mut from_file = None;
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
-    let (mut branch, mut agent_args) = ("", "");
+    let (mut branch, mut agent_args, mut theme) = ("", "", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
@@ -511,6 +512,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
             "--backend" => &mut backend,
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
+            "--theme" => &mut theme,
             "--after" => {
                 after.extend(separated(options.value_of(option)?));
                 continue;
@@ -597,6 +599,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
         ("backend", backend),
         ("branch", branch),
         ("agent_args", agent_args),
+        ("theme", theme),
     ] {
         if !value.is_empty() {
             set(key, json!(value));
@@ -675,6 +678,12 @@ fn show_list(engine: &Engine) -> Done {
     if let Some(sums) = list::sums(&engine.settings, &queue, now()) {
         complain(&sums);
     }
+    if let Some(focus) = list::focus(&queue) {
+        complain(&focus);
+    }
+    if let Some(why) = focus::unreadable(engine, &queue) {
+        complain(&why);
+    }
     if let Err(why) = queue.check_usable() {
         // A daemon would not start either.
         complain(&format!(
@@ -698,6 +707,7 @@ fn check(engine: &Engine) -> Done {
     let (queue, found) = queue_check::inspect(engine)?;
     let mut lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
     lines.extend(queue.check_taken().err());
+    lines.extend(queue.check_focus().err());
     if !lines.is_empty() {
         return told(lines.join("\n"));
     }

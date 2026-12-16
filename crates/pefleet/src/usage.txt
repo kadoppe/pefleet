@@ -15,6 +15,7 @@ Usage: pefleet <command> [arguments]
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
+                             --theme NAME        what it is about. Goals of a theme in focus go first
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                              --from URL          the goal is about this issue. Refused if the issue was taken before,
                                                  or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
@@ -106,11 +107,15 @@ Usage: pefleet <command> [arguments]
   accept <id>              accept a parked goal that has met its conditions since, and move on
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
+  focus [THEME,THEME...]   let the goals of these themes go first, in this order, or with --off, of none. The list takes
+                           the place of the old one. Without it, show what is in focus, and the other themes. Only a
+                           person decides that: an agent uses it only when its person asks for it
   change <id> [...]        change a goal that is in the queue. Options:
                              --after a,b@STEP    wait for these too, before it starts
                              --not-after a,b     no longer wait for these
                              --prompt TEXT       another prompt, before it starts. Or --prompt-file FILE
                              --pipeline NAME     steps from pipelines/NAME.json for what it has not begun
+                             --theme NAME        another theme, or none with --no-theme
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
