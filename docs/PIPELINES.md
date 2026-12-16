@@ -78,7 +78,7 @@ pefleet puts the request for a step together from these layers, in this order:
 
 **What wins:** the later part, and the ground rules above all. The request for a step says so itself. The other requests below have fewer parts, and say only that the ground rules count above all. Two things are no contradiction: the goal says what is wanted, and the step which part of it to do now. And what the ground rules only allow, another part can still forbid, such as a rule of yours that says "never push" for a step with `push`.
 
-**The ground rules** say how to declare completion and how to ask for a person, what wins, to do only this step, which branch to use, whether the worker may push, to commit everything (unless `PEFLEET_REQUIRE_COMMIT=0`), to write [the card](#a-card-for-the-gate) if a gate comes next, where the goal comes from, and which files must exist. Without a worktree, they say nothing about the branch and about committing. So a prompt of your own need not say any of this. What you want to add to every request belongs into `rules/all.md`.
+**The ground rules** say how to declare completion and how to ask for a person, what wins, to do only this step, which branch to use, whether the worker may push, to commit everything (unless `PEFLEET_REQUIRE_COMMIT=0`), to put [notes](#notes-of-the-worker) for later steps and for you into `{{state}}/notes.md`, to write [the card](#a-card-for-the-gate) if a gate comes next, where the goal comes from, and which files must exist. Without a worktree, they say nothing about the branch and about committing. So a prompt of your own need not say any of this. What you want to add to every request belongs into `rules/all.md`.
 
 **Pushing.** Without `push`, the ground rules say "Do not push", and no goal, step, rule or feedback can lift that. If a step should push, give it `"push": true`. If you want it once, say it with `continue` or `approve --tell`, in so many words, such as "push the branch to origin". That counts for this one request. If a check then asks for a fix, or the worker has to declare completion again, the request says "Do not push" once more, so a fix stays unpushed until you allow it again. pefleet cannot tell who has run the command, so an agent that looks after your queue can allow it too.
 
@@ -126,6 +126,10 @@ The same placeholders count in the `note` of a gate, so it can say where a file 
 
 Rules are text added to the request for each step, and to errands. [What a worker reads](#what-a-worker-reads) says what counts if they contradict something. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
 
+### Notes of the worker
+
+Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to write down what it decided, what it left out and what it could not check. These notes go into `{{state}}/notes.md`, also if your requests do not mention them. They are no condition for completion, and a worker with nothing to say writes none. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
+
 ### A card for the gate
 
 If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the [ground rules](#what-a-worker-reads), so your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
@@ -145,7 +149,7 @@ pefleet add search "Build the search API" --pipeline full-pr
 
 The first half of the name says how the work starts: `full` with a design, `quick` with the implementation. The second half says where it ends. `full-pr` was called `overnight` up to version 0.4.0, and `quick-pr` was called `quick`.
 
-All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there.
+All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there. It has that [for `notes.md`](#notes-of-the-worker) only.
 
 - **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until it is [cleaned up](WORKTREES.md#cleaning-up), its pull requests are [watched](EXTENSIONS.md#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
 - **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).

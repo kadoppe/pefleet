@@ -379,6 +379,15 @@ CARD
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 
+#### What pefleet allows a worker
+
+pefleet starts Claude Code with two permissions, so that no goal stops at a dialog for what every request asks: for [`pefleet card`](#writing-a-card), and for the file `$PEFLEET_HOME/goals/<goal ID>/notes.md` with the [notes of the worker](PIPELINES.md#notes-of-the-worker). The second is an argument such as `--allowedTools=Edit(//path/to/.pefleet/goals/search/notes.md)`.
+
+- **It is for this one file.** The worker may read and write it. The other files beside it, such as the record of the tested commit, need your permission as before. What your own settings deny stays denied.
+- **The same workers lack it as for the card:** one that you have taken over with `adopt`, one that was started before the update to this version, and another agent than Claude Code. Allow them the file, or answer the dialog once. If the goal is parked already, use `pefleet continue` after that.
+- **Some paths cannot be in such a rule** without meaning other files too. pefleet then leaves the permission out, and the worker may ask. That is so if the path of `$PEFLEET_HOME` has one of `*`, `?`, `[`, `]`, `{`, `}`, `!` and `\`, or a blank or a comma anywhere after a closing parenthesis. In Orca, a single quote does it too.
+- If `$PEFLEET_HOME` is behind a link, the file is allowed under both names. If only `goals` or the directory of a goal is a link, the worker asks.
+
 #### Asking the worker for a card
 
 A goal can be at its gate without a card: it got there with an older pefleet, its worker could not write one, or the work has changed since. Its worker can write it now:

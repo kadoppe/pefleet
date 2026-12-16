@@ -19,6 +19,9 @@ use crate::settings::Settings;
 pub const DONE_MARK: &str = "PEFLEET_DONE";
 pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
 
+/// The file for notes in the directory of a goal
+const NOTES: &str = "notes.md";
+
 /// The first line of every request except for a nudge. An agent can take the first character of what is typed as a
 /// sign of its own: an `!` made the whole request a shell command. So the words of a person never come first. The
 /// line begins with a letter, because that is no such sign.
@@ -518,6 +521,17 @@ impl Requests<'_> {
         } else {
             lines.push(format!("- {pushing}"));
         }
+        // Whoever writes a card changes no file. The other requests go on with one that has said it.
+        let begins = matches!(request, What::Step | What::ResumedStep | What::Errand);
+        if begins
+            && !goal.writes_card()
+            && let Some(notes) = self.notes(goal)
+        {
+            lines.push(format!(
+                "- Your notes for later steps and for the person go into `{}`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it.",
+                notes.display()
+            ));
+        }
         if let Some(gate) = goal.next_gate() {
             lines.push(self.gate_rule(goal, &gate));
         }
@@ -532,6 +546,28 @@ impl Requests<'_> {
             lines.extend(artifacts.iter().map(|path| format!("  - {path}")));
         }
         Ok(lines.join("\n"))
+    }
+
+    /// The file for the notes of the worker. A malformed ID has none, and does not keep a goal from its request.
+    fn notes(&self, goal: &Goal) -> Option<PathBuf> {
+        let dir = files::goal_state_path(self.settings, goal.id()).ok()?;
+        Some(self.settings.cwd.join(dir).join(NOTES))
+    }
+
+    /// The same file, for the permission of a worker: as a request names it, and without links on the way to the state,
+    /// because Claude Code 2.1.348 wants both allowed. Links further in are not followed. A worker could have made one, and
+    /// the permission would be for another file.
+    pub fn notes_files(&self, goal: &Goal) -> Vec<PathBuf> {
+        let Some(named) = self.notes(goal) else {
+            return Vec::new();
+        };
+        let home = self.settings.cwd.join(&self.settings.home);
+        let real = fs::canonicalize(&home).ok().and_then(|real| {
+            let inside = named.strip_prefix(&home).ok()?;
+            Some(real.join(inside))
+        });
+        let real = real.filter(|real| *real != named);
+        [named].into_iter().chain(real).collect()
     }
 
     /// Every way in which a request can call `card`, for the permission of a worker. That counts from its start on, and a

@@ -65,6 +65,15 @@ pub struct LaunchSpec {
     pub args: Vec<String>,
 }
 
+/// What a worker may do without asking a person, on top of what that person allows
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Permit {
+    /// Run a command that begins like this
+    Command(String),
+    /// Read and write this one file. The path is absolute.
+    File(PathBuf),
+}
+
 /// A place to open for a worker.
 pub struct Opening<'a> {
     pub label: &'a str,
@@ -702,10 +711,9 @@ pub trait Harness: Send + Sync {
     /// the work, and also whether it is logged in if that is not known. Says where to look.
     fn to_look_at(&self, dir: &Path, login: &Login) -> String;
 
-    /// The arguments of the setting, and after them those of the goal, so that these win. `allowed` are beginnings of
-    /// commands that the worker may run without asking a person, on top of what that person allows. An agent about which
-    /// nothing is known gets no such permission.
-    fn launch(&self, own_args: Option<&str>, allowed: &[String]) -> LaunchSpec;
+    /// The arguments of the setting, and after them those of the goal, so that these win. What is `allowed` comes
+    /// last. It is left out for an agent about which nothing is known, and if the agent would take it for something else.
+    fn launch(&self, own_args: Option<&str>, allowed: &[Permit]) -> LaunchSpec;
 
     /// The program of the agent as it is now. `None` if it cannot be found.
     fn build(&self) -> Option<Build>;

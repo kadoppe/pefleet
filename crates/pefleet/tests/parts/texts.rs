@@ -2234,12 +2234,16 @@ fn a_goal_without_files_gets_no_directory() {
     fs::remove_dir_all(scene.stage.home().join("rules")).unwrap();
     let directory = scene.stage.home().join("goals/a");
     let bare = json!({"id": "a", "prompt": "Do it", "token": TOKEN});
-    scene.request(&bare, What::Step, "").unwrap();
+    scene.request(&bare, What::Fix, "Fix it").unwrap();
     assert!(!directory.exists());
     scene
         .parts(&scene.goal(json!({"step": 1})), What::Step, "")
         .unwrap();
     assert!(!directory.exists(), "nobody has been sent anything");
+    // A step names the file for notes.
+    scene.request(&bare, What::Step, "").unwrap();
+    assert!(directory.is_dir());
+    fs::remove_dir(&directory).unwrap();
     // A file can name it without the placeholder.
     let file = scene.stage.home().join("prompts/own.md");
     write(&file, "Write to $PEFLEET_HOME/goals/{{id}}/x.md");
@@ -2251,6 +2255,54 @@ fn a_goal_without_files_gets_no_directory() {
         .request(&scene.goal(json!({"step": 1})), What::Step, "")
         .unwrap();
     assert!(directory.is_dir());
+}
+
+/// Whoever begins a step or an errand hears of the notes. Who writes a card must change no file.
+#[test]
+fn a_step_and_an_errand_ask_for_notes() {
+    let scene = Scene::new();
+    let errand = |kind: &str| {
+        let errand = json!({"key": "k", "kind": kind, "watcher": "w"});
+        scene.goal(json!({"step": 3, "status": "gate", "errand": errand}))
+    };
+    let step = scene.goal(json!({}));
+    let file = scene.stage.home().join("goals/a/notes.md");
+    let rule = format!(
+        "\n- Your notes for later steps and for the person go into `{}`",
+        file.display()
+    );
+    for (goal, what, asked) in [
+        (&step, What::Step, true),
+        (&step, What::ResumedStep, true),
+        (&errand("watch"), What::Errand, true),
+        (&errand("card"), What::Errand, false),
+        (&step, What::Fix, false),
+        (&step, What::CarryOn, false),
+        (&step, What::DeclareAgain, false),
+        (&step, What::Nudge, false),
+    ] {
+        let request = scene.request(goal, what, "x").unwrap();
+        assert_eq!(request.contains(&rule), asked, "{what:?}: {request}");
+    }
+}
+
+/// Claude Code asks about a file behind a link unless both names are allowed.
+#[test]
+fn the_file_for_notes_is_allowed_under_its_real_name_too() {
+    let mut scene = Scene::new();
+    let goal = scene.goal(json!({}));
+    let home = scene.stage.home().canonicalize().unwrap();
+    let files = |scene: &Scene| scene.ask(&goal, |requests, goal| requests.notes_files(goal));
+    scene.settings.home = home.clone();
+    let real = home.join("goals/a/notes.md");
+    assert_eq!(files(&scene), [real.clone()]);
+    let link = scene.stage.dir.join("link");
+    symlink(&home, &link).unwrap();
+    scene.settings.home = link.clone();
+    // A worker could have put this one there, to be allowed more the next time.
+    fs::create_dir_all(home.join("goals")).unwrap();
+    symlink(&*scene.stage.dir, home.join("goals/a")).unwrap();
+    assert_eq!(files(&scene), [link.join("goals/a/notes.md"), real]);
 }
 
 #[test]

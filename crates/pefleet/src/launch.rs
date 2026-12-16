@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout};
 use crate::drivers::{
-    self, Build, Harness, NoAnswer, Opening, Predecessor, Presence, Probe, Reached, StartError,
-    WorkspaceSpec,
+    self, Build, Harness, NoAnswer, Opening, Permit, Predecessor, Presence, Probe, Reached,
+    StartError, WorkspaceSpec,
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
@@ -202,20 +202,21 @@ impl Engine {
         let label = format!("pefleet:{id}");
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
-        // At the gate, a person would have to allow this first, and the goal would stop before it gets there.
+        // Otherwise a person would have to allow the card or the notes first, and the goal would stop there.
         let git = settings.git_for_questions();
         let requests = Requests {
             settings,
             git: &git,
         };
-        let launch = |allowed: &[String]| {
+        let launch = |allowed: &[Permit]| {
             let own_args = goal.text("agent_args");
             settings.harness().launch(own_args, allowed)
         };
-        // Without a permission, a goal may stop before its gate. With one that the terminal cannot pass on, it would not start.
-        let mut allowed = requests.card_commands().to_vec();
-        allowed.retain(|command| {
-            let refused = terminal.refuses(&launch(slice::from_ref(command)));
+        // Without a permission, a goal may stop at a dialog. With one that the terminal cannot pass on, it would not start.
+        let mut allowed = Vec::from(requests.card_commands().map(Permit::Command));
+        allowed.extend(requests.notes_files(goal).into_iter().map(Permit::File));
+        allowed.retain(|permit| {
+            let refused = terminal.refuses(&launch(slice::from_ref(permit)));
             refused.is_none()
         });
         let opening = Opening {

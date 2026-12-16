@@ -139,7 +139,7 @@ fn play_once(terminal: &'static str, program: &Path, stage: Stage, story: &impl 
 /// A queue of its own, with a terminal and whatever the test adds
 pub struct Scene {
     pub stage: Stage,
-    terminal: &'static str,
+    pub terminal: &'static str,
     /// The pefleet that commands run
     program: PathBuf,
     settings: Vec<(String, String)>,

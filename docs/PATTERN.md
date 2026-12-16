@@ -1205,6 +1205,11 @@ best place for the token, because the worker needs it last. What only a single c
 tested commit, is not in them but in the request of the step. Otherwise every worker would read about files that its
 pipeline does not have. The price is that whoever replaces such a request has to keep that part.
 
+Notes are in the ground rules too, because later steps, a new worker and the person need them in every project. The worker
+gets a permission for that one file, or the rule itself would stop goals at a dialog. The whole directory of the goal would be
+simpler, but checks and the merge trust other files in there. A link in that directory is not followed for the permission either: the worker
+could have made it. Notes are no condition for completion, because a worker that has nothing to say would invent some.
+
 One ground rule can be lifted: a person who resumes a goal or approves a gate can ask for a push. Otherwise the worker
 would have to refuse the very person it works for. The exception is in the request only if such a text is too,
 and it names the place: directly above the ground rules, where nobody else can write. So a heading that looks the same,
@@ -1707,7 +1712,7 @@ recommends its own work proves nothing, so the card always says who wrote it, al
 pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
 It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
 The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
-would need another permission. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
+would need a permission of its own. And that is why a card can be written in lines: Claude Code refuses a command with JSON in it, also
 if it is allowed. Both were tried with Claude Code 2.1.347.
 
 The person chooses the language of cards, because they read them all day. The agent has to ask for it, and nothing
