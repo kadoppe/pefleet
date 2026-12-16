@@ -195,6 +195,7 @@ fn has_to_wait(engine: &Engine, file: &Path, name: &str) -> Chain<bool> {
 
 /// The reason is there before the answer is, so whoever finds the answer finds both, also if this process ends in
 /// between. The next round then takes the answer up again, and a reason without an answer says nothing to anybody.
+/// If the reason cannot be written, the answer goes there all the same, because it would come back each round.
 fn ignore(engine: &Engine, claimed: &Path, name: &str, why: &str) {
     let to = place_for(&engine.settings.verdicts, "ignored", name);
     let _ = fs::write(format!("{}.reason", to.display()), format!("{why}\n"));
