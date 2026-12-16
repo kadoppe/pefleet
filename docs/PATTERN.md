@@ -1210,6 +1210,10 @@ gets a permission for that one file, or the rule itself would stop goals at a di
 simpler, but checks and the merge trust other files in there. A link in that directory is not followed for the permission either: the worker
 could have made it. Notes are no condition for completion, because a worker that has nothing to say would invent some.
 
+What to do if something is not there that the worker was told to use is a ground rule as well. A worker that takes something else
+and says nothing looks like one that has done the step as asked, and that can happen with the requests of any project. The rule
+counts only where nothing says what to do then. Otherwise it would go before a step that names something else to use.
+
 One ground rule can be lifted: a person who resumes a goal or approves a gate can ask for a push. Otherwise the worker
 would have to refuse the very person it works for. The exception is in the request only if such a text is too,
 and it names the place: directly above the ground rules, where nobody else can write. So a heading that looks the same,
