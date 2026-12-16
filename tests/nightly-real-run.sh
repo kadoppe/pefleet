@@ -165,7 +165,9 @@ for terminal in "$@"; do
   try_terminal "$terminal" ${before:+--unless "$before"}
   if [ "$answer" = no ]; then
     say "" "Once more in a while, because this can come from the trial itself"
-    sleep "${NIGHTLY_AGAIN_SECS:-300}"
+    # In short steps, because bash hears a signal only between two programs, and launchd does not wait that long
+    again=$((SECONDS + ${NIGHTLY_AGAIN_SECS:-300}))
+    while [ "$SECONDS" -lt "$again" ]; do sleep 1; done
     try_terminal "$terminal"
   fi
   case "$answer" in

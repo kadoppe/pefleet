@@ -195,6 +195,25 @@ fn one_no_is_not_enough() {
     }
 }
 
+/// launchd waits for two minutes, and a lock that stays would stop all later nights.
+#[test]
+fn a_run_that_is_cut_off_before_its_second_try_ends_at_once() {
+    let night = Night::new(&says(NO, 1));
+    let mut command = night.command(&[]);
+    let command = command.env("NIGHTLY_AGAIN_SECS", "300");
+    let mut running = start_with_usual_signals(command.stdout(Stdio::piped()));
+    let said = night.home().join("tmux.txt");
+    let long = Duration::from_secs(30);
+    assert!(within(long, || read(&said).contains(NO)));
+    // It waits by then.
+    std::thread::sleep(Duration::from_secs(1));
+    // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
+    unsafe { libc::kill(running.id().cast_signed(), libc::SIGTERM) };
+    assert_eq!(running.wait().unwrap().code(), Some(2));
+    assert!(!night.home().join("lock").exists());
+    assert_eq!(night.told(), [""; 0]);
+}
+
 /// The network can be missing for a moment after the Mac has woken up.
 #[test]
 fn a_fetch_that_fails_is_tried_again() {
@@ -339,6 +358,11 @@ fn the_template_for_launchd_can_be_filled_in() {
     let page = read(&root().join("CONTRIBUTING.md"));
     let begin = page.find("sed -e \"s|@REPOSITORY@").expect("no command");
     let command = page[begin..].split("\nlaunchctl").next().unwrap();
+    // Never the real launchd, however the page changes
+    assert!(
+        command.len() < 300 && !command.contains("launchctl"),
+        "{command}"
+    );
     let dir = Temp::new();
     let agents = dir.join("Library/LaunchAgents");
     std::fs::create_dir_all(&agents).unwrap();
