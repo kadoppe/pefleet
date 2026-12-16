@@ -887,6 +887,24 @@ fn the_checker_of_cards() {
     assert!(later(&text).contains(why), "{text}");
 }
 
+#[test]
+fn the_review_tool() {
+    let stage = scene();
+    let tool = |name: &'static str| says(&stage, 0, &[("PEFLEET_REVIEW_TOOL", name)]);
+    assert!(!tool("").contains("REVIEW_TOOL"));
+    let text = tool("review/none");
+    let why = "PEFLEET_REVIEW_TOOL is review/none, but there is no such extension";
+    assert!(later(&text).contains(why), "{text}");
+    write(&stage.home().join("extensions/mine"), "");
+    script(
+        &stage.home().join("extensions/mine"),
+        "#!/bin/bash\n# pefleet-needs: no-such-tool\n",
+    );
+    let text = tool("mine");
+    let why = "no-such-tool is not in the PATH (needed by mine)";
+    assert!(later(&text).contains(why), "{text}");
+}
+
 /// No goal that is here needs it, so it is only worth knowing.
 #[test]
 fn the_tracker_for_issues() {
@@ -990,6 +1008,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Follower: ",
                 "# For a person: ",
                 "# Helper: ",
+                "# Review tool: ",
             ];
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
@@ -1000,7 +1019,8 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
             let code: String = code.map(|line| format!("{line}\n")).collect();
             // What a helper needs, the program that calls it needs too.
             let used = [
-                ("jq", &["jq "][..]),
+                ("crit", &["crit --"][..]),
+                ("jq", &["jq "]),
                 ("gh", &["PEFLEET_GH", "github/open-comments"]),
             ];
             let used = used

@@ -637,7 +637,7 @@ fn fit(engine: &Engine, place: &Place, card: &Card) -> Result<Option<Fit>, Failu
 }
 
 /// The goal whose worker has this session. What a worker asks is no question of whoever looks after the queue.
-fn worker(engine: &Engine, me: &str) -> Option<String> {
+pub fn worker(engine: &Engine, me: &str) -> Option<String> {
     let queue = queue(engine)?;
     let harness = engine.settings.harness();
     let is_me = |goal: &&Goal| {

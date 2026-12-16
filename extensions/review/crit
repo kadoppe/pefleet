@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Review a goal in crit (https://crit.md), which shows the change in your browser. Your open comments go to the worker,
-# each with its path and lines.
+# Review tool: crit (https://crit.md), which shows the change in your browser. Your open comments go to the worker, each
+# with its path and lines.
 #
 # Use it with PEFLEET_REVIEW_TOOL=review/crit. docs/GATES.md ("Reviewing in a tool of your own") says what pefleet gives to a
 # review tool, and what it wants to know.
 #
 # If the worker has written a story about exactly these commits, crit shows the changes in its chapters.
 # examples/crit-story.md asks the worker for one.
-# pefleet-needs: crit jq git
+# pefleet-needs: crit jq
 set -uo pipefail
 say() { printf '%s\n' "$*" >&2; }
 

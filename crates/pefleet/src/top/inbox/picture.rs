@@ -73,13 +73,21 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
         }
         Mode::Write(held, field) => {
             let entry = held.entry();
+            let along = match entry.comments() {
+                "" => String::new(),
+                comments => format!(" with {comments}"),
+            };
             let title = match held.rejects {
                 true if entry.asks() => {
-                    format!("Your answer for the worker of {}", entry.name)
+                    format!("Your answer for the worker of {}{along}", entry.name)
                 }
                 true => {
                     let back_to = text_of(&held.value["verdict"], "back_to");
-                    format!("Send {} back to {back_to}. What has to change?", entry.name)
+                    let ask = match along.is_empty() {
+                        true => "What has to change?",
+                        false => "Anything to add?",
+                    };
+                    format!("Send {} back to {back_to}{along}. {ask}", entry.name)
                 }
                 false => {
                     let to = entry.program().unwrap_or("the agent");
@@ -102,6 +110,21 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
             }
             prompt.cursor = Some((3 + x, top + y - first));
         }
+        Mode::Pick(_, parts, why) => {
+            let names = parts.iter().zip(1..10);
+            let names: String = names.map(|(name, n)| format!("{n} {name}  ")).collect();
+            let why = why.as_ref().map(|why| format!("{why}. "));
+            let more = match parts.len() > 9 {
+                true => " The others: pefleet review with --part",
+                false => "",
+            };
+            let question = format!(
+                "{}Review which? {names}0 the whole, without what only the parts have.{more}",
+                why.unwrap_or_default()
+            );
+            say(&question, Style::bold(INK), height / 2);
+        }
+        Mode::Again(_, _, question) => say(question, Style::bold(INK), height / 2),
     }
     prompt
 }
@@ -117,12 +140,17 @@ fn to_approve(entry: &Entry) -> String {
         "" => "Then it is done.".into(),
         next => format!("Next: {next}."),
     };
+    // What the person has written there would get lost without a word.
+    let lost = match entry.comments() {
+        "" => String::new(),
+        comments => format!(" Nobody gets the {comments}."),
+    };
     match entry.value["card"].is_object() {
         true if entry.asks() => {
-            format!("Take all recommendations for {name}{commit}? {next}")
+            format!("Take all recommendations for {name}{commit}? {next}{lost}")
         }
-        true => format!("Approve {name}{commit}? {next}"),
-        false => format!("Nobody has looked at {name} for you. Approve it{commit}? {next}"),
+        true => format!("Approve {name}{commit}? {next}{lost}"),
+        false => format!("Nobody has looked at {name} for you. Approve it{commit}? {next}{lost}"),
     }
 }
 
@@ -266,6 +294,8 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
     let help = match &reader.mode {
         Mode::Look => help(all, reader, both, lines.is_some()),
         Mode::Ask(..) => vec![(0, ("enter", "send")), (0, ("esc", "cancel"))],
+        Mode::Pick(..) => vec![(0, ("0-9", "open")), (0, ("esc", "cancel"))],
+        Mode::Again(..) => vec![(0, ("enter", "open anew")), (0, ("esc", "cancel"))],
         Mode::Write(..) => vec![
             (0, ("enter", "send")),
             (1, ("^J", "new line")),
@@ -304,6 +334,7 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
         help.extend(pick.map(|pick| (2, (*pick, "pick"))));
         help.extend(entry.offers("text").then_some((2, ("a", "write"))));
         help.extend(entry.offers("back").then_some((2, ("u", "take back"))));
+        help.extend(entry.can_be_reviewed().then_some((3, ("r", "review"))));
     }
     help.extend(is_cut.then_some((4, ("space", "more"))));
     help.extend((reader.top > 0 && !is_list).then_some((6, ("b", "up"))));

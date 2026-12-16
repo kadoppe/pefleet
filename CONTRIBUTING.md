@@ -399,8 +399,7 @@ CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
-examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
-examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
+examples/crit-story.md       a rule that lets the worker write a story for crit, which extensions/review/crit shows
 examples/review-pr/          the files for reviewing a pull request of somebody else, as docs/EXAMPLES.md describes it
 deny.toml                    what cargo-deny accepts of the dependencies
 packaging/                   the steps of the daily release, the Homebrew formula, and the package for Ubuntu and Debian.
@@ -419,7 +418,7 @@ tests/fake-orca              stand-in for the orca CLI and the shells in its ter
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-cards             stand-in for `pefleet card`, as the scripts in extensions/ call it
-tests/fake-crit              stand-in for crit, the review tool of examples/crit-adapter.sh
+tests/fake-crit              stand-in for crit, the review tool of extensions/review/crit
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty

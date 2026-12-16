@@ -34,7 +34,7 @@ use crate::settings::Settings;
 use crate::{
     adopt, allow, answer, author, card, cards, change, conf, daemon, doctor, facts, files, focus,
     history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
-    queues, rounds, sent, state, stop, tidy, times, tokens, top, wait,
+    queues, review, rounds, sent, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -117,6 +117,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "inbox",
         "rm",
         "preview",
+        "review",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
@@ -214,6 +215,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             adopt::run(engine, rest)
         }
         "card" => card::run(engine, rest),
+        "review" => review::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
         "tidy" => clean_up(engine, rest),
@@ -386,8 +388,23 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             let editor = set("VISUAL").or_else(|| set("EDITOR"));
             answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
         };
+        let open = |entry: &Value, order: &top::inbox::Order, on_terminal: bool| {
+            let which = review::Which {
+                part: order.part.as_deref(),
+                again: order.again,
+                ..review::Which::default()
+            };
+            let opened = review::open(&places, entry, &which, !order.is_chosen, on_terminal)?;
+            Ok(match opened {
+                review::Opened::Said(text) => top::inbox::Opened::Said(text),
+                review::Opened::Parts(parts, why) => top::inbox::Opened::Parts(parts, why),
+                review::Opened::Older(question) => top::inbox::Opened::Older(question),
+                review::Opened::NeedsTerminal => top::inbox::Opened::NeedsTerminal,
+            })
+        };
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
             give: &give,
+            open: &open,
             edit: &edit,
         });
         let _open = answering.and_then(|_| places.cards.hold_open());
@@ -1346,6 +1363,7 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
     }
     files::remove_goal_state(&engine.settings, id);
     files::remove_reports(&engine.settings, id);
+    files::remove_reviews(&engine.settings, id);
     drop(lock);
     if let Some(notes) = files::left_behind(&engine.settings, id) {
         return told(format!("cannot delete {}", notes.display()));
@@ -1420,6 +1438,7 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
         && lock.read().is_ok_and(|queue| queue.goal(&id).is_none())
     {
         files::remove_reports(&engine.settings, &id);
+        files::remove_reviews(&engine.settings, &id);
     }
     match stopped() {
         true => Err(interrupted()),

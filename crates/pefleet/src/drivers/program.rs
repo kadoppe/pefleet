@@ -397,6 +397,25 @@ impl Program {
             .map_err(|error| self.cannot_run(&error))
     }
 
+    /// The same in a directory, with both outputs in files. It finds the terminal at its standard input and at `/dev/tty`.
+    pub(crate) fn on_terminal_into(&self, dir: &Path, out: &Path, err: &Path) -> End {
+        if !dir.is_dir() {
+            return End::NoDirectory;
+        }
+        let run = |mut command: Command| {
+            let open = |path| OpenOptions::new().create(true).append(true).open(path);
+            let command = command.current_dir(dir).stdin(Stdio::inherit());
+            command.stdout(open(out)?).stderr(open(err)?).status()
+        };
+        match self.start::<&OsStr, _>(&[], run) {
+            Err(error) => {
+                let _ = fs::write(err, self.cannot_run(&error));
+                End::Exited(126)
+            }
+            status => End::Exited(code_of(status)),
+        }
+    }
+
     fn cannot_run(&self, error: &io::Error) -> String {
         format!("cannot run {}: {error}", self.path.to_string_lossy())
     }

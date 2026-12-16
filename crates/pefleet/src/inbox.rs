@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::cards::{Cards, counts, id};
 use crate::engine::now;
+use crate::reviews::{self, How, Outlook, Review};
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, in_words, next_move};
 use crate::verdicts::{At, Fate, Files, Own};
@@ -52,6 +53,8 @@ struct Work {
     at: Time,
     tip: Option<String>,
     files: String,
+    /// What there is to review, and whether the reviews that are open are about that
+    outlook: Outlook,
 }
 
 /// The goal, what its work was looked up for, and how the work is
@@ -126,6 +129,7 @@ fn ask(settings: Arc<Settings>, due: Vec<(Goal, String)>) -> Receiver<Found> {
             let work = Work {
                 tip: facts::hear_branch_tip(&settings, &goal).ok(),
                 files: facts::artifacts(&settings, &goal),
+                outlook: Outlook::of(&settings, &goal),
                 at: now(),
             };
             if to.send((goal.id().into(), card, work)).is_err() {
@@ -564,6 +568,12 @@ fn add_verdict(
         "not_yes": not_yes,
         "not_no": not_no,
     });
+    if let Some(at) = at
+        && !settings.review_tool().is_empty()
+    {
+        let is_answered = waiting.is_some();
+        entry["review"] = review(settings, at, work.map(|work| &work.outlook), is_answered);
+    }
     if let Some((own, fate)) = waiting {
         let can_go_back = fate == Fate::Waiting;
         let start = (!gates.has_daemon).then(|| settings.command("start"));
@@ -586,6 +596,52 @@ fn add_verdict(
     }
 }
 
+/// Whether the person can open the goal in their review tool, and what has become of the reviews that were opened at this stop.
+/// Once the stop has an answer, only those matter that are still open.
+fn review(settings: &Settings, at: At, outlook: Option<&Outlook>, is_answered: bool) -> Value {
+    let mut all = reviews::of_stop(settings, at);
+    all.retain(|review| review.is_open || !is_answered);
+    let wait = reviews::with_comments(&all);
+    let one = |review: &&Review| {
+        let record = &review.record;
+        let state = match record.ended.as_ref().map(|ended| ended.how) {
+            _ if review.is_open => "open",
+            Some(How::Comments) => "comments",
+            Some(How::Nothing) => "nothing",
+            _ => "broken",
+        };
+        let (address, trouble) = match review.address() {
+            Ok(address) => (address, None),
+            Err(why) => (None, Some(why)),
+        };
+        let ended = record.ended.as_ref();
+        json!({
+            "tool": record.tool,
+            "terminal": record.terminal,
+            "part": record.subject.part,
+            "commit": record.subject.short(),
+            "state": state,
+            "has_moved": outlook.is_some_and(|outlook| outlook.has_moved_since(review)),
+            "address": address,
+            "trouble": trouble,
+            "errors": review.errors(),
+            "since": ended.map_or(record.started_at, |ended| ended.at),
+            "why": ended.map(|ended| &ended.why),
+            "how_much": (state == "comments").then(|| reviews::how_much(&[*review])),
+        })
+    };
+    let list: Vec<Value> = reviews::to_show(&all).iter().map(one).collect();
+    let has_something = outlook.is_some_and(|outlook| outlook.whole.is_some());
+    json!({
+        "offers": !is_answered && (has_something || !list.is_empty()),
+        "tool": reviews::tool_name(settings),
+        "command": settings.command(&format!("review {}", at.goal)),
+        // What goes along with the next no
+        "waits": (!wait.is_empty()).then(|| reviews::how_much(&wait)),
+        "list": list,
+    })
+}
+
 /// A yes or no at a gate as the view has it, like [`given`]
 pub fn given_at_gate(own: &Own) -> Value {
     let answer = match own.approves {
@@ -593,7 +649,13 @@ pub fn given_at_gate(own: &Own) -> Value {
         false if own.answers => Kind::Text,
         false => Kind::No,
     };
-    json!({"answer": answer, "option": null, "text": own.text, "at": own.at, "via": ""})
+    let mut given =
+        json!({"answer": answer, "option": null, "text": own.text, "at": own.at, "via": ""});
+    if let Some(reviewed) = &own.reviewed {
+        given["review"] = reviewed.as_str().into();
+        given["tool"] = own.tool.as_deref().into();
+    }
+    given
 }
 
 /// An answer as the view has it. It remembers those that it has taken itself, and compares them with this.

@@ -291,7 +291,7 @@ fn names_commit(stop: Option<&Stop>) -> bool {
 }
 
 /// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
-fn is_full(commit: &str) -> bool {
+pub fn is_full(commit: &str) -> bool {
     let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
     matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
 }
@@ -303,6 +303,10 @@ const FILES: &str = "inbox_files";
 /// The key with what the person has typed as an answer to the questions of a worker, without what stands below it for the
 /// worker. Only `inbox` writes it, and it is not promised either.
 const TYPED: &str = "inbox_text";
+/// The key for how many comments of a review go along, in words for the person. As private as the others
+const REVIEWED: &str = "inbox_review";
+/// The key that says that what was typed is no answer to questions. Only next to [`REVIEWED`]
+const CHANGES: &str = "inbox_changes";
 
 /// What the person says yes to: the commit, if the goal has a branch, and the fingerprint of the files of its last step
 pub struct Seen<'a> {
@@ -316,6 +320,14 @@ pub enum Back<'a> {
     Change(&'a str),
     /// The answer to its questions, and those once more, because a new worker does not know them
     Answer { typed: &'a str, asked: &'a str },
+}
+
+/// The comments of finished reviews, which go back together with what the person has typed
+pub struct Reviewed<'a> {
+    /// For the worker
+    pub comments: &'a str,
+    /// For the person, such as "12 lines from your review in crit"
+    pub how_much: &'a str,
 }
 
 /// The stop of a goal at a gate that an answer in `inbox` is for
@@ -341,6 +353,10 @@ pub struct Own {
     pub answers: bool,
     /// What the person has typed
     pub text: String,
+    /// How many comments of a review went along, in words. `None` if there were none
+    pub reviewed: Option<String>,
+    /// The review tool in which the person has finished, if that has sent the goal back, and no key in `inbox`
+    pub tool: Option<String>,
     /// When it was written. The file keeps this time wherever it goes.
     pub at: Time,
 }
@@ -409,20 +425,28 @@ fn own(file: &Path) -> Option<Own> {
     let text = typed.or(verdict["feedback"].as_str());
     Some(Own {
         approves: verdict["verdict"] == "approve",
-        answers: typed.is_some(),
+        answers: typed.is_some() && verdict[CHANGES] != true,
         text: text.unwrap_or_default().into(),
+        reviewed: verdict[REVIEWED].as_str().map(String::from),
+        tool: (verdict["source"].as_str())
+            .filter(|source| *source != INBOX)
+            .map(String::from),
         at,
     })
 }
 
+/// The `source` of what the person has answered in the view
+const INBOX: &str = "inbox";
+
 /// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err`
 /// the work goes back. The caller has made sure that nobody else answers in `inbox` at this moment.
-pub fn put(dir: &Path, at: At, answer: Result<Seen, Back>) -> Result<Own, String> {
-    if Files::of(dir).waiting(at).is_some() {
-        return Err("It has an answer already.".into());
-    }
-    let mut verdict =
-        json!({"goal": at.goal, "gate": at.gate, "since": at.since, "source": "inbox"});
+pub fn put(
+    dir: &Path,
+    at: At,
+    answer: Result<Seen, Back>,
+    reviewed: Option<&Reviewed>,
+) -> Result<Own, String> {
+    let mut verdict = json!({"source": INBOX});
     match answer {
         Ok(seen) => {
             verdict["verdict"] = "approve".into();
@@ -433,15 +457,53 @@ pub fn put(dir: &Path, at: At, answer: Result<Seen, Back>) -> Result<Own, String
         }
         Err(back) => {
             verdict["verdict"] = "reject".into();
+            let comments = reviewed.map_or(String::new(), |it| format!("\n\n{}", it.comments));
+            if let Some(reviewed) = reviewed {
+                verdict[REVIEWED] = reviewed.how_much.into();
+            }
             verdict["feedback"] = match back {
+                Back::Change(text) if reviewed.is_some() => {
+                    verdict[TYPED] = text.into();
+                    verdict[CHANGES] = true.into();
+                    format!("{text}{comments}").trim_start().into()
+                }
                 Back::Change(text) => text.into(),
                 Back::Answer { typed, asked } => {
                     verdict[TYPED] = typed.into();
-                    format!("{typed}{asked}").into()
+                    format!("{typed}{comments}{asked}").trim_start().into()
                 }
             };
         }
     }
+    write(dir, at, verdict)
+}
+
+/// Send the goal back because the person has finished a review with comments in this tool. It only counts for the commit
+/// that they have seen, if there is one. Otherwise like [`put`].
+pub fn put_review(
+    dir: &Path,
+    at: At,
+    tool: &str,
+    commit: Option<&str>,
+    reviewed: &Reviewed,
+) -> Result<Own, String> {
+    let mut verdict = json!({
+        "source": tool, "verdict": "reject", "feedback": reviewed.comments,
+        TYPED: "", CHANGES: true, REVIEWED: reviewed.how_much,
+    });
+    if let Some(commit) = commit {
+        verdict["commit"] = commit.into();
+    }
+    write(dir, at, verdict)
+}
+
+fn write(dir: &Path, at: At, mut verdict: Value) -> Result<Own, String> {
+    if Files::of(dir).waiting(at).is_some() {
+        return Err("It has an answer already.".into());
+    }
+    verdict["goal"] = at.goal.into();
+    verdict["gate"] = at.gate.into();
+    verdict["since"] = at.since.into();
     let file = dir.join(at.file());
     // No round looks at a name like this.
     let new = dir.join(format!(".new.{}.{}", process::id(), at.file()));

@@ -8,23 +8,26 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::cards::{Answer, Card, Fit, Kind, Stop};
-use pefleet_kernel::{Goal, Status};
+use pefleet_kernel::Goal;
+use pefleet_kernel::cards::{Answer, Card, Fit, Kind};
 use serde_json::Value;
 
 use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
 use crate::inbox::{given, given_at_gate};
+use crate::reviews::{self, How, Review};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::verdicts::{self, At, Back, Seen};
+use crate::verdicts::{self, At, Back, Reviewed, Seen};
 use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The same for git, which has to say where the work is before a yes counts
 const GIT_PATIENCE: Duration = Duration::from_secs(5);
+/// The same for the comments of a review. No view waits for that.
+const PATIENCE_OF_REVIEW: Duration = Duration::from_secs(20);
 /// What is below this line in the file for the editor is only for reading.
 const END: &str = "------ >8 ------";
 
@@ -60,6 +63,65 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         // It stands above what an agent has still to read.
         Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
         say => into_card(&places.cards, entry, say, via),
+    }
+}
+
+/// Send a goal back because the person has just finished a review with comments. If something is against that, nothing is
+/// lost: the comments go along with the next no, and this says why they wait.
+pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
+    let (at, shown) = (review.record.at(), &review.record.subject);
+    if shown.part.is_some() {
+        return Err("They are about one part, and there can be more.".into());
+    }
+    let others = reviews::of_stop(settings, at);
+    if others.iter().any(|other| other.is_open) {
+        return Err("Another review of this goal is open.".into());
+    }
+    if daemon::running(&settings.home).is_none() {
+        return Err("No daemon is running.".into());
+    }
+    let cards = Cards::of(settings.given.as_ref())?;
+    let begun = Instant::now();
+    let _locked = cards.lock(|| begun.elapsed() > PATIENCE_OF_REVIEW)?;
+    let queue = settings.store().read()?;
+    let goal = queue.goal(at.goal);
+    let Some(goal) = goal.filter(|goal| reviews::is_at(goal, at)) else {
+        return Err("The goal is not at this gate any more.".into());
+    };
+    if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) {
+        return Err("This gate is for questions, so they are for your answer.".into());
+    }
+    let has_moved = match shown.is_change() {
+        true => facts::hear_branch_tip(settings, goal)? != shown.to,
+        false => facts::artifacts(settings, goal) != shown.files,
+    };
+    if has_moved {
+        return Err("The work has changed during the review.".into());
+    }
+    let commented = [review];
+    let reviewed = Reviewed {
+        comments: &reviews::feedback(&commented),
+        how_much: &reviews::how_much(&commented),
+    };
+    let commit = shown.is_change().then_some(&*shown.to);
+    verdicts::put_review(
+        &settings.verdicts,
+        at,
+        &review.record.tool,
+        commit,
+        &reviewed,
+    )?;
+    Ok(())
+}
+
+/// The same for a review that has just ended, whatever came of it. What is in the way is written down.
+pub fn after_review(settings: &Settings, review: Review) -> Review {
+    match review.ended(How::Comments) {
+        true => match pass_on(settings, &review) {
+            Ok(()) => review,
+            Err(why) => reviews::finish(&review, How::Comments, &why),
+        },
+        false => review,
     }
 }
 
@@ -114,12 +176,7 @@ impl<'a> AtGate<'a> {
         }
         let queue = self.settings.store().read()?;
         let goal = queue.goal(self.at.goal);
-        let is_there = |goal: &&Goal| {
-            matches!(goal.status(), Status::Gate { .. })
-                && goal.step_name() == self.at.gate
-                && Stop::of(goal).and_then(|stop| stop.since) == Some(self.at.since)
-        };
-        let goal = goal.filter(is_there);
+        let goal = goal.filter(|goal| reviews::is_at(goal, self.at));
         goal.cloned()
             .ok_or_else(|| "It is not at this gate any more. Nothing was answered.".into())
     }
@@ -160,13 +217,22 @@ impl<'a> AtGate<'a> {
             return Err("Another step comes next by now. Nothing was approved.".into());
         }
         let files = &files;
-        self.put(Ok(Seen { commit, files }))
+        self.put(Ok(Seen { commit, files }), None)
     }
 
-    /// Sending work back is right also if there is more of it by now. So only the stop has to be the same.
+    /// Sending work back is right also if there is more of it by now. So only the stop has to be the same. The comments of
+    /// finished reviews go along, and are enough.
     fn reject(&self, feedback: &str) -> Result<Value, String> {
         let feedback = feedback.trim();
-        if feedback.is_empty() {
+        let all = reviews::of_stop(self.settings, self.at);
+        let commented = reviews::with_comments(&all);
+        let comments = reviews::feedback(&commented);
+        let how_much = reviews::how_much(&commented);
+        let reviewed = (!commented.is_empty()).then_some(Reviewed {
+            comments: &comments,
+            how_much: &how_much,
+        });
+        if feedback.is_empty() && reviewed.is_none() {
             return Err("Nothing is written yet. Its worker has to know what to change.".into());
         }
         let asked;
@@ -182,11 +248,15 @@ impl<'a> AtGate<'a> {
         };
         let _locked = lock(self.cards)?;
         self.goal()?;
-        self.put(Err(back))
+        self.put(Err(back), reviewed.as_ref())
     }
 
-    fn put(&self, answer: Result<Seen, Back>) -> Result<Value, String> {
-        let own = verdicts::put(&self.settings.verdicts, self.at, answer)?;
+    fn put(
+        &self,
+        answer: Result<Seen, Back>,
+        reviewed: Option<&Reviewed>,
+    ) -> Result<Value, String> {
+        let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
         Ok(given_at_gate(&own))
     }
 

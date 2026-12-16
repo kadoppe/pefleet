@@ -185,6 +185,8 @@ A `git pull` would do this in one step, and a daemon that runs would use program
 
 For a whole team, copy the files into `.pefleet-project/extensions/`, also those that you have written yourself, and commit them. Copy only the files: the `.git` of a clone would make a submodule out of it, and `allow` refuses that. Delete them from your own `.pefleet`, because [yours win](TEAM.md#what-wins). Then everybody sees each change with [`pefleet allow`](TEAM.md#sharing-with-a-team) before it counts.
 
+A [review tool](GATES.md#connecting-another-tool), in which a person comments on the work at a gate, is an extension too, with variables and exit codes of its own.
+
 ## Examples to read
 
 These come with pefleet, in [`extensions/`](../extensions). Read them in this order:

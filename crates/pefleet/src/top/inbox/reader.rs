@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::super::field::{Field, Typed};
 use super::super::object::{number, text as text_of};
 use super::entries::{CHANGED, Entries, Entry, FOR_WORKER, Reading};
-use super::{Give, Say};
+use super::{Give, Opened, Say};
 use crate::screen::Key;
 
 /// An entry as it was when the person began to answer it
@@ -72,6 +72,39 @@ pub enum Mode {
     /// Is this really the answer?
     Ask(Held, Say<'static>),
     Write(Held, Field),
+    /// Which of these parts does the person want to review? With why there can be more
+    Pick(Held, Vec<String>, Option<String>),
+    /// Does the person want to end the review that is open? With the question
+    Again(Held, Order, String),
+}
+
+impl Mode {
+    /// The entry that the person is asked about
+    fn held(&self) -> Option<&Held> {
+        match self {
+            Mode::Look => None,
+            Mode::Ask(held, _)
+            | Mode::Write(held, _)
+            | Mode::Pick(held, ..)
+            | Mode::Again(held, ..) => Some(held),
+        }
+    }
+
+    /// Does one key decide something here?
+    pub fn asks(&self) -> bool {
+        matches!(self, Mode::Ask(..) | Mode::Pick(..) | Mode::Again(..))
+    }
+}
+
+/// What to open in the review tool
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Order {
+    /// The part of a split goal. `None` is the whole
+    pub part: Option<String>,
+    /// Has the person chosen between the parts already?
+    pub is_chosen: bool,
+    /// Has the person agreed to end the review that is open?
+    pub again: bool,
 }
 
 /// What has to be done outside of the view after a key
@@ -82,6 +115,8 @@ pub enum Act {
     /// The list is another one now.
     Again,
     Diff,
+    /// Open the review tool.
+    Review(Order),
     Edit,
     /// Send what was asked or written. With `true`, take back the last answer instead.
     Give(bool),
@@ -126,10 +161,7 @@ pub struct Reader {
 impl Reader {
     /// What waits for somebody else is not in the list, unless the person wants to see it or is writing about it.
     pub fn divide<'a>(&self, all: Vec<Entry<'a>>) -> Entries<'a> {
-        let held = match &self.mode {
-            Mode::Look => None,
-            Mode::Ask(held, _) | Mode::Write(held, _) => Some(&held.key),
-        };
+        let held = self.mode.held().map(|held| &held.key);
         let is_shown = |entry: &Entry| {
             !entry.waits_elsewhere()
                 || self.shows_all
@@ -158,6 +190,12 @@ impl Reader {
                 let is_there =
                     |at: usize| !held.rejects || entries[at].stop() == held.entry().stop();
                 held.is_gone = !found.is_some_and(is_there);
+            }
+            (Mode::Pick(held, ..) | Mode::Again(held, ..), found)
+                if !found.is_some_and(|at| entries[at].stop() == held.entry().stop()) =>
+            {
+                self.mode = Mode::Look;
+                self.note = Some("It is not at this gate any more. Nothing was opened.".into());
             }
             (Mode::Ask(..), None) => {
                 self.mode = Mode::Look;
@@ -283,6 +321,33 @@ impl Reader {
                 self.mode = Mode::Look;
                 self.note = Some("Nothing was answered.".into());
             }
+            Mode::Pick(_, parts, _) => {
+                let number = match key {
+                    Key::Char(ch) => ch.to_digit(10).map(|number| number as usize),
+                    _ => None,
+                };
+                let part = number.and_then(|number| parts.get(number.wrapping_sub(1)).cloned());
+                if part.is_some() || number == Some(0) {
+                    return Act::Review(Order {
+                        part,
+                        is_chosen: true,
+                        again: false,
+                    });
+                }
+                self.mode = Mode::Look;
+                self.note = Some("Nothing was opened.".into());
+            }
+            Mode::Again(_, order, _) if key == Key::Enter => {
+                let again = true;
+                return Act::Review(Order {
+                    again,
+                    ..order.clone()
+                });
+            }
+            Mode::Again(..) => {
+                self.mode = Mode::Look;
+                self.note = Some("The review that is open stays.".into());
+            }
             Mode::Write(held, field) => match key {
                 Key::Up => self.top = self.top.saturating_sub(1),
                 Key::Down => self.top = (self.top + 1).min(self.last_top),
@@ -366,6 +431,7 @@ impl Reader {
         self.open = true;
         let is_for_pefleet = entry.is_for_pefleet();
         let say = match key {
+            'r' if entry.can_be_reviewed() => return Act::Review(Order::default()),
             'y' if entry.offers("yes") && self.has_changed => {
                 self.note = Some(CHANGED.into());
                 return Act::Nothing;
@@ -417,7 +483,7 @@ impl Reader {
                 Some(entry) => give(entry.value, Say::Back),
                 None => return,
             },
-            Mode::Look => return,
+            Mode::Look | Mode::Pick(..) | Mode::Again(..) => return,
             Mode::Ask(held, say) => give(&held.value, *say),
             Mode::Write(held, field) => {
                 let text = field.text();
@@ -432,8 +498,8 @@ impl Reader {
         };
         if result.is_ok() {
             self.kept = match &self.mode {
-                Mode::Ask(held, _) | Mode::Write(held, _) => Some(held.key.clone()),
                 Mode::Look => self.chosen.clone(),
+                mode => mode.held().map(|held| held.key.clone()),
             };
         }
         match result {
@@ -493,6 +559,30 @@ impl Reader {
                 self.mode = Mode::Look;
                 self.note = Some(text.into());
             }
+        }
+    }
+
+    /// Open the review tool for the chosen entry, or for the one that the person was asked about. What comes of it is a word
+    /// for them or another question.
+    pub fn review(
+        &mut self,
+        entries: &[Entry],
+        order: Order,
+        open: &mut dyn FnMut(&Value, &Order) -> Result<Opened, String>,
+    ) {
+        let held = match std::mem::take(&mut self.mode) {
+            Mode::Pick(held, ..) | Mode::Again(held, ..) => held,
+            _ => match entries.get(self.at) {
+                Some(entry) => Held::of(entry),
+                None => return,
+            },
+        };
+        match open(&held.value, &order) {
+            Err(why) => self.note = Some(why),
+            Ok(Opened::Said(text)) => self.note = Some(text),
+            Ok(Opened::Parts(parts, why)) => self.mode = Mode::Pick(held, parts, why),
+            Ok(Opened::Older(question)) => self.mode = Mode::Again(held, order, question),
+            Ok(Opened::NeedsTerminal) => {}
         }
     }
 

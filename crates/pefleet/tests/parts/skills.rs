@@ -62,6 +62,11 @@ const OMITTED: &[Omitted] = &[
         "the person decides who looks at the texts. What the check finds is in what the command prints",
     ),
     (
+        Kind::Option,
+        &["review --base", "review --wait"],
+        "for a person at their own terminal, and for scripts",
+    ),
+    (
         Kind::Setting,
         &["PEFLEET_SANDBOX"],
         "for trying pefleet or an extension away from the queue, and the skills are about the real one",

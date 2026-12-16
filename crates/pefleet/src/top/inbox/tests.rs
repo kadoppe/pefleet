@@ -2,7 +2,9 @@ use serde_json::{Value, json};
 
 use super::super::full::{AMBER, INK};
 use super::super::signs::Signs;
-use super::{Act, Look, Mode, Reader, Say, WIDE, draw, entries, in_words, queue_names, title};
+use super::{
+    Act, Look, Mode, Opened, Order, Reader, Say, WIDE, draw, entries, in_words, queue_names, title,
+};
 use crate::screen::{Grid, Key};
 
 /// Two queues and a question that belongs to none, all of them made up
@@ -1462,4 +1464,181 @@ fn while_a_program_has_not_read_an_answer_it_says_what_to_expect() {
     let shown = view.text();
     assert!(shown.contains("may never read it"), "{shown}");
     assert!(!shown.contains("pefleet start"), "{shown}");
+}
+
+/// What a review of the first goal looks like in the object
+fn review(state: &str, more: &Value) -> Value {
+    let mut one = json!({"tool": "crit", "terminal": false, "part": null, "commit": "3f2a9c1", "state": state,
+        "has_moved": false, "address": null, "trouble": null, "errors": "/q/err", "since": NOW - 5, "why": "",
+        "how_much": null});
+    let more = more.as_object().unwrap().clone();
+    one.as_object_mut().unwrap().extend(more);
+    one
+}
+
+fn at_review(reviews: &[Value]) -> View {
+    let mut view = View::new((140, 40));
+    let waits = reviews.iter().any(|one| one["state"] == "comments");
+    view.entries(0)[0]["review"] = json!({"offers": true, "tool": "crit", "command": "pefleet review search",
+        "waits": waits.then_some("2 lines from your review in crit"), "list": reviews});
+    view.draw();
+    view
+}
+
+#[test]
+fn without_a_review_tool_there_is_no_word_about_it() {
+    let mut view = View::new((140, 40));
+    let text = view.text();
+    assert!(
+        !text.contains("REVIEW") && !text.contains("r review"),
+        "{text}"
+    );
+    assert!(matches!(view.act(Key::Char('r')), Act::Nothing));
+}
+
+#[test]
+fn what_became_of_a_review_is_above_the_card() {
+    let says = |state: &str, more: Value, expected: &[&str]| {
+        let text = at_review(&[review(state, &more)]).text();
+        let text: Vec<&str> = text.split_whitespace().collect();
+        let text = text.join(" ");
+        for part in expected {
+            assert!(text.contains(part), "no {part:?} in {text}");
+        }
+        text
+    };
+    let text = at_review(&[]).text();
+    assert!(
+        text.contains("r review") && !text.contains("REVIEW"),
+        "{text}"
+    );
+    says("open", json!({}), &["crit is starting."]);
+    let silent = [
+        "! crit runs for",
+        "has given no address. What it says: /q/err",
+    ];
+    says("open", json!({"since": NOW - 60}), &silent);
+    let address = json!({"address": "http://localhost:1", "since": NOW - 720});
+    let text = says(
+        "open",
+        address,
+        &["REVIEW", "http://localhost:1", "is open in crit for 12m"],
+    );
+    assert!(text.find("REVIEW") < text.find("DECIDE"), "{text}");
+    let older = json!({"address": "http://localhost:1", "commit": "1a2b3c4", "has_moved": true});
+    let words = [
+        "http://localhost:1",
+        "! It is about 1a2b3c4, and the work is at 3f2a9c1. r opens it anew.",
+    ];
+    says("open", older, &words);
+    says(
+        "nothing",
+        json!({}),
+        &["of 3f2a9c1 in crit, without a comment. Approve it? y"],
+    );
+    let text = says(
+        "nothing",
+        json!({"has_moved": true, "commit": "1a2b3c4"}),
+        &["r opens it anew."],
+    );
+    assert!(!text.contains("Approve it? y"), "{text}");
+    let why = json!({"why": "crit was stopped."});
+    says(
+        "broken",
+        why,
+        &["! The review in crit has ended without a result: crit was stopped. r opens it again."],
+    );
+    let wait =
+        json!({"how_much": "2 lines from your review in crit", "why": "No daemon is running."});
+    let words = [
+        "2 lines from your review in crit (3f2a9c1) wait for you.",
+        "No daemon is running. n sends them to the worker.",
+    ];
+    says("comments", wait, &words);
+}
+
+#[test]
+fn comments_that_wait_go_along_with_a_no_and_a_yes_says_that_they_get_lost() {
+    let mut view = at_review(&[review(
+        "comments",
+        &json!({"how_much": "2 lines from your review in crit"}),
+    )]);
+    let text = view.press(Key::Char('n'));
+    let question =
+        "Send web/search back to impl with 2 lines from your review in crit. Anything to add?";
+    assert!(text.contains(question), "{text}");
+    view.say("\x1b", None);
+    let text = view.press(Key::Char('y'));
+    assert!(
+        text.contains("Nobody gets the 2 lines from your review in crit."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_part_is_chosen_and_an_older_review_ends_only_after_a_question() {
+    let open = |view: &mut View, order: Order, comes: fn() -> Opened| {
+        let mut asked = None;
+        let objects: Vec<&Value> = view.objects.iter().collect();
+        let names = queue_names(&objects);
+        let entries = view.reader.divide(entries(&objects, &names));
+        view.reader
+            .review(&entries.shown, order, &mut |entry, order| {
+                asked = Some((entry["name"].as_str().unwrap().to_string(), order.clone()));
+                Ok(comes())
+            });
+        asked.unwrap()
+    };
+    let parts = || Opened::Parts(vec!["schema".into(), "api".into()], None);
+    let older = || Opened::Older("End it?".into());
+    let mut view = at_review(&[]);
+    let Act::Review(order) = view.act(Key::Char('r')) else {
+        panic!()
+    };
+    let (name, _) = open(&mut view, order, parts);
+    assert_eq!(name, "search");
+    let text = view.text();
+    assert!(
+        text.contains("Review which? 1 schema  2 api  0 the whole"),
+        "{text}"
+    );
+    assert!(matches!(view.act(Key::Char('3')), Act::Nothing));
+    assert!(view.text().contains("Nothing was opened."));
+
+    open(&mut view, Order::default(), parts);
+    let Act::Review(order) = view.act(Key::Char('2')) else {
+        panic!()
+    };
+    assert_eq!(
+        (order.part.as_deref(), order.is_chosen, order.again),
+        (Some("api"), true, false)
+    );
+    open(&mut view, order.clone(), older);
+    assert!(view.text().contains("End it?"));
+    assert!(matches!(view.act(Key::Char('y')), Act::Nothing));
+    open(&mut view, order, older);
+    let Act::Review(order) = view.act(Key::Enter) else {
+        panic!()
+    };
+    assert_eq!((order.part.as_deref(), order.again), (Some("api"), true));
+
+    // The goal goes on while the question is there.
+    open(&mut view, order, older);
+    view.entries(0)[0]["needs_person"]["since"] = (NOW - 5).into();
+    assert!(view.text().contains("Nothing was opened."));
+    assert!(matches!(view.reader.mode, Mode::Look));
+}
+
+#[test]
+fn what_a_review_has_sent_back_is_the_own_answer_of_the_person() {
+    let mut view = at_review(&[]);
+    let given = json!({"answer": "no", "option": null, "text": "", "at": NOW, "via": "",
+        "review": "12 lines from your review in crit", "tool": "crit"});
+    view.entries(0)[0]["answered"] = json!({"state": "to_apply", "given": given, "start": null});
+    let text = view.text();
+    assert!(
+        text.contains("with 12 lines from your review in crit"),
+        "{text}"
+    );
+    assert!(!text.contains("another inbox"), "{text}");
 }

@@ -175,9 +175,121 @@ It also has goals that you have removed or reset since. Without `--since`, it sh
 
 If conditions did not agree, the notification, the log and `list` say why.
 
+## Reviewing in a tool of your own
+
+`d` in [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) shows the change of a goal, but you cannot comment on a line there. If you name a review tool in `pefleet.conf`, `r` opens the goal in it, and your comments go back to the worker:
+
+```bash
+PEFLEET_REVIEW_TOOL=review/crit
+```
+
+A project cannot set this, because it is your choice. Without it, there is no `r`, and nothing else changes.
+
+- **When you finish with comments, the goal is rejected,** and the worker gets them. Until the next round applies it, `u` in `inbox` takes it back.
+- **When you finish without comments, nothing is approved.** `inbox` asks whether you want to, and `y` does it as always. That also counts if you have pressed "Approve" in the tool.
+- If you end the tool in another way, nothing is passed on, and the goal stays at the gate.
+- **Only one review of the same thing is open at a time.** `r` again shows the address of the one that is open. It goes on if you close `inbox`, and is ended when the goal leaves the gate.
+- **If the work changes during the review,** `inbox` says that the review is about older work, and `r` offers to open it anew. Your comments are then not sent by themselves.
+- **Comments that were not sent wait for you,** and `inbox` says why. `n` sends them, with a text of yours if you want to add one. If you have finished several reviews of the same commit, only the comments of the last one count.
+- If the goal was [split](PIPELINES.md#shipped-pipelines-and-checks), `r` asks which part you want to review. The comments on the parts wait until you press `n`, so that you can finish all of them first.
+
+Without `inbox`, use `pefleet review search`. It prints the address of the review, or opens the tool in your terminal. `--part` chooses a part, `--base REF` compares with another commit than the one at which the branch has left its target, `--again` ends an open review and opens another one, `--wait` stays until it ends, and `--end` ends it. An agent that looks after your queue can open a review for you. A worker cannot.
+
+### Which gates offer it
+
+| Gate | What `r` opens |
+|---|---|
+| A [quick decision](PIPELINES.md#quick-decisions) | Nothing. Whoever wrote the gate has said that a look is not needed |
+| One [for questions](#gates-for-questions) | The files that the last work step had to write (`artifacts` in `done_when`), such as the design |
+| One that follows an earlier gate for a person without a work step in between | Nothing. You have seen this work there. A gate that can open by itself, or is a quick decision, does not count as an earlier one |
+| Any other | What the goal has changed since its branch left its target. If there is no such change, the files |
+
+`pefleet review ID` opens a review at every gate.
+
+### crit
+
+`review/crit` is for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It comes with pefleet, was written for crit 0.25.1 and needs `jq`.
+
+- crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
+- Closing the tab of the browser ends nothing. Open the address again, or use `pefleet review ID --end`.
+- crit keeps comments that you have not finished, and shows them when you open a review of the same commits again.
+
+#### With a story
+
+crit can show the same changes as a story: in chapters by subject, with a short introduction. [examples/crit-story.md](../examples/crit-story.md) is a rule that lets the worker write one before the goal comes to the gate. Add it to the [rules](PIPELINES.md#prompt-files-and-rules) of the last work step before the gate, and to those of the gate itself, for [errands](EXTENSIONS.md#watching-goals-that-wait). For `quick-trunk` and `full-trunk`:
+
+```bash
+mkdir -p .pefleet/rules
+cat path/to/crit-story.md >> .pefleet/rules/suite.md
+cat path/to/crit-story.md >> .pefleet/rules/await-review.md
+```
+
+In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule counts from the next request on, also for goals that are in the queue already. The worker needs crit in its `PATH`, and the goal a branch that it is meant for. Without one, pefleet cannot fill in the rule, and does not send the request. Then open the review as before. `review/crit` gives the story to crit.
+
+- **A story is only shown with the commits that it is about.** The worker puts it into `crit-story/` in the directory of the goal, under the names of both commits. If the branch has another commit by then, or you compare with another one by `--base`, the review opens without it. After a rejection or an errand, the worker writes a new one.
+- If crit does not take the story, the review opens without it. The reason is in the file `err` of the review, below `$PEFLEET_HOME/reviews/`.
+- **It is the worker that explains its own work here.** Read it as that, and not as a review. It can leave out changed lines, but crit then shows them under "Support". Changes without lines, such as binary files, new names and other modes, are in no story. They are in crit's view of the whole diff.
+- Comments work as without a story.
+
+`crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which does not know what was decided on the way. It is the better choice if you want to hear it from somebody who has not written the code. `review/crit` would put the story of the worker in its place, so delete that file first.
+
+### Connecting another tool
+
+A review tool is an [extension](EXTENSIONS.md) that you put into `.pefleet/extensions/`. pefleet starts it once for each review, in the worktree of the goal, and it runs as long as the review does. It gets these variables, besides [those that every check gets](EXTENSIONS.md#variables):
+
+| Variable | Content |
+|---|---|
+| `PEFLEET_SHOW_FROM`, `PEFLEET_SHOW_TO` | Two commits with their full names. Show what has changed between them. Empty if files are to be reviewed |
+| `PEFLEET_SHOW_FILES` | The paths of these files, one on each line. Empty if a change is to be reviewed |
+| `PEFLEET_SHOW_ADDRESS` | The path of a file. If the review has an address, write it into that file as soon as you know it. It has to begin with `http://` or `https://` |
+
+Its exit code says how the review has ended:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The person has finished, and has no comments |
+| `10` | The person has finished. The standard output has the comments, as the worker should read them |
+| Anything else | There is no result. The standard error says why |
+
+- There is no time limit. If nobody needs the review any more, the tool gets SIGTERM, and has 5 seconds to end what it has started, such as a server.
+- **There is no exit code for an approval.** You approve in pefleet, so a tool in which other people can press "Approve" opens no gate.
+- **The comments become part of the request to the worker.** So only use a tool in which nobody but you can write.
+- **If the tool runs in the terminal,** add the line `# pefleet-review: terminal` at the top. `inbox` then gives it the screen until it ends. Its standard output goes to pefleet, so it has to draw on `/dev/tty`.
+
+This one needs nothing but git and your editor. Put it into `.pefleet/extensions/review/editor`, make it executable, and set `PEFLEET_REVIEW_TOOL=review/editor`:
+
+```bash
+#!/usr/bin/env bash
+# Read the work in an editor, and write comments above it.
+# pefleet-needs: git
+# pefleet-review: terminal
+line="--- What you write above this line goes to the worker. ---"
+page=$(mktemp) || exit 1
+trap 'rm -f "$page"' EXIT
+{
+  printf '\n%s\n\n' "$line"
+  if [ -n "$PEFLEET_SHOW_FILES" ]; then
+    while IFS= read -r file; do
+      printf '%s:\n' "$file"
+      cat "$file"
+    done <<<"$PEFLEET_SHOW_FILES"
+  else
+    git diff --no-ext-diff "$PEFLEET_SHOW_FROM" "$PEFLEET_SHOW_TO"
+  fi
+} >"$page" || exit 1
+# The standard output is for the comments, so the editor gets the terminal itself.
+# shellcheck disable=SC2086 # "code --wait" is two words.
+${EDITOR:-vi} "$page" </dev/tty >/dev/tty || exit 1
+grep -qxF -e "$line" "$page" || { echo "The line in the middle is gone." >&2; exit 1; }
+comments=$(awk -v line="$line" '$0 == line { exit } { print }' "$page")
+[ -n "${comments//[[:space:]]/}" ] || exit 0
+printf '%s\n' "$comments"
+exit 10
+```
+
 ## Gate verdicts from other tools
 
-A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool. Your own `y` and `n` in [`pefleet inbox`](OPERATING.md#yes-and-no-at-a-gate) are such files too, with the source `inbox`.
+A review tool can approve or reject a gate by writing a file. This is for tools that decide by themselves, or in which other people decide. Your own `y` and `n` in [`pefleet inbox`](OPERATING.md#yes-and-no-at-a-gate) are such files too, with the source `inbox`.
 
 1. Read which gates are waiting. `gates` prints one JSON object per line:
 
@@ -221,39 +333,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 
 [examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result. It names no `commit`, because its tool does not say which one was reviewed.
 
-[examples/crit-adapter.sh](../examples/crit-adapter.sh) is one for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It is not part of the installation, so copy it. You start it for one goal at a gate, where you call pefleet:
-
-```bash
-path/to/crit-adapter.sh search
-```
-
-- It opens crit in the worktree, with what the goal has changed since its branch left the one that it is meant for. `--base REF` compares with another one, for example if the goal builds on work that is not on that branch yet, or `--base origin/main` if your local `main` is behind.
-- **When you finish the review with open comments, the goal is rejected,** and the worker gets them with their paths and lines. It goes back to the step before the gate.
-- **An approval in crit approves the gate only with `--approve`.** Without it, the script only says how to do that. crit takes every review without an open comment for an approval.
-- If you end it in another way, such as with Ctrl-C or `crit stop`, nothing is passed on, and the goal stays at the gate. crit keeps your comments, and shows them when you start the script again for the same commits. Closing the tab of the browser ends nothing.
-- crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
-- The verdict names the commit that you have seen. If the branch has moved on since, it does not count. If that happens during the review, the script prints your comments instead of passing them on.
-
-It was written for crit 0.25.1 and needs `jq`. Everything about crit is in the functions `review` and `add_story`, and only the first one matters for another tool. Replace that one, leave the other out, and keep the rest.
-
-#### With a story
-
-crit can show the same changes as a story: in chapters by subject, with a short introduction. [examples/crit-story.md](../examples/crit-story.md) is a rule that lets the worker write one before the goal comes to the gate. Add it to the [rules](PIPELINES.md#prompt-files-and-rules) of the last work step before the gate, and to those of the gate itself, for [errands](EXTENSIONS.md#watching-goals-that-wait). For `quick-trunk` and `full-trunk`:
-
-```bash
-mkdir -p .pefleet/rules
-cat path/to/crit-story.md >> .pefleet/rules/suite.md
-cat path/to/crit-story.md >> .pefleet/rules/await-review.md
-```
-
-In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule counts from the next request on, also for goals that are in the queue already. The worker needs crit in its `PATH`, and the goal a branch that it is meant for. Without one, pefleet cannot fill in the rule, and does not send the request. Then start the script as before. It gives the story to crit and opens the review.
-
-- **A story is only shown with the commits that it is about.** The worker puts it into `crit-story/` in the directory of the goal, under the names of both commits. If the branch has another commit by then, or you compare with another one by `--base`, the script says that there is no story about these, and opens the review without it. After a rejection or an errand, the worker writes a new one.
-- If crit does not take the story, the script prints the reason, and the review opens without it.
-- **It is the worker that explains its own work here.** Read it as that, and not as a review. It can leave out changed lines, but crit then shows them under "Support", and the script says how many places that are. Changes without lines, such as binary files, new names and other modes, are in no story. The script lists them, and the files are in crit's view of the whole diff.
-- Comments and the approval work as without a story.
-
-`crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which does not know what was decided on the way. It is the better choice if you want to hear it from somebody who has not written the code. The script would put the story of the worker in its place, so delete that file first.
+For a tool that you work in yourself, such as one that shows a change on your own machine, use a [review tool](#reviewing-in-a-tool-of-your-own). It needs no adapter.
 
 ### The keys of gates
 

@@ -26,6 +26,7 @@ use picture::{Look, draw};
 // Only the tests name these here.
 #[cfg(test)]
 use picture::{WIDE, title};
+pub use reader::Order;
 use reader::{Act, Mode, Reader};
 
 /// How long after a question has appeared no key counts. A text that is pasted or meant for another window can have an
@@ -54,10 +55,26 @@ pub type Give<'a> = &'a dyn Fn(&Value, Say) -> Result<Value, String>;
 /// Lets the person go on with their text about an entry in an editor, while the terminal is lent.
 pub type Edit<'a> = &'a dyn Fn(&Value, &str) -> Result<String, String>;
 
+/// What came of opening a review
+pub enum Opened {
+    /// For the person
+    Said(String),
+    /// The goal was split into these. With why there can be more
+    Parts(Vec<String>, Option<String>),
+    /// One of older work is open. This is the question whether to end it.
+    Older(String),
+    /// The tool needs the terminal, so nothing was opened yet.
+    NeedsTerminal,
+}
+
+/// Opens an entry in the review tool of the person. The last one says whether the terminal is lent to the tool.
+pub type Open<'a> = &'a dyn Fn(&Value, &Order, bool) -> Result<Opened, String>;
+
 /// What the caller does with the answers
 #[derive(Clone, Copy)]
 pub struct Answering<'a> {
     pub give: Give<'a>,
+    pub open: Open<'a>,
     pub edit: Edit<'a>,
 }
 
@@ -138,7 +155,7 @@ fn show(
         if keys.len() < before {
             screen.forget();
         }
-        if is_early && matches!(reader.mode, Mode::Ask(..)) {
+        if is_early && reader.mode.asks() {
             keys.retain(|key| *key == Key::Char('\u{3}'));
         }
         let names = queue_names(&objects);
@@ -164,6 +181,26 @@ fn show(
                         // The other keys are from before the diff.
                         break;
                     }
+                }
+                Act::Review(order) => {
+                    let Some(answering) = answering else { break };
+                    let mut is_gone = false;
+                    reader.review(&entries.shown, order, &mut |entry, order| {
+                        let mut came = (answering.open)(entry, order, false);
+                        if matches!(came, Ok(Opened::NeedsTerminal)) {
+                            let lent = screen.lend(|| {
+                                came = (answering.open)(entry, order, true);
+                                None
+                            });
+                            is_gone = lent.is_err();
+                        }
+                        came
+                    });
+                    if is_gone {
+                        return Ok(why_gone(&screen));
+                    }
+                    seen_since = None;
+                    break;
                 }
                 Act::Give(back) => {
                     if let Some(answering) = answering {

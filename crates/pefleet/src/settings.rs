@@ -39,6 +39,8 @@ use serde_json::Value;
 
 /// The check of issues that comes with pefleet
 pub const ISSUE_CHECK: &str = "issue/form";
+/// The extension that knows the parts of a goal that was split, so that a person can review each by itself
+pub const REVIEW_PARTS: &str = "split/parts";
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
@@ -51,6 +53,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_CARD_LANGUAGE", ""),
     ("PEFLEET_CARD_CHECK", ""),
+    ("PEFLEET_REVIEW_TOOL", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_MIN_FREE_GB", "5"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -832,6 +835,11 @@ impl Settings {
     /// The extension that looks at the text of a card before it is stored. Empty if there is none
     pub fn card_check(&self) -> String {
         Values(&self.values).text("PEFLEET_CARD_CHECK")
+    }
+
+    /// The extension that opens the review tool of the person. Empty if there is none
+    pub fn review_tool(&self) -> String {
+        Values(&self.values).text("PEFLEET_REVIEW_TOOL")
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a

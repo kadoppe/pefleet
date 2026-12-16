@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The parts of a goal that was split, one JSON object on each line: name, branch, and the two commits between which its
-# change is. pefleet asks this when somebody reviews the goal, so that they can review each pull request by itself. A part
-# that does not differ from its base any more, for example because it is merged, is left out. Without a split it says nothing.
+# Helper: the parts of a goal that was split, one JSON object on each line: name, branch, and the two commits between
+# which its change is. pefleet asks this when somebody reviews the goal, so that they can review each pull request by itself.
+# A part that does not differ from its base any more, for example because it is merged, is left out. Without a split it
+# says nothing.
 # pefleet-needs: jq
 set -uo pipefail
 file="$PEFLEET_GOAL_STATE/segments.json"
