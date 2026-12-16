@@ -21,8 +21,8 @@ use crate::request::Requests;
 use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::{
-    allow, card_check, conf, daemon, facts, files, follow, launch, queue_check, space, stop,
-    tracker,
+    allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, queue_check,
+    space, stop, tracker,
 };
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
@@ -205,6 +205,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
     look_at_tracker(engine, probe, &mut report);
+    look_at_issue_check(engine, probe, &mut report);
     look_at_follower(engine, probe, queue.as_ref(), &mut report);
     look_at_card_check(engine, probe, &mut report);
 
@@ -281,6 +282,11 @@ fn look_at_queue(engine: &Engine, conf_is_fine: bool, report: &mut Report) -> Op
             }
             // Only new goals from issues need this record.
             if let Err(why) = queue.check_taken() {
+                report.add(Scope::Later, Obstacle { why, repair });
+            }
+            // Only the order of goals depends on this one.
+            if let Err(why) = queue.check_focus() {
+                let repair = focus::repair(engine);
                 report.add(Scope::Later, Obstacle { why, repair });
             }
             Some(queue)
@@ -652,6 +658,26 @@ fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
         let why = "PEFLEET_TRACKER_PEOPLE is empty, so no goal can be made from an issue".into();
         let repair = "set it to the IDs of the people whose issues count, separated by blanks. As long as it is empty, `add` with `--from` and an issue of yours says what your ID is".into();
         report.add(Scope::Later, Obstacle { why, repair });
+    }
+}
+
+/// The program that says what an issue lacks. Without a tracker, nobody asks it.
+fn look_at_issue_check(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    let Some(name) = settings
+        .issue_check
+        .as_ref()
+        .filter(|_| !settings.tracker.is_empty())
+    else {
+        return;
+    };
+    let repair = "set PEFLEET_ISSUE_CHECK to an extension that can run, or to 0 to switch it off. If it is issue/form and a daemon from before an update is running, restart that one";
+    match issue_check::program(settings, name) {
+        Ok(file) => look_at_needs(settings, probe, &file, name, report),
+        Err(why) => {
+            let repair = repair.into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
     }
 }
 

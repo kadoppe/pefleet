@@ -11,6 +11,7 @@ mod launch;
 mod limit;
 mod person;
 mod round;
+mod themes;
 mod watch;
 
 use crate::config::Config;
@@ -243,12 +244,14 @@ pub fn decide(
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal, commit } => work.reset(goal, commit)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
+        Event::Focus { themes } => work.focus(themes)?,
         Event::Add { goal, place, again } => work.add(goal, place.as_ref(), *again)?,
         Event::Change {
             goal,
             after,
             not_after,
             prompt,
+            theme,
             place,
             steps,
             pipeline,
@@ -257,6 +260,7 @@ pub fn decide(
             after,
             not_after,
             prompt: prompt.as_deref(),
+            theme: theme.as_deref(),
             place: place.as_ref(),
             steps: steps.as_ref(),
             pipeline,

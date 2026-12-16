@@ -37,6 +37,9 @@ use crate::store::{Refuses, Store};
 use crate::values::Values;
 use serde_json::Value;
 
+/// The check of issues that comes with pefleet
+pub const ISSUE_CHECK: &str = "issue/form";
+
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
 const DEFAULTS: &[(&str, &str)] = &[
@@ -82,6 +85,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_APPROVE_IF", "1"),
     ("PEFLEET_TRACKER", ""),
     ("PEFLEET_TRACKER_PEOPLE", ""),
+    ("PEFLEET_ISSUE_CHECK", ISSUE_CHECK),
     ("PEFLEET_FOLLOW", ""),
     ("PEFLEET_FOLLOW_APPROVES", "0"),
     (PROJECT, "1"),
@@ -556,6 +560,8 @@ pub struct Settings {
     pub tracker: String,
     /// The IDs of the people whose issues count, and who can accept those of others
     pub tracker_people: Vec<String>,
+    /// The extension that says what an issue lacks when a goal is made from it. `None` if nobody is to look
+    pub issue_check: Option<String>,
     /// The extension that says who has the next move at the gates. Without one, nobody asks.
     pub follow: String,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
@@ -687,6 +693,8 @@ impl Settings {
                 let people = read.text("PEFLEET_TRACKER_PEOPLE");
                 people.split_whitespace().map(String::from).collect()
             },
+            // Empty leads to the default, as for all settings.
+            issue_check: Some(read.text("PEFLEET_ISSUE_CHECK")).filter(|name| name != "0"),
             follow: read.text("PEFLEET_FOLLOW"),
             stop: None,
             terminals: Settings::real_terminal,
@@ -1176,5 +1184,48 @@ mod tests {
         ];
         assert_eq!(allowed, expected);
         assert_eq!(shipped.len(), 5);
+    }
+
+    /// Settings without a row in docs/REFERENCE.md. This may only become shorter.
+    const WITHOUT_A_ROW: &[&str] = &[
+        "PEFLEET_PS", // for the tests, which put a stand-in there
+    ];
+
+    #[test]
+    fn every_default_is_on_the_page() {
+        let page = include_str!("../../../docs/REFERENCE.md");
+        let mut problems = Vec::new();
+        for (name, default) in DEFAULTS {
+            let row = format!("| `{name}` | ");
+            let row = page.lines().find_map(|line| line.strip_prefix(&row));
+            let said = row.and_then(|row| row.split(" | ").next());
+            let right = match *default {
+                "" => "empty".into(),
+                default => format!("`{default}`"),
+            };
+            let known = WITHOUT_A_ROW.contains(name);
+            match said {
+                None if !known => problems.push(format!(
+                    "{name} has no row under \"Settings\" in docs/REFERENCE.md. Add one, with the default {right}."
+                )),
+                Some(_) if known => problems.push(format!(
+                    "{name} has a row in docs/REFERENCE.md now. Good. Remove it from WITHOUT_A_ROW in {}.",
+                    file!()
+                )),
+                Some(said) if said != right => problems.push(format!(
+                    "{name} has the default {right}, but docs/REFERENCE.md says {said}."
+                )),
+                _ => {}
+            }
+        }
+        let is_there = |name: &str| DEFAULTS.iter().any(|(known, _)| *known == name);
+        let gone = WITHOUT_A_ROW.iter().filter(|name| !is_there(name));
+        problems.extend(gone.map(|name| {
+            format!(
+                "{name} is no setting any more. Remove it from WITHOUT_A_ROW in {}.",
+                file!()
+            )
+        }));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 }

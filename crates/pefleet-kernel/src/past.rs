@@ -27,6 +27,8 @@ pub struct Past {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stay {
     pub goal: String,
+    /// The theme that the goal had when it came there. The time counts for that one, also if it has another one by now.
+    pub theme: Option<String>,
     pub step: String,
     pub index: usize,
     pub of: usize,
@@ -73,6 +75,7 @@ impl Stay {
     fn begun(line: Move, from: Time) -> Option<Stay> {
         Some(Stay {
             goal: line.goal,
+            theme: line.theme,
             step: line.step,
             index: line.index,
             of: line.of,

@@ -1,5 +1,8 @@
 //! Everything around the kernel. The kernel decides, the drivers act, and [`chain`] is between them.
 
+// Not in the tests, where a panic is the right end. `expect` is fine, because it says what was expected.
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 mod adopt;
 mod allow;
 mod answer;
@@ -22,10 +25,12 @@ pub mod extension;
 pub mod facts;
 pub mod files;
 pub mod flock;
+mod focus;
 mod follow;
 pub mod history;
 mod inbox;
 mod insights;
+mod issue_check;
 mod issues;
 mod launch;
 mod list;

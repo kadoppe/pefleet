@@ -32,7 +32,9 @@ The compiler keeps the kernel apart, because it is a crate of its own that does 
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
 points outwards: [`crates/pefleet/tests/parts/layers.rs`](../crates/pefleet/tests/parts/layers.rs). Its table `LAYERS`
 says which module is in which layer, and divides them more finely than this page. A new module has to be
-added there. When the test fails, its message says what to do.
+added there. The test also notices Rust code that names a file which only requests and extensions know,
+such as `segments.json`. When the test fails, its message says what to do. [Other rules](#what-a-program-checks) are
+checked too.
 
 ## The kernel
 
@@ -47,7 +49,7 @@ This is what keeps it free of input and output:
 - **Nothing is done.** An effect such as `Launch` or `Send` only says what to do. If that has a result,
   it comes back as another event.
 - **There are no tools for it.** The only dependencies are `serde` and `serde_json`. The compiler would
-  still accept `std::fs`, but the test does not. A review has to look for `Path::exists` and the like.
+  still accept `std::fs`, but the test does not, and clippy refuses `Path::exists` and the like.
 
 [`spec/`](../spec/README.md) has the rules as data, without any Rust.
 
@@ -70,6 +72,7 @@ This is what keeps it free of input and output:
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox` |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
+| `issue_check.rs` | Asking the program that says what an issue lacks, and what its exit code means. Which headings count is in the program. What `add` makes of the answer is in the command `issues.rs`, because nothing in the queue depends on it |
 | `card_check.rs` | Asking the person's own program about the text of a card, and what its end means for the card. It knows no language and no style. `extension.rs` runs it, as it runs a tracker |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `follow.rs` | Asking the follower who has the next move at the gates, and whether the workers of those goals are gone. When it is due, and what its answer means, is in `follow.rs` and `decide/follow.rs` of the kernel. `extension.rs` runs it, as it runs a tracker |
@@ -109,6 +112,35 @@ Six things hold for all of them:
   carries the name of its run instead. What a launch has made is recorded in any case.
   [`spec/README.md`](../spec/README.md#events) has the details.
 
+## What a program checks
+
+CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists.rs` are in `crates/pefleet/tests/parts/`.
+
+| Rule | Checked by |
+|---|---|
+| Dependencies point inwards, and each module has a row | `LAYERS` in `layers.rs` |
+| No new circle between modules of `crates/pefleet` through their paths, also not within a row. A directory counts as one module | `CIRCLES` in `layers.rs` |
+| Only a driver knows its tool by name, and only `settings.rs` picks one | `NAMES` and `DRIVERS` in `layers.rs` |
+| A driver does not read the environment | `ENVIRONMENT` in `layers.rs` |
+| No Rust code names a file that only requests and extensions know | `FILES_OF_EXTENSIONS` in `layers.rs` |
+| `top` knows only the object that it shows and the screen | `ONLY` in `layers.rs` |
+| The kernel uses no files, clocks, processes or environment, and prints nothing | `OUTSIDE` and `PRINTING` in `layers.rs` |
+| The kernel does not look at the disk through a `Path` | clippy, with `crates/pefleet-kernel/clippy.toml` |
+| The kernel has no `unsafe` | The compiler, with `forbid` in its `lib.rs` |
+| The lock comes from `Engine::lock`, and only the engine replaces the queue | clippy, with `clippy.toml` at the top |
+| Each `unsafe` says why it is sound, each silenced lint says why, and nothing is left of `dbg!`, `todo!` and the like | clippy, with `[workspace.lints]` in `Cargo.toml` |
+| No `unwrap` outside of tests. `expect` says what was expected | clippy, with a line in `lib.rs` and `main.rs` |
+| Each command is in the usage and in REFERENCE.md | `documents.rs` |
+| Each setting in `DEFAULTS` is in REFERENCE.md with its default | A test in `settings.rs` |
+| Lists that grow name no length | `lists.rs` |
+
+The lists of known exceptions are there to become shorter. Each check also fails if an exception is no longer needed, so
+that it leaves its list.
+
+**A review still has to look for the rest,** above all for these: that nothing slow happens under the lock, that a round
+reads the queue with `Engine::read`, that `queue.json` is not written past the `Store`, that a decision and its change are
+one write, and that a module has one subject.
+
 ## Where something new goes
 
 | New | Where |
@@ -118,13 +150,14 @@ Six things hold for all of them:
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card`](OPERATING.md#writing-a-card). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and no Rust code names it |
+| What an issue has to say before a goal is made from it | An extension: a [check of issues](ISSUES.md#a-check-of-your-own). It knows the headings, and no Rust code does |
 | A checker for the language or the style of cards | An extension of the person: [a program](OPERATING.md#a-checker-for-the-text-of-cards) that gets the texts and answers with its exit code. None comes with pefleet, and no Rust code names one |
 | Who has the next move at a gate, for another service | An extension: a [follower](OPERATING.md#who-has-the-next-move). It knows the service, and the kernel knows only its five words |
-| A command | `commands::run`, `usage.txt`, [REFERENCE.md](REFERENCE.md#commands) and the page about its subject. [Scripts may rely on some of them](STABILITY.md#commands). If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
-| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `commands.rs` gives `top.rs` the `Watcher` of `state.rs` as a function that looks at the queue, one for each queue, and another function that shows a diff with `drivers/git.rs`. Several objects become one in `top/all.rs`, so a panel seldom has to know how many queues there are. `top/inbox.rs` is another view with the same parts, and gets its objects from `inbox.rs`. What the person answers there goes to `answer.rs` through functions that `commands.rs` gives it. `top/field.rs` is the place where they write, and knows only keys. `screen.rs` is the terminal of the person, with its keys. It can lend the terminal to another program |
+| A command | `commands::run`, `usage.txt`, [REFERENCE.md](REFERENCE.md#commands), the page about its subject, and the [skills](../CONTRIBUTING.md#what-a-change-needs). [Scripts may rely on some of them](STABILITY.md#commands). If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
+| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `commands.rs` gives `top.rs` the `Watcher` of `state.rs` as a function that looks at the queue, one for each queue, and another function that shows a diff with `drivers/git.rs`. Several objects become one in `top/all.rs`, so a panel seldom has to know how many queues there are. `top/inbox.rs` is another view with the same parts, and gets its objects from `inbox.rs`. `top/inbox.rs` has the loop, the types for the answers, and the text for whoever has no terminal. Below `top/inbox/` are its three subjects: `entries.rs` is what an entry says, `reader.rs` what the keys do, and `picture.rs` what is drawn. Of these three, each may use those named before it. What the person answers there goes to `answer.rs` through functions that `commands.rs` gives it. `top/field.rs` is the place where they write, and knows only keys. `screen.rs` is the terminal of the person, with its keys. It can lend the terminal to another program |
 | Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in [REPORTS.md](REPORTS.md#the-whole-queue-for-other-programs). It then [has to stay](STABILITY.md). What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
 | Something that follows from the past | A finding in the kernel's `insights.rs`, with a case in `spec/insights.json`. It gets the history as `past.rs` has read it. What follows from cards is in `card_times.rs`, which gets them from `cards.rs` of the program. A number that is compared between two periods also goes into the kernel's `compare.rs`, which says what it is divided by. The words for all of it, and the names of settings, are in the command `insights.rs` |
-| A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also [REFERENCE.md](REFERENCE.md#settings), the page about its subject, and `crates/pefleet/tests/texts/environment.txt`. Its name [has to stay](STABILITY.md). If a rule needs it, it also goes into the kernel's `Config` |
+| A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also [REFERENCE.md](REFERENCE.md#settings), the page about its subject, the [skills](../CONTRIBUTING.md#what-a-change-needs), and `crates/pefleet/tests/texts/environment.txt`. Its name [has to stay](STABILITY.md). If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
 
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
@@ -137,6 +170,11 @@ agent are read.
 
 Do not take these as examples.
 
+- `chain.rs`, `setup.rs` and `tidy.rs` use each other in a circle, and so do `settings.rs`,
+  `files.rs`, `place.rs`, `queues.rs` and `sandbox.rs`.
+- More circles go through methods of `Engine`, which several modules add to. The test does not see these: `chain.rs` with
+  `launch.rs`, `conditions.rs` and `follow.rs`, `engine.rs` with `own.rs`, and `conditions.rs` with `rounds.rs`.
+- `drivers/program.rs` reads `PATH` from the environment, if the caller gives it no other one.
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
 - `adopt.rs` asks the terminal and git while it holds the lock, each with a time limit.
@@ -146,4 +184,3 @@ Do not take these as examples.
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
-- `files.rs` reads the branches in `segments.json`, a file that otherwise only the shipped requests and extensions know.

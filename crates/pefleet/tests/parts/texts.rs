@@ -685,6 +685,17 @@ fn what_insights_says() {
     ];
     text += &session(&stage, "herdr", &[&until("2026-12-12 20:50"), &both]);
 
+    // Two of these goals have a theme.
+    let mut themed = gates;
+    for line in &mut themed {
+        if line["goal"] != "r2" {
+            line["theme"] = json!("docs");
+        }
+    }
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &themed).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:50")]);
+
     // A line is missing for most of the time.
     let mut lines = busy_hours(at("2026-12-12 20:10:00"));
     lines.retain(|line| line["at"].as_i64().unwrap() < at("2026-12-12 20:40:00"));
@@ -723,6 +734,7 @@ fn what_insights_says() {
         "person",
         "cards",
         "steps",
+        "themes",
         "suggestions",
     ];
     assert_eq!(keys, expected);
@@ -1418,6 +1430,61 @@ fn what_change_says_and_writes() {
     text += &left(&stage, "pefleet.log");
     text += &left(&stage, "queue.json");
     expect("change.txt", &text);
+}
+
+#[test]
+fn what_is_said_about_themes() {
+    let stage = Stage::new();
+    let goals = json!([
+        {"id": "tags", "prompt": "x", "status": "pending", "theme": "docs"},
+        {"id": "idea", "prompt": "x", "status": "pending", "theme": "inbox", "after": ["tags"]},
+        {"id": "card", "prompt": "x", "status": "park", "park_reason": "why", "theme": "inbox"}
+    ]);
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[
+        &["focus"],
+        &["focus", "fixes,inbox"],
+        &["add", "new", "x", "--theme", "inbox"],
+        &["add", "other", "x", "--first"],
+        &["add", "wrong", "x", "--theme", "In box"],
+        &["change", "other", "--theme", "fixes", "--first"],
+        &["change", "tags", "--no-theme"],
+        &["list"],
+        &["next"],
+        &["focus"],
+        &["check"],
+        &["change", "tags", "--theme", ""],
+        &["change", "tags", "--theme", "docs", "--no-theme"],
+        &["change", "tags", "--theme"],
+        &["focus", ""],
+        &["focus", ","],
+        &["focus", "fixes", "inbox"],
+        &["focus", "--of"],
+        &["focus", "--off", "inbox"],
+        &["focus", "In box"],
+        &["focus", "inbox,inbox"],
+        &["focus", "--off"],
+        &["focus", "--off"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+
+    // Somebody has edited the file, and only the order depends on this.
+    let mut queue: Value = serde_json::from_str(&read(&stage.home().join("queue.json"))).unwrap();
+    queue["focus"] = json!("inbox");
+    write(&stage.home().join("queue.json"), &queue.to_string());
+    let commands: &[&[&str]] = &[
+        &["focus"],
+        &["list"],
+        &["check"],
+        &["next"],
+        &["focus", "inbox"],
+        &["check"],
+    ];
+    text += "\n=== with a focus that cannot be read\n";
+    text += &session(&stage, "herdr", commands);
+    expect("themes.txt", &text);
 }
 
 #[test]
@@ -2147,30 +2214,19 @@ fn a_worker_learns_where_else_its_goal_has_worked() {
         let (_, rest) = request.split_once("other branches: ")?;
         Some(rest.split_once(". ").unwrap().0.to_string())
     };
-    let goal = scene.goal(json!({"other_branches": ["one", "gone"]}));
+    // That of the goal itself is there only if a person has changed `branch` in the queue.
+    let goal = scene.goal(json!({"other_branches": ["one", "gone", "pefleet/a"]}));
     for name in ["one", "two"] {
         run_git(&scene.stage.dir.join("repo"), &["branch", name]);
     }
-    assert_eq!(told(&goal).as_deref(), Some("one"));
-    // A worker writes this file, so anything can be in it.
-    let segments = json!({"segments": [{"branch": "pefleet/a"}, {"branch": "two"}, {"branch": "one"}, {"branch": 1}, 2, {"branch": "x\ny"}]});
+    // Only the queue counts, and not what the worker of a split has written for the extensions.
+    let segments = json!({"segments": [{"branch": "one"}, {"branch": "two"}]});
     write(&file, &segments.to_string());
-    assert_eq!(told(&goal).as_deref(), Some("one, two"));
-    assert_eq!(told(&scene.goal(json!({"step": 2}))), None);
-    for broken in ["", "no json", "[]", r#"{"segments": 1}"#] {
-        write(&file, broken);
-        assert_eq!(told(&scene.goal(json!({}))), None);
-    }
-    // Nobody writes into it, so reading it would take for ever.
-    fs::remove_file(&file).unwrap();
-    assert!(
-        Command::new("mkfifo")
-            .arg(&file)
-            .status()
-            .unwrap()
-            .success()
-    );
     assert_eq!(told(&goal).as_deref(), Some("one"));
+    assert_eq!(told(&scene.goal(json!({}))), None);
+    // This step may be on any of them.
+    let stray = scene.goal(json!({"step": 2, "other_branches": ["one"]}));
+    assert_eq!(told(&stray), None);
 }
 
 #[test]

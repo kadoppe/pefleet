@@ -95,32 +95,42 @@ jobs:
           GROUP: ${{ matrix.group }}
           PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
 
-  # The newest release begins with a queue, and this version goes on with it. The tests pass without testing anything if
-  # PEFLEET_BEFORE is not set, so it is set here, and they fail if nothing is there.
+  # An older release begins with a queue, and this version goes on with it: the newest one, and 0.10.0 for those who skip
+  # versions. That is the first one with the promise in docs/STABILITY.md. If it can no longer work with the stand-ins,
+  # take the oldest one that can, and say here why.
+  # The tests pass without testing anything if PEFLEET_BEFORE is not set, so it is set here, and they fail if nothing is
+  # there.
   # A fork has no releases. A pull request from one runs in this repository.
   update:
-    name: Update from the newest release
+    name: Update from ${{ matrix.release }}
     if: ${{ !github.event.repository.fork }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [newest, v0.10.0]
     env:
       ARCHIVE: pefleet-*-x86_64-unknown-linux-musl.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Without a tag, this is the newest release that is published
-      - name: Get the newest release
+      # Without a tag, gh takes the newest release that is published
+      - name: Get the older release
         run: |
+          tag=$RELEASE
+          [[ "$tag" != newest ]] || tag=
           mkdir "$RUNNER_TEMP/before"
           cd "$RUNNER_TEMP/before"
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern "$ARCHIVE" --pattern SHA256SUMS
+          gh release download ${tag:+"$tag"} --repo "$GITHUB_REPOSITORY" --pattern "$ARCHIVE" --pattern SHA256SUMS
           sha256sum --check --ignore-missing SHA256SUMS
           # shellcheck disable=SC2086  # the name has the version in it
           tar -xzf $ARCHIVE --strip-components=1
           ./pefleet --version
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ matrix.release }}
       - name: Update from it
         run: |
           cargo test -p pefleet --test outside --locked update:: -- --nocapture 2>&1 | tee "$RUNNER_TEMP/said"

@@ -28,10 +28,12 @@ use serde_json::{Value, json};
 
 use crate::cards::{self, Cards, Place};
 use crate::daemon;
+use crate::drivers::Harness;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
 use crate::flock;
 
 const POSITION: &str = "wait.json";
+const OURS: &str = env!("CARGO_PKG_VERSION");
 /// Held for as long as somebody waits. Not the file above, because saving replaces that one.
 const WAITING: &str = "wait.lock";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
@@ -57,6 +59,10 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let file = home.join(POSITION);
     let known = Position::load(&file)?;
     let is_first = known.is_none();
+    let before = known.as_ref().map(|position| position.version.as_deref());
+    let mut updated = before
+        .filter(|before| *before != Some(OURS))
+        .and_then(|before| updated(engine, before));
     // The end of the log comes before the look at the queue. What happens in between is then told twice and not
     // missed.
     let mut position = match known {
@@ -91,7 +97,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
-        let mut events = position.news(log, me.as_deref())?;
+        let mut events: Vec<Event> = updated.take().into_iter().collect();
+        events.extend(position.news(log, me.as_deref())?);
         events.extend(answers(&mut position));
         let daemon = daemon::running(home).is_some();
         if daemon {
@@ -119,6 +126,24 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         }
         sleep(PAUSE);
     }
+}
+
+/// That this is the first call since an update, from this version if it is known. The agent that reads it may have the
+/// skills of the older one, which do not know this event. So it says all that there is to do.
+fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
+    let settings = &engine.settings;
+    let how = settings.harness().skills_update()?;
+    let before = before.unwrap_or("an older version");
+    let mut text = format!(
+        "pefleet is {OURS} now, and was {before} at the last call. If this session uses its skills, they may be older, because they are updated separately. Then ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
+    );
+    if daemon::running(&settings.home).is_some() {
+        let (stop, start) = (settings.command("stop"), settings.command("start"));
+        text += &format!(
+            ". If the daemon that runs was started before the update, it goes on with the old version until: {stop}, then {start}"
+        );
+    }
+    Some(Event::new("updated", None, now(), text))
 }
 
 /// What an agent has to know after a command of its own: goals are not done, and nobody would hear of them. It may have
@@ -219,6 +244,8 @@ struct Position {
     told_gone: bool,
     /// Answers that wait, and when they were told last
     answers: BTreeMap<String, Time>,
+    /// The pefleet that has written this. `None` if that was 0.13.0 or older. [`Position::save`] puts its own there.
+    version: Option<String>,
 }
 
 impl Position {
@@ -235,6 +262,7 @@ impl Position {
                     told_gone: found["told_gone"] == true,
                     // An older pefleet leaves this out. Then an answer is told once more.
                     answers: serde_json::from_value(found["answers"].clone()).unwrap_or_default(),
+                    version: found["version"].as_str().map(String::from),
                 }))
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -252,7 +280,7 @@ impl Position {
     fn save(&self, file: &Path) -> Result<(), String> {
         let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
         let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
-            "told_gone": self.told_gone, "answers": self.answers});
+            "told_gone": self.told_gone, "answers": self.answers, "version": OURS});
         fs::write(&new, format!("{text}\n"))
             .and_then(|()| fs::rename(&new, file))
             .map_err(|error| {
@@ -705,6 +733,7 @@ mod tests {
             "ADOPT a: at 3/3 two (waiting), branch x",
             "MARK a: set to pending by a person",
             "URGENT a: marked by a person",
+            "FOCUS inbox, speed (before: nothing)",
             "COMMAND from claude:x",
             "VERDICT a: approved gate review (by x, y)",
             "RUN started (up to 2 goals, every 20s)",

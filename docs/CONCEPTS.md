@@ -112,7 +112,7 @@ All goals that could go on stand in one line:
 3. other goals that are under way,
 4. goals that have not started.
 
-Within each group, the order is that of the queue.
+Within each group, the order is that of the queue. With [a focus](#themes-and-the-focus), goals of the themes in it come first in each group but the first one.
 
 **No goal takes a resource that a goal ahead of it needs**, even if that one cannot start yet. So a resource can be idle for a while, but a goal that needs two resources gets its turn. This also holds for a running goal: if its next step needs something that a goal ahead is waiting for, it becomes `waiting` and lets that one pass. What a goal holds already, it keeps.
 
@@ -156,6 +156,39 @@ An urgent goal is ahead of all others in line, with every step until it is done.
 - **`after` stays in force.** The goals that come first do not become urgent too. If it has to be fast, mark them as well.
 - **The mark ends when the goal is done.** It survives `reset`, a gate, a rejection and a park. If you take it back while the goal runs, the goal is not interrupted, and keeps its slot like any other that is under way.
 - **This is for you to decide.** No pipeline, check, watcher, verdict or rule of pefleet marks a goal. pefleet cannot tell an agent from a person, though. An agent that looks after the queue must use `urgent` only when its person asks for it, and a worker never. `pefleet.log` says when a goal was marked.
+
+### Themes and the focus
+
+If several goals belong together and have to come before others, give them a theme, and say which themes go first:
+
+```text
+$ pefleet add answer-cards "..." --theme inbox
+Added answer-cards
+inbox is a new theme. The others: docs
+$ pefleet focus fixes,inbox
+In focus: fixes, inbox
+No open goal has the theme fixes
+These go first now: answer-cards
+$ pefleet focus
+1. fixes  nothing open
+2. inbox  1 open: 1 not started
+Not in focus: docs (2 open), 4 open without a theme
+```
+
+**A theme** is a name on a goal, and nothing else. A goal has none or one. The name follows the rule for IDs: up to 29 lowercase letters, digits and hyphens, beginning with a letter. Nobody has to create it, and it exists as long as a goal or the focus names it. What the theme is about belongs into [an issue](ISSUES.md).
+
+**The focus** is a list of themes, with the most important one first. Each `pefleet focus` with a list takes the place of the whole list, and `--off` takes it away. It also counts for goals that you add later, so you need not move each one.
+
+- **The focus counts within a group** of [the order above](#who-goes-first). A new goal of a theme in focus starts before other new ones, but goals under way still go first. Goals with another theme or none come after those in focus, in the order of the queue.
+- **`urgent` goes before every theme.** Among urgent goals, the focus does not count.
+- **`--first` and `--ahead-of` do not go past the focus.** For a goal outside of it, `--first` means first among those outside, and the answer says so. If the goal has to come first all the same, give it a theme that is earlier in the focus, or use `urgent`.
+- **`after` stays in force,** and what a goal waits for does not come into focus by itself. `focus` names such goals.
+- **Nobody is interrupted, and no slot is kept free.** If no goal in focus can start, the next one in line does.
+- **Goals outside can wait for long.** They keep clear of what a goal in focus needs, also if they are under way. That ends when you change the focus. `list` shows `turn:` then.
+- **The focus stays until you change it,** also when no goal of its themes is open. Otherwise, the next one would have to wait.
+- **This is for you to decide,** like `urgent`. An agent may give a theme to a goal that it adds, by what the goal is about. It changes the focus only when its person asks for it.
+
+No goal moves in `queue.json`, so `--off` brings the order of the queue back. `list` shows the goals in the order of the queue, and `pefleet next` those that can start, in the order of the line. If somebody has edited the key `focus` in `queue.json` so that it cannot be read, the goals go on as without a focus, and `list` and `check` say so.
 
 ### How long resources are held
 

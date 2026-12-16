@@ -1,3 +1,6 @@
+// The same as in lib.rs, because this is a crate of its own
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 use std::ffi::OsString;
 use std::io::Read;
 use std::process::ExitCode;

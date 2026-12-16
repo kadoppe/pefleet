@@ -51,6 +51,7 @@ impl Work<'_> {
             Some(url) => self.reply(format!("Added {id}, from {url}")),
             None => self.reply(format!("Added {id}")),
         }
+        self.reply_theme(&id);
         if let Some(spot) = place {
             self.put_ahead(&id, spot, true)?;
             self.reply_what_now(&id, true);

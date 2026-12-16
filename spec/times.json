@@ -2461,5 +2461,18 @@
         "reply": "a: the worker is gone, so the goal is pending again"
       }
     ]
+  },
+  {
+    "name": "a line of the history says the theme that the goal has then",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "pending", "theme": "inbox"}]
+    },
+    "event": {"type": "start"},
+    "moves": [{"at": 10000, "event": "launch", "goal": "a", "theme": "inbox", "was": null, "since": null, "step": "main", "index": 0, "of": 1, "gate": false, "resources": [], "state": "starting", "commit": null, "ready": 0}],
+    "change": {
+      "a": {"set": {"status": "launching", "claimed_at": 10000, "times": {"since": 10000, "at": 10000, "step": "main", "state": "starting", "steps": {"main": {"visits": 1}}}}}
+    },
+    "do": [{"launch": {"goal": "a"}}]
   }
 ]

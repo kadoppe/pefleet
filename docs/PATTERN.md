@@ -492,8 +492,8 @@ is touched.
 The same goes for a worktree on another branch, with one exception. A step that may end on another
 branch can leave the worktree there, and then a person sends the goal back to a step that may not.
 That is no accident, and nobody has to look at it. So the queue records on which branches the goal
-has ended a step, and the worker of a split names its branches in `segments.json`. From one of
-these, pefleet switches back by itself if everything is committed, because then nothing can get lost.
+has ended a step. From one of these, pefleet switches back by itself if everything is committed,
+because then nothing can get lost.
 Any other branch may belong to a person who works there, so the goal is parked.
 
 Once there is a record of the worktree, the record counts and not the location that follows from the
@@ -1288,6 +1288,28 @@ is no option for the mark when a goal is added, so that an agent that adds goals
 No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
 orchestrator cannot tell a worker with a shell from a person.
 
+Often it is not one goal that comes first but a subject, such as everything about one part of the program. On one day, 21 of
+about 25 new goals were put ahead of others. Then being first means little, each goal is passed again by the next ones,
+and others have to be moved by hand. So a goal can have a theme, and the person says which themes are in focus. That also
+counts for goals that come later. In the records of two days, about half of the times that one goal was put ahead of another,
+it was a goal of the same one subject that passed one outside of it.
+
+A theme is only a name. With a state, steps or an end of its own, it would be a second kind of goal, and every place that
+lists goals would need an exception. A goal has one theme and not several, because with two it is unclear which one gives the
+place, and its time would count twice. The focus is a list and no number for each theme, for the reason given above, and it
+is in the queue and not in the settings: it changes while the daemon runs, and the order has to follow from the queue alone.
+It moves no goal. Otherwise each later goal would have to be moved too, and nobody could take the focus back.
+
+The focus orders goals within each group of the line, and not across groups. If new goals in focus started before others land
+or go on, those would keep their working trees for longer, and conflicts would grow. Among urgent goals it does not count,
+because a person has named these one by one. It also goes before a place that was given with the goal: if `--first` went past the
+focus, each such goal would undo a part of what it is for. The answer says so, because people expect something else. What a
+goal in focus waits for does not come into focus by itself. As with urgent goals, the command names it, and the person decides.
+
+The price is paid outside of the focus. Goals under way there can be passed at a shared resource for as long as
+goals in focus keep coming, and nothing prevents that. The focus also stays when no goal of its themes is open. If it ended by itself, the
+next goal of the theme would wait, and that is what it is there against.
+
 ### Changing goals that are in the queue
 
 Plans change while a queue runs: a goal turns out to need another one first, or something new is more pressing.
@@ -1629,6 +1651,29 @@ state of the orchestrator, and whoever can write there can already change the qu
 not widen any permission. But the feedback of a rejection ends up in the prompt of a worker. Where
 anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
 feedback.
+
+### Why decisions are cards with an answer
+
+With several agents side by side, the work soon waits for the person more than for the agents. A list of what waits
+says where to look, but not what to decide. If the person has to find that out from a terminal or a diff each time,
+the list only makes the queue in front of them visible. So the agent is asked to do that part: it writes a card with a
+fixed set of texts, and the person reads the same things in the same order for every project.
+
+The person reads the cards in one view, `pefleet inbox`, and can answer there. Such an answer has a fixed form too:
+yes, no, one of the options, or a text. It belongs to one question, which is a card or one stop of a goal at a gate,
+so whoever reads it need not guess what it was for. A yes or no at a gate is a verdict that the orchestrator applies
+itself. pefleet does not know what follows from any other answer, so it leaves that to the reader: an agent, or the
+program that has asked, such as a watcher. The card names such a program, and then no agent reads the answer.
+
+Work can change between reading and answering. A yes at a gate therefore counts only for the commit that the view has
+shown, if the goal has a branch, and for the files that the last step had to write. Any other answer is not refused
+because the work has changed. An agent that reads one to a card about a goal is told whether the work is still what
+the card is about, if pefleet can tell. A program has to look at the work itself. The command `approve` does not know
+what the person has read, so it takes the commit that the branch is at when it is called.
+
+An answer does not prove that the work is right. The person may have read only the card, and the first card is from
+the worker, about its own work. So the checks and the diff are still needed. An answer does not prove who gave it
+either. The next section says why, and has the other details.
 
 ### Saying what a person has to decide
 
@@ -2065,6 +2110,24 @@ Which events count follows from one rule: those for which a person gets a notifi
 that something went wrong or came to its end. A gate that opened without a person is there too, because no notification
 tells of it. A nudge is not among them, because the orchestrator deals
 with it by itself.
+
+One event is about the agent and not about the goals: that the program was updated. The agent has read its
+instructions before that, and they are updated in another way. So the file with the position also says which version has
+written it, and the first call of another one ends with this event. Its text has to be enough by itself, because the
+instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
+nothing, so it does not know what was there before.
+
+### What the issue behind a goal says
+
+A goal that is made from an issue is seldom better than the issue. If that does not say when the work is done, the worker
+guesses, and a person finds out at the gate. So `add` has a program look at the issue and says what is missing.
+
+**It says so and does not refuse.** The prompt may have what the issue lacks, and a short idea must stay possible. Only a
+check that a project has written can refuse. It is a help for whoever writes the goal and no guard, so if it is broken, the
+goal is added, and `add` says that nobody has looked.
+
+**Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
+answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
 
 ### Taking over work in progress
 

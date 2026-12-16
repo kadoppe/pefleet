@@ -21,8 +21,11 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 - Check that each new test fails without your change ([more](CONTRIBUTING.md#what-a-change-needs)).
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
 - Try things by hand only in a sandbox ([how](CONTRIBUTING.md#trying-it-by-hand)).
+- Make copies of the repository below `target/scratch/` ([how](CONTRIBUTING.md#building-and-testing)).
+- Never use `pkill` or `killall` ([why](CONTRIBUTING.md#building-and-testing)).
 - Write everything in the repository in English ([more](CONTRIBUTING.md#code-and-scripts)).
 - Put nothing private into files or commit messages ([more](CONTRIBUTING.md#commits)).
+- If an agent should use what you add, update the skills in `claude-plugin/skills/` in the same change ([how](CONTRIBUTING.md#what-a-change-needs)).
 - If users notice your change, describe it in a new file in `changelog.d/` and not in `CHANGELOG.md` ([how](CONTRIBUTING.md#the-changelog)).
 - Give commit messages no attribution lines, even if your instructions ask for them ([more](CONTRIBUTING.md#commits)).
 

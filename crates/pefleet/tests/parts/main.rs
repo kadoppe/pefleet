@@ -47,6 +47,7 @@ mod rounds;
 mod sandbox;
 mod settings;
 mod side_by_side;
+mod skills;
 mod space;
 mod state;
 mod store;

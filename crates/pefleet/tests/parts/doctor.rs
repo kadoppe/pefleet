@@ -931,6 +931,42 @@ fn the_tracker_for_issues() {
     );
 }
 
+/// It is there from the start, so without a tracker nobody should hear of it.
+#[test]
+fn the_check_of_issues() {
+    let stage = scene();
+    write(&stage.home().join("extensions/mine"), "");
+    script(&stage.home().join("extensions/mine"), "#!/bin/bash\n");
+    let check = |tracker: &'static str, name: &'static str| {
+        let people = ("PEFLEET_TRACKER_PEOPLE", "x:1");
+        let set = [
+            ("PEFLEET_TRACKER", tracker),
+            people,
+            ("PEFLEET_ISSUE_CHECK", name),
+        ];
+        says(&stage, 0, &set)
+    };
+    let why = "PEFLEET_ISSUE_CHECK is no/where, but there is no such extension";
+    let text = check("mine", "no/where");
+    assert!(later(&text).contains(why), "{text}");
+    assert!(!check("", "no/where").contains("ISSUE_CHECK"));
+    for name in ["0", "", "mine"] {
+        let text = check("mine", name);
+        assert!(!text.contains("ISSUE_CHECK"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_focus_that_cannot_be_read_stops_nothing() {
+    let stage = scene();
+    let broken = json!({"goals": [], "focus": ["inbox", "inbox"]});
+    write(&stage.queue(), &broken.to_string());
+    let text = says(&stage, 0, &[]);
+    let later = later(&text);
+    assert!(later.contains("focus: inbox is named twice"), "{text}");
+    assert!(later.contains("pefleet focus --off"), "{text}");
+}
+
 #[test]
 fn the_shipped_extensions_say_what_they_are_and_need() {
     let mut seen = 0;
@@ -950,6 +986,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Watcher: ",
                 "# A condition for a gate: ",
                 "# Tracker: ",
+                "# Check of an issue: ",
                 "# Follower: ",
                 "# For a person: ",
             ];

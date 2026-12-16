@@ -113,6 +113,8 @@ If you could not answer one of 4 to 6, write that into `notes.md`. It has to be 
 | `idea` | "What do you want to do, and what is in the way today?", and only if there is a real idea, "What could pefleet do about it?" |
 | `bug` | "What happened, and what did you expect?", "Output of `pefleet --version` and `pefleet doctor`", and only if they help, "Lines of the log" |
 
+Both forms have more fields, for whoever does the work. Use a heading only if you have something for it: "Done when" if what you have seen says how to check it, and "Out of scope", "Already decided" and, for an idea, "Open questions" only if the person has said it. Otherwise the maintainer decides that.
+
 - The title is one short sentence without quotes, backticks and `$`, because it goes into a command.
 - Say the situation, what was expected, how often it was seen ("4 times on 2 days", or "once"), and the version of pefleet.
 - **No** name of a company, person, product, repository, goal or branch, no path, URL or number of an issue or pull request, no quote from a session, no secret. In a line of the log, put `GOAL` and `STEP` in place of the names.

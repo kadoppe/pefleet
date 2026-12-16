@@ -243,6 +243,6 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 | `conditions`, `ask_person`, `look` | See below |
 | `next_move` | Who has the next move, if a [follower](OPERATING.md#who-has-the-next-move) has said it: `next`, `text`, `url`, `since` and `at`. `null` without one, before its first answer, and if there is nothing to follow |
 
-All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from`, `conditions`, `ask_person`, `look`, `next_move` and `quick_decision`, which can still change.
+All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for [what can still change](STABILITY.md#output-that-can-still-change).
 
 `conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.
