@@ -6,6 +6,9 @@ use std::num::NonZeroUsize;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// Stands for the program of the agents and its arguments. Two agents with the same one share their usage limit. The
+    /// kernel only compares it.
+    pub agent: String,
     pub max_parallel: usize,
     /// How many goals can hold a resource at the same time, by its name. One, if it is not here.
     pub places: BTreeMap<String, NonZeroUsize>,
@@ -43,6 +46,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            agent: String::new(),
             max_parallel: 2,
             places: BTreeMap::new(),
             park_holds: true,

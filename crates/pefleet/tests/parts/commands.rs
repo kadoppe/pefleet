@@ -369,13 +369,13 @@ fn words_that_a_command_would_ignore_are_refused() {
         (
             "approve a but rename it",
             Some(
-                "reject a 'but rename it'. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell 'but rename it'",
+                "reject a 'but rename it'. To approve, and tell the worker this for its next step: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet approve a --tell 'but rename it'",
             ),
         ),
         (
             "approve a b",
             Some(
-                "reject a b. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell b",
+                "reject a b. To approve, and tell the worker this for its next step: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet approve a --tell b",
             ),
         ),
         // Nobody would get the text then.
@@ -705,7 +705,10 @@ fn the_steps_that_come_with_pefleet_have_only_known_keys() {
 fn a_byte_order_mark_is_ignored() {
     let stage = Stage::new();
     write(&stage.queue(), "\u{feff}{\"goals\": []}");
-    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK: DIR/home\n".into()));
+    assert_eq!(
+        ask(&stage, &["check"]),
+        (Some(0), "OK: DIR/home\nSANDBOX DIR\n".into())
+    );
 }
 
 /// Whoever reads that nothing has opened does not look any further.

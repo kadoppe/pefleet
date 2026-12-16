@@ -18,7 +18,7 @@ struct Scene(Stage);
 
 impl Scene {
     fn new() -> Scene {
-        Scene(Stage::new())
+        Scene(Stage::outside())
     }
 
     fn dir(&self, name: &str) -> PathBuf {

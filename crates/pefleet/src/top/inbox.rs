@@ -113,9 +113,19 @@ impl Entry<'_> {
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
+            (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
             (_, "park") => "parked",
             (_, why) => why,
         }
+    }
+
+    /// What has become of the card that its worker was asked for, and whether that has failed. Nothing if a card is there
+    /// that is right
+    fn card_errand(&self) -> Option<(bool, &Value)> {
+        let errand = &self.value["card_errand"];
+        let has_card = self.value["card"].is_object() && self.value["fit"] != "changed";
+        let is_asked = errand.is_object() && !has_card;
+        is_asked.then(|| (errand["state"] == "failed", errand))
     }
 
     fn waits_elsewhere(&self) -> bool {
@@ -351,6 +361,9 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
             pages.rows.push(Vec::new());
             pages.warn(0, doubt);
         }
+        if let Some((_, errand)) = entry.card_errand() {
+            pages.warn(0, &format!("No new card{}", after_no_card(errand, now)));
+        }
     }
     let has_changed = matches!(reading, Reading::Open(_, true));
     if has_changed && entry.is_for_pefleet() && value["fit"] != "changed" {
@@ -391,9 +404,14 @@ fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row> {
     } else if !entry.waits_elsewhere() {
         pages.part("DECIDE", what_to_do(entry), INK);
         if value["can_have_card"] == true {
-            let nobody = "No card. Nobody has written what this is about or looked at it for you.";
+            let nobody = match entry.card_errand() {
+                Some((_, errand)) => format!("No card{}", after_no_card(errand, now)),
+                None => {
+                    "No card. Nobody has written what this is about or looked at it for you.".into()
+                }
+            };
             pages.heading("RECOMMENDED");
-            pages.warn(2, nobody);
+            pages.warn(2, &nobody);
         }
         if entry.is_for_pefleet() && matches!(reading, Reading::Locked) {
             pages.rows.push(Vec::new());
@@ -595,6 +613,27 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     pages.put(0, &text, INK);
     if matches!(reading, Reading::Locked) {
         pages.put(0, LOCKED, INK);
+    }
+}
+
+/// How it goes on with the card that the worker was asked for, after the words "No card"
+fn after_no_card(errand: &Value, now: i64) -> String {
+    let lasts = number(errand, "since").map_or("a moment".into(), |since| ago(now - since));
+    match text_of(errand, "state") {
+        "failed" => format!(
+            ". The worker was asked for one, but: {}",
+            text_of(errand, "why")
+        ),
+        "asked" => match text_of(errand, "start") {
+            "" => format!(
+                " yet. It was asked for {lasts} ago, and is written as soon as there is room for an errand."
+            ),
+            start => format!(
+                " yet. It was asked for {lasts} ago, but no daemon is running. Start one: {start}"
+            ),
+        },
+        "starting" => " yet. A new worker is starting for it.".into(),
+        _ => format!(" yet. The worker has been writing it for {lasts}."),
     }
 }
 
@@ -1327,6 +1366,7 @@ struct Look<'a> {
     /// `hh:mm`
     clock: &'a str,
     signs: Signs,
+    sandbox: bool,
 }
 
 fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
@@ -1348,7 +1388,10 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
     let (width, height) = look.size;
     let entries = &all.shown[..];
     let mut grid = Grid::new(width, height, BG);
-    let x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
+    let mut x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
+    if look.sandbox {
+        x = grid.put(x, 0, "SANDBOX", Style::bold(AMBER)) + 3;
+    }
     let room = width - columns(look.clock) - 1;
     grid.put(room, 0, look.clock, Style::bold(INK));
     let left = room.saturating_sub(x + 1);
@@ -1403,7 +1446,7 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
             }),
         )
     } else {
-        let rows = list_rows(entries, true).len().max(1);
+        let rows = list_rows(entries).len().max(1);
         let lines = rows.min((body.height / 4).max(3));
         grid.put(0, body.y + lines, &"─".repeat(width), DIM);
         let list = Place {
@@ -1533,23 +1576,28 @@ enum Line {
     Blank,
 }
 
-fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
+/// What stands above the entries of a rank
+fn title(rank: i64) -> &'static str {
+    match rank {
+        0 => "QUICK DECISIONS",
+        1 => "NEEDS YOU FIRST",
+        3 => "YOU HAVE ANSWERED",
+        4 => "CLOSED WITH A REPORT",
+        FOR_OTHERS => "WAIT FOR OTHERS",
+        FOR_WORKER => "WAIT FOR THEIR WORKER",
+        _ => "NEEDS YOU",
+    }
+}
+
+fn list_rows(entries: &[Entry]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut rank = None;
     for (at, entry) in entries.iter().enumerate() {
-        if with_titles && rank != Some(entry.rank) {
+        if rank != Some(entry.rank) {
             if rank.is_some() {
                 lines.push(Line::Blank);
             }
-            lines.push(Line::Title(match entry.rank {
-                0 => "QUICK DECISIONS",
-                1 => "NEEDS YOU FIRST",
-                3 => "YOU HAVE ANSWERED",
-                4 => "CLOSED WITH A REPORT",
-                FOR_OTHERS => "WAIT FOR OTHERS",
-                FOR_WORKER => "WAIT FOR THEIR WORKER",
-                _ => "NEEDS YOU",
-            }));
+            lines.push(Line::Title(title(entry.rank)));
             rank = Some(entry.rank);
         }
         lines.push(Line::Entry(at));
@@ -1557,21 +1605,40 @@ fn list_rows(entries: &[Entry], with_titles: bool) -> Vec<Line> {
     lines
 }
 
+/// Put the part of the list there that has room. The chosen entry is always in it, with the title of its section above
+/// it. How many entries are missing is in the last line.
 fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: &Reader) {
-    let mut lines = list_rows(entries, true);
-    if lines.len() > place.height {
-        lines = list_rows(entries, false);
-    }
-    // What does not fit is a number in the last line, and the chosen one is always there.
+    let mut lines = list_rows(entries);
     let is_cut = lines.len() > place.height;
+    // A list that is cut has at least three lines: a title, the chosen entry, and how many are missing.
     let room = place.height - usize::from(is_cut);
-    let first = reader.at.saturating_sub(room / 2);
-    let first = if is_cut {
-        first.min(lines.len() - room)
-    } else {
-        0
-    };
-    for (line, y) in lines.iter().skip(first).zip(place.y..place.y + room) {
+    let mut first = 0;
+    if is_cut {
+        let is_at = |line: &Line| matches!(line, Line::Entry(at) if *at == reader.at);
+        let chosen = lines.iter().position(is_at).unwrap_or(lines.len() - 1);
+        // What was answered or waits for others does not push out what needs the person, unless they go down to it.
+        let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].rank < 3);
+        let end = lines.iter().rposition(needs).map_or(0, |at| at + 1);
+        let least = (chosen + 1).saturating_sub(room);
+        // Further down, where nothing needs the person any more, the chosen one gets back to the middle step by step.
+        first = (least + least.saturating_sub(end))
+            .max(end.saturating_sub(room))
+            .min(chosen.saturating_sub(room / 2))
+            .min(lines.len() - room)
+            .max(least);
+        // The first line is for a title. If nothing of its section would be below it, the next section begins there.
+        if matches!(lines[first + 1], Line::Blank) {
+            first += 1;
+        }
+        if matches!(lines[first], Line::Blank) {
+            first += 1;
+        }
+        if let Line::Entry(at) = lines[first] {
+            lines[first] = Line::Title(title(entries[at].rank));
+        }
+    }
+    let shown = &lines[first..lines.len().min(first + room)];
+    for (line, y) in shown.iter().zip(place.y..) {
         match line {
             Line::Blank => {}
             Line::Title(title) => drop(grid.put(place.x + 1, y, title, Style::bold(INK))),
@@ -1581,8 +1648,13 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
         }
     }
     if is_cut {
-        let below = lines.len() - first - room;
-        let text = match (first, below) {
+        let mut there = shown.iter().filter_map(|line| match line {
+            Line::Entry(at) => Some(*at),
+            _ => None,
+        });
+        let above = there.next().unwrap_or(0);
+        let below = entries.len() - 1 - there.next_back().unwrap_or(above);
+        let text = match (above, below) {
             (0, below) => format!("{below} more below"),
             (above, 0) => format!("{above} more above"),
             (above, below) => format!("{above} more above, {below} below"),
@@ -1672,15 +1744,17 @@ fn put_text(
 // --- Running ----------------------------------------------------------------------
 
 /// Show the view until the person leaves. `local` is the time where the person is, as `YYYY-MM-DD hh:mm:ss`. Without
-/// `answering`, nothing can be answered, because an agent has opened this terminal.
+/// `answering`, nothing can be answered, because an agent has opened this terminal. With `sandbox`, the first line says
+/// that these are not the person's queues.
 pub fn run(
     eyes: Vec<Eye>,
+    sandbox: bool,
     local: fn(i64) -> String,
     show_diff: ShowDiff,
     answering: Option<Answering>,
 ) -> Result<End, String> {
     let mut source = Source::open(From::Looks(eyes))?;
-    let end = show(&mut source, local, show_diff, answering)?;
+    let end = show(&mut source, sandbox, local, show_diff, answering)?;
     match source.broken {
         Some(why) if end == End::Left => Err(format!("inbox could not look any more: {why}")),
         _ => Ok(end),
@@ -1689,6 +1763,7 @@ pub fn run(
 
 fn show(
     source: &mut Source,
+    sandbox: bool,
     local: fn(i64) -> String,
     show_diff: ShowDiff,
     answering: Option<Answering>,
@@ -1713,6 +1788,7 @@ fn show(
             now,
             clock: &local(now)[11..16],
             signs,
+            sandbox,
         };
         if screen.show(draw(&objects, &look, &mut reader)).is_err() {
             return Ok(why_gone(&screen));

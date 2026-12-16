@@ -1,0 +1,3 @@
+### Added
+
+- `pefleet card --ask ID` has the worker of a goal at a gate write the card that is missing there, and `pefleet card --ask --all` those of all such goals, for example for goals that got to their gate before you updated. The worker gets an errand that only reads the work and writes the card, and the gate stays shut. `pefleet inbox` and `pefleet list` show how far it is. Each card costs the tokens for reading the work, so try one goal first. If the worker is gone, a new one starts with `PEFLEET_ERRAND_NEW_WORKER=1`. See [Asking the worker for a card](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#asking-the-worker-for-a-card).

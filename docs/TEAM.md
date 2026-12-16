@@ -70,7 +70,7 @@ It cannot choose the agent or its arguments, the terminal, or the programs that 
 ### What `allow` does not cover
 
 - **What a check or the setup calls in the worktree.** If a check runs `make test`, the worker can change the Makefile. What a worker must not change belongs into `.pefleet-project`.
-- **A worker that wants to get around it.** There is no sandbox. A worker without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
+- **A worker that wants to get around it.** Nothing confines a worker, not even [`PEFLEET_SANDBOX`](REFERENCE.md#trying-things-in-a-sandbox). One without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
 - **Other files of the repository that programs read by themselves,** such as `.claude/`.
 - **Files that match a pattern later.** `.env*` also copies the `.env.production` of next month. And `.gitignore`, which nobody has to allow, decides with the patterns what is copied. The one of the branch that a goal starts from [has to ignore it too](WORKTREES.md#copying-untracked-files).
 
