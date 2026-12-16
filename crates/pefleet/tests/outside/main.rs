@@ -23,6 +23,7 @@ mod orca;
 mod promised;
 mod real_run;
 mod reviews;
+mod sent;
 mod top;
 mod update;
 mod worktrees;

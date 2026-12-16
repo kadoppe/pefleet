@@ -40,6 +40,14 @@ Usage: pefleet <command> [arguments]
                            Changes nothing. Ends with 1 if something would stop a goal
   issues [--json]          show the open issues that are accepted, and those that goals were made from. Changes
                            nothing, here or at the tracker. Needs PEFLEET_TRACKER
+  preview <id> [--step STEP]
+                           show the request that the worker of a goal would get, and whose words each part is: those
+                           of the goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about
+                           the current step, or at a gate the next one. For a gate, it shows what its first watcher
+                           would send
+  preview --pipeline NAME [--step STEP]
+                           the same for a goal that would be added here with this pipeline. Without --step, it is
+                           about its first step
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
   start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a

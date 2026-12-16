@@ -78,6 +78,7 @@ const LAYERS: &[&[&str]] = &[
         "focus",
         "issues",
         "orchestrate",
+        "sent",
         "top",
     ],
     &["commands"],

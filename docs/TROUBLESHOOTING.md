@@ -87,7 +87,7 @@ The goal stays parked, and the goals after it stay pending, until you decide.
 
 ## A request that is too long
 
-A request has [several layers](PIPELINES.md#what-a-worker-reads), such as the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause.
+A request has [several layers](PIPELINES.md#what-a-worker-reads), such as the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause. [`pefleet preview ID`](PIPELINES.md#what-a-worker-reads) shows the parts of the next request and its size, so you see what makes it long.
 
 Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`:
 

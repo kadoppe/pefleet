@@ -96,6 +96,8 @@ If a worker is only reminded that it has stopped, it gets one sentence of peflee
 
 **What pefleet does not see:** the agent also reads files of its own, such as `CLAUDE.md`, and has its own settings. pefleet does not know what is in them, and the request does not mention them.
 
+**To see a request before a worker gets it,** use `pefleet preview search --step impl`, or without any goal `pefleet preview --pipeline full-pr --step impl`. It shows all layers with whose words they are, from which file they come, and whether a file takes the place of another one. For a gate, it shows the errand that its first watcher would send. It changes nothing, and does not look for contradictions.
+
 **If you replace a prompt of a shipped step,** the whole text is yours. Some things in it are needed by a check, another step or a program, so keep them:
 
 | Step | What | Who needs it | Without it |

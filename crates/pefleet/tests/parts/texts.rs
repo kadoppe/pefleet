@@ -1956,6 +1956,22 @@ fn a_worker_is_told_where_the_queue_is_if_it_cannot_find_it() {
     }
 }
 
+/// `preview` asks before there is a worktree. The worker will find the right branch in there, and the queue.
+#[test]
+fn a_worktree_that_is_not_there_yet_is_as_it_will_be() {
+    let mut scene = Scene::new();
+    scene.settings.cwd = scene.stage.dir.join("repo");
+    let there = scene.goal(json!({"step": 2, "cwd": scene.stage.dir.join("repo")}));
+    let mut step = there.clone();
+    step["steps"][2]["any_branch"] = false.into();
+    for mut goal in [there, step] {
+        let real = scene.request(&goal, What::Step, "").unwrap();
+        assert!(real.contains("\npefleet card --goal a "), "{real}");
+        goal["worktree"] = "(its worktree)".into();
+        assert_eq!(scene.request(&goal, What::Step, "").unwrap(), real);
+    }
+}
+
 /// Claude Code 2.1.346 ran a request that began with `!` in a shell, with all its rules.
 #[test]
 fn words_of_a_person_never_come_first() {

@@ -47,6 +47,16 @@ pub fn folded(text: &str, width: usize) -> String {
     folded
 }
 
+/// The columns of the terminal, or 80 if the text goes elsewhere
+pub fn width() -> usize {
+    // SAFETY: winsize is a plain C structure, for which all zeros is a valid value.
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY: the pointer is valid for the time of the call, and TIOCGWINSZ writes such a structure.
+    let known = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) } == 0;
+    let columns = usize::from(size.ws_col);
+    if known && columns >= 20 { columns } else { 80 }
+}
+
 /// How many unchanged lines are shown around a change
 const CONTEXT: usize = 3;
 /// With more pairs of lines than this, comparing them takes too long.

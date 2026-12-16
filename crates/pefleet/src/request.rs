@@ -482,6 +482,8 @@ impl Requests<'_> {
                     dir: Path::new(worktree),
                 };
                 match repo.hear_current_branch() {
+                    // Only a preview can be about a worktree that is not there.
+                    _ if !repo.dir.is_dir() => {}
                     Ok(Some(current)) if current == branch => {
                         let others = goal.other_branches();
                         let others: Vec<_> = others
@@ -552,8 +554,10 @@ impl Requests<'_> {
     /// queue, also if git does not say which one this is.
     fn card_command(&self, goal: &Goal) -> String {
         let settings = self.settings;
-        let dir = alt(goal.get("worktree"), goal.get("cwd"));
-        let dir = Path::new(dir.as_str().unwrap_or("."));
+        // In a preview, the worktree may not be there. It will belong to the repository of the goal.
+        let worktree = goal.text("worktree").map(Path::new);
+        let dir = worktree.filter(|worktree| worktree.is_dir());
+        let dir = dir.unwrap_or_else(|| Path::new(goal.text("cwd").unwrap_or(".")));
         let common = |dir| Repo { git: self.git, dir }.common();
         let finds_queue = || match (common(dir), common(&settings.cwd)) {
             (None, None) => dir == settings.cwd,
