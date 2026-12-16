@@ -2,7 +2,7 @@
 
 ## Steps and gates
 
-A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves, unless you let it [open by itself](GATES.md#gates-that-open-by-themselves). The same worker does all the steps.
+A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves, unless you let it [open by itself](GATES.md#gates-that-open-by-themselves) or it is only there [for questions](GATES.md#gates-for-questions). The same worker does all the steps.
 
 Put the steps in a JSON file, for example `steps.json`:
 
@@ -38,6 +38,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
 | `quick_decision` | For a gate: `true` says that the person needs only a minute there. See [Quick decisions](#quick-decisions) |
+| `only_if_asked` | For a gate right after a work step: `true` lets the goal stop there only if its worker asks you something. See [Gates for questions](GATES.md#gates-for-questions). Not together with `approve_if` |
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
@@ -81,12 +82,14 @@ Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME
 
 If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the ground rules, which stand at the end of every request, also of your own. So your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
 
+Before a [gate for questions](GATES.md#gates-for-questions), the worker writes a card only if it asks you something. Otherwise it says that nothing is open.
+
 ### Shipped pipelines and checks
 
 | Pipeline | Steps |
 |---|---|
-| `full-pr` | `requirements`, `design`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
-| `full-trunk` | `requirements`, `design`, `impl`, `verify`, `suite`, the gate `await-review`, and `land` |
+| `full-pr` | `requirements`, `design`, the gate `decisions`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
+| `full-trunk` | `requirements`, `design`, the gate `decisions`, `impl`, `verify`, `suite`, the gate `await-review`, and `land` |
 | `quick-pr` | `impl`, `pr`, and the gate `await-review` |
 | `quick-trunk` | `impl`, `suite`, the gate `await-review`, and `land` |
 
@@ -95,6 +98,8 @@ pefleet add search "Build the search API" --pipeline full-pr
 ```
 
 The first half of the name says how the work starts: `full` with a design, `quick` with the implementation. The second half says where it ends. `full-pr` was called `overnight` up to version 0.4.0, and `quick-pr` was called `quick`.
+
+At `decisions`, a goal stops only if its worker [has questions about the design](GATES.md#gates-for-questions). If you want to read every design before the code is written, take a pipeline [like this one](EXAMPLES.md#a-feature-whose-design-you-approve).
 
 All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there.
 

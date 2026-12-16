@@ -20,6 +20,15 @@ If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the d
 
 **A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it. A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) is kept in the same way, for the step that it is for.
 
+**"You have not said whether a person has to decide something"** as the reason means that the step comes before a [gate for questions](GATES.md#gates-for-questions), such as `design` in the `full-` pipelines, and the worker has neither written a card nor said that nothing is open. Read its result. If nothing is open, say it for the worker, and go on:
+
+```bash
+pefleet card --goal search --nothing-open
+pefleet accept search
+```
+
+If something is open, use `continue` and let the worker ask. If this happens to every goal, the worker cannot run `pefleet card`: look at [its permissions](OPERATING.md#writing-a-card), and whether it may write into `~/.local/state/pefleet`.
+
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 
 If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. A goal that is about to start is parked. A [new worker for an errand](EXTENSIONS.md#if-the-worker-is-gone) does not start. If git cannot even be killed, the round hangs.

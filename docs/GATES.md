@@ -34,6 +34,33 @@ pefleet reject search - < review.txt
 - The goal goes through all steps after that point again, including the gates.
 - `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
 
+## Gates for questions
+
+A design can leave something open that only you can decide. A gate with `only_if_asked` stops the goal for that, and only for that:
+
+```json
+{ "name": "decisions", "type": "gate", "only_if_asked": true, "note": "answer what the design leaves open. The design: {{state}}/design.md" }
+```
+
+`full-pr` and `full-trunk` have it after the step `design`. The worker of the step before the gate does one of two things before it declares completion:
+
+| The worker | The goal |
+|---|---|
+| writes [a card](OPERATING.md#writing-a-card) with its questions, each with a number and a recommendation | stops at the gate |
+| says that nothing is open, with `pefleet card --goal ID --nothing-open` | goes past the gate to the next step |
+| does neither | stays at its step. The worker is told once, and after that the goal is [parked](TROUBLESHOOTING.md#dealing-with-a-parked-goal) |
+
+**To answer,** use [`inbox`](OPERATING.md#yes-and-no-at-a-gate): `y` takes all recommendations, and `a` sends a text, such as `2: keep the old format`. What you do not mention is as the worker has recommended. `approve` and `reject` do the same. After a text, the worker puts your answers into its result. If nothing is open then, the goal goes on without stopping there again. If your answer raises a new question, it asks once more.
+
+- **The request says what is worth a question:** what the goal does not settle and what would be expensive to guess wrong. Everything else the worker decides, and says so in its result. If your workers ask too much or too little, say so in a [rule](PIPELINES.md#prompt-files-and-rules) for that step.
+- **Nobody checks whether the worker is right that nothing is open.** You see its decisions at the next gate. If you want to read every design, use a gate without this key.
+- **`--nothing-open` counts for one turn of the step.** After a rejection, the worker has to say it again. A damaged file counts like none.
+- A gate that was passed in this way counts as reached for goals that wait for it with [`--after`](CONCEPTS.md#dependencies-and-resources). Nobody has approved it, so `pefleet opened` does not list it.
+- **With `ask-person`,** the goal stops there in any case. `PEFLEET_APPROVE_IF=0` changes nothing, because the gate has no conditions.
+- An answer with a text is a rejection for pefleet. So if a later gate of the goal has [conditions](#gates-that-open-by-themselves), they leave the decision to you.
+- A [follower](OPERATING.md#who-has-the-next-move) is not asked about such a gate: the next move is always yours.
+- **Workers that are shut in** need to write into `~/.local/state/pefleet`, or below `XDG_STATE_HOME`. Otherwise they can do neither, and each goal is parked after this step.
+
 ## Gates that open by themselves
 
 A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this. There is a second way, which needs nothing in the gate: one that opens [after the merge](OPERATING.md#gates-that-open-after-the-merge) of the pull requests. Switching off and looking back, as described below, is the same for both.
@@ -127,7 +154,7 @@ If the daemon ends while they are asked, you decide as well. `approve`, `reject`
 | All goals in the queue, at once | `pefleet ask-person --all`. The daemon can go on running |
 | Everything, also goals to come | `PEFLEET_APPROVE_IF=0` in `pefleet.conf`. Restart the daemon |
 
-`ask-person` applies to all gates that the goal has still to reach, and there is no way back. It does not stop a goal that has passed its gate already, but says so. Use `done` to keep that from landing. A [verdict from another tool](#gate-verdicts-from-other-tools) still counts, because that is how some people answer.
+`ask-person` applies to all gates that the goal has still to reach, also to [those for questions](#gates-for-questions), and there is no way back. It does not stop a goal that has passed its gate already, but says so. Use `done` to keep that from landing. A [verdict from another tool](#gate-verdicts-from-other-tools) still counts, because that is how some people answer.
 
 ### What has opened
 

@@ -290,7 +290,7 @@ What you answer goes into the card, and the agent that looks after the queue get
 |---|---|
 | `y`, `n` | Yes or no. At a gate, `n` asks what has to change |
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
-| `a` | Write a text |
+| `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
@@ -308,6 +308,8 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 ##### Yes and no at a gate
 
 `y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and the gate stays shut.
+
+At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommendations of the worker. `a` and `n` do the same: your text goes to the worker, which puts the answers into its result. Below your text, it gets the questions and recommendations of the card once more.
 
 **A yes is only for what you have seen:** the commit in the line below the title, and the files that the last step had to write, such as a design. When you press enter, pefleet looks again. It approves nothing, and says why, if
 
@@ -328,7 +330,7 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 - The view says "Answered in another inbox ... Not here" for each answer that it has not taken itself, also after you have started it again.
 - If the worker of a goal has written a card, the card says so. Whoever writes one can avoid that.
-- If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without.
+- If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without. Only before a [gate for questions](GATES.md#gates-for-questions), such as `decisions` in the `full-` pipelines, they are parked: take a pipeline without that gate.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
 
 #### Writing a card
@@ -350,6 +352,7 @@ A card is a JSON object for somebody who has forgotten all of it:
 pefleet card --goal search --commit 3f2a9c1 card.json   # a goal at a gate or at the step before it, or a parked one
 pefleet card release-date card.json                     # a question that is about no goal
 pefleet card --close release-date --say "It is out."    # what came of the answer
+pefleet card --goal search --nothing-open               # the worker asks nothing before a gate for questions
 ```
 
 The same without JSON, for an agent that writes it into the command. Each text begins on a line of its own with its key, and goes on until the next key. `more` and `options` have one entry on each line:
@@ -368,7 +371,7 @@ CARD
 - `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
-- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one. You can [ask for it](#asking-the-worker-for-a-card) then.
+- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one, but not before a [gate for questions](GATES.md#gates-for-questions). You can [ask for it](#asking-the-worker-for-a-card) then.
 - **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. A second one is for the same command with `PEFLEET_HOME=` before it, which the request uses if you have set that variable, or if the goal works in another repository than that of the queue.
 - **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
 - The name of a question belongs to the queue, or to the directory if there is no queue. It has the same characters as the ID of a goal. Writing a card with the same name again replaces its text, but not if it has an answer that nobody has read. `--close` also finds a question from this directory that is older than the queue, and one whose directory or queue does not exist any more. Such a card also goes by itself after 30 days, with the next `pefleet card`.
