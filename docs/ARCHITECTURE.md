@@ -32,7 +32,7 @@ The compiler keeps the kernel apart, because it is a crate of its own that does 
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
 points outwards: [`crates/pefleet/tests/parts/layers.rs`](../crates/pefleet/tests/parts/layers.rs). Its table `LAYERS`
 says which module is in which layer, and divides them more finely than this page. A new module has to be
-added there. When the test fails, its message says what to do.
+added there. When the test fails, its message says what to do. [Other rules](#what-a-program-checks) are checked too.
 
 ## The kernel
 
@@ -47,7 +47,7 @@ This is what keeps it free of input and output:
 - **Nothing is done.** An effect such as `Launch` or `Send` only says what to do. If that has a result,
   it comes back as another event.
 - **There are no tools for it.** The only dependencies are `serde` and `serde_json`. The compiler would
-  still accept `std::fs`, but the test does not. A review has to look for `Path::exists` and the like.
+  still accept `std::fs`, but the test does not, and clippy refuses `Path::exists` and the like.
 
 [`spec/`](../spec/README.md) has the rules as data, without any Rust.
 
@@ -108,6 +108,34 @@ Six things hold for all of them:
   carries the name of its run instead. What a launch has made is recorded in any case.
   [`spec/README.md`](../spec/README.md#events) has the details.
 
+## What a program checks
+
+CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists.rs` are in `crates/pefleet/tests/parts/`.
+
+| Rule | Checked by |
+|---|---|
+| Dependencies point inwards, and each module has a row | `LAYERS` in `layers.rs` |
+| No new circle between modules, also not within a row. `drivers/` and `top/` count as one module each | `CIRCLES` in `layers.rs` |
+| Only a driver knows its tool by name, and only `settings.rs` picks one | `NAMES` and `DRIVERS` in `layers.rs` |
+| A driver does not read the environment | `ENVIRONMENT` in `layers.rs` |
+| `top` knows only the object that it shows and the screen | `ONLY` in `layers.rs` |
+| The kernel uses no files, clocks, processes or environment, and prints nothing | `OUTSIDE` and `PRINTING` in `layers.rs` |
+| The kernel does not look at the disk through a `Path` | clippy, with `crates/pefleet-kernel/clippy.toml` |
+| The kernel has no `unsafe` | The compiler, with `forbid` in its `lib.rs` |
+| The lock comes from `Engine::lock`, and only the engine replaces the queue | clippy, with `clippy.toml` at the top |
+| Each `unsafe` says why it is sound, each silenced lint says why, and nothing is left of `dbg!`, `todo!` and the like | clippy, with `[workspace.lints]` in `Cargo.toml` |
+| No `unwrap` outside of tests. `expect` says what was expected | clippy, with a line in `lib.rs` and `main.rs` |
+| Each command is in the usage and in REFERENCE.md | `documents.rs` |
+| Each setting in `DEFAULTS` is in REFERENCE.md with its default | A test in `settings.rs` |
+| Lists that grow name no length | `lists.rs` |
+
+The lists of known exceptions are there to become shorter. Each check also fails if an exception is no longer needed, so
+that it leaves its list.
+
+**A review still has to look for the rest,** above all for these: that nothing slow happens under the lock, that a round
+reads the queue with `Engine::read`, that `queue.json` is not written past the `Store`, that a decision and its change are
+one write, and that a module has one subject.
+
 ## Where something new goes
 
 | New | Where |
@@ -136,6 +164,8 @@ agent are read.
 
 Do not take these as examples.
 
+- `chain.rs`, `setup.rs` and `tidy.rs` use each other in a circle, and so do `settings.rs`, `files.rs` and `place.rs`.
+- `drivers/program.rs` reads `PATH` from the environment, if the caller gives it no other one.
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
 - `adopt.rs` asks the terminal and git while it holds the lock, each with a time limit.

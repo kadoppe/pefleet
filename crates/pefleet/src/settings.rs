@@ -1045,4 +1045,47 @@ mod tests {
         assert_eq!(allowed, expected);
         assert_eq!(shipped.len(), 5);
     }
+
+    /// Settings without a row in docs/REFERENCE.md. This may only become shorter.
+    const WITHOUT_A_ROW: &[&str] = &[
+        "PEFLEET_PS", // for the tests, which put a stand-in there
+    ];
+
+    #[test]
+    fn every_default_is_on_the_page() {
+        let page = include_str!("../../../docs/REFERENCE.md");
+        let mut problems = Vec::new();
+        for (name, default) in DEFAULTS {
+            let row = format!("| `{name}` | ");
+            let row = page.lines().find_map(|line| line.strip_prefix(&row));
+            let said = row.and_then(|row| row.split(" | ").next());
+            let right = match *default {
+                "" => "empty".into(),
+                default => format!("`{default}`"),
+            };
+            let known = WITHOUT_A_ROW.contains(name);
+            match said {
+                None if !known => problems.push(format!(
+                    "{name} has no row under \"Settings\" in docs/REFERENCE.md. Add one, with the default {right}."
+                )),
+                Some(_) if known => problems.push(format!(
+                    "{name} has a row in docs/REFERENCE.md now. Good. Remove it from WITHOUT_A_ROW in {}.",
+                    file!()
+                )),
+                Some(said) if said != right => problems.push(format!(
+                    "{name} has the default {right}, but docs/REFERENCE.md says {said}."
+                )),
+                _ => {}
+            }
+        }
+        let is_there = |name: &str| DEFAULTS.iter().any(|(known, _)| *known == name);
+        let gone = WITHOUT_A_ROW.iter().filter(|name| !is_there(name));
+        problems.extend(gone.map(|name| {
+            format!(
+                "{name} is no setting any more. Remove it from WITHOUT_A_ROW in {}.",
+                file!()
+            )
+        }));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
 }

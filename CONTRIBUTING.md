@@ -250,6 +250,7 @@ crates/pefleet-kernel/       the rules: what happens to a queue of goals
 crates/pefleet/              the program around them. Its tests/parts/ has tests for the parts, with layers.rs,
                              which says which module may use which, and tests/outside/ those for the whole program.
                              tests/promised/ has what people use it with, and no file there changes after a release
+clippy.toml                  what only the engine may call. The kernel has one of its own, which replaces this one
 spec/                        the rules as data, for any implementation
 extensions/                  checks, watchers and conditions for gates that come with pefleet
 pipelines/, prompts/         pipelines and their requests
