@@ -1,0 +1,3 @@
+### Added
+
+- Comments on a pull request become proposals that you decide. With the watcher `github/comments` and the check `github/answers` at a gate, the worker says for each thread whether it would change something, only answer, or leave it alone, and drafts the reply. Each thread is a card in `pefleet inbox`. Only after your answer does the worker change and push something, and pefleet post the reply that you have read, with your login. Only comments of the people in `PEFLEET_GITHUB_COMMENT_PEOPLE` count, and nothing happens until you set that and name the watcher in a pipeline. See [Comments on your pull requests](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#comments-on-your-pull-requests).

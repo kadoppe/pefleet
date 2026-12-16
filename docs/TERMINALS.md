@@ -103,7 +103,7 @@ pefleet depends on details of the terminals and of Claude Code, and each of them
 | tmux 3.8a | 2.1.347 | 0.13.0 | macOS | 2026-12-15 |
 | Orca | not run yet | | | |
 
-There is one row for each terminal, and a new run that went well takes the place of the old one. The history of this file has the earlier ones. Other versions may work just as well: nobody has tried them. What follows was tried by hand, and goes further than this script.
+There is one row for each terminal, and a new run that went well takes the place of the old one. A run can be a little older than the version in its row: then it was made with the same program, before that got its new number. The history of this file has the earlier ones. Other versions may work just as well: nobody has tried them. What follows was tried by hand, and goes further than this script.
 
 The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
 

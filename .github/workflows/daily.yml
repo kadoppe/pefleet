@@ -1,0 +1,177 @@
+# Make a release out of what is on main, without a person: find the version, commit it on a branch of its own, build and
+# test that commit as release.yml does, and only then bring it into main and publish it. If anything fails before that,
+# main is as it was, and the next try begins from nothing.
+# What it decides is in the scripts in packaging/, because only these can be tested.
+name: Daily release
+
+on:
+  # 02:43 and 05:13 in Japan. GitHub can start a run late or drop it, so there are two. The second one also tries again what
+  # has failed in the first, and has nothing to do after a release. A run from here has no inputs, so it is no rehearsal.
+  # NOT SWITCHED ON YET. To begin, remove this line and the next, and the "# " of the three that follow. Whoever commits
+  # that gets the mails of GitHub about nights that fail, so the maintainer has to do it.
+  # schedule:
+  #   - cron: '43 17 * * *'
+  #   - cron: '13 20 * * *'
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: Only rehearse. Do everything up to the landing, and publish nothing
+        type: boolean
+        default: true
+      read:
+        description: I have read what people have to do after the update. Release although there is something
+        type: boolean
+        default: false
+      again:
+        description: Release also if there was a release today
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# The next one waits for this one, which may be in the middle of publishing
+concurrency:
+  group: daily-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The commit that main has now, and not when this run was started: it may have waited for another one, which has
+  # brought a release into main. All that follows is about this commit.
+  decide:
+    name: Is it time?
+    runs-on: ubuntu-latest
+    timeout-minutes: 200   # wait-for-ci.sh waits up to 90 minutes, and once more after a repetition
+    permissions:
+      actions: write   # to start CI and to repeat it
+      contents: read
+      statuses: read
+    outputs:
+      base: ${{ steps.decide.outputs.base }}
+      version: ${{ steps.decide.outputs.version }}   # empty if there is nothing to do
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0   # decide.sh looks for the commit of the last version
+          persist-credentials: false
+      - name: Decide
+        id: decide
+        env:
+          READ: ${{ inputs.read }}
+          AGAIN: ${{ inputs.again }}
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        run: |
+          base=$(git rev-parse HEAD)
+          code=0
+          version=$(packaging/decide.sh "$base") || code=$?
+          [ "$code" -eq 0 ] || [ "$code" -eq 10 ] || exit "$code"
+          printf 'base=%s\nversion=%s\n' "$base" "$version" | tee -a "$GITHUB_OUTPUT"
+      - name: Wait until CI is green
+        if: steps.decide.outputs.version != ''
+        env:
+          BASE: ${{ steps.decide.outputs.base }}
+        run: packaging/wait-for-ci.sh "$BASE"
+
+  prepare:
+    name: Commit the version
+    needs: decide
+    if: needs.decide.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      statuses: read
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    env:
+      BASE: ${{ needs.decide.outputs.base }}
+      VERSION: ${{ needs.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.base }}
+          persist-credentials: false
+      # The release goes on without them, also if GitHub never answers. The file is not in the checkout, of which
+      # everything gets into the commit
+      - name: Get the rows of the real runs
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/real-rows.sh "$BASE" > "$RUNNER_TEMP/rows"
+      - run: packaging/prepare.sh "$VERSION" "$RUNNER_TEMP/rows"
+        env:
+          TZ: Asia/Tokyo   # the date in the changelog
+      - name: Commit it on release/next
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # decide.sh looks for this address if the release stays unfinished
+          RUN: Made by ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          packaging/branch.sh release/next "$BASE"
+          commit=$(packaging/commit.sh release/next "$BASE" "Release $VERSION" "$RUN")
+          echo "commit=$commit" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: prepare
+    uses: ./.github/workflows/release.yml
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+
+  land:
+    name: Land and publish
+    if: ${{ !inputs.rehearse }}
+    needs: [decide, prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - &checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.base }}
+          persist-credentials: false
+      - &get-files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - &check-files
+        run: sha256sum --check SHA256SUMS
+        working-directory: dist
+      - run: packaging/land.sh "$VERSION" "$COMMIT" dist
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}   # somebody may have set it during the build
+      - run: packaging/branch.sh release/next
+        continue-on-error: true   # the version is out, and the next release begins this branch anew
+
+  # Shows that the files arrive here, and leaves nothing behind
+  rehearsed:
+    name: End the rehearsal
+    if: inputs.rehearse
+    needs: [decide, prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - *checkout-base
+      - *get-files
+      - *check-files
+      - run: packaging/branch.sh release/next

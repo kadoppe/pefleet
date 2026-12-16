@@ -75,7 +75,8 @@ pub enum What {
     Step,
     /// The same, because a person resumed the goal
     ResumedStep,
-    /// The text and the ground rules. A person resumed the goal, and the worker knows the step.
+    /// The text and the ground rules. A person resumed the goal, and the worker knows the step. The text is what they
+    /// said, or the kernel's own if [`Goal::pending_instructions`](crate::Goal::pending_instructions) is empty.
     CarryOn,
     /// The text alone. The token stays the same.
     Nudge,

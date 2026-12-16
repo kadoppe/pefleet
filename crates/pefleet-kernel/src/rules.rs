@@ -8,23 +8,10 @@ use crate::queue::{Duty, Goal, Queue, Step, minutes, object_at};
 use crate::sleeps::Sleeps;
 use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
-use serde::Serialize;
 use serde_json::{Value, json};
 
 /// The blocker of an errand whose worker would meet a usage limit
 const USAGE_LIMIT: &str = "usage-limit";
-
-/// What a goal waits for that only a person can do
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForPerson {
-    /// To answer the worker in its terminal
-    Dialog,
-    Gate,
-    Park,
-    /// Parked, but it meets its completion conditions by now
-    Ready,
-}
 
 /// Split a dependency: `ID` or `ID@STEP`
 pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
@@ -496,26 +483,6 @@ impl Goal {
         (matters && since > 0).then_some(since)
     }
 
-    /// What only a person can do for the goal, and since when, as far as its status says. Nobody can approve a gate
-    /// before its errand has ended, so a dialog comes first. An errand without a dialog does not count here.
-    pub fn for_person(&self) -> Option<(ForPerson, Option<Time>)> {
-        if let Some(since) = self.at_dialog() {
-            return Some((ForPerson::Dialog, Some(since)));
-        }
-        match self.status() {
-            Status::Gate { .. } if self.asks_conditions() => None,
-            Status::Gate { since, .. } => Some((ForPerson::Gate, since)),
-            Status::Park { ready_at, .. } => {
-                let what = match ready_at {
-                    Some(_) => ForPerson::Ready,
-                    None => ForPerson::Park,
-                };
-                Some((what, self.time("parked_at")))
-            }
-            _ => None,
-        }
-    }
-
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
         self.undelivered("feedback", self.step_idx())
@@ -524,7 +491,7 @@ impl Goal {
     /// What a person has said about the current step, as far as the worker has not been given it yet: with `continue`, or
     /// when they approved a gate before it. This is no feedback: nobody has rejected anything, so the gates of the goal can
     /// still open by themselves.
-    pub(crate) fn pending_instructions(&self) -> Vec<String> {
+    pub fn pending_instructions(&self) -> Vec<String> {
         self.instructions_for(self.step_idx())
     }
 

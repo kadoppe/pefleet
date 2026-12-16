@@ -33,7 +33,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `gate_again_min` | If a check of this step needs a person and nobody looks for this many minutes, the goal goes [back to its gate](#back-to-the-gate) and gives up its resources. Only for a work step with `resources` of its own, right after a gate, but not after one with `only_if_asked` |
 | `checks` | Programs that decide whether the step is complete. See [Checks](EXTENSIONS.md#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
-| `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
+| `push` | `true` lets the worker push in this step. Without it, the request [tells the worker not to](#what-a-worker-reads) |
 | `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
@@ -62,6 +62,55 @@ Some gates need a long review, and others only a short look, such as at the resu
 - If the goal comes [back to the gate](#back-to-the-gate) because somebody has to look again, it counts as a review.
 - **Goals in the queue keep their steps.** [`change --pipeline`](OPERATING.md#other-steps) brings the mark to a goal that has not reached the gate yet.
 
+### What a worker reads
+
+pefleet puts the request for a step together from these layers, in this order:
+
+| Layer | Who writes it | Can a project change it? | What it counts for |
+|---|---|---|---|
+| Opening: "This is a request from pefleet." | pefleet | No | |
+| Goal: its `prompt` | Whoever adds the goal | No. Until the goal starts, [`change --prompt`](OPERATING.md#changing-a-goal-in-the-queue) does | Says what is wanted |
+| Step: its `prompt`, or the file in `prompt_file` | The pipeline | **Replace**, as a whole. Of the file, the first one counts: yours, that of the project, that of pefleet | Says which part of the goal to do now |
+| [Rules](#prompt-files-and-rules): `all.md`, then that of the step | The project, and then you | **Add.** All are sent, and nobody can take away those of somebody else | Over the step. Yours count over those of the project |
+| Feedback, after a rejection. Additional instructions that no worker had before that are in here too | Whoever rejected: you, or [a program](GATES.md#gate-verdicts-from-other-tools) | No | Over the rules |
+| A note to stop an old [errand](EXTENSIONS.md#watching-goals-that-wait), if the worker may still be on one | pefleet | No | Over that errand |
+| Additional instructions | You, or your agent, with `continue` or [`approve --tell`](GATES.md#approving-and-rejecting) | No | Over all of the above. Only they can allow a push in a step without `push` |
+| Ground rules | pefleet. The pipeline only sets values in them, such as `push` and `done_when.artifacts` | **No.** Nobody can replace them, add to them or leave them out | Over everything |
+
+**What wins:** the later part, and the ground rules above all. The request for a step says so itself. The other requests below have fewer parts, and say only that the ground rules count above all. Two things are no contradiction: the goal says what is wanted, and the step which part of it to do now. And what the ground rules only allow, another part can still forbid, such as a rule of yours that says "never push" for a step with `push`.
+
+**The ground rules** say how to declare completion and how to ask for a person, what wins, to do only this step, which branch to use, whether the worker may push, to commit everything (unless `PEFLEET_REQUIRE_COMMIT=0`), to write [the card](#a-card-for-the-gate) if a gate comes next, where the goal comes from, and which files must exist. Without a worktree, they say nothing about the branch and about committing. So a prompt of your own need not say any of this. What you want to add to every request belongs into `rules/all.md`.
+
+**Pushing.** Without `push`, the ground rules say "Do not push", and no goal, step, rule or feedback can lift that. If a step should push, give it `"push": true`. If you want it once, say it with `continue` or `approve --tell`, in so many words, such as "push the branch to origin". That counts for this one request. If a check then asks for a fix, or the worker has to declare completion again, the request says "Do not push" once more, so a fix stays unpushed until you allow it again. pefleet cannot tell who has run the command, so an agent that looks after your queue can allow it too.
+
+Other requests have fewer layers:
+
+| Request | Between the opening and the ground rules |
+|---|---|
+| [Errand](EXTENSIONS.md#watching-goals-that-wait) | What an errand is, the goal as a quotation if the worker may not know it, what the watcher found as a quotation, and the rules: `all.md`, and that with the name of the **gate** |
+| [Errand for a card](OPERATING.md#asking-the-worker-for-a-card) | The same, with how to write the card in place of what a watcher found. It forbids every change, whatever the rules say |
+| A [check](EXTENSIONS.md#checks) asks for a fix | What the check said. No rules: the worker has had them with the step |
+| `continue`, if the worker has the step already | Your text as additional instructions, or "Carry on from where you stopped." No rules either |
+| The worker has declared completion, but something is missing | What is missing |
+
+If a worker is only reminded that it has stopped, it gets one sentence of pefleet and nothing else.
+
+**What pefleet does not see:** the agent also reads files of its own, such as `CLAUDE.md`, and has its own settings. pefleet does not know what is in them, and the request does not mention them.
+
+**If you replace a prompt of a shipped step,** the whole text is yours. Some things in it are needed by a check, another step or a program, so keep them:
+
+| Step | What | Who needs it | Without it |
+|---|---|---|---|
+| `requirements` | `{{state}}/design.md` | `done_when`, the steps `design`, `impl` and `verify`, and the note of the gate | The step is not complete |
+| `impl` | Another agent reviews the work, started in this step | `review/ran` | The check sends the worker back |
+| `impl` | The point about `segments.json` | A split goal that [goes back](#a-split-goal-that-goes-back) | Work can get lost between the branches, and `split/check` sends the worker back |
+| `split` | `{{state}}/segments.json`, and branches that contain each other | `split/check`, `github/pr`, the watchers, and the steps `pr` and `verify` | The check sends the worker back. Without the file, the work counts as one branch |
+| `pr` | A pull request for each branch, at its last commit and to the right base | `github/pr` | The check sends the worker back. It looks at the base only if `segments.json` names one |
+| `pr` | `{{state}}/before-merge.md` and `after-merge.md`, [if a person has something to do](OPERATING.md#merging-what-you-have-allowed) | `github/mergeable` and `github/merge` | **Nobody notices.** A pull request can be merged before that was done |
+| `verify` in `full-pr` | Fixes are in all branches, and pushed. Screenshots | `split/check`, `github/pr`, `github/screenshots` | The checks send the worker back. For the screenshots, there is only a warning |
+| `suite` | `{{state}}/suite.md`, and the tested commit in `{{state}}/tested` | `done_when`, `suite/ran`, `trunk/land`, and the step `land` | The step is not complete, or the check sends the worker back |
+| `land` | `{{target}}` is merged into the branch, and after a change `tested` is written again | `trunk/merged`, `suite/ran`, `trunk/land` | The check sends the worker back |
+
 ### Prompt files and rules
 
 A prompt file is read when the step starts, so an edit of your own files applies to the next request without restarting the daemon. [Shipped ones](INSTALL.md#updating) are read when the daemon starts. It can contain these placeholders:
@@ -76,11 +125,11 @@ A prompt file is read when the step starts, so an edit of your own files applies
 
 The same placeholders count in the `note` of a gate, so it can say where a file of the goal is. They are replaced when pefleet shows the note, also in notifications and for other programs, and `queue.json` keeps the note as you wrote it. A request with a placeholder that has no value is not sent, but a note shows such a placeholder as it is. It also shows `{{target}}` as it is if the goal has no worktree. The notes of the shipped pipelines use this: those of `full-pr` and `full-trunk` name the file with the design, and those of `full-trunk` and `quick-trunk` the branch that the work goes to.
 
-Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
+Rules are text added to the request for each step, and to errands. [What a worker reads](#what-a-worker-reads) says what counts if they contradict something. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
 
 ### A card for the gate
 
-If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the ground rules, which stand at the end of every request, also of your own. So your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
+If a gate comes after a step, the worker writes the [card](OPERATING.md#writing-a-card) that you see in `pefleet inbox`, as the last thing before it declares completion. pefleet asks for it in the [ground rules](#what-a-worker-reads), so your requests need not mention it. What your `note` at the gate says is in there too. If you want something else in the cards of a project, such as how to try the result, say so in a [rule](#prompt-files-and-rules).
 
 Before a [gate for questions](GATES.md#gates-for-questions), the worker writes a card only if it asks you something. Otherwise it says that nothing is open.
 

@@ -90,9 +90,8 @@ jobs:
       - run: cargo build --release --locked
       - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
-      - run: tests/run.sh --group "$GROUP"
+      - run: tests/run.sh --group ${{ matrix.group }}
         env:
-          GROUP: ${{ matrix.group }}
           PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
 
   # An older release begins with a queue, and this version goes on with it: the newest one, and 0.10.0 for those who skip
@@ -110,8 +109,6 @@ jobs:
       fail-fast: false
       matrix:
         release: [newest, v0.10.0]
-    env:
-      ARCHIVE: pefleet-*-x86_64-unknown-linux-musl.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,6 +127,7 @@ jobs:
           ./pefleet --version
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE: pefleet-*-x86_64-unknown-linux-musl.tar.gz
           RELEASE: ${{ matrix.release }}
       - name: Update from it
         run: |

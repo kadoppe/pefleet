@@ -24,6 +24,46 @@ pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
 /// line begins with a letter, because that is no such sign.
 const FIRST_LINE: &str = "This is a request from pefleet.";
 
+/// Whose words a part of a request is
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// What pefleet writes around the others, such as their headings
+    Frame,
+    Goal,
+    Step,
+    Rules,
+    Feedback,
+    /// What a person has said with `continue` or `approve --tell`
+    Instructions,
+    /// What a check or a watcher has found
+    Found,
+    GroundRules,
+}
+
+/// A piece of a request, with its line breaks. All pieces in a row are the request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub layer: Layer,
+    /// The prompt file or the rule that the text comes from
+    pub file: Option<PathBuf>,
+    pub text: String,
+}
+
+impl Part {
+    fn new(layer: Layer, text: impl Into<String>) -> Part {
+        let text = text.into();
+        Part {
+            layer,
+            file: None,
+            text,
+        }
+    }
+
+    fn frame(text: impl Into<String>) -> Part {
+        Part::new(Layer::Frame, text)
+    }
+}
+
 pub struct Requests<'a> {
     pub settings: &'a Settings,
     pub git: &'a Program,
@@ -34,26 +74,61 @@ impl Requests<'_> {
     /// token of this request. Files are read now and not when the goal was added, so an edit counts from the
     /// next request on.
     pub fn prompt(&self, goal: &Goal, what: What, text: &str) -> Result<String, String> {
-        let body = match what {
+        let parts = self.parts(goal, what, text)?;
+        let prompt = joined(&parts);
+        // Whoever is told about the directory finds it there. A prompt file or a rule can name it in words of its own.
+        let from_file = parts.iter().any(|part| part.file.is_some());
+        let names = |dir: String| what != What::Nudge && prompt.contains(&dir);
+        if from_file || self.state(goal).is_ok_and(names) {
+            files::goal_state(self.settings, goal.id())?;
+        }
+        Ok(prompt)
+    }
+
+    /// The same text in parts, each with the layer that it belongs to. This writes nothing.
+    pub fn parts(&self, goal: &Goal, what: What, text: &str) -> Result<Vec<Part>, String> {
+        // Only here do a person's own words come in. They are the last thing before the ground rules, and the exception
+        // for pushing points there, because any other text can have a heading like theirs.
+        let told = match what {
+            What::Step | What::ResumedStep => !text.is_empty(),
+            // Without any, the kernel sends words of its own.
+            What::CarryOn => !goal.pending_instructions().is_empty(),
+            What::Nudge | What::DeclareAgain | What::Fix | What::Errand => false,
+        };
+        let instructions = || {
+            [
+                Part::frame("--- Additional instructions ---\n"),
+                Part::new(Layer::Instructions, text),
+            ]
+        };
+        let mut parts = vec![Part::frame(format!("{FIRST_LINE}\n\n"))];
+        match what {
             // The kernel's own words, which begin with a letter
-            What::Nudge => return Ok(text.into()),
-            What::CarryOn | What::DeclareAgain | What::Fix => text.into(),
-            What::Errand if goal.writes_card() => self.card_body(goal)?,
+            What::Nudge => return Ok(vec![Part::frame(text)]),
+            What::CarryOn if told => parts.extend(instructions()),
+            What::CarryOn | What::DeclareAgain => parts.push(Part::frame(text)),
+            What::Fix => parts.push(Part::new(Layer::Found, text)),
+            What::Errand if goal.writes_card() => parts.extend(self.card_parts(goal)?),
             What::Errand => {
                 let watcher = raw(get(goal.get("errand"), "watcher"));
-                self.errand_body(goal, &watcher, text, *goal.get("new_worker") == true)?
+                let new_worker = *goal.get("new_worker") == true;
+                parts.extend(self.errand_parts(goal, &watcher, text, new_worker)?);
             }
             What::Step | What::ResumedStep => {
-                let body = self.step_body(goal)?;
-                if text.is_empty() {
-                    body
-                } else {
-                    format!("{body}\n\n--- Additional instructions ---\n{text}")
+                parts.extend(self.step_parts(goal)?);
+                if told {
+                    parts.push(Part::frame("\n\n"));
+                    parts.extend(instructions());
                 }
             }
-        };
-        let prompt = format!("{FIRST_LINE}\n\n{body}\n\n{}", self.ground_rules(goal)?);
-        Ok(prompt.trim_end_matches('\n').into())
+        }
+        if let Some(last) = parts.last_mut() {
+            last.text += "\n\n";
+        }
+        let rules = self.ground_rules(goal, what, told)?;
+        parts.push(Part::new(Layer::GroundRules, rules));
+        trim_end(&mut parts);
+        Ok(tidied(parts))
     }
 
     /// The files that the current request demands, with placeholders replaced
@@ -72,36 +147,38 @@ impl Requests<'_> {
         Ok(artifacts.iter().map(fill).collect())
     }
 
+    /// The directory for the files of the goal, which may not exist yet
     fn state(&self, goal: &Goal) -> Result<String, String> {
-        let dir = files::goal_state(self.settings, goal.id())?;
+        let dir = files::goal_state_path(self.settings, goal.id())?;
         Ok(dir.to_string_lossy().into_owned())
     }
 
     /// A goal with steps puts its own prompt before that of the step, so that a replaced worker has the full
     /// context at any step.
-    fn step_body(&self, goal: &Goal) -> Result<String, String> {
+    fn step_parts(&self, goal: &Goal) -> Result<Vec<Part>, String> {
         let step = goal.cur_step();
         let of_step = |key| step.as_ref().map_or(&Value::Null, |step| step.get(key));
-        let mut body = if goal.has_steps() {
-            part(goal.get("prompt"))
+        let of_goal = if goal.has_steps() {
+            or_nothing(goal.get("prompt"))
         } else {
             raw(goal.get("prompt"))
         };
-        body.push('\n');
+        let mut parts = vec![Part::new(Layer::Goal, of_goal + "\n")];
         if goal.has_steps() {
-            body += &format!("\n--- This step ({}) ---\n", goal.step_label());
+            let label = goal.step_label();
+            parts.push(Part::frame(format!("\n--- This step ({label}) ---\n")));
             let file = of_step("prompt_file");
             if truthy(file) && file != "" {
                 let file = raw(file);
                 let path = files::find(self.settings, "prompts", &file)
                     .ok_or_else(|| format!("the prompt file does not exist: {file}"))?;
-                body += &self.fill_in(goal, &path)?;
+                parts.push(self.file_part(goal, Layer::Step, path)?);
             } else {
-                body += &raw(of_step("prompt"));
+                let text = raw(of_step("prompt")) + "\n";
+                parts.push(Part::new(Layer::Step, text));
             }
-            body.push('\n');
         }
-        body += &self.rules(goal, of_step("name"))?;
+        parts.extend(self.rules(goal, of_step("name"))?);
         let question = goal.next_question();
         let question = question.filter(|gate| goal.stops_for_questions(gate));
         let asked_at = question.map(|gate| gate.name());
@@ -124,10 +201,14 @@ impl Requests<'_> {
             if entries.is_empty() {
                 continue;
             }
-            body += &format!("\n--- Feedback ---\n{what}\n");
+            parts.push(Part::frame(format!("\n--- Feedback ---\n{what}\n")));
             for entry in entries {
-                let (from, text) = (part(get(entry, "from")), part(get(entry, "text")));
-                body += &format!("- (from {from}) {text}\n");
+                let (from, text) = (
+                    or_nothing(get(entry, "from")),
+                    or_nothing(get(entry, "text")),
+                );
+                let text = format!("- (from {from}) {text}\n");
+                parts.push(Part::new(Layer::Feedback, text));
             }
         }
         // pefleet cannot interrupt a worker, so it may still be on an errand that was given up or cancelled.
@@ -142,13 +223,13 @@ impl Requests<'_> {
             .filter(unfinished)
             .is_some()
         {
-            body += "\nIf you are still working on the errand you got while the goal was waiting, stop. It no longer counts. Do not declare it.";
+            parts.push(Part::frame("\nIf you are still working on the errand you got while the goal was waiting, stop. It no longer counts. Do not declare it."));
         }
-        Ok(body.trim_end_matches('\n').into())
+        trim_end(&mut parts);
+        Ok(parts)
     }
 
-    /// The goal's own prompt is left out if the worker knows it. It does not if it was taken over and has not had a
-    /// step yet, or if no request has told it anything since it was started.
+    /// What an errand says before the ground rules
     pub fn errand_body(
         &self,
         goal: &Goal,
@@ -156,6 +237,18 @@ impl Requests<'_> {
         text: &str,
         new_worker: bool,
     ) -> Result<String, String> {
+        Ok(joined(&self.errand_parts(goal, watcher, text, new_worker)?))
+    }
+
+    /// The goal's own prompt is left out if the worker knows it. It does not if it was taken over and has not had a
+    /// step yet, or if no request has told it anything since it was started.
+    fn errand_parts(
+        &self,
+        goal: &Goal,
+        watcher: &str,
+        text: &str,
+        new_worker: bool,
+    ) -> Result<Vec<Part>, String> {
         let duty = goal.duty();
         let place = if goal.get("status") == "done" {
             "The goal is done, but its result is still being watched.".to_string()
@@ -168,83 +261,104 @@ impl Requests<'_> {
             true => "the work that is there",
             false => "your earlier work",
         };
-        let mut body = format!(
+        let mut parts = vec![Part::frame(format!(
             "This is an errand, not a step of the goal. {place} Meanwhile {watcher} found something to fix. Fix only this, on top of {work}, and then stop. Do not go on to other steps.\n"
-        );
-        body += &self.context(goal, new_worker, "change anything")?;
-        body += &format!("\n--- What {watcher} found ---\n{}", quoted(text));
-        body += &self.rules(goal, &duty.name)?;
-        Ok(body.trim_end_matches('\n').into())
+        ))];
+        parts.extend(self.context(goal, new_worker, "change anything")?);
+        parts.push(Part::frame(format!("\n--- What {watcher} found ---\n")));
+        parts.push(Part::new(Layer::Found, quoted(text)));
+        parts.extend(self.rules(goal, &duty.name)?);
+        trim_end(&mut parts);
+        Ok(parts)
     }
 
     /// The errand to write the card for the gate at which the goal waits
-    fn card_body(&self, goal: &Goal) -> Result<String, String> {
+    fn card_parts(&self, goal: &Goal) -> Result<Vec<Part>, String> {
         let gate = goal
             .cur_step()
             .ok_or("the goal is beyond its last step, so it has no gate")?;
         let then = after_yes(goal, goal.step_idx());
         let note = gate_note(goal, &gate, self.settings);
-        let mut body = format!(
+        let mut parts = vec![Part::frame(format!(
             "This is an errand, not a step of the goal. The goal waits for a person at the gate `{}`, and there is no card about the work as it is now from which they could decide. Write that card, and then stop. Read the work again before you write, and do not rely on what you remember. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. This goes before the rules below.\n",
             gate.name()
-        );
-        body += &self.context(goal, *goal.get("new_worker") == true, "begin")?;
-        body += &format!(
+        ))];
+        parts.extend(self.context(goal, *goal.get("new_worker") == true, "begin")?);
+        parts.push(Part::frame(format!(
             "\n--- The card ---\nAfter a yes, {then}.{note} Write the card from which the person decides. {} If the command refuses the card, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.\n",
             self.card_form(goal)
-        );
-        body += &self.rules(goal, &goal.duty().name)?;
-        Ok(body.trim_end_matches('\n').into())
+        )));
+        parts.extend(self.rules(goal, &goal.duty().name)?);
+        trim_end(&mut parts);
+        Ok(parts)
     }
 
     /// What the worker cannot know about the goal. `before` is what it should read more for.
-    fn context(&self, goal: &Goal, new_worker: bool, before: &str) -> Result<String, String> {
+    fn context(&self, goal: &Goal, new_worker: bool, before: &str) -> Result<Vec<Part>, String> {
         if new_worker {
             return self.introduction(goal, before);
         }
         if !goal.get("attempts").is_null() {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
         let prompt = quoted(&raw(goal.get("prompt")));
-        Ok(format!(
-            "\nFor context, this is the goal. Do not start on it:\n{prompt}"
-        ))
+        Ok(vec![
+            Part::frame("\nFor context, this is the goal. Do not start on it:\n"),
+            Part::new(Layer::Goal, prompt),
+        ])
     }
 
     /// What a worker has to know that has done nothing for the goal so far
-    fn introduction(&self, goal: &Goal, before: &str) -> Result<String, String> {
+    fn introduction(&self, goal: &Goal, before: &str) -> Result<Vec<Part>, String> {
         let prompt = quoted(&raw(goal.get("prompt")));
-        let mut text = format!(
-            "\nYou are a new worker, because the one that did the work is gone. For context, this is the goal. Its steps up to here are done, so do not start on it:\n{prompt}\n"
-        );
+        let mut text = String::from("\n");
         if let (Some(base), Some(branch)) = (goal.text("base_commit"), goal.text("branch")) {
             text += &format!("The work is in the commits from {base} to the branch {branch}. ");
         }
-        let state = files::goal_state(self.settings, goal.id())?;
-        let state = state.display();
+        let state = self.state(goal)?;
         text += &format!(
             "Notes about it, such as a design, can be in {state}. Read what you need of that before you {before}.\n"
         );
-        Ok(text)
+        Ok(vec![
+            Part::frame(
+                "\nYou are a new worker, because the one that did the work is gone. For context, this is the goal. Its steps up to here are done, so do not start on it:\n",
+            ),
+            Part::new(Layer::Goal, prompt),
+            Part::frame(text),
+        ])
     }
 
     /// The rules that apply to a step: those for all steps, and its own. First come those of the project.
-    fn rules(&self, goal: &Goal, step: &Value) -> Result<String, String> {
-        let mut rules = String::new();
+    fn rules(&self, goal: &Goal, step: &Value) -> Result<Vec<Part>, String> {
         let [project, own] = files::rules(self.settings, &raw(step))?;
-        for path in &project {
-            rules += &format!("\n{}", self.fill_in(goal, path)?);
+        let mut parts = Vec::new();
+        if project.is_empty() && own.is_empty() {
+            return Ok(parts);
         }
-        if !project.is_empty() && !own.is_empty() {
-            rules += "\nIf these contradict the rules above, these count.";
+        parts.push(Part::frame("\n--- Rules ---\n"));
+        let both = !project.is_empty() && !own.is_empty();
+        for path in project {
+            parts.push(self.file_part(goal, Layer::Rules, path)?);
         }
-        for path in &own {
-            rules += &format!("\n{}", self.fill_in(goal, path)?);
+        if both {
+            parts.push(Part::frame(
+                "If these contradict the rules above, these count.\n",
+            ));
         }
-        if !rules.is_empty() {
-            rules = format!("\n--- Rules ---{rules}\n");
+        for path in own {
+            parts.push(self.file_part(goal, Layer::Rules, path)?);
         }
-        Ok(rules)
+        Ok(parts)
+    }
+
+    /// The text of a prompt file or a rule
+    fn file_part(&self, goal: &Goal, layer: Layer, path: PathBuf) -> Result<Part, String> {
+        let text = self.fill_in(goal, &path)? + "\n";
+        Ok(Part {
+            layer,
+            file: Some(path),
+            text,
+        })
     }
 
     /// Would a request, now or later, need this placeholder? Without a goal, it is about one without steps of which
@@ -319,12 +433,24 @@ impl Requests<'_> {
         Ok(text.trim_end_matches('\n').into())
     }
 
-    /// The token changes with every attempt, so a declaration from an earlier one does not count.
-    fn ground_rules(&self, goal: &Goal) -> Result<String, String> {
+    /// The token changes with every attempt, so a declaration from an earlier one does not count. `told` says that the
+    /// request has additional instructions.
+    fn ground_rules(&self, goal: &Goal, request: What, told: bool) -> Result<String, String> {
         let (id, token) = (goal.id(), raw(goal.get("token")));
         let duty = goal.duty();
+        let mut wins = String::from(
+            "- These ground rules count above everything else in this request. What they only allow, another part can still forbid.",
+        );
+        if matches!(request, What::Step | What::ResumedStep) {
+            wins += " Where other parts contradict each other, the later one counts.";
+            if goal.has_steps() {
+                wins +=
+                    " The goal says what is wanted, and the step says which part of it to do now.";
+            }
+        }
         let mut lines = vec![
             "--- Ground rules (from the orchestrator) ---".to_string(),
+            wins,
             format!(
                 "- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `{DONE_MARK}`, a colon and a space, then `{id}` and `{token}` separated by a space. Write it as plain text without backticks."
             ),
@@ -347,6 +473,13 @@ impl Requests<'_> {
                     .into(),
             );
         }
+        let pushing = if duty.push {
+            format!("You may push, but push only what this {what} asks for.")
+        } else if told {
+            "Do not push, unless the additional instructions directly above these ground rules ask for it in so many words.".into()
+        } else {
+            "Do not push.".into()
+        };
         if goal.writes_card() && goal.text("worktree").is_some() {
             let branch = goal.text("branch").unwrap_or_default();
             lines.push(format!(
@@ -395,18 +528,15 @@ impl Requests<'_> {
                     }
                 }
             }
-            rule += &if duty.push {
-                format!(" You may push, but push only what this {what} asks for.")
-            } else {
-                " Do not push.".into()
-            };
-            lines.push(rule + " Do not remove the worktree.");
+            lines.push(format!("{rule} {pushing} Do not remove the worktree."));
             if self.settings.require_commit {
                 lines.push(
                     "- The work does not count as finished while there are uncommitted changes."
                         .into(),
                 );
             }
+        } else {
+            lines.push(format!("- {pushing}"));
         }
         if let Some(gate) = goal.next_gate() {
             lines.push(self.gate_rule(goal, &gate));
@@ -555,7 +685,7 @@ fn gate_note(goal: &Goal, gate: &Step, settings: &Settings) -> String {
 }
 
 /// What `"text" + value` adds in jq: nothing, if a person has left the value out
-fn part(value: &Value) -> String {
+fn or_nothing(value: &Value) -> String {
     if value.is_null() {
         String::new()
     } else {
@@ -568,4 +698,34 @@ fn quoted(text: &str) -> String {
     let text = format!("{text}\n");
     let lines = text.split_terminator('\n');
     lines.map(|line| format!("> {line}\n")).collect()
+}
+
+fn joined(parts: &[Part]) -> String {
+    parts.iter().map(|part| part.text.as_str()).collect()
+}
+
+/// Cut the line breaks at the end. A part of which nothing is left goes away.
+fn trim_end(parts: &mut Vec<Part>) {
+    while let Some(last) = parts.last_mut() {
+        last.text.truncate(last.text.trim_end_matches('\n').len());
+        if !last.text.is_empty() {
+            break;
+        }
+        parts.pop();
+    }
+}
+
+/// No part without a text, and what pefleet says in a row in one part
+fn tidied(parts: Vec<Part>) -> Vec<Part> {
+    let mut tidied: Vec<Part> = Vec::new();
+    for part in parts {
+        match tidied.last_mut() {
+            _ if part.text.is_empty() => {}
+            Some(last) if last.layer == Layer::Frame && part.layer == Layer::Frame => {
+                last.text += &part.text;
+            }
+            _ => tidied.push(part),
+        }
+    }
+    tidied
 }

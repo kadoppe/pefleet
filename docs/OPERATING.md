@@ -560,6 +560,62 @@ The branch of the goal has to be at the commit that was merged. With a newer com
 
 You are not notified when a gate opens. The log has a line with `OPEN`, `wait` the event `opened`, and [`pefleet opened`](GATES.md#what-has-opened) lists all of them. Once the goal is done, the next round [cleans up](WORKTREES.md#cleaning-up) after it, also after a squash or a rebase: the worktree goes with the files that git ignores, and the place of the worker is closed. The branch stays then, because git cannot prove the merge.
 
+### Comments on your pull requests
+
+When somebody comments on a pull request of a goal, its worker can propose what to do, and you decide. The watcher `github/comments` does that, if you name it at a gate, together with the check `github/answers`. **The check comes before `github/pr`**, because `github/pr` would tell a worker that should only propose to push its commits. If there is `split/check`, that stays first:
+
+```json
+{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci", "github/comments"],
+  "watch_checks": ["github/answers", "github/pr"] }
+```
+
+In `pefleet.conf`, say whose comments count, and restart the daemon:
+
+```bash
+PEFLEET_GITHUB_COMMENT_PEOPLE="github:1001 github:1002"
+PEFLEET_ERRAND_NEW_WORKER=1   # otherwise nothing happens once the worker is gone
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PEFLEET_GITHUB_COMMENT_PEOPLE` | empty | The IDs of the people whose comments count, separated by blanks. Empty means nobody, and the watcher says that it is broken |
+| `PEFLEET_GITHUB_COMMENT_ROUNDS` | `10` | How often the worker of one goal proposes something. After that, you are told to look yourself |
+
+`gh api users/LOGIN --jq '"github:\(.id)"'` prints the ID of a person. A bot has `github:` and its `node_id`. **Whoever is on this list can give work to an agent on your machine,** so a project [cannot set](TEAM.md#settings-of-a-project) either of them. What others write never reaches the worker. It only learns how many such comments a thread has. The same goes for a comment that somebody else has edited.
+
+**From a comment to a reply:**
+
+1. Once nobody has written for 5 minutes, the worker gets an errand that only proposes. It changes nothing. One errand has up to 10 threads.
+2. Each thread becomes a [card](#writing-a-card) in `pefleet inbox`, with the comments, the reason, what would change, and each reply word by word.
+3. You decide. Nothing has been changed, pushed or posted up to here.
+4. If something has to change, the worker gets a second errand, makes the changes and pushes them. It waits until you have answered all these cards, or for 10 minutes after your last answer.
+5. pefleet posts the reply **with your login**, reacts with 👀 to the comments, and after a change asks those for another review who have nothing open any more. Then it closes the card and says there what it has done.
+
+| You answer | What happens |
+|---|---|
+| Change it | The worker makes the change. Then the reply is posted, with the commit |
+| Post the reply | Only the reply is posted, without an errand |
+| Leave it alone | Nothing is changed or posted. The comments get the 👀 |
+| `a` and a text | The worker does what the text says. Its new reply comes back as a card, and is posted only after another yes |
+| `a` and `reply: ...` | Your own words are posted as they are |
+
+You have read all that is posted, except for these fixed parts: `Answered by an agent` before the words of the worker, the address of a comment that is in no thread, `Changed in` with the commit, and a line that GitHub does not show, by which pefleet finds its reply again.
+
+**👀 from you is the sign that a comment is dealt with.** React yourself, or resolve the thread, before you answer its card, and pefleet leaves it alone and closes the card. After your answer, the decision stands: a change is still made. The reply is posted too, unless the comments have your 👀 by then. If you take the 👀 away later, the comment counts again.
+
+**What can happen in between:**
+
+- **Somebody writes again or edits a comment before your answer has been carried out.** The answer is not used. There will be a new card, and it says so, also if the change is pushed already. If no round is left, the card is closed instead and says that.
+- **You have a review on that pull request that is not submitted.** Nothing is posted until you submit or delete it, and you are told.
+- **GitHub does not answer.** What is missing is done at a later look, and a reply is not posted twice. If GitHub refuses a reply, the card is closed with `Nothing was posted`.
+- **An errand fails.** You are told, and the same errand is never sent again. After one that should propose, deal with the comments on GitHub, or wait for a new one. After one that should change something, press `a` on the card and write `try again`.
+- **The worker is busy, or gone** without `PEFLEET_ERRAND_NEW_WORKER=1`. No watcher runs then, so no reply is posted either.
+- **The pull request is merged or closed, or the goal is done.** The cards are closed, and nothing more is done.
+
+After a change, the card for the gate is about older work, and `inbox` says so. `pefleet card --ask ID` gets a new one.
+
+Trouble is in NOTE in `list`, and you are notified of it only once until it is over. What was done and what was not is on the closed cards. `pefleet extension run github/comments --goal ID --watch --for-real` shows what the watcher answers now, and it does whatever is due. The worker uses your login, so nothing but its instructions keeps it from posting by itself. We have not tried this on GitHub Enterprise. All of this [can still change](STABILITY.md#not-yet).
+
 ### Merging what you have allowed
 
 With `github/pr`, the last thing that a goal waits for is often a merge on GitHub. pefleet merges nothing by itself. But two programs that come with it take the clicking off you: one says what can be merged and why not, and the other merges one pull request at the commit that you have seen. Nothing calls them unless you or your agent do.
@@ -581,7 +637,7 @@ may-merge: 12@3f2a...
 https://github.com/owner/repository/pull/12
 ```
 
-**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them.
+**The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them. The watcher [`github/ask-again`](EXTENSIONS.md#asking-for-another-review) can ask these people for another review. Until they have answered, nothing can be merged here.
 
 `github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
 

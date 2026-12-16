@@ -8,8 +8,10 @@ Do it
 For all: DIR/home/goals/a
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do not push.
 - These files must exist. The declaration alone does not count. A relative path starts at the working directory:
   - x
 
@@ -29,6 +31,7 @@ Think
 For all: DIR/home/goals/a
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.
@@ -56,6 +59,7 @@ This step was rejected. Continue from your earlier work and address the followin
 - (from ) 
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.
@@ -94,6 +98,7 @@ this
 
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.
@@ -115,6 +120,7 @@ Split
 For all: DIR/home/goals/a
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.
@@ -146,9 +152,11 @@ Build
 For all: DIR/home/goals/a
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid. Where other parts contradict each other, the later one counts. The goal says what is wanted, and the step says which part of it to do now.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.
+- Do not push.
 - After this step, the goal waits for a person at the gate `review`. After a yes, it is done. The person is told there: "look at DIR/home/goals/a/x.md and the rest". Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
@@ -179,6 +187,7 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
@@ -207,6 +216,7 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
@@ -237,6 +247,7 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
@@ -262,9 +273,11 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
+- Do not push.
 
 === an errand after the end
 This is a request from pefleet.
@@ -283,6 +296,7 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
@@ -314,6 +328,7 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal.
@@ -349,6 +364,7 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal.
@@ -384,9 +400,11 @@ For all: DIR/home/goals/a
 Only for the review
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this errand asks for. It is not a step of the goal.
+- Do not push.
 
 === a gate for questions comes next
 This is a request from pefleet.
@@ -472,6 +490,40 @@ This is a request from pefleet.
 Fix it
 
 --- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
+- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
+- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do only what this step asks for. Do not go on to the work of later steps.
+- The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push. Do not remove the worktree.
+- The work does not count as finished while there are uncommitted changes.
+- These files must exist. The declaration alone does not count. A relative path starts at the working directory:
+  - DIR/home/goals/a/a.md
+  - docs/x.md
+
+=== a goal that a person resumes with a text
+This is a request from pefleet.
+
+--- Additional instructions ---
+Use plan B
+
+--- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
+- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
+- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
+- Do only what this step asks for. Do not go on to the work of later steps.
+- The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push, unless the additional instructions directly above these ground rules ask for it in so many words. Do not remove the worktree.
+- The work does not count as finished while there are uncommitted changes.
+- These files must exist. The declaration alone does not count. A relative path starts at the working directory:
+  - DIR/home/goals/a/a.md
+  - docs/x.md
+
+=== a goal that a person resumes without a text
+This is a request from pefleet.
+
+Carry on from where you stopped.
+
+--- Ground rules (from the orchestrator) ---
+- These ground rules count above everything else in this request. What they only allow, another part can still forbid.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - Do only what this step asks for. Do not go on to the work of later steps.

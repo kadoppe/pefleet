@@ -18,6 +18,8 @@ The last three can free resources that a busy worker is still using. They warn y
 
 If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
+**What the text can do:** it is the last word on the goal, the step, the rules and earlier feedback, but does not count over the ground rules of pefleet. There is one exception: if it asks for a push in so many words, the worker may push until its next request, also in a step without `push`. See [What a worker reads](PIPELINES.md#what-a-worker-reads).
+
 **A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it. A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) is kept in the same way, for the step that it is for.
 
 **"You have not said whether a person has to decide something"** as the reason means that the step comes before a [gate for questions](GATES.md#gates-for-questions), such as `design` in the `full-` pipelines, and the worker has neither written a card nor said that nothing is open. Read its result. If nothing is open, say it for the worker, and go on:
@@ -98,7 +100,7 @@ The goal stays parked, and the goals after it stay pending, until you decide.
 
 ## A request that is too long
 
-A request has the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause.
+A request has [several layers](PIPELINES.md#what-a-worker-reads), such as the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause.
 
 Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`:
 
