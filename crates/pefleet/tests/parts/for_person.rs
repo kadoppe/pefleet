@@ -38,6 +38,8 @@ fn rows(workdir: &str) -> Vec<Row> {
     let card = json!({"kind": "card", "key": "k", "watcher": "pefleet", "text": "write", "at": 4, "sent_at": 5});
     let check = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r1",
         "started_at": 1, "stuck": true, "cancelled": true});
+    let running = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r2",
+        "started_at": 1});
     let note = json!({"ci": {"note": "look"}});
     let row = |id, goal, state, wait, note, quick, inbox| Row {
         id,
@@ -159,11 +161,32 @@ fn rows(workdir: &str) -> Vec<Row> {
             no,
         ),
         row(
+            "accepting",
+            json!({"status": "park", "step": 0, "park_reason": "why", "parked_at": 3, "done_ready_at": 4, "token": "t1",
+                "check_run": running}),
+            Some("ready"),
+            Some(("park", "why")),
+            "meets its completion conditions",
+            no,
+            yes,
+        ),
+        row(
+            "conditions-stuck",
+            gate(
+                json!({"conditions": {"gate": "look", "since": 3, "state": "due"}, "check_run": check}),
+            ),
+            Some("check"),
+            None,
+            "asking its conditions",
+            no,
+            yes,
+        ),
+        row(
             "stuck",
             json!({"status": "done", "step": 1, "done_at": 3, "check_run": check}),
             Some("check"),
             None,
-            "-",
+            "-           -",
             no,
             yes,
         ),
@@ -171,14 +194,14 @@ fn rows(workdir: &str) -> Vec<Row> {
 }
 
 #[test]
-fn each_view_makes_the_same_of_a_goal_as_before() {
+fn each_view_words_the_answer_of_the_kernel() {
     let stage = Stage::new();
     let workdir = stage.dir.join("w").display().to_string();
     let rows = rows(&workdir);
     let goals = rows.iter().map(|row| {
         let mut goal = json!({"id": row.id, "prompt": "x", "step": 1, "started_at": 5, "steps": [
             {"name": "impl", "prompt": "x"},
-            {"name": "look", "type": "gate", "watch": ["ci"], "quick_decision": true}]});
+            {"name": "look", "type": "gate", "watch": ["ci"], "quick_decision": true, "note": "read it"}]});
         let more = row.goal.as_object().unwrap().clone();
         goal.as_object_mut().unwrap().extend(more);
         goal
@@ -204,6 +227,20 @@ fn each_view_makes_the_same_of_a_goal_as_before() {
         let is_gate = row.state == Some("gate");
         assert_eq!(needs["gate"] == "look", is_gate, "{id}");
         assert_eq!(needs["quick_decision"] == true, is_gate, "{id}");
+
+        let text = needs["text"].as_str().unwrap_or_default();
+        assert_eq!(text.contains("read it"), is_gate, "{id}: {text}");
+        let commands = state["goals"][i]["commands"].as_array().unwrap().iter();
+        let commands: Vec<&str> = commands
+            .map(|command| command.as_str().unwrap().rsplit(' ').nth(1).unwrap())
+            .collect();
+        let expected: &[&str] = match id {
+            "at-gate" => &["approve"],
+            "parked" => &["continue"],
+            "ready" => &["accept", "continue"],
+            _ => &[],
+        };
+        assert_eq!(commands, expected, "{id}");
 
         let events = told.iter().filter(|event| event["goal"] == id);
         let events: Vec<_> = events

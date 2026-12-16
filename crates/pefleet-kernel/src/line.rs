@@ -74,7 +74,8 @@ impl Goal {
     }
 
     /// Does nothing happen to the goal until a person acts? The order of goals depends on this. What people see is
-    /// `for_person`, which also has a worker at a dialog, who can go on by itself, and a gate whose errand has not ended.
+    /// `for_person`, which also has a worker at a dialog, who can go on by itself, a gate while its worker repairs something, and
+    /// the note of a watcher at a goal that is done.
     pub(crate) fn needs_a_person(&self) -> bool {
         let stopped = match self.status() {
             // Its conditions answer without a person.
