@@ -93,7 +93,7 @@ The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is miss
 
 The tests in which the machine sleeps give pefleet another clock with a library, `tests/fake-clock.c`. A static pefleet, like the one for Linux in a release, cannot load it. These tests then pass without testing anything, and only `--nocapture` shows that. CI tests a pefleet that is not static, and sets `FAKE_CLOCK=required`, so that they would fail there instead. On Linux, they need `readelf` from the binutils to tell the two apart.
 
-All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it.
+All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
 
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list.
 
@@ -224,7 +224,7 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
    packaging/prepare.sh 1.2.3
    ```
 
-   The headings in `changelog.d/` decide [which number goes up](docs/STABILITY.md#which-number-goes-up). Only you can decide on a new first number: give it to `prepare.sh` yourself. `prepare.sh` sets the version in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, and makes the section of the version out of the files in `changelog.d/`, which it removes. It commits nothing. If it fails, it puts all of this back. If it was killed, do that yourself with `git restore Cargo.toml Cargo.lock CHANGELOG.md changelog.d`.
+   The headings in `changelog.d/` decide [which number goes up](docs/STABILITY.md#which-number-goes-up). Only you can decide on a new first number: give it to `prepare.sh` yourself. `prepare.sh` sets the version in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, and makes the section of the version out of the files in `changelog.d/`, which it removes. It commits nothing. If it fails, it puts all of this back. If it was killed, do that yourself with `git restore Cargo.toml Cargo.lock CHANGELOG.md changelog.d docs/TERMINALS.md`. As a second argument, it takes a file with rows for the table in `docs/TERMINALS.md`, from [real runs](#real-runs-at-night) of the commit that becomes the version. They still have the number from before, and it puts the new one there. A row in another form is left out, and it says so.
 3. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on. If that needs a repair, first take back the version with the same `git restore`, then commit the repair, and begin again with step 1.
 4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `docs/TERMINALS.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
 5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
@@ -250,6 +250,31 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 **If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
 
 To try the workflow without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
+
+### Real runs at night
+
+`tests/nightly-real-run.sh` fetches `main` of GitHub into a clone of its own, `~/pefleet-nightly`, builds it there, and calls `tests/real-run.sh` for tmux, or for the terminals that are its arguments. Your checkout, your queue and your daemon are not touched. The answer becomes a status of the commit on GitHub, `real-run/tmux`:
+
+| Answer | Status | What it means for a release |
+|---|---|---|
+| YES | `success`, with the row for `docs/TERMINALS.md` as its text | The row can go into the table |
+| NO | `failure` | This commit should not be released |
+| None, for example because something is missing, a limit was reached before the agent started, or the Mac slept meanwhile | None | Nothing. The table goes on showing an older version |
+
+A NO can also come from the trial itself, for example if the agent typed something that opened a dialog. Start the script again then: the newest status counts. A terminal with a YES for the same commit, the same version of the terminal and the same one of Claude Code is left out.
+
+Only tmux has been made for this so far. Run the other terminals by hand before you push a change to their drivers.
+
+**To start it at 01:30 every night,** first run `tests/nightly-real-run.sh` once by hand, so that you see what is missing. It needs what `tests/real-run.sh tmux` needs, and `gh`, logged in to an account that can write to the repository. Then fill in the template for launchd, from the top of your checkout and from a shell in which `cargo`, `tmux`, `claude`, `gh` and `jq` work, because their `PATH` gets into it:
+
+```bash
+sed -e "s|@REPOSITORY@|$PWD|" -e "s|@PATH@|$PATH|" -e "s|@HOME@|$HOME|" packaging/nightly-real-run.plist \
+  > "$HOME/Library/LaunchAgents/pefleet.nightly-real-run.plist"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/pefleet.nightly-real-run.plist"
+launchctl kickstart "gui/$(id -u)/pefleet.nightly-real-run"    # once now, to see whether it works from there
+```
+
+What it says is in `~/Library/Logs/pefleet-nightly.log`. Look there if the rows in the table get old, because no answer is silent: for example, if the Mac lost power during a run, `~/pefleet-nightly/lock` or `~/pefleet-real-run/lock` is still there, and you have to remove it. `launchctl bootout "gui/$(id -u)/pefleet.nightly-real-run"` ends all of this, and the file has to go too.
 
 ## Files
 
@@ -281,7 +306,8 @@ packaging/                   what a release needs, with the Homebrew formula and
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
-tests/real-run.sh            one tiny goal with the real terminal and agent, for a maintainer. The only one without stand-ins
+tests/real-run.sh            one tiny goal with the real terminal and agent, for a maintainer. Only this and the next have no stand-ins
+tests/nightly-real-run.sh    the same for what is on GitHub, which hears the answer. packaging/ has a template to start it at night
 tests/extensions.sh          tests for the scripts in extensions/, without pefleet
 tests/lib.sh                 what these two share
 tests/fake-herdr             stand-in for the herdr CLI and the agent

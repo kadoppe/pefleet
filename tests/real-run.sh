@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Does pefleet work with the real terminal and the real Claude Code that are installed here?
 #
-#   tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep]
+#   tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep] [--unless <row>]
 #
 # For a maintainer, before a release or after an update of one of them. All other tests use stand-ins. This starts a
 # real agent in the real terminal, with one tiny goal that has two steps and a gate, approves the gate, and merges the
@@ -10,6 +10,8 @@
 #
 #   --trusted  do not look whether Claude Code trusts the directory. Use it if that answer is wrong
 #   --keep     if something goes wrong, leave the worker open to look at it. The next run closes it
+#   --unless   a row that an earlier run has printed. If the versions of the terminal and of Claude Code are still those,
+#              no agent starts, and it ends with 3. tests/nightly-real-run.sh uses this
 #
 # Everything is in ~/pefleet-real-run, or in REAL_RUN_DIR. The path is always the same, because Claude Code and Orca
 # remember repositories by their paths, so a person has to prepare it only once. What is in it is new in each run.
@@ -22,18 +24,20 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 say() { printf '%s\n' "$@" 2>/dev/null; }   # each argument is a line. Nobody may be there to read it
-usage() { say "usage: tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep]" >&2; exit 2; }
+usage() { say "usage: tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep] [--unless <row>]" >&2; exit 2; }
 # Nothing was started, so this says nothing about pefleet
 not_ready() { say "NOT RUN: $*" >&2; exit 2; }
 
-TERMINAL=""; trusted=""; keep=""
-for word in "$@"; do
-  case "$word" in
-    herdr|rex|tmux|orca) [ -z "$TERMINAL" ] || usage; TERMINAL="$word" ;;
+TERMINAL=""; trusted=""; keep=""; unless=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    herdr|rex|tmux|orca) [ -z "$TERMINAL" ] || usage; TERMINAL="$1" ;;
     --trusted) trusted=1 ;;
     --keep) keep=1 ;;
+    --unless) [ $# -gt 1 ] || usage; unless="$2"; shift ;;
     *) usage ;;
   esac
+  shift
 done
 [ -n "$TERMINAL" ] || usage
 for program in jq git claude; do command -v "$program" >/dev/null || not_ready "$program is not in the PATH"; done
@@ -265,6 +269,12 @@ if [ -n "$missing" ]; then
   say ""
   not_ready "do what is said above, and start this again. No agent was started"
 fi
+case "$unless" in "| $terminal_version | ${claude_version##* } | "*)
+  rm -rf "${PEFLEET_HOME:?}"
+  say "NOT NEEDED: there is a row for $terminal_version and $claude_version already. No agent was started"
+  exit 3 ;;
+esac
+
 # --- The run --------------------------------------------------------------------
 failed=0; cut=""; starting=""
 good() { say "ok    $*"; }

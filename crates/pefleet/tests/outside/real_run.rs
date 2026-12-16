@@ -6,8 +6,10 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
-use crate::common::{Started, commit, read, root, run_git, start_with_usual_signals, write};
-use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
+use crate::common::{
+    Started, commit, read, repository, root, run_git, script, start_with_usual_signals, write,
+};
+use crate::scene::{Scene, play, play_on_one_terminal, play_only_on, under_test};
 
 const GOAL: &str = "two-step-trial";
 
@@ -64,6 +66,12 @@ fn open_in_herdr(s: &Scene) -> Vec<String> {
 /// What the script makes outside of its directory is gone, and the queue of the person is as it was.
 #[track_caller]
 fn nothing_else_is_left(s: &Scene) {
+    nothing_is_left(s);
+    assert_eq!(s.goal("mine")["status"], "pending");
+}
+
+#[track_caller]
+fn nothing_is_left(s: &Scene) {
     assert_eq!(s.closed(), s.opened(), "places of workers");
     assert_eq!(open_in_herdr(s), [""; 0]);
     let notes = s.stage.dir.join("state-home/pefleet/queues");
@@ -75,7 +83,6 @@ fn nothing_else_is_left(s: &Scene) {
         !home.exists() || !s.had_daemon(&home),
         "a daemon still runs"
     );
-    assert_eq!(s.goal("mine")["status"], "pending");
 }
 
 #[test]
@@ -105,6 +112,107 @@ fn a_run_in_which_all_goes_well_says_yes_and_cleans_up() {
         assert!(place(s).join("repo/.git").exists());
         assert!(!place(s).join("repo/.pefleet").exists());
         assert!(!place(s).join("repo/greeting.txt").exists());
+    });
+}
+
+#[test]
+fn a_run_is_not_needed_if_a_row_has_the_same_versions() {
+    play(|s| {
+        prepared(s);
+        let row = ends(s.real_run(&[]), 0).lines().last().unwrap().to_owned();
+        let opened = s.opened();
+        let said = ends(s.real_run(&["--unless", &row]), 3);
+        assert!(said.contains("NOT NEEDED"), "{said}");
+        assert_eq!(s.opened(), opened);
+        nothing_is_left(s);
+
+        // Claude Code has been updated.
+        write(
+            &s.stage.stub.join("claude-version"),
+            "2.1.347 (Claude Code)\n",
+        );
+        let said = ends(s.real_run(&["--unless", &row]), 0);
+        assert!(said.lines().last().unwrap().contains(" | 2.1.347 | "));
+        assert_eq!(s.opened(), opened + 1);
+    });
+}
+
+/// `tests/nightly-real-run.sh` with the real `tests/real-run.sh`, in a repository that has only this file. The stand-in
+/// for cargo builds the pefleet of the tests, and that for gh writes down what it is asked.
+/// `tests/parts/nightly.rs` has what else can happen.
+#[test]
+fn what_a_night_finds_out_gets_to_github() {
+    play_only_on("tmux", |s| {
+        prepared(s);
+        let dir = &*s.stage.dir;
+        let github = dir.join("github");
+        repository(&github);
+        fs::create_dir(github.join("tests")).unwrap();
+        for name in ["real-run.sh", "nightly-real-run.sh"] {
+            let text = read(&root().join("tests").join(name));
+            script(&github.join("tests").join(name), &text);
+        }
+        run_git(&github, &["add", "tests"]);
+        run_git(&github, &["commit", "-q", "-m", "tests"]);
+        let origin = github.to_str().unwrap();
+        run_git(&github, &["remote", "add", "origin", origin]);
+        let commit = run_git(&github, &["rev-parse", "HEAD"]);
+
+        let bin = dir.join("night-bin");
+        fs::create_dir(&bin).unwrap();
+        let cargo = format!(
+            "#!/bin/bash\nmkdir -p target/release && printf '#!/bin/bash\\nexec \"%s\" \"$@\"\\n' '{}' > target/release/pefleet && chmod +x target/release/pefleet",
+            under_test().display()
+        );
+        script(&bin.join("cargo"), &cargo);
+        script(
+            &bin.join("gh"),
+            "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$STUB/night-calls\"\necho '[]'",
+        );
+        script(&bin.join("caffeinate"), "#!/bin/bash");
+        let night = || {
+            let mut command = s.real_run(&[]);
+            let paths = command.get_envs().find(|(name, _)| *name == "PATH");
+            let path = paths.unwrap().1.unwrap().to_owned();
+            let script = github.join("tests/nightly-real-run.sh");
+            let mut all = bin.clone().into_os_string();
+            all.push(":");
+            all.push(path);
+            command.env("PATH", all);
+            let variables: Vec<_> = command
+                .get_envs()
+                .map(|(name, value)| (name.to_owned(), value.map(ToOwned::to_owned)))
+                .collect();
+            let mut command = Command::new(script);
+            command.arg("tmux").current_dir(dir).stdin(Stdio::null());
+            for (name, value) in variables {
+                match value {
+                    Some(value) => command.env(name, value),
+                    None => command.env_remove(name),
+                };
+            }
+            command
+        };
+        let last = || {
+            let calls = read(&s.stage.stub.join("night-calls"));
+            calls.lines().last().unwrap().to_owned()
+        };
+        let post = format!(
+            "api --method POST repos/{{owner}}/{{repo}}/statuses/{}",
+            commit.trim()
+        );
+
+        let said = ends(night(), 0);
+        let row = said.lines().last().unwrap();
+        assert!(row.starts_with("| tmux "), "{said}");
+        let told = "-f state=success -f context=real-run/tmux -f description=";
+        assert_eq!(last(), format!("{post} {told}{row}"));
+
+        s.behave(GOAL, "human");
+        ends(night(), 1);
+        let told = "-f state=failure -f context=real-run/tmux -f description=NO: pefleet ";
+        assert!(last().starts_with(&format!("{post} {told}")), "{}", last());
+        assert_eq!(s.closed(), s.opened());
     });
 }
 

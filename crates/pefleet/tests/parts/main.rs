@@ -34,6 +34,7 @@ mod history;
 mod installed;
 mod layers;
 mod lists;
+mod nightly;
 mod orchestrate;
 mod own;
 mod packaging;
