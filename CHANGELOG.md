@@ -4,6 +4,40 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-17
+
+### What you have to do
+
+- If you have a copy of `full-pr` or `full-trunk` in `.pefleet/pipelines/` and want its goals to stop for questions about the design, add the gate `decisions` from the shipped pipeline to it, and `done_when` in the step `design`.
+- If you shut workers in, the goals of `full-pr` and `full-trunk` are parked after their design, unless the workers can run `pefleet card` and write into `~/.local/state/pefleet`. Allow that, or use a copy of the pipeline without the gate `decisions`.
+- Only if you use another agent than Claude Code, have taken over a worker with `adopt`, or update while workers run: allow the agent to write `notes.md` in the directory of its goal, `$PEFLEET_HOME/goals/<goal ID>`, or answer its dialog once and use `pefleet continue` if the goal is parked. All other workers get this permission from pefleet, except with [a few unusual paths](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#what-pefleet-allows-a-worker).
+
+### Added
+
+- `github/ask-again` and `github/comments` work together at one gate: `github/ask-again` leaves out reviewers with comments that are still open for `github/comments`, also with `PEFLEET_GITHUB_ASK_AGAIN=1`. After a change, `github/comments` asks them itself. If it has given up on a comment, react with 👀 or resolve the thread.
+- A gate with `"only_if_asked": true` stops a goal only if its worker asks you something. The worker writes a card with its questions, or says with `pefleet card --goal ID --nothing-open` that there are none. If it does neither, the goal does not go on. In `pefleet inbox`, `y` takes all recommendations, and `a` sends your answers to the worker. See [Gates for questions](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#gates-for-questions).
+- A place for what only the agent that looks after your queue has to know, such as what you have decided before: `orchestrator.md` in `.pefleet`. The skills `operate` and `add-goals` read it, `operate` also again after the conversation was compacted. `pefleet check` and `pefleet wait` say where it is. No worker gets it, and it gives the agent no permission. Keep it short, and if you have a file with this name already, look whether it fits. See [Notes for the agent that looks after the queue](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#notes-for-the-agent-that-looks-after-the-queue).
+- The watcher `github/ask-again` finds reviewers whose last review is for an older commit than that of the pull request, and asks you in `pefleet inbox` whether to ask them again: `y` does it on GitHub, and `n` waits for the next commit. It comes after the checks have passed, and not if the worker has only merged the base branch after an approval. With `PEFLEET_GITHUB_ASK_AGAIN=1`, it asks them without asking you. No shipped pipeline has it, so [name it at your gate](https://github.com/kadoppe/pefleet/blob/main/docs/EXTENSIONS.md#asking-for-another-review).
+- Comments on a pull request become proposals that you decide. With the watcher `github/comments` and the check `github/answers` at a gate, the worker says for each thread whether it would change something, only answer, or leave it alone, and drafts the reply. Each thread is a card in `pefleet inbox`. Only after your answer does the worker change and push something, and pefleet post the reply that you have read, with your login. Only comments of the people in `PEFLEET_GITHUB_COMMENT_PEOPLE` count, and nothing happens until you set that and name the watcher in a pipeline. See [Comments on your pull requests](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#comments-on-your-pull-requests).
+- `pefleet preview ID --step STEP` shows the request that a worker would get, and whose words each part of it is: those of the goal, the step, a rule or pefleet. It names the files, and says if one of yours takes the place of another. `pefleet preview --pipeline NAME` does the same without any goal. Neither changes anything.
+- Every step and errand asks the worker for notes about what it decided, what it left out and what it could not check, also if your project has its own requests. They go into `notes.md` in the directory of the goal, and are no condition for completion. See [Notes of the worker](https://github.com/kadoppe/pefleet/blob/main/docs/PIPELINES.md#notes-of-the-worker).
+- pefleet starts Claude Code with the permission to read and write this one file without asking you.
+
+### Changed
+
+- The skill `operate` says to look at the base branch first if the checks of several goals fail at about the same time. If the same check fails there, the agent that looks after your queue sends none of these goals back for it, and proposes one goal that repairs the base. Once the base is repaired, it proposes to have it merged into the goals that still need it.
+- `full-pr` and `full-trunk` have such a gate, `decisions`, between `design` and `impl`. So a goal that ran through until its review can now stop before the code is written, if its design leaves something open that only you can decide. `pefleet list` counts one step more. Goals that are in the queue already keep their steps.
+- The step `pr` of the shipped pipelines opens no pull request while a decision about the work itself is open. The worker asks you instead.
+- The skill `operate` says that the agent that looks after your queue does not repair the work of a goal itself. It proposes to send the goal back with `reject --to`, also if the worker is gone: to `pr` if only a pull request needs a repair, such as a conflict or a failed check, and to `impl` if the work itself is wrong. If no goal fits, it proposes a new one.
+- Workers in Herdr, Rex and tmux no longer show the suggestions of Claude Code for the next request, which looked like text that somebody had typed. In Orca, it was so already. Your own sessions keep theirs. If you give workers in Herdr or Rex a `--settings` of your own, [switch them off there](https://github.com/kadoppe/pefleet/blob/main/docs/TERMINALS.md#terminals-and-agents).
+- There can be a new version every day, usually only one, if something has changed that users notice. You need not take each one. See [Updating](https://github.com/kadoppe/pefleet/blob/main/docs/INSTALL.md#updating).
+- Every request tells the worker what to do if a skill, a command or a file that it was told to use is not there: ask you if the result depends on it, and otherwise go on and say what was missing and what it used in its place. So a goal can now stop where its worker took something else before and did not say so. If a step or a rule of yours says itself what to do then, that counts. See [What a worker reads](https://github.com/kadoppe/pefleet/blob/main/docs/PIPELINES.md#what-a-worker-reads).
+
+### Fixed
+
+- A verdict that did not count no longer gets into `verdicts/ignored/` before its `.reason` file. For a moment, or if pefleet was killed just then, the reason was missing.
+- `pefleet state` and `pefleet inbox` now also say that a check does not end while the conditions of the next gate are being asked. This could happen if you approved a gate at which a check had lost its pefleet. The check keeps its resources until you end it, but the goal seemed to need nobody.
+
 ## 0.14.0 - 2026-12-16
 
 ### What you have to do
