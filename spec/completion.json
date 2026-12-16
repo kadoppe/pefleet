@@ -1198,5 +1198,106 @@
       {"log": "PARK a: timed out (5 min, agent status: idle)"},
       {"notify": {"title": "pefleet: a is parked", "body": "timed out (5 min, agent status: idle)"}}
     ]
+  },
+  {
+    "name": "the worker has not said whether it asks something: it hears of that once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "record": "none",
+        "screen": "done",
+        "unmet": ["you have not said whether a person has to decide something"],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"token": "t2", "nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {
+        "log": "NUDGE a: declared completion without meeting the conditions: you have not said whether a person has to decide something "
+      },
+      {
+        "send": {
+          "goal": "a",
+          "what": "declare_again",
+          "text": "You declared completion, but these conditions are not met. Fix them, then declare completion again:\nyou have not said whether a person has to decide something"
+        }
+      }
+    ]
+  },
+  {
+    "name": "it still has not said it: the goal is parked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "nudges": 1,
+          "nudged_at": 9950,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "record": "none",
+        "screen": "done",
+        "unmet": ["you have not said whether a person has to decide something"],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "declared completion without meeting the conditions: you have not said whether a person has to decide something ",
+          "parked_at": 10000
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PARK a: declared completion without meeting the conditions: you have not said whether a person has to decide something "
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "declared completion without meeting the conditions: you have not said whether a person has to decide something "
+        }
+      }
+    ]
   }
 ]

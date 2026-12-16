@@ -88,6 +88,8 @@ A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}
 A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
 if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
 
+A gate with `only_if_asked` is there for the questions of the worker before it. Only in front of such a gate, `observed` and `accept` need the fact `asks`: `card` if there is a card with questions, `nothing` if the worker has said that nothing is open, and `unsaid` if it has said neither. Only with `nothing`, the goal goes past the gate, unless it has `ask_person`. The gate then counts as reached, and nobody has approved anything. If the step has checks, `nothing_open` in `check_run` has the name of the gate until the last one has answered. `gates.json`, `checks.json` and `park.json` have the cases about it.
+
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
 
@@ -146,7 +148,7 @@ A wish that waits for room, or for another errand, loses its `tried_at`.
 | `damaged` | A key of a goal has a value of the wrong type, or two goals have the same ID. An answer about something that has happened has to be kept until that is repaired | `text` |
 | `wait` | Not now. The verdict has to be tried again later | `text` |
 | `stale` | The goal has moved on | `text` in some cases |
-| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `arrival`, or `{"check": 1}` for the second check |
+| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `asks`, `arrival`, or `{"check": 1}` for the second check |
 
 ## `states.json`
 
@@ -249,6 +251,7 @@ This file is about the cards that say what a person has to decide. `text` is wha
 | `fits` | Whether a card is still about its `goal`, with the commit of its branch in `tip` and the fingerprint of its `files`. If one of these two is missing, nobody knows it at that moment. `fit` is `now`, `changed` or `over`. A stop with `after` is one that the goal had not reached when its worker wrote the card: `after` is the `step_started_at` of the step before the gate. If the card is a question `with` a goal, `goal` is that one, and only says whether the question is over |
 | `answers` | Whether a person can give this `answer` to a `card`. `refuse` is how the refusal begins, and is missing if there is none |
 | `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
+| `asks` | What follows for a gate with `only_if_asked` from the file where the card would be. `card` says what differs from the card at the top, and `kept` has what is there instead of one |
 
 ## Do the cases notice a broken rule?
 

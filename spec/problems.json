@@ -590,5 +590,94 @@
     },
     "problems": ["a: malformed step name: one\\u{1b}[8m\\nOK: \\u{202e}all's \"fine\" é"],
     "unknown_keys": ["step one\\u{1b}[8m\\nOK: \\u{202e}all's \"fine\" é: unknown key \"new\\u{202e}\""]
+  },
+  {
+    "name": "a gate that is only for questions",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "problems": [],
+    "unknown_keys": []
+  },
+  {
+    "name": "only_if_asked at a work step, and at a gate after another gate",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design", "only_if_asked": true},
+            {"name": "look", "type": "gate"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "a: step design: only_if_asked is only for a gate right after a work step",
+      "a: step decisions: only_if_asked is only for a gate right after a work step"
+    ]
+  },
+  {
+    "name": "only_if_asked and conditions exclude each other",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true, "approve_if": ["gate/x"]}
+          ]
+        }
+      ]
+    },
+    "problems": ["a: step decisions: only_if_asked and approve_if cannot be together, because no program can answer a question"]
+  },
+  {
+    "name": "only_if_asked that is neither true nor false",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [{"name": "design", "prompt": "do design"}, {"name": "decisions", "type": "gate", "only_if_asked": "yes"}]
+        }
+      ]
+    },
+    "problems": ["a: step decisions: only_if_asked must be true or false"]
+  },
+  {
+    "name": "only_if_asked set to false says nothing anywhere",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design", "only_if_asked": false},
+            {"name": "decisions", "type": "gate", "only_if_asked": false, "approve_if": ["gate/x"]}
+          ]
+        }
+      ]
+    },
+    "problems": []
   }
 ]

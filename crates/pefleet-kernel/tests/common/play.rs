@@ -2,6 +2,7 @@
 //! order, with facts that are good or bad, and lets people act in between.
 
 use super::{NOW, Rng, gated_queue, landing_queue, pending_queue};
+use pefleet_kernel::cards::Asks;
 use pefleet_kernel::event::{Asked, CheckResult, Spot, Stop};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
@@ -1239,6 +1240,9 @@ impl Player {
                 facts.commit = Some(if asks { moved } else { "c0ffee".into() });
             }
             Need::Head => facts.head = Some("c0ffee".into()),
+            Need::Asks => {
+                facts.asks = Some(*self.rng.pick(&[Asks::Nothing, Asks::Card, Asks::Unsaid]));
+            }
             Need::Uncommitted => {
                 facts.uncommitted = Some(self.rng.chance(10).into());
                 facts.git_silent |= self.rng.chance(5);

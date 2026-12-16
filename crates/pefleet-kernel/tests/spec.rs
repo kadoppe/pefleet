@@ -460,6 +460,7 @@ struct CardData {
     fits: Vec<CardFit>,
     answers: Vec<CardAnswer>,
     ranks: Vec<CardRank>,
+    asks: Vec<CardAsks>,
 }
 
 #[derive(Deserialize)]
@@ -511,6 +512,20 @@ struct CardRank {
     #[serde(default)]
     card: Map<String, Value>,
     rank: u8,
+}
+
+/// What the worker has said about the gate after its step
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardAsks {
+    name: String,
+    goal: Value,
+    /// What differs from the card at the top, if a card is there
+    card: Option<Map<String, Value>>,
+    /// What is there instead of a card
+    #[serde(default)]
+    kept: Value,
+    asks: cards::Asks,
 }
 
 #[test]
@@ -577,6 +592,14 @@ fn card_data() {
         };
         if rank != case.rank {
             wrong.push(format!("{}: {rank}", case.name));
+        }
+    }
+    for case in &file.asks {
+        let written = case.card.as_ref().map(|more| json!(card(more)));
+        let kept = written.as_ref().unwrap_or(&case.kept);
+        let asks = cards::Asks::of(&queue(&case.goal).goals()[0], kept);
+        if asks != case.asks {
+            wrong.push(format!("{}: {asks:?}", case.name));
         }
     }
     assert!(wrong.is_empty(), "cards.json:\n{}", wrong.join("\n\n"));

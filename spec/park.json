@@ -2605,5 +2605,127 @@
         "log": "INFO a: the answer of the check trunk/land is lost, because pefleet ended or could not write it. The check may have done its work"
       }
     ]
+  },
+  {
+    "name": "accept before a gate for questions: the kernel asks whether the worker has one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step_started_at": 8000,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+    },
+    "refuse": {"kind": "need", "fact": "asks"}
+  },
+  {
+    "name": "accept, and nothing is open: the goal goes past the gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step_started_at": 8000,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "nothing"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}, "impl": {"at": 10000, "commit": "abc"}},
+          "accepted_by_human_at": 10000
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"log": "SKIP a: decisions, nothing is open"},
+      {"reply": "a: the next round starts step 3/3 impl (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "accept, and the worker has not said it: the goal stops at the gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step_started_at": 8000,
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "decisions", "type": "gate", "only_if_asked": true},
+            {"name": "impl", "prompt": "do impl"}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "asks": "unsaid"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "gate_since": 10000,
+          "step": 1,
+          "reached": {"decisions": {"at": 10000, "commit": "abc"}},
+          "accepted_by_human_at": 10000
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"log": "GATE a: waiting for a person at 2/3 decisions"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 decisions"}}
+    ]
   }
 ]

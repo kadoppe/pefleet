@@ -305,6 +305,67 @@ impl Stop {
     }
 }
 
+/// The statement of a worker that nothing is open at the gate after its step. It is kept where its card would be, so there
+/// is never both.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Nothing {
+    /// Always true. It tells the file from a card.
+    pub nothing_open: bool,
+    pub goal: String,
+    /// The directory with the state of its queue
+    pub home: String,
+    /// The session of the agent that has said it
+    pub by: Option<String>,
+    pub said_at: Time,
+    pub stop: Stop,
+}
+
+impl Nothing {
+    /// Is it about what the goal does now? It counts for one turn of the step before the gate, also while the goal is
+    /// parked there: a person can make up for what the worker has left out, and then use `accept`.
+    pub fn holds_for(&self, goal: &Goal) -> bool {
+        let is_there = matches!(goal.status(), Status::Running { .. } | Status::Park { .. });
+        let gate = goal.next_question().map(|gate| gate.name());
+        self.nothing_open
+            && self.goal == goal.id()
+            && is_there
+            && self.stop.is_gate()
+            && gate.is_some()
+            && self.stop.gate == gate
+            && self.stop.after.is_some()
+            && self.stop.after == goal.time("step_started_at")
+    }
+}
+
+/// What the worker has said about the gate after its step, if the goal stops there only for a question
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asks {
+    /// There is a card with questions.
+    Card,
+    /// It has said that nothing is open.
+    Nothing,
+    /// Neither. It may have forgotten it, so this never counts as nothing.
+    Unsaid,
+}
+
+impl Asks {
+    /// `kept` is what is in the place of the card, whatever that is. An older one, or a damaged one, says nothing.
+    pub fn of(goal: &Goal, kept: &Value) -> Asks {
+        if Nothing::deserialize(kept).is_ok_and(|said| said.holds_for(goal)) {
+            return Asks::Nothing;
+        }
+        let is_ahead = |card: Card| {
+            let stop = Stop::ahead(goal);
+            card.goal.as_deref() == Some(goal.id()) && stop.is_some() && card.stop == stop
+        };
+        match Card::deserialize(kept).is_ok_and(is_ahead) {
+            true => Asks::Card,
+            false => Asks::Unsaid,
+        }
+    }
+}
+
 /// What kind of answer a person has given
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

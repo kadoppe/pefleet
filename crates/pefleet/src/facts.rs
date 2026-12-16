@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pefleet_kernel::cards::{Card, Fit};
+use pefleet_kernel::cards::{Asks, Card, Fit};
 use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{
@@ -266,6 +266,8 @@ pub fn supply(
             facts.git_silent |= found.is_err();
             facts.uncommitted = Some(found.unwrap_or_default());
         }
+        // Nobody can say it yet, so the goal stops.
+        Need::Asks => facts.asks = Some(Asks::Unsaid),
         Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
     }
     Ok(())

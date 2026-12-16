@@ -216,6 +216,22 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }
     for (i, step) in steps.iter().enumerate() {
+        let after_work = i > 0 && work(&steps[i - 1]);
+        let wrong = match get(step, "only_if_asked") {
+            Value::Null | Value::Bool(false) => continue,
+            // Only a worker can say whether it asks something.
+            Value::Bool(true) if work(step) || !after_work => {
+                "only_if_asked is only for a gate right after a work step"
+            }
+            Value::Bool(true) if !get(step, "approve_if").is_null() => {
+                "only_if_asked and approve_if cannot be together, because no program can answer a question"
+            }
+            Value::Bool(true) => continue,
+            _ => "only_if_asked must be true or false",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
+    for (i, step) in steps.iter().enumerate() {
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
         let wrong = match value {
@@ -343,6 +359,7 @@ pub(crate) const KNOWN_KEYS: &[&str] = &[
     "hold",
     "note",
     "quick_decision",
+    "only_if_asked",
     "approve_if",
     "watch",
     "watch_checks",

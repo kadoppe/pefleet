@@ -278,7 +278,8 @@ impl Goal {
     pub(crate) fn gate_since_push(&self) -> Option<String> {
         let before = (0..self.step_idx()).rev().filter_map(|i| self.step(i));
         let mut since = before.take_while(|step| !step.flag("push"));
-        since.find(Step::is_gate).map(|gate| gate.name())
+        let asks_about_it = |step: &Step| step.is_gate() && !step.is_only_if_asked();
+        since.find(asks_about_it).map(|gate| gate.name())
     }
 
     /// Who approved the last gate. `None` before the first approval
@@ -783,12 +784,16 @@ impl Goal {
         if matches!(self.status(), Status::Done { .. }) {
             return;
         }
-        let name = self.step_name();
+        self.mark_passed(&self.step_name(), commit, now);
+    }
+
+    /// The same for a step where the goal does not stop
+    pub(crate) fn mark_passed(&mut self, step: &str, commit: &str, now: Time) {
         if commit.is_empty() {
-            return self.del_in("reached", &name);
+            return self.del_in("reached", step);
         }
         let arrival = json!({"at": now, "commit": commit});
-        self.object("reached").insert(name, arrival);
+        self.object("reached").insert(step.into(), arrival);
     }
 
     /// Forget the arrivals at the steps after the current one. They come from before a rejection. A person has said
@@ -1016,27 +1021,32 @@ impl Queue {
         self.taken_for(&goal, &kept, config)
     }
 
-    /// Move a goal on after a completed step. The decision and the change happen in one write.
+    /// Move a goal on to another step after a completed one. The decision and the change happen in one write. Usually, that
+    /// is the next step. If it goes past a gate, the goal never was there, so it has given nothing up.
     ///
-    /// - that was the last step: done
+    /// - there is no such step: done
     /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless others
     ///   have them by now
     /// - the next step has its resources: launching (held without a gap)
     /// - its agent has reached a usage limit: waiting (with its resources, if it can have them all)
     /// - others hold all places of one of them, or need them and are ahead in line: waiting (releases everything
     ///   meanwhile)
-    pub(crate) fn advance(&mut self, id: &str, config: &Config, now: Time) {
+    pub(crate) fn advance(&mut self, id: &str, to: usize, config: &Config, now: Time) {
         let Some(goal) = self.goal(id) else { return };
         let held = self.held_from(goal, config);
-        let taken = self.taken_at(goal, goal.step_idx() + 1, config);
+        let taken = self.taken_at(goal, to, config);
         let kept = goal.holds(config.park_holds);
         let limited = self.limit_for(goal, config).is_some();
         self.update(id, |g| {
             g.del(&["idle_since", "park_reason"]);
-            if g.step_idx() + 1 >= g.step_count() {
+            if to >= g.step_count() {
+                // A done goal is at its last step, also if that is a gate that it has passed.
+                if to > g.step_idx() + 1 {
+                    g.set("step", to - 1);
+                }
                 return g.enter_done(now);
             }
-            g.set("step", g.step_idx() + 1);
+            g.set("step", to);
             if g.is_gate() {
                 g.enter_gate(now, &held);
             } else if limited {
@@ -1191,10 +1201,10 @@ impl Queue {
         };
         // What passed a gate after it was there is still approved if the goal only goes back to a step after that. Without
         // a gate in between, the rejection can be about all that was done so far: the last work step is often one that
-        // only tests.
+        // only tests. At a gate that is only for questions, nobody may have seen it.
         let is_meant = |at: usize| {
             let mut between = (at..rejected.step_idx()).filter_map(|i| rejected.step(i));
-            to < at || !between.any(|step| step.is_gate())
+            to < at || !between.any(|step| step.is_gate() && !step.is_only_if_asked())
         };
         let directly = |goal: &Goal| {
             let after = strings(goal.get("after")).filter_map(|dep| {
