@@ -391,8 +391,10 @@ fn rows_of_real_runs_take_the_place_of_the_old_ones() {
     let page = dir.join("docs/TERMINALS.md");
     write(&page, &terminals(&[HERDR, TMUX, ORCA]));
     let rows = "| tmux 3.9 | 0.9.0 | 0.9.0 | macOS | 2026-02-02 |\n\n| Orca 1.4.309 | 2.1.348 | 0.9.0 | Linux | 2026-02-02 |";
-    let (good, said) = prepare(&dir, "0.10.0", rows);
-    assert!(good && !said.contains("Left out"), "{said}");
+    // GitHub gives the newest one first.
+    let rows = format!("{rows}\n| tmux 3.8b | 2.1.348 | 0.9.0 | macOS | 2026-02-01 |\n");
+    let (good, said) = prepare(&dir, "0.10.0", &rows);
+    assert!(good && said.matches("Left out").count() == 1, "{said}");
     let tmux = "| tmux 3.9 | 0.9.0 | 0.10.0 | macOS | 2026-02-02 |";
     let orca = "| Orca 1.4.309 | 2.1.348 | 0.10.0 | Linux | 2026-02-02 |";
     assert_eq!(read(&page), terminals(&[HERDR, tmux, orca]));

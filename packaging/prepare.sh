@@ -6,7 +6,8 @@
 # <rows> is a file with rows for the table in docs/TERMINALS.md, one per line, as tests/real-run.sh prints them and
 # tests/nightly-real-run.sh sends them to GitHub. They have to come from runs of the commit that becomes this version, so
 # with the number from before. The new one takes its place here, because nothing else in the program changes. These rows
-# come from outside and get into a document, so one that does not have exactly this form is left out. That is no failure.
+# come from outside and get into a document, so one that does not have exactly this form is left out. That is no failure. Of
+# two for the same terminal, the first one counts, because GitHub gives the newest status first.
 # Usage: packaging/prepare.sh <version> [<rows>], for example with the version that packaging/next-version.sh prints
 set -euo pipefail
 export LC_ALL=C  # a letter is one of a to z
@@ -63,14 +64,17 @@ cargo update --workspace
 old=$(awk '/^\[/ { inside = /^\[workspace\.package\]/ } inside && /^version *=/ { split($0, quoted, "\""); print quoted[2] }' "$before/Cargo.toml")
 name='[0-9][0-9A-Za-z.+_-]*'
 form="^(\\| (Herdr|Rex|tmux|Orca) $name \\| $name \\| )($name)( \\| (macOS|Linux) \\| [0-9]{4}-[0-9]{2}-[0-9]{2} \\|)\$"
+seen=" "
 while IFS= read -r row; do
   [ -n "$row" ] || continue
   if ! [[ "$row" =~ $form ]] || [ "${BASH_REMATCH[3]}" != "$old" ]; then
     printf 'Left out, because this is no row of a real run with %s: %q\n' "$old" "$row" >&2
     continue
   fi
-  row="${BASH_REMATCH[1]}$version${BASH_REMATCH[4]}"
-  ROW="$row" NAME="${BASH_REMATCH[2]}" awk '
+  row="${BASH_REMATCH[1]}$version${BASH_REMATCH[4]}"; terminal="${BASH_REMATCH[2]}"
+  case "$seen" in *" $terminal "*) printf 'Left out, because there was a newer row for this terminal: %s\n' "$row" >&2; continue ;; esac
+  seen="$seen$terminal "
+  ROW="$row" NAME="$terminal" awk '
     /^\| Terminal \| Claude Code \| pefleet \| System \| Day \|$/ { inside = 1 }
     !/^\|/ { inside = 0 }
     inside && $2 == ENVIRON["NAME"] { print ENVIRON["ROW"]; found++; next }

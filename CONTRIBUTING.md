@@ -258,10 +258,10 @@ To try the workflow without a release, start it by hand on GitHub. It then build
 | Answer | Status | What it means for a release |
 |---|---|---|
 | YES | `success`, with the row for `docs/TERMINALS.md` as its text | The row can go into the table |
-| NO | `failure` | This commit should not be released |
-| None, for example because something is missing, a limit was reached before the agent started, or the Mac slept meanwhile | None | Nothing. The table goes on showing an older version |
+| NO, and NO again five minutes later | `failure` | This commit should not be released |
+| None, for example because something is missing, GitHub or the build failed, or the Mac slept meanwhile | None | Nothing. The table goes on showing an older version |
 
-A NO can also come from the trial itself, for example if the agent typed something that opened a dialog. Start the script again then: the newest status counts. A terminal with a YES for the same commit, the same version of the terminal and the same one of Claude Code is left out.
+A NO can also come from the trial itself, for example if the agent typed something that opened a dialog, if Claude Code has reached a limit of your plan, or if its service is down. The second try helps only if that is over soon. Otherwise, start the script again later: the newest status counts. A terminal with a YES for the same commit, the same version of the terminal and the same one of Claude Code is left out.
 
 Only tmux has been made for this so far. Run the other terminals by hand before you push a change to their drivers.
 
@@ -274,7 +274,7 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/pefleet.nightly-r
 launchctl kickstart "gui/$(id -u)/pefleet.nightly-real-run"    # once now, to see whether it works from there
 ```
 
-What it says is in `~/Library/Logs/pefleet-nightly.log`. Look there if the rows in the table get old, because no answer is silent: for example, if the Mac lost power during a run, `~/pefleet-nightly/lock` or `~/pefleet-real-run/lock` is still there, and you have to remove it. `launchctl bootout "gui/$(id -u)/pefleet.nightly-real-run"` ends all of this, and the file has to go too.
+What it says is in `~/Library/Logs/pefleet-nightly.log`. Look there if the rows in the table get old, because no answer is silent: for example, if the Mac lost power during a run or the script was killed, a lock or a damaged clone can stop all later runs. When no run is going on, remove `~/pefleet-nightly`, which is made again, and `~/pefleet-real-run/lock`. `launchctl bootout "gui/$(id -u)/pefleet.nightly-real-run"` ends all of this, and the file has to go too.
 
 ## Files
 

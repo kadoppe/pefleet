@@ -83,6 +83,7 @@ impl Night {
             .env("HOME", &*self.dir)
             .env_remove("NIGHTLY_DIR")
             .env("NIGHTLY_RETRY_SECS", "0")
+            .env("NIGHTLY_AGAIN_SECS", "0")
             .env("PATH", format!("{}:{path}", self.dir.join("bin").display()))
             // Another executable and another repository
             .env("PEFLEET_UNDER_TEST", "/another/pefleet")
@@ -177,6 +178,32 @@ fn a_no_is_a_failure_and_the_next_terminal_is_tried() {
             format!("success -f context=real-run/rex -f description={row}"),
         ]
     );
+}
+
+/// The agent can have a bad minute, or its service.
+#[test]
+fn one_no_is_not_enough() {
+    let no = says(NO, 1);
+    for (second, code, told) in [(yes(), 0, 1), (says("NOT RUN: busy", 2), 2, 0)] {
+        let first = "[ $(grep -c . \"$AT/runs\") -eq 1 ]";
+        let night = Night::new(&format!("if {first}; then\n{no}\nfi\n{second}"));
+        night.ends(&[], code);
+        assert_eq!(night.file("runs"), "tmux\ntmux\n");
+        let posts = night.told();
+        assert_eq!(posts.len(), told);
+        assert!(posts.iter().all(|post| post.starts_with("success ")));
+    }
+}
+
+/// The network can be missing for a moment after the Mac has woken up.
+#[test]
+fn a_fetch_that_fails_is_tried_again() {
+    let night = Night::new(&yes());
+    let git = "#!/bin/bash\nif [ \"$1\" = fetch ] && mkdir \"$AT/failed\" 2>/dev/null; then exit 128; fi\nPATH=\"${PATH#*:}\" exec git \"$@\"";
+    script(&night.dir.join("bin/git"), git);
+    night.ends(&[], 0);
+    assert!(night.dir.join("failed").exists());
+    assert_eq!(night.told().len(), 1);
 }
 
 /// A failure stops a release, so it has to be an answer about pefleet.
@@ -277,9 +304,9 @@ fn an_answer_is_sent_again_until_github_takes_it() {
 #[test]
 fn a_run_that_is_cut_off_ends_the_one_for_the_terminal() {
     let night = Night::new(
-        "trap 'sleep 0.5; echo closed > \"$AT/worker\"; exit 2' TERM\necho open > \"$AT/worker\"\nwhile :; do sleep 0.1; done",
+        "trap 'sleep 0.5; echo could not close; echo closed > \"$AT/worker\"; exit 2' TERM\necho open > \"$AT/worker\"\nwhile :; do sleep 0.1; done",
     );
-    let mut running = start_with_usual_signals(&mut night.command(&[]));
+    let running = start_with_usual_signals(night.command(&[]).stdout(Stdio::piped()));
     let long = Duration::from_secs(30);
     assert!(within(long, || night.file("worker") == "open\n"));
     // Another one leaves it alone.
@@ -288,7 +315,10 @@ fn a_run_that_is_cut_off_ends_the_one_for_the_terminal() {
     assert!(said.contains("another run uses"), "{said}");
     // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
     unsafe { libc::kill(running.id().cast_signed(), libc::SIGTERM) };
-    assert_eq!(running.wait().unwrap().code(), Some(2));
+    let output = running.output();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("could not close\nNO ANSWER"), "{said}");
     assert_eq!(night.file("worker"), "closed\n");
     assert_eq!(night.told(), [""; 0]);
     assert!(!night.home().join("lock").exists());

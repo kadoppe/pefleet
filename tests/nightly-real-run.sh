@@ -8,12 +8,12 @@
 # commit for one terminal after the other. The answer becomes a status of the commit, called real-run/<terminal>:
 #
 #   YES        success, with the row for the table in docs/TERMINALS.md as its text
-#   NO         failure, which stops the next release. A newer answer takes its place, so start this again if the
-#              trial itself went wrong
+#   NO, twice  failure, which stops the next release. After the first one, it waits some minutes and tries again, because
+#              the trial itself can go wrong. A newer answer takes the place of this one, so you can start this again
 #   no answer  no status
 #
 # A terminal that has a YES for this commit already, with the same versions of the terminal and of Claude Code, is left
-# out. Ends with 0 if every terminal has a YES, with 1 if there was a NO or GitHub did not take an answer, and otherwise
+# out. Ends with 0 if every terminal has a YES, with 1 if there was a second NO or GitHub did not take an answer, and otherwise
 # with 2.
 #
 # Everything is in ~/pefleet-nightly, or in NIGHTLY_DIR: the clone, and what each terminal said last. The clone comes from
@@ -57,7 +57,8 @@ echo $$ > "$DIR/lock/pid"
 trap 'rm -rf "${DIR:?}/lock"' EXIT
 
 # --- Programs that may not answer -------------------------------------------------
-running=""; starting=""
+exec 3>&1   # what this script says, also while the output of a program goes to a file
+running=""; starting=""; said=""
 # shellcheck disable=SC2329  # for trap
 cut_off() {
   trap '' INT TERM HUP PIPE
@@ -65,7 +66,8 @@ cut_off() {
   [ -z "$starting" ] || running=$!
   # tests/real-run.sh closes its worker then
   [ -z "$running" ] || { kill "$running"; wait "$running"; } 2>/dev/null
-  say "NO ANSWER: this run was cut off"
+  [ ! -f "$said" ] || cat "$said" >&3 2>/dev/null
+  say "NO ANSWER: this run was cut off" >&3
   exit 2
 }
 trap cut_off INT TERM HUP PIPE
@@ -75,7 +77,7 @@ trap cut_off INT TERM HUP PIPE
 limited() {
   local limit="$1" begin=$SECONDS told="" code; shift
   starting=1
-  "$@" &
+  "$@" 3>&- &
   running=$!; starting=""
   while kill -0 "$running" 2>/dev/null; do
     if [ $((SECONDS - begin)) -ge $((limit + 180)) ]; then kill -9 "$running" 2>/dev/null
@@ -90,7 +92,7 @@ limited() {
 ANSWER_SECS="${NIGHTLY_ANSWER_SECS:-60}"   # for a question to GitHub
 
 # Not while this works. macOS has this program, and it ends by itself.
-if command -v caffeinate >/dev/null; then caffeinate -is -w $$ >/dev/null 2>&1 & fi
+if command -v caffeinate >/dev/null; then caffeinate -is -w $$ >/dev/null 2>&1 3>&- & fi
 # Has the machine been asleep since $1, in seconds since 1970? Somebody can close it. Only macOS answers here
 slept_since() {
   local last
@@ -101,10 +103,15 @@ slept_since() {
 # --- The commit -----------------------------------------------------------------
 { git init -q "$REPO" && cd "$REPO"; } || not_run "cannot make a repository in $DIR"
 git remote add origin "$origin" 2>/dev/null || git remote set-url origin "$origin" || not_run "cannot set the remote of $REPO"
-limited 600 git fetch -q origin +refs/heads/main:refs/remotes/origin/main || not_run "cannot fetch main"
+# After waking up, a Mac can take a moment to find its network
+for try in 1 2 3; do
+  limited 600 git fetch -q origin +refs/heads/main:refs/remotes/origin/main && break
+  [ "$try" -lt 3 ] || not_run "cannot fetch main. If GitHub can be reached, the clone may be damaged: remove $DIR"
+  sleep "${NIGHTLY_RETRY_SECS:-20}"
+done
 # From here on, everything is about this one, also if somebody pushes meanwhile
 commit=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}') || not_run "cannot find the commit of main"
-git -c core.hooksPath=/dev/null checkout -q --force --detach "$commit" || not_run "cannot check out $commit"
+git -c core.hooksPath=/dev/null checkout -q --force --detach "$commit" || not_run "cannot check out $commit. If that stays so, remove $DIR"
 
 # Asked before anything is spent, because without GitHub there is nobody to tell. The newest status comes first. gh takes
 # the names for {owner} and {repo} from the remote of this clone.
@@ -129,28 +136,43 @@ tell() {
   return 1
 }
 
-no=0; silent=0
-for terminal in "$@"; do
-  before=$(jq -r --arg context "real-run/$terminal" \
-    'map(select(.context == $context))[0] | select(.state == "success") | .description // empty' "$DIR/statuses.json")
+# $1: the terminal, then options. Sets $answer to yes, no, same or none, and $text to what GitHub gets
+try_terminal() {
+  local code row why begin
   begin=$(date +%s)
-  said="$DIR/$terminal.txt"
-  limited 2400 tests/real-run.sh "$terminal" ${before:+--unless "$before"} > "$said" 2>&1
+  said="$DIR/$1.txt"
+  limited 2400 tests/real-run.sh "$@" > "$said" 2>&1
   code=$?
   cat "$said"
   row=$(tail -n 1 "$said")
   why=$(grep '^NO: ' "$said" | tail -n 1)
+  said=""
+  answer=none; text=""
   # The exit code alone could be that of something else that went wrong
   case "$code" in
-    0) if grep -q '^YES: ' "$said" && [[ "$row" = "| "*" |" ]]; then tell "$terminal" success "$row" || no=1; continue; fi ;;
-    1) if [ -n "$why" ]; then
-        if slept_since "$begin"; then say "The machine has been asleep meanwhile, so this NO does not count"
-        else tell "$terminal" failure "$why"; no=1; continue; fi
-      fi ;;
-    3) continue ;;
+    0) if grep -q '^YES: ' "$DIR/$1.txt" && [[ "$row" = "| "*" |" ]]; then answer=yes; text="$row"; fi ;;
+    1) if [ -n "$why" ] && slept_since "$begin"; then say "The machine has been asleep meanwhile, so this NO does not count"
+      elif [ -n "$why" ]; then answer=no; text="$why"; fi ;;
+    3) answer=same ;;
   esac
-  say "No answer for $terminal (exit code $code), so GitHub gets none"
-  silent=1
+  [ "$answer" != none ] || say "No answer for $1 (exit code $code)"
+}
+
+no=0; silent=0
+for terminal in "$@"; do
+  before=$(jq -r --arg context "real-run/$terminal" \
+    'map(select(.context == $context))[0] | select(.state == "success") | .description // empty' "$DIR/statuses.json")
+  try_terminal "$terminal" ${before:+--unless "$before"}
+  if [ "$answer" = no ]; then
+    say "" "Once more in a while, because this can come from the trial itself"
+    sleep "${NIGHTLY_AGAIN_SECS:-300}"
+    try_terminal "$terminal"
+  fi
+  case "$answer" in
+    yes) tell "$terminal" success "$text" || no=1 ;;
+    no) tell "$terminal" failure "$text"; no=1 ;;
+    none) silent=1 ;;
+  esac
 done
 [ "$no" -eq 0 ] || exit 1
 [ "$silent" -eq 0 ] || exit 2

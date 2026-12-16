@@ -184,7 +184,11 @@ fn what_a_night_finds_out_gets_to_github() {
                 .map(|(name, value)| (name.to_owned(), value.map(ToOwned::to_owned)))
                 .collect();
             let mut command = Command::new(script);
-            command.arg("tmux").current_dir(dir).stdin(Stdio::null());
+            command
+                .arg("tmux")
+                .env("NIGHTLY_AGAIN_SECS", "0")
+                .current_dir(dir)
+                .stdin(Stdio::null());
             for (name, value) in variables {
                 match value {
                     Some(value) => command.env(name, value),
