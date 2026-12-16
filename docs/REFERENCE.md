@@ -290,7 +290,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_FOLLOW_APPROVES` | `0` | Open a gate [once the follower says that everything is merged](OPERATING.md#gates-that-open-after-the-merge). Does nothing without `PEFLEET_FOLLOW`. A project cannot set it |
 | `PEFLEET_GITHUB_MERGE_BOTS`, `PEFLEET_GITHUB_MERGE_METHOD`, `PEFLEET_GITHUB_MERGE_UNCHECKED` | empty, empty, `0` | What has to be true before a pull request [is merged](OPERATING.md#merging-what-you-have-allowed) with `github/merge`. A project cannot set them |
 | `PEFLEET_GITHUB_ASK_AGAIN` | `0` | With `1`, the watcher `github/ask-again` [asks for another review](EXTENSIONS.md#asking-for-another-review) without asking you before. A project cannot set it |
-| `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. A project cannot set them |
+| `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. `github/ask-again` [leaves these people out](EXTENSIONS.md#asking-for-another-review) while their comments are open. A project cannot set them |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
