@@ -3,7 +3,7 @@
 use crate::common;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -112,10 +112,62 @@ fn all_is_fine() {
     let (path, rest) = fine.split_once(", as pefleet finds it); git ").unwrap();
     assert_eq!(path, "DIR/stub/bin/claude");
     let (_, rest) = rest.split_once("; ").unwrap();
+    // The machine can have another pefleet in its PATH, or none.
+    let rest = rest.split_inclusive('\n');
+    let rest = rest.filter(|line| !line.contains("by its path: "));
     assert_eq!(
-        rest,
+        rest.collect::<String>(),
         "starting point; target branch (main); login\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet start\n\nNothing found that would stop a goal.\n"
     );
+}
+
+/// Requests name the path then, so nothing has to be repaired.
+#[test]
+fn another_pefleet_or_none_in_the_path() {
+    let stage = scene();
+    let installed = stage.dir.join("bin/pefleet");
+    let path = |found: &str| {
+        let rest = stage.path_without_pefleet();
+        let path = format!("{found}{}:{rest}", stage.agents().display());
+        let said = says(&stage, 0, &[("PATH", &path)]);
+        let line = said.lines().find(|line| line.contains("by its path: "));
+        line.map(String::from)
+    };
+    let bin = format!("{}:", stage.dir.join("bin").display());
+    let so = format!(
+        ". So requests tell workers to call this one, {}, by its path: ",
+        env!("CARGO_PKG_VERSION")
+    );
+    let line = path(&bin).unwrap();
+    let start = format!("As far as doctor can see, no pefleet is in the PATH{so}/");
+    assert!(line.starts_with(&start), "{line}");
+    assert!(line.ends_with("/pefleet"), "{line}");
+
+    // However it is called, the path is the one that workers have the permission for.
+    let clean = executable();
+    let dir = clean.parent().unwrap();
+    let detour = dir.join("..").join(dir.file_name().unwrap());
+    let mut command = stage.command(detour.join("pefleet"), "herdr");
+    let path_of = format!(
+        "{}:{}",
+        stage.agents().display(),
+        stage.path_without_pefleet()
+    );
+    command.env("PATH", path_of).arg("doctor");
+    let said = outcome(&stage, command, "").out;
+    let end = format!("by its path: {}\n", clean.display());
+    assert!(said.contains(&end), "{said}");
+
+    script(&installed, "#!/bin/sh\necho pefleet 0.13.0");
+    let line = path(&bin).unwrap();
+    let start = format!(
+        "As far as doctor can see, another pefleet 0.13.0 is in the PATH, DIR/bin/pefleet{so}/"
+    );
+    assert!(line.starts_with(&start), "{line}");
+
+    fs::remove_file(&installed).unwrap();
+    symlink(executable(), &installed).unwrap();
+    assert_eq!(path(&bin), None);
 }
 
 #[test]
@@ -887,6 +939,24 @@ fn the_checker_of_cards() {
     assert!(later(&text).contains(why), "{text}");
 }
 
+#[test]
+fn the_review_tool() {
+    let stage = scene();
+    let tool = |name: &'static str| says(&stage, 0, &[("PEFLEET_REVIEW_TOOL", name)]);
+    assert!(!tool("").contains("REVIEW_TOOL"));
+    let text = tool("review/none");
+    let why = "PEFLEET_REVIEW_TOOL is review/none, but there is no such extension";
+    assert!(later(&text).contains(why), "{text}");
+    write(&stage.home().join("extensions/mine"), "");
+    script(
+        &stage.home().join("extensions/mine"),
+        "#!/bin/bash\n# pefleet-needs: no-such-tool\n",
+    );
+    let text = tool("mine");
+    let why = "no-such-tool is not in the PATH (needed by mine)";
+    assert!(later(&text).contains(why), "{text}");
+}
+
 /// No goal that is here needs it, so it is only worth knowing.
 #[test]
 fn the_tracker_for_issues() {
@@ -990,6 +1060,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
                 "# Follower: ",
                 "# For a person: ",
                 "# Helper: ",
+                "# Review tool: ",
             ];
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
@@ -1000,7 +1071,8 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
             let code: String = code.map(|line| format!("{line}\n")).collect();
             // What a helper needs, the program that calls it needs too.
             let used = [
-                ("jq", &["jq "][..]),
+                ("crit", &["crit --"][..]),
+                ("jq", &["jq "]),
                 ("gh", &["PEFLEET_GH", "github/open-comments"]),
             ];
             let used = used

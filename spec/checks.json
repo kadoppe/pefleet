@@ -3402,7 +3402,7 @@
       "waited": false,
       "answer": "fix",
       "message": "k1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },

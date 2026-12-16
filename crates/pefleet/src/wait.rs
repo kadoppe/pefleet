@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 use pefleet_kernel::cards::Card;
 use pefleet_kernel::follow::Next;
 use pefleet_kernel::text::{
-    AT_DIALOG, FOLLOWER_BROKEN, NO_CARD, QUICK_DECISION, SHORT_OF_SPACE, fmt_secs, one_line,
+    AT_DIALOG, FOLLOWER_BROKEN, NO_ANSWER, NO_CARD, QUICK_DECISION, SHORT_OF_SPACE, fmt_secs,
+    one_line,
 };
 use pefleet_kernel::{Config, ForWhat, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
@@ -121,6 +122,10 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         } else {
             events.extend(news);
         }
+        events = events
+            .into_iter()
+            .map(|event| with_answer(engine, event))
+            .collect();
         events.extend(answers(&mut position));
         let daemon = daemon::running(home).is_some();
         if daemon {
@@ -150,6 +155,15 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         }
         sleep(PAUSE);
     }
+}
+
+/// An answer can be long, so the event says how to read it.
+fn with_answer(engine: &Engine, mut event: Event) -> Event {
+    if let ("reply", Some(goal)) = (event.event, &event.goal) {
+        let read = engine.settings.command(&format!("ask {goal}"));
+        event.text += &format!(". To read that: {read}");
+    }
+    event
 }
 
 /// Remind an agent of the notes of the person. It goes on working here after its context was compacted, and may have
@@ -497,14 +511,22 @@ fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config)
         "gate" | "opened" | "dialog" | "ready" | "done" => false,
         // So is this, unless the goal was parked for a check that does not end, and has gone on without it.
         "park" => goal.has_stuck_check() && !matches!(goal.status(), Status::Park { .. }),
-        "watch" => goal.watchers_with_word().any(|name| name == watcher(text)),
-        "errand_failed" => match text.strip_prefix(NO_CARD) {
+        "watch" => goal.watchers_with_word().any(|name| is_from(name, text)),
+        "errand_failed" => {
             // The entry has the reason on one line.
-            Some(why) => goal
-                .card_failure()
-                .is_some_and(|(_, now)| now.split_whitespace().eq(why.split_whitespace())),
-            None => goal.watchers_with_word().next().is_some(),
-        },
+            let is_now = |failure: Option<(Time, &str)>, why: &str| {
+                failure.is_some_and(|(_, now)| now.split_whitespace().eq(why.split_whitespace()))
+            };
+            if let Some(why) = text.strip_prefix(NO_CARD) {
+                is_now(goal.card_failure(), why)
+            } else if let Some(why) = text.strip_prefix(NO_ANSWER) {
+                is_now(goal.question_failure(), why)
+            } else {
+                goal.watchers_with_word().next().is_some()
+            }
+        }
+        // Whoever decides at the gate may not have read the answer.
+        "reply" => matches!(goal.status(), Status::Gate { .. }),
         "next" => goal
             .next_move(config)
             .is_some_and(|now| now.next.map(Next::word) == text.split(':').next()),
@@ -517,6 +539,12 @@ fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config)
 /// The name at the beginning of what a watcher says
 fn watcher(text: &str) -> &str {
     text.split([':', ' ']).next().unwrap_or_default()
+}
+
+/// Does what a watcher says begin with this name? `its directory` has a space in it.
+fn is_from(name: &str, text: &str) -> bool {
+    text.strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', ' ']))
 }
 
 /// A log that is not there yet is empty.
@@ -653,6 +681,8 @@ impl Event {
             "KEEP" => "kept",
             "DIALOG" => "dialog",
             "READY" => "ready",
+            // The worker has answered a question. Not yet promised
+            "REPLY" => "reply",
             "DONE" => "done",
             // Who has the next move at a gate, if it is that of a person. Not yet promised
             "NEXT" => "next",
@@ -870,6 +900,12 @@ mod tests {
             ),
             ("DIALOG a: it asks", "dialog", Some("a"), "it asks"),
             ("WARN a: careful", "warning", Some("a"), "careful"),
+            (
+                "REPLY a: its worker has answered",
+                "reply",
+                Some("a"),
+                "its worker has answered",
+            ),
             (
                 "ERROR a: watching the goal crashed: x",
                 "error",

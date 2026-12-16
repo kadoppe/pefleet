@@ -17,6 +17,8 @@ const OLD: i64 = 60;
 const UNREAD: i64 = 120;
 /// The same for a program that reads the answer itself. It only looks from time to time.
 const UNREAD_BY_PROGRAM: i64 = 900;
+/// After how many seconds a review tool should have said where it is
+const NO_ADDRESS: i64 = 15;
 /// For a terminal in which nobody can answer
 const LOCKED: &str = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
 /// Why there is no yes to a goal at a gate for the moment
@@ -57,10 +59,18 @@ impl Entry<'_> {
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
+            (_, "gate") if self.is_asked() => "asked…",
             (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
             (_, "park") => "parked",
             (_, why) => why,
         }
+    }
+
+    /// Has its worker a question that it has not answered yet?
+    fn is_asked(&self) -> bool {
+        let question = &self.value["question"];
+        let given = &self.value["answered"]["given"];
+        given["answer"] == "ask" || (question.is_object() && question["state"] != "failed")
     }
 
     /// What has become of the card that its worker was asked for, and whether that has failed. Nothing if a card is there
@@ -88,6 +98,23 @@ impl Entry<'_> {
     /// Does a yes or no go to pefleet, and not to an agent?
     pub fn is_for_pefleet(&self) -> bool {
         self.value["verdict"].is_object()
+    }
+
+    /// Can the person open it in their review tool?
+    pub fn can_be_reviewed(&self) -> bool {
+        self.value["review"]["offers"] == true
+    }
+
+    /// Is the person still reviewing it?
+    pub fn is_in_review(&self) -> bool {
+        list(&self.value["review"], "list")
+            .iter()
+            .any(|one| one["state"] == "open")
+    }
+
+    /// The comments of reviews that go along with a no, in words. Empty if there are none
+    pub fn comments(&self) -> &str {
+        text_of(&self.value["review"], "waits")
     }
 
     /// Is it at a gate that is only there for the questions of its worker?
@@ -296,6 +323,7 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     };
     pages.put(0, &title, Style::bold(INK));
     pages.put(0, &where_it_is(entry, now), MID);
+    put_reviews(&mut pages, entry, now, reading);
     let is_goal = entry.why() != "card";
     if card.is_object() && is_goal {
         let doubt = match text_of(value, "fit") {
@@ -367,6 +395,7 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             pages.put(0, LOCKED, INK);
         }
     }
+    put_talk(&mut pages, value, now);
     let waiting = words(value, "holds_up").into_iter();
     let waiting: Vec<String> = waiting.map(|goal| entry.other(goal)).collect();
     pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
@@ -385,21 +414,204 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     pages.rows
 }
 
+/// What the person has opened in their review tool, where it is, and what came of it. Nothing if there is none
+fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
+    let review = &entry.value["review"];
+    let all = list(review, "list");
+    if all.is_empty() {
+        return;
+    }
+    pages.heading("REVIEW");
+    for one in all {
+        let tool = text_of(one, "tool");
+        let part = text_of(one, "part");
+        let of_part = match part {
+            "" => String::new(),
+            part => format!(" of {part}"),
+        };
+        // What the person can do about it
+        let open = |words: &str| match reading {
+            Reading::Open(..) => format!("r {words}"),
+            _ => {
+                let option = if part.is_empty() { "" } else { " --part " };
+                let again = if one["state"] == "open" {
+                    " --again"
+                } else {
+                    ""
+                };
+                let command = text_of(review, "command");
+                format!("{command}{option}{part}{again} {words}")
+            }
+        };
+        let lasts = now - number(one, "since").unwrap_or(now);
+        let commit = text_of(one, "commit");
+        let shown = if commit.is_empty() {
+            "the files"
+        } else {
+            commit
+        };
+        let older = match (commit, entry.commit()) {
+            ("", _) => "The files have changed since.".into(),
+            (_, tip) if part.is_empty() && !tip.is_empty() => {
+                format!("It is about {commit}, and the work is at {tip}.")
+            }
+            _ => format!("It is about {commit}, and there is newer work."),
+        };
+        let has_moved = one["has_moved"] == true;
+        match text_of(one, "state") {
+            "open" => {
+                let address = text_of(one, "address");
+                if !address.is_empty() {
+                    pages.put(2, address, Style::bold(INK));
+                }
+                let errors = text_of(one, "errors");
+                match text_of(one, "trouble") {
+                    "" if !address.is_empty() || one["terminal"] == true => {
+                        let text =
+                            format!("The review{of_part} is open in {tool} for {}.", ago(lasts));
+                        pages.put(2, &text, MID);
+                    }
+                    "" if lasts < NO_ADDRESS => pages.put(2, &format!("{tool} is starting."), MID),
+                    "" => pages.warn(
+                        2,
+                        &format!(
+                            "{tool} runs for {} and has given no address. What it says: {errors}",
+                            ago(lasts)
+                        ),
+                    ),
+                    trouble => pages.warn(2, &format!("{trouble}. What it says: {errors}")),
+                }
+                if has_moved {
+                    pages.warn(2, &format!("{older} {}", open("opens it anew.")));
+                }
+            }
+            "comments" => {
+                let how_much = text_of(one, "how_much");
+                pages.put(
+                    2,
+                    &format!("{how_much}{of_part} ({shown}) wait for you."),
+                    Style::bold(INK),
+                );
+                let key = if entry.asks() { "a" } else { "n" };
+                let how = match reading {
+                    _ if review["is_answered"] == true => match entry.offers("back") {
+                        true => "They are not in your answer. u takes that back.".into(),
+                        false => "They are not in your answer.".into(),
+                    },
+                    Reading::Open(..) => format!("{key} sends them to the worker."),
+                    _ => "They go to the worker with a no in pefleet inbox.".into(),
+                };
+                let why = text_of(one, "why");
+                let between = if why.is_empty() { "" } else { " " };
+                pages.put(2, &format!("{why}{between}{how}"), MID);
+            }
+            "nothing" => {
+                let text = format!(
+                    "You have finished the review{of_part} of {shown} in {tool}, without a comment."
+                );
+                // Not while nobody knows whether this is still the work.
+                let is_now = one["has_moved"] == false;
+                let can_approve = part.is_empty() && is_now && entry.offers("yes");
+                let ask = match (&reading, can_approve) {
+                    (Reading::Open(..), true) if entry.asks() => " Take the recommendations? y",
+                    (Reading::Open(..), true) => " Approve it? y",
+                    _ => "",
+                };
+                pages.put(2, &format!("{text}{ask}"), Style::bold(INK));
+                if has_moved {
+                    pages.warn(2, &format!("{older} {}", open("opens it anew.")));
+                }
+            }
+            _ => {
+                let why = text_of(one, "why").trim_end_matches('.');
+                let text = format!(
+                    "The review{of_part} in {tool} has ended without a result: {why}. {}",
+                    open("opens it again.")
+                );
+                pages.warn(2, &text);
+            }
+        }
+    }
+}
+
 /// What an answer says, whoever it is for
 fn in_short(given: &Value) -> String {
     let text = text_of(given, "text");
     match (text_of(given, "answer"), number(given, "option")) {
         ("option", Some(n)) => format!("{n}  {text}"),
-        ("text", _) => text.into(),
+        ("text", _) if given["review"].is_string() => {
+            let between = if text.is_empty() { "" } else { "\n" };
+            format!("{text}{between}With {}", text_of(given, "review"))
+        }
+        ("text" | "ask", _) => text.into(),
+        (answer, _) if given["review"].is_string() => {
+            let between = if text.is_empty() { "" } else { ": " };
+            format!("{answer}, with {}{between}{text}", text_of(given, "review"))
+        }
         (answer, _) if text.is_empty() => answer.into(),
         (answer, _) => format!("{answer}: {text}"),
+    }
+}
+
+/// What the worker was asked at this gate, the latest first. It speaks for itself here, as in a card that it has written.
+fn put_talk(pages: &mut Pages, value: &Value, now: i64) {
+    let question = &value["question"];
+    let said = list(value, "talk").iter().rev();
+    // The worker can still change what it says on this errand.
+    let is_over =
+        |said: &&Value| !question["errand"].is_string() || said["errand"] != question["errand"];
+    let said: Vec<&Value> = said.filter(is_over).collect();
+    if !question.is_object() && said.is_empty() {
+        return;
+    }
+    pages.heading("YOU ASKED");
+    let mut is_first = true;
+    let mut ask = |pages: &mut Pages, text: &str| {
+        if !is_first {
+            pages.rows.push(Vec::new());
+        }
+        is_first = false;
+        pages.put(2, text, INK);
+    };
+    if question.is_object() {
+        ask(pages, text_of(question, "text"));
+        let lasts = number(question, "since").map_or("a moment".into(), |since| ago(now - since));
+        let why = text_of(question, "why");
+        match (text_of(question, "state"), text_of(question, "start")) {
+            ("failed", _) => pages.warn(2, &format!("No answer: {why}")),
+            ("asked", "") => pages.put(
+                2,
+                &format!("{lasts} ago. Its worker gets it as soon as it is free and there is room for an errand."),
+                MID,
+            ),
+            ("asked", start) => pages.warn(
+                2,
+                &format!("{lasts} ago, but no daemon is running. Start one: {start}"),
+            ),
+            ("starting", _) => pages.put(2, "A new worker is starting to answer it.", MID),
+            _ => pages.put(
+                2,
+                &format!("Its worker has been answering it for {lasts}."),
+                MID,
+            ),
+        }
+    }
+    for said in said {
+        ask(pages, text_of(said, "question"));
+        let lasts = ago(now - number(said, "answered_at").unwrap_or(now));
+        pages.put(2, &format!("Its worker said {lasts} ago:"), MID);
+        pages.put(4, text_of(said, "answer"), INK);
     }
 }
 
 /// A yes or no at this gate that pefleet has not applied
 fn put_refused(pages: &mut Pages, refused: &Value, now: i64) {
     let given = &refused["given"];
-    pages.part("THIS ANSWER DID NOT COUNT", &in_short(given), INK);
+    let title = match text_of(given, "answer") {
+        "ask" => "THIS QUESTION WAS NOT ASKED",
+        _ => "THIS ANSWER DID NOT COUNT",
+    };
+    pages.part(title, &in_short(given), INK);
     let at = ago(now - number(given, "at").unwrap_or(now));
     pages.warn(2, &format!("{at} ago: {}", text_of(refused, "why")));
 }
@@ -419,7 +631,11 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     let answered = &entry.value["answered"];
     let given = &answered["given"];
     let before = |value: &Value| ago(now - value.as_i64().unwrap_or(now));
-    pages.part("YOUR ANSWER", &in_short(given), INK);
+    let title = match text_of(given, "answer") {
+        "ask" => "YOUR QUESTION FOR ITS WORKER",
+        _ => "YOUR ANSWER",
+    };
+    pages.part(title, &in_short(given), INK);
     let at = before(&given["at"]);
     let from = text_of(&entry.value["card"], "from");
     let can_take_back = matches!(reading, Reading::Open(..)) && entry.offers("back");
@@ -468,6 +684,8 @@ fn put_answer(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
         false => pages.put(2, &state, MID),
     }
     let is_own = match reading {
+        // That was in the review tool of this person.
+        Reading::Open(..) if given["tool"].is_string() => true,
         Reading::Open(own, _) => own.contains(given),
         // There is nothing to compare it with.
         _ => true,
@@ -618,6 +836,7 @@ fn where_it_is(entry: &Entry, now: i64) -> String {
         "park" => lasts("parked"),
         "ready" => format!("{}, meets its conditions by now", lasts("parked")),
         "dialog" => lasts("at a dialog"),
+        "watch" if needs["broken"] == true => "a watcher could not do its work".into(),
         "watch" => "a watcher has found something".into(),
         _ => "a check does not end".into(),
     };

@@ -308,6 +308,44 @@ fn done_during_a_check_stands() {
     }
 }
 
+/// Bring the goal `a`, which works in the directory `sub`, to a gate that `slow` watches.
+fn watched_by_slow(s: &Scene) {
+    fs::create_dir(s.stage.dir.join("sub")).unwrap();
+    s.slow_check("exit 1");
+    let gate = json!({"name": "look", "type": "gate", "watch": ["slow"]});
+    s.add(
+        "a",
+        &json!([{"name": "impl", "prompt": "I"}, gate]),
+        "--cwd sub",
+    );
+    s.run("tick");
+}
+
+#[test]
+fn done_while_a_watcher_runs_leaves_nothing_for_the_person() {
+    story(|s| {
+        watched_by_slow(s);
+        s.during_check("tick", || s.run("done a")).unwrap();
+        assert_eq!(s.status("a"), "done");
+        assert!(s.goal("a")["watching"].is_null(), "{}", s.log());
+        assert!(!s.log().contains("WATCH a"), "{}", s.log());
+    });
+}
+
+/// Nobody can do anything about the answer any more.
+#[test]
+fn the_directory_of_a_done_goal_goes_while_a_watcher_runs() {
+    story(|s| {
+        watched_by_slow(s);
+        s.during_check("tick", || s.run("done a")).unwrap();
+        s.age("a", "watched_at", 1000);
+        let remove = || fs::remove_dir(s.stage.dir.join("sub")).unwrap();
+        s.during_check("tick", remove).unwrap();
+        assert!(s.goal("a")["watching"].is_null(), "{}", s.log());
+        assert!(!s.log().contains("WATCH a"), "{}", s.log());
+    });
+}
+
 #[test]
 fn reset_during_a_check_starts_over() {
     story(|s| {

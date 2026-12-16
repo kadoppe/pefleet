@@ -608,6 +608,19 @@ pub fn remove_goal_state(settings: &Settings, id: &str) {
     }
 }
 
+/// Where the reviews of a goal are written down that a person has opened
+pub fn reviews_path(settings: &Settings, id: &str) -> Result<PathBuf, String> {
+    goal_state_path(settings, id)?;
+    Ok(settings.home.join("reviews").join(id))
+}
+
+/// Not together with the files of the goal, which belong to its worker. A review that is still open ends by itself.
+pub fn remove_reviews(settings: &Settings, id: &str) {
+    if let Ok(dir) = reviews_path(settings, id) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
 /// What the workers of a goal have reported. One that still runs goes on without it.
 pub fn remove_reports(settings: &Settings, id: &str) {
     if state_path(settings, id).is_some() {

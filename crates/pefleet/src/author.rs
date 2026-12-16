@@ -26,7 +26,7 @@ use crate::place::{self, logical};
 use crate::preview::{AfterCheck, AfterWatcher, Answered, Before};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::{files, stop};
+use crate::{facts, files, stop};
 
 const USAGE: &str = "usage: extension new NAME [--watch] [--python]
        extension run NAME|./FILE [--watch] [--goal ID] [--base REF] [--for-real]
@@ -242,7 +242,7 @@ fn try_out(engine: &Engine, wish: &Wish) -> Done {
     stopped()?;
     let state = content(&places.state);
 
-    let dir = extension::dir(settings, &trial.goal);
+    let dir = facts::dir(settings, &trial.goal);
     let git = settings.git();
     let repo = Repo {
         git: &git,
@@ -472,7 +472,7 @@ fn of_goal(engine: &Engine, wish: &Wish, id: &str, path: &Path) -> Result<Trial,
             "{id} has no directory to work in. It has not been started yet, or clean has removed its worktree"
         ));
     }
-    let dir = extension::dir(settings, goal);
+    let dir = facts::dir(settings, goal);
     if !dir.is_dir() {
         return told(format!("the directory of {id} is gone: {}", dir.display()));
     }

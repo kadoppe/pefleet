@@ -308,8 +308,8 @@ impl Move {
             quick_decision: to.as_ref().is_some_and(|to| to.state == State::Gate)
                 && goal.needs_quick_decision(),
             resources: match on_errand {
-                // It takes none for the card, so it has only what its gate keeps.
-                true if goal.writes_card() && !goal.keeps_at_gate() => Vec::new(),
+                // It takes none if it only reads, so it has only what its gate keeps.
+                true if goal.only_reads() && !goal.keeps_at_gate() => Vec::new(),
                 false if !goal.keeps_at_gate() => goal.needs(),
                 _ => goal.needs_after_work(),
             },

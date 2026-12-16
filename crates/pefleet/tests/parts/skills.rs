@@ -9,6 +9,7 @@ use crate::common;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 
 use common::{read, root};
 
@@ -57,9 +58,19 @@ const OMITTED: &[Omitted] = &[
         "for programs that ask a person and read the answer themselves. The skill says to leave such a card alone",
     ),
     (
+        Kind::Option,
+        &["card --answer"],
+        "for the worker that was asked something, and its request has the whole command",
+    ),
+    (
         Kind::Setting,
         &["PEFLEET_CARD_CHECK", "PEFLEET_ISSUE_CHECK"],
         "the person decides who looks at the texts. What the check finds is in what the command prints",
+    ),
+    (
+        Kind::Option,
+        &["review --base", "review --wait"],
+        "for a person at their own terminal, and for scripts",
     ),
     (
         Kind::Setting,
@@ -207,7 +218,8 @@ const OMITTED: &[Omitted] = &[
     ),
 ];
 
-/// The section of a skill that has the events. Elsewhere, words such as `done` and `opened` are commands.
+/// The section of a skill that has the events, if only to say which file is about one. Elsewhere, words such as `done`
+/// and `opened` are commands.
 const EVENTS_IN: &str = "\n## Wait without polling\n";
 
 #[test]
@@ -218,7 +230,8 @@ fn the_skills_name_what_pefleet_can_do_or_the_list_says_why_not() {
     let dir = root().join("claude-plugin/skills");
     let skills = fs::read_dir(&dir).unwrap();
     let skills: Vec<String> = skills
-        .map(|entry| read(&entry.unwrap().path().join("SKILL.md")))
+        .flat_map(|entry| texts(&entry.unwrap().path()))
+        .map(|(_, text)| text)
         .collect();
 
     let names = names(&usage, &operating, &reference);
@@ -239,6 +252,62 @@ fn the_skills_name_what_pefleet_can_do_or_the_list_says_why_not() {
         file!(),
         problems.join("\n")
     );
+}
+
+/// The skill in this directory and the files next to it that it tells an agent to read, with their names
+fn texts(skill: &Path) -> Vec<(String, String)> {
+    let names = fs::read_dir(skill).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let names = names.filter(|name| name.ends_with(".md"));
+    names
+        .map(|name| (name.clone(), read(&skill.join(name))))
+        .collect()
+}
+
+/// What may be in `SKILL.md` of `operate`, in bytes. After a compaction, Claude Code keeps the first 5,000 tokens of a
+/// skill. How many bytes a token has depends on the model and the text. For this one, it was about 3 with Opus 5.5, and
+/// plain English has more. With this limit, it still fits at 2.8, so nobody has to count tokens.
+const LONGEST_OPERATE: usize = 14_000;
+
+#[test]
+fn the_skill_operate_survives_a_compaction() {
+    let length = read(&root().join("claude-plugin/skills/operate/SKILL.md")).len();
+    assert!(
+        length <= LONGEST_OPERATE,
+        "claude-plugin/skills/operate/SKILL.md has {length} bytes, and the limit is {LONGEST_OPERATE}. After Claude Code \
+         has compacted a conversation, only the first 5,000 tokens of a skill are left, and an agent that looks after a \
+         queue is compacted several times. Do not raise the limit, but move what is needed only in some situations into \
+         a file next to the skill. \"Changing the skills\" in claude-plugin/README.md says what goes where."
+    );
+}
+
+/// An agent opens such a file only if the table of the skill says when. Without the line at the top, Claude Code asks the
+/// person before it reads one, because the plugin is outside of their project. The second slash makes the path absolute.
+#[test]
+fn the_skill_operate_says_when_to_read_each_file_next_to_it() {
+    let texts = texts(&root().join("claude-plugin/skills/operate"));
+    let (_, skill) = texts.iter().find(|(name, _)| name == "SKILL.md").unwrap();
+    assert!(skill.contains("\nallowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)\n---\n"));
+    let (_, table) = skill.split_once("\n| Read | When |\n|---|---|\n").unwrap();
+    let rows = table.lines().take_while(|line| line.starts_with('|'));
+    let mut named: Vec<_> = rows
+        .map(|row| {
+            let link = row.strip_prefix("| [").and_then(|row| row.split_once("]("));
+            let (name, rest) = link.unwrap_or_else(|| panic!("no link to a file: {row}"));
+            let when = rest
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix(") | "));
+            let says = when.is_some_and(|when| when.len() > " |".len());
+            assert!(says, "another file, or not when to read it: {row}");
+            name
+        })
+        .collect();
+    named.sort_unstable();
+    let mut there: Vec<_> = texts.iter().map(|(name, _)| name.as_str()).collect();
+    there.retain(|name| *name != "SKILL.md");
+    there.sort_unstable();
+    assert!(there.len() > 3, "only {there:?} found");
+    assert_eq!(named, there, "the table and the files differ");
 }
 
 type Names = BTreeSet<(Kind, String)>;

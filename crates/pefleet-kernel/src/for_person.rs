@@ -5,8 +5,10 @@
 //! person acts. Who has the next move at a gate is another question too, and `follow.rs` has the answer.
 
 use serde::Serialize;
+use serde_json::Value;
 
-use crate::queue::Goal;
+use crate::json::{get, items};
+use crate::queue::{Goal, Reading};
 use crate::status::{Status, Time};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -30,7 +32,8 @@ pub enum ForWhat {
     Park,
     /// Parked, but it meets its completion conditions by now
     Ready,
-    /// A watcher has found something at a goal that is done. Its note stays until it finds nothing wrong any more.
+    /// A watcher has found something at a goal that is done, or [could not do its work](Goal::watchers_only_failed). Its
+    /// note stays until it finds nothing wrong any more, or until the directory of the goal is gone.
     Watch,
     /// A check does not end, although nobody waits for its answer any more. It keeps its resources. A goal that still needs
     /// the answer is parked for that.
@@ -50,6 +53,8 @@ pub struct AtGate {
 pub enum OnErrand {
     /// It writes the card for the gate.
     Card,
+    /// It answers a question about the work.
+    Question,
     /// It can change the work.
     Repair,
 }
@@ -88,9 +93,10 @@ impl Goal {
             _ if self.has_stuck_check() => (ForWhat::Check, None),
             _ => return None,
         };
-        let errand = match self.writes_card() {
-            true => Some(OnErrand::Card),
-            false => self.has_repair().then_some(OnErrand::Repair),
+        let errand = match self.reading() {
+            Some(Reading::Card) => Some(OnErrand::Card),
+            Some(Reading::Question) => Some(OnErrand::Question),
+            None => self.has_repair().then_some(OnErrand::Repair),
         };
         Some(ForPerson {
             why,
@@ -105,13 +111,28 @@ impl Goal {
         self.watchers_with_word().next().is_some()
     }
 
-    /// The names of the watchers with something to say, as long as any looks after the goal
+    /// The names of the watchers with something to say, as long as any looks after the goal. At a gate, also what stands
+    /// for the directory that is gone, with or without watchers.
     pub fn watchers_with_word(&self) -> impl Iterator<Item = &str> {
         let found = self.get("watching").as_object();
-        let found = found.filter(|_| !self.watchers().is_empty());
+        let at_gate = matches!(self.status(), Status::Gate { .. });
+        let found = found.filter(|_| at_gate || !self.watchers().is_empty());
         found
             .into_iter()
             .flat_map(|found| found.keys())
             .map(String::as_str)
     }
+
+    /// Do all notes of watchers say that the watcher itself is broken or could not run? Then none has found anything.
+    pub fn watchers_only_failed(&self) -> bool {
+        let found = self.get("watching").as_object();
+        found.is_some_and(|found| !found.is_empty() && found.values().all(is_broken))
+    }
+}
+
+/// Is the note of a watcher about the watcher itself?
+pub(crate) fn is_broken(about: &Value) -> bool {
+    // The last one is what the note is about. With a request, something was found that an errand did not fix.
+    let told = items(get(about, "told")).last();
+    told.is_some_and(|kind| kind == "broken") && get(about, "request").is_null()
 }

@@ -323,6 +323,7 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
         &json!([
                     gate("card", json!({"card_failed": {"at": 5, "why": "gone"}})),
                     gate("fixed", json!({})),
+                    gate("asked", json!({"question_failed": {"at": 5, "why": "gone", "text": "why?"}})),
                     gate("repair", json!({"watching": {"ci": note("its errand failed: gone")}})),
                     gate("watched", json!({"status": "done", "step": 2, "workdir": workdir, "watching": {"pr": note("look")}})),
                     gate("moves", json!({"next_move": {"next": "you", "text": "look", "since": 4, "at": 5, "gate_since": 3}})),
@@ -344,6 +345,12 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
             "NEXT moved: you: look",
             "ERRAND card: failed: no card: gone",
             "ERRAND fixed: failed: gone",
+            "ERRAND fixed: failed: no answer: gone",
+            "ERRAND asked: failed: no answer: an older reason",
+            "ERRAND asked: failed: no answer: gone",
+            "REPLY fixed: its worker has answered",
+            "REPLY fixed: its worker has answered",
+            "REPLY runs: its worker has answered",
             "ERRAND repair: failed: gone",
             "WATCH fixed: ci: over",
             "WATCH watched: ci: over",
@@ -375,11 +382,14 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
         "left_out -",
         "gate card",
         "gate fixed",
+        "gate asked",
         "gate repair",
         "gate moves",
         "gate moved",
         "next moves",
         "errand_failed card",
+        "errand_failed asked",
+        "reply fixed",
         "errand_failed repair",
         "watch watched",
         "watch watched",
@@ -394,11 +404,29 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
     ];
     let told = events(&stage);
     assert_eq!(kinds(&told), expected);
-    assert_eq!(told[6].2["text"], "you: look");
-    assert_eq!(told[9].2["text"], "pr: look");
-    assert_eq!(told[10].2["text"], "pr asks again for k1");
-    assert_eq!(told[11].2["text"], "two");
+    assert_eq!(told[7].2["text"], "you: look");
+    let reply = told[10].2["text"].as_str().unwrap();
+    assert!(reply.ends_with(" ask fixed"), "{reply}");
+    assert_eq!(told[12].2["text"], "pr: look");
+    assert_eq!(told[13].2["text"], "pr asks again for k1");
+    assert_eq!(told[14].2["text"], "two");
     assert_eq!(kinds(&events(&stage)), ["timeout -"]);
+}
+
+/// No watcher says this, so it also holds for a gate that has none.
+#[test]
+fn that_a_directory_is_gone_is_told_after_a_long_gap() {
+    let gate = |id: &str, watch: Value| {
+        json!({"id": id, "prompt": "x", "status": "gate", "gate_since": 3,
+            "steps": [{"name": "look", "type": "gate", "watch": watch}],
+            "watching": {"its directory": {"note": "there is no /w"}}})
+    };
+    let stage = known(&json!([gate("a", json!(["ci"])), gate("b", json!([]))]));
+    let mut entries = dones(21);
+    entries.extend(["a", "b"].map(|id| format!("WATCH {id}: its directory: there is no /w")));
+    add_to_log(&stage, DAYS, &entries);
+    let expected = ["left_out -", "gate a", "gate b", "watch a", "watch b"];
+    assert_eq!(kinds(&events(&stage)), expected);
 }
 
 #[test]

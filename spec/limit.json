@@ -1122,7 +1122,7 @@
         {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
       ]
     },
-    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "waited": false, "answer": "fix", "message": "k\nfix it", "facts": {"worker": "idle", "screen": "nothing", "record": "none"}, "token": "new", "sender": 7},
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "waited": false, "answer": "fix", "message": "k\nfix it", "facts": {"dir": true, "worker": "idle", "screen": "nothing", "record": "none"}, "token": "new", "sender": 7},
     "change": {"a": {"set": {"errand_wait": true}}},
     "do": [{"log": "WAIT a: an errand from w/x has to wait"}]
   }

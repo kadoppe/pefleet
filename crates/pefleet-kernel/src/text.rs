@@ -8,6 +8,7 @@ pub const AFTER_LIMIT: &str = "The usage limit that stopped you should be over. 
 
 /// How entries of the log begin that `wait` compares with the queue, after their kind and their goal
 pub const NO_CARD: &str = "failed: no card: ";
+pub const NO_ANSWER: &str = "failed: no answer: ";
 pub const SHORT_OF_SPACE: &str = "little disk space is left: ";
 pub const FOLLOWER_BROKEN: &str = "the follower is broken: ";
 
@@ -66,6 +67,15 @@ pub fn visible(text: &str) -> String {
         }
     }
     shown
+}
+
+/// A path or a name as a word for the shell
+pub fn quoted(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.into();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 pub(crate) fn first_line(message: &str) -> &str {

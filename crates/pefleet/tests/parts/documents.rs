@@ -178,7 +178,10 @@ fn the_sections_that_the_skills_name_are_there() {
     let pages = pages(&files);
     let mut named = 0;
     let mut missing = Vec::new();
-    for skill in files.iter().filter(|file| file.ends_with("/SKILL.md")) {
+    // Also the files next to a skill that it tells an agent to read
+    let is_text =
+        |file: &&String| file.starts_with("claude-plugin/skills/") && file.ends_with(".md");
+    for skill in files.iter().filter(is_text) {
         let text = read(&root().join(skill));
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         for (place, only_readme) in [("README", true), ("documentation", false)] {

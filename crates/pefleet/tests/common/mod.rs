@@ -536,6 +536,28 @@ impl Stage {
         command
     }
 
+    /// The `PATH` of these tests without any pefleet, because the machine can have one installed. A directory with one is
+    /// replaced by links to everything else in it.
+    pub fn path_without_pefleet(&self) -> String {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::env::split_paths(&path).enumerate().map(|(n, dir)| {
+            if !dir.join("pefleet").exists() {
+                return dir;
+            }
+            let links = self.dir.join(format!("path-{n}"));
+            if fs::create_dir(&links).is_ok() {
+                for entry in fs::read_dir(&dir).unwrap().flatten() {
+                    if entry.file_name() != "pefleet" {
+                        symlink(entry.path(), links.join(entry.file_name())).unwrap();
+                    }
+                }
+            }
+            links
+        });
+        let path = std::env::join_paths(dirs).unwrap();
+        path.into_string().unwrap()
+    }
+
     /// The calls that a stand-in got, with the directory of the test written as DIR
     pub fn calls(&self, log: &str) -> Vec<String> {
         let dir = self.dir.to_string_lossy().into_owned();

@@ -97,7 +97,7 @@ fn play_side_by_side(
 
 #[test]
 fn invariants_hold_in_random_sequences() {
-    let seen = play_side_by_side(420, |seed, witness| {
+    let seen = play_side_by_side(600, |seed, witness| {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
@@ -135,7 +135,10 @@ fn invariants_hold_in_random_sequences() {
         "ask_person",
         "ask_card",
         "write_card",
+        "ask_worker",
+        "put_question",
         "A CARD",
+        "A REPLY",
         "OPEN",
         "MERGED",
         "a late answer",
@@ -752,18 +755,22 @@ impl Witness {
                 assert!(failed <= 1, "one new worker after the other");
             }
 
-            // 15. While its worker writes a card, a goal is at its gate and has what it would have there anyway. What was
+            // 15. While its worker writes a card or answers a question, a goal is at its gate and has what it would have there anyway. What was
             //     asked for at one stop is not there at the next.
-            if goal.writes_card() {
-                assert!(at_gate && goal.check_run().is_none(), "a card errand works");
+            if goal.only_reads() {
+                assert!(
+                    at_gate && goal.check_run().is_none(),
+                    "a reading errand works"
+                );
                 let kept = match goal.keeps_at_gate() {
                     true => goal.needs_after_work(),
                     false => Vec::new(),
                 };
                 assert_eq!(goal.holds_by_status(config.park_holds), kept);
             }
-            let wrote = before.is_some_and(|b| b.writes_card()) && !goal.has_errand();
-            if let Some(before) = before.filter(|_| wrote && at_gate) {
+            let read = before.and_then(|b| b.reading());
+            let read = read.filter(|_| at_gate && !goal.has_errand());
+            if let Some((before, read)) = before.zip(read) {
                 for key in [
                     "gate_since",
                     "reached",
@@ -771,11 +778,19 @@ impl Witness {
                     "watching",
                     "errand_wait",
                 ] {
-                    assert_eq!(before.get(key), goal.get(key), "{key} after a card");
+                    assert_eq!(before.get(key), goal.get(key), "{key} after {read:?}");
                 }
-                self.saw("A CARD");
+                self.saw(match read {
+                    Reading::Card => "A CARD",
+                    Reading::Question => "A REPLY",
+                });
             }
-            for key in ["card_wish", "card_failed"] {
+            for key in [
+                "card_wish",
+                "card_failed",
+                "question_wish",
+                "question_failed",
+            ] {
                 assert!(at_gate || goal.get(key).is_null(), "a stale {key}");
             }
 

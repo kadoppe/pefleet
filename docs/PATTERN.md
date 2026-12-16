@@ -1667,6 +1667,31 @@ not widen any permission. But the feedback of a rejection ends up in the prompt 
 anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
 feedback.
 
+### Why a review tool is started by pefleet and writes no verdict
+
+A card says what to decide, but a change is read in a tool with lines to comment on. An adapter for such a tool had to
+know goals, gates, the time of the stop, the directory for verdicts and when a commit still counts. That was most of its
+code, and a person had to find it, copy it and start it. So pefleet does that part, and the tool gets two commits and
+answers with the comments.
+
+**The tool runs as long as the review.** Two short calls, one to open it and one to ask how it is, would leave each tool to
+find a place for its state. One that runs in a terminal has none, and one with a server cannot always say afterwards how
+a review has ended.
+
+**A process of its own waits for it.** `inbox` can be closed, and the result has to arrive all the same. The daemon does
+not wait either: it would have to start programs in the name of a person, and an update of it would end their review. The
+process that waits looks every few seconds whether the goal is still at the gate, and ends the tool otherwise. A server
+that nobody ends would stay for days.
+
+**A review without comments approves nothing.** A tool can call it an approval if somebody closes it, or if other people
+can press a button there. So `inbox` asks, and the yes goes the same way as every other one.
+
+**Comments go back at once, but only if they are about the work as it is.** If it has changed during the review, if the
+review is about one part of several, or if no daemon runs, they wait, and the person sends them with their own no.
+
+Which gates offer a review follows from facts and from no key in the pipeline. People have copied pipelines, and goals
+keep their steps, so a key would be missing exactly where somebody waits. A wrong guess only shows one word too many.
+
 ### Why decisions are cards with an answer
 
 With several agents side by side, the work soon waits for the person more than for the agents. A list of what waits
@@ -1933,7 +1958,9 @@ goes back anyway, so it cancels the errand and takes effect at once. The errand'
 nothing from then on.
 
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
-until they are merged. This is also why the daemon keeps running for such a goal.
+until they are merged. This is also why the daemon keeps running for such a goal. Without its worktree, neither a watcher
+nor a repair can do anything there, so the watching ends, and what was found before needs nobody any more. At a gate, the
+person still has to decide, so they hear once that the worktree is missing.
 
 **The worker can be gone by then.** Watching needs none, only the repair does. So a watcher may look at a goal at
 a gate without its worker, and a new one starts only once there is something to do. Four things keep that in bounds:
@@ -1966,6 +1993,23 @@ and is idle. It is the same record, with the same token, declaration, nudge and 
 - Nothing asks by itself, and a failure is not tried again by itself. A card costs the tokens for reading the work, and only
   the person knows whether they need it.
 - A worker does not replace the card of somebody who has looked at its work.
+
+**A question to the worker is such an errand too.** At a gate, a remark like "do we need this at all?" used to reach the
+worker only through `reject`, whose request says that the step was rejected and what to address. Workers took the question
+for an order and began to rewrite. So whoever sends the text says what it is, with `ask` or `?`, and pefleet does not guess. The
+points above hold for a question as well, with these differences:
+
+- **The answer is no card.** A goal can have none, a new one would delete the answers, and a yes is for what the card said. So the
+  answers are in a file beside it, and neither the card nor the commit of a yes changes with them. They are not in the queue, because
+  nothing is decided by them. No later step gets them: what has to change is said with `reject` or `approve --tell`.
+- **It comes back through `pefleet card`,** because that is the one command that workers may run without asking.
+- **The question is a quotation in the request,** and no instruction. Instructions count over everything else and can allow a push.
+- **The worker does not choose for the person.** If they have to decide, it is told to say so first. Nothing checks that, so the answer
+  stands there as the word of the worker.
+- **The question goes before the card,** because somebody waits for it.
+
+Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
+it is that and no errand of its own. An errand would save one run of that step, but leave a commit at the gate that fewer checks have seen.
 
 ### Who has the next move
 
@@ -2286,8 +2330,6 @@ review.
 pefleet implements what is needed to carry goals through their steps and hand them to a person at
 gates. It does not do the following.
 
-- **Adapters for real review tools.** The directory for verdicts exists, but no adapter reads the
-  results of a real tool. There is only an example for a fictional one.
 - **Updating goals that started early.** A goal that started when another one reached a step does
   not take in the later results of that other goal. It is not told when the other goal is rejected
   either. A person has to bring the changes in and tell the worker.

@@ -21,7 +21,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true}},
     "refuse": {"kind": "need", "fact": "worker"}
   },
   {
@@ -47,7 +47,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "change": {"a": {"set": {"watched_at": 10000}}},
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
   },
@@ -74,7 +74,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "do": []
   },
   {
@@ -101,7 +101,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "change": {"a": {"set": {"watched_at": 10000}, "unset": ["errand_wait"]}},
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
   },
@@ -127,7 +127,7 @@
         {"id": "b", "prompt": "do b", "status": "running"}
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "change": {"a": {"set": {"watched_at": 10000}, "unset": ["errand_wait"]}},
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
   },
@@ -156,7 +156,7 @@
         {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "do": []
   },
   {
@@ -181,7 +181,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "blocked"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "blocked"}},
     "do": []
   },
   {
@@ -206,7 +206,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "no_answer"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "no_answer"}},
     "do": []
   },
   {
@@ -231,7 +231,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "working", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "working", "record": "none"}},
     "do": []
   },
   {
@@ -251,7 +251,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "working", "record": {"path": "/t", "last": 9000}}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "working", "record": {"path": "/t", "last": 9000}}},
     "change": {"a": {"set": {"watched_at": 10000}}},
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
   },
@@ -280,7 +280,7 @@
     "event": {
       "type": "look",
       "goal": "a",
-      "facts": {"worker": "idle", "record": {"path": "/t", "last": 9990, "agents": true}}
+      "facts": {"dir": true, "worker": "idle", "record": {"path": "/t", "last": 9990, "agents": true}}
     },
     "do": []
   },
@@ -302,7 +302,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "change": {"a": {"set": {"watched_at": 10000}}},
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
   },
@@ -323,7 +323,7 @@
         }
       ]
     },
-    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
     "do": []
   },
   {
@@ -357,7 +357,7 @@
       "waited": false,
       "answer": "fine",
       "message": "",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -394,7 +394,7 @@
       "waited": false,
       "answer": "later",
       "message": "",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -437,7 +437,7 @@
       "waited": false,
       "answer": "fix",
       "message": " key 1 \n\nfix this\nand that",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -497,7 +497,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\n \n",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -549,7 +549,7 @@
       "waited": false,
       "answer": "fix",
       "message": "  \nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -602,7 +602,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\n\nThe build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more\nFix it.",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -652,7 +652,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -693,7 +693,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77,
       "body_error": "cannot read rules"
@@ -757,7 +757,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -793,7 +793,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -851,7 +851,7 @@
       "waited": true,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -887,7 +887,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -924,7 +924,7 @@
       "waited": false,
       "answer": "fix",
       "message": "key 1\nfix this",
-      "facts": {"worker": "blocked"},
+      "facts": {"dir": true, "worker": "blocked"},
       "token": "t2",
       "sender": 77
     },
@@ -965,7 +965,7 @@
       "waited": false,
       "answer": "person",
       "message": "look\nhere",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -1007,7 +1007,7 @@
       "waited": false,
       "answer": "person",
       "message": "now this",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
     },
@@ -1042,7 +1042,7 @@
       "waited": false,
       "answer": "fix",
       "message": "k\nx",
-      "facts": {"worker": "idle", "record": "none"},
+      "facts": {"dir": true, "worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77,
       "seen": ["gate", "t1", 1, null, "/w", false]
@@ -1791,5 +1791,209 @@
       {"log": "ERRAND a: failed: the worker is gone (pf-a)"},
       {"notify": {"title": "pefleet: an errand of a failed", "body": "the worker is gone (pf-a)"}}
     ]
+  },
+  {
+    "name": "a look begins with the directory of the goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {}},
+    "refuse": {"kind": "need", "fact": "dir"}
+  },
+  {
+    "name": "the worktree of a goal at a gate is gone: the person hears what they can do",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "worktree": "/w t", "repo": "/r", "branch": "pefleet/a",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
+    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w t is gone. If the work is over, mark the goal as done. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"}}}}},
+    "do": [
+      {"log": "WATCH a: its directory: /w t is gone. If the work is over, mark the goal as done. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w t is gone. If the work is over, mark the goal as done. Otherwise put it back: git -C /r worktree add -f '/w t' pefleet/a"}}
+    ]
+  },
+  {
+    "name": "the person hears of it once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watching": {"its directory": {"note": "n"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
+    "do": []
+  },
+  {
+    "name": "also at a gate without watchers",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
+    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}}}},
+    "do": [
+      {"log": "WATCH a: its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}
+    ]
+  },
+  {
+    "name": "a gate without watchers needs no more than that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true}},
+    "do": []
+  },
+  {
+    "name": "the directory is back, and the watchers go on",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watching": {"its directory": {"note": "n"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": true, "worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000, "watching": {}}}},
+    "do": [
+      {"log": "INFO a: its directory is back"},
+      {"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}
+    ]
+  },
+  {
+    "name": "the directory of a done goal is gone: what watchers have said goes too, and nobody asks for its worker",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "done", "step": 1, "workdir": "/w", "token": "t1", "done_at": 2000, "watching": {"w/x": {"note": "it is broken", "told": ["broken"]}}, "errand_wait": true,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
+    "change": {"a": {"unset": ["watching", "errand_wait"]}},
+    "do": [{"log": "INFO a: not watched any more, because its directory is gone"}]
+  },
+  {
+    "name": "the next look at such a goal says nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "done", "step": 1, "workdir": "/w", "token": "t1", "done_at": 2000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"dir": false}},
+    "do": []
+  },
+  {
+    "name": "the directory of a done goal goes while a watcher runs: its answer is for nobody",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "done", "step": 1, "workdir": "/w", "token": "t1", "done_at": 2000, "watched_at": 9990,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "broken", "message": "it is broken", "facts": {"dir": false}, "token": "t2", "sender": 7},
+    "do": []
+  },
+  {
+    "name": "the directory goes at a gate while a watcher runs: this is what the person hears",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watched_at": 9990,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "broken", "message": "it is broken", "facts": {"dir": false}, "token": "t2", "sender": 7},
+    "change": {"a": {"set": {"watching": {"its directory": {"note": "/w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}}}},
+    "do": [
+      {"log": "WATCH a: its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "its directory: /w is gone. If the work is over, mark the goal as done. Otherwise put it back"}}
+    ]
+  },
+  {
+    "name": "the last word in told is what the note is about",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watched_at": 9990, "watching": {"w/y": {"note": "n", "told": ["broken", "person"]}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x", "w/y"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 1, "name": "w/y", "answer": "broken", "message": "no", "facts": {"dir": true}, "token": "t2", "sender": 7},
+    "change": {"a": {"set": {"watching": {"w/y": {"note": "no ", "told": ["person", "broken"]}}}}},
+    "do": []
+  },
+  {
+    "name": "a watcher that was broken finds the same again: the note says what it has found",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watched_at": 9990,
+          "watching": {"w/x": {"note": "no ", "told": ["broken"]}}, "errands": [{"key": "k", "result": "done", "told": true}],
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "fix", "message": "k\nfix it", "facts": {"dir": true}, "token": "t2", "sender": 7},
+    "change": {"a": {"set": {"watching": {"w/x": {"note": "an errand did not fix this: fix it", "told": ["broken"], "request": "fix it"}}}}},
+    "do": []
+  },
+  {
+    "name": "and if it is broken again, nothing of that is left",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "workdir": "/w", "token": "t1", "gate_since": 1000, "watched_at": 9990,
+          "watching": {"w/x": {"note": "an errand did not fix this: fix it", "told": ["broken"], "request": "fix it"}}, "errands": [{"key": "k", "result": "done", "told": true}],
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        }
+      ]
+    },
+    "event": {"type": "watch_answered", "goal": "a", "index": 0, "name": "w/x", "answer": "broken", "message": "no", "facts": {"dir": true}, "token": "t2", "sender": 7},
+    "change": {"a": {"set": {"watching": {"w/x": {"note": "no ", "told": ["broken"]}}}}},
+    "do": []
   }
 ]

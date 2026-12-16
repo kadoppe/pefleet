@@ -1,0 +1,22 @@
+# A parked goal
+
+`pefleet list` has the reason. Look also at the worker's files and at what its terminal shows, then choose:
+
+| What you find | What to do |
+|---|---|
+| A dialog, a login or a missing permission | Tell the person where it is. Never answer it. Afterwards `continue` |
+| A question that the goal's text or an earlier decision answers | `continue` with the answer. Tell the person |
+| Any other question | Ask the person, with a recommendation |
+| A check wants a person to decide, or the work differs from what was approved, **also if `list` says that it meets its conditions** | Show the person the difference, and wait for their yes. Only then `accept`, or `approve` if the goal is back at its gate by then. It counts as their decision, and can move their branch |
+| A check was broken or got no answer, for example from GitHub | The work may be fine, so do not send the worker back. Find the cause. When it is gone, `accept` runs the checks again |
+| The worker is still busy, or got the last request after all | Leave it. `wait` reports `ready` when it has finished |
+| It is finished after all, and was parked only because of a timeout, a stall or the like | Look at the result, then `accept` |
+| The request was too long, or its size is named as a possible cause | Shorten what makes it long, and keep that part in a file that the text names. If that is the prompt of the goal, its feedback or your own text for `continue`, only an edit of `queue.json` helps, so ask the person. Then `continue`. If the goal has no `instructions` in `queue.json`, your version of pefleet does not keep your text, so give it again |
+| It declared completion, but has not said whether it asks a person something | Look in its result for what it has "asked the person": a card about the park replaces the one with its questions. If nothing is open, `pefleet card --goal ID --nothing-open`, if `pefleet help` lists it, and then `accept`. If something is open, or you cannot tell, `continue` with the request to say it |
+| It stopped halfway, or on the wrong track within the step | `continue` with what to do differently |
+| The mistake was made in an earlier step | `reject --to` that step, with what is wrong and what right looks like. Without `--to` it goes back one work step |
+
+- If it is parked for the same reason again, do not try the same again. Find the cause, or ask.
+- `done` skips every check and all steps that are left. `pefleet reset` begins from the first step. Both only if the person wants that.
+
+"Dealing with a parked goal" in the documentation has the details.

@@ -1462,3 +1462,111 @@ fn rm_names_an_agent_whose_place_is_unknown() {
         assert_eq!(s.asked_to_close(), 0);
     });
 }
+
+/// Bring the goal `a`, with a worktree of its own, to a gate that `ci` watches.
+fn watched_at_its_gate(s: &mut Scene) {
+    s.repository();
+    s.set("PEFLEET_WATCH_SECS", "0");
+    s.extension("ci", "echo 'the build needs you'; exit 20\n");
+    s.steps(&json!([
+        {"name": "impl", "prompt": "IMPL"},
+        {"name": "review", "type": "gate", "watch": ["ci"]}
+    ]));
+    s.run("add a A --steps-file steps.json");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate", "{}", s.log());
+}
+
+#[test]
+fn a_done_goal_without_its_worktree_is_not_watched_and_needs_nobody() {
+    play_on_one_terminal(|s| {
+        watched_at_its_gate(s);
+        s.run("done a");
+        s.run("tick");
+        assert!(s.run("list").contains("ci: the build needs you"));
+        assert!(s.run("inbox").contains("a watcher has found something"));
+        s.extension("ci", "exit 1\n");
+        s.run("tick");
+        let shown = s.run("inbox");
+        assert!(shown.contains("a watcher could not do its work"), "{shown}");
+        assert!(!shown.contains("has found something"), "{shown}");
+        let notices = s.notices();
+
+        s.git(&format!(
+            "worktree remove --force '{}'",
+            s.worktree("a").display()
+        ));
+        // Also without a round
+        assert!(s.run("inbox").contains("nothing needs you"));
+        let table = s.run("list");
+        assert!(!table.contains("it is broken"), "{table}");
+        assert!(
+            table.contains("not watched, because its directory is gone"),
+            "{table}"
+        );
+
+        s.run("tick");
+        s.run("tick");
+        assert!(s.goal("a")["watching"].is_null(), "{}", s.goal("a"));
+        assert_eq!(s.notices(), notices, "{}", s.log());
+        // Its worker is still there, and nothing is left to do for it.
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        assert_eq!(s.daemon().ends(), Some(0), "{}", s.log());
+    });
+}
+
+#[test]
+fn a_person_hears_once_that_the_worktree_of_a_goal_at_a_gate_is_gone() {
+    play_on_one_terminal(|s| {
+        watched_at_its_gate(s);
+        s.extension("ci", "exit 0\n");
+        s.run("tick");
+        let notices = s.notices();
+        // Not with git, which lists it still
+        fs::remove_dir_all(s.worktree("a")).unwrap();
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.notices(), notices + 1, "{}", s.log());
+        let table = s.run("list");
+        assert!(
+            table.contains(
+                "is gone. If the work is over, mark the goal as done. Otherwise put it back: "
+            ),
+            "{table}"
+        );
+        assert!(!s.log().contains("it is broken"), "{}", s.log());
+
+        // What the person is told to do works.
+        let note = s.goal("a")["watching"]["its directory"]["note"].clone();
+        let command = note
+            .as_str()
+            .unwrap()
+            .split("put it back: git ")
+            .nth(1)
+            .unwrap();
+        s.git(command);
+        s.run("tick");
+        assert!(s.worktree("a").is_dir());
+        assert!(s.goal("a")["watching"]["its directory"].is_null());
+        assert_eq!(s.notices(), notices + 1, "{}", s.log());
+    });
+}
+
+#[test]
+fn a_gate_without_watchers_also_shows_that_the_worktree_is_gone() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([{"name": "impl", "prompt": "IMPL"}, {"name": "review", "type": "gate"}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        fs::remove_dir_all(s.worktree("a")).unwrap();
+        s.run("tick");
+        for view in ["list", "inbox", "state"] {
+            let shown = s.run(view);
+            assert!(shown.contains("its directory: "), "{view}: {shown}");
+        }
+    });
+}

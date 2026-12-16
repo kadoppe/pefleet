@@ -13,16 +13,19 @@ use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::{Goal, Queue, Status};
 
 use crate::drivers::git::Repo;
-use crate::drivers::{Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec};
+use crate::drivers::program::Program;
+use crate::drivers::{
+    Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec, with_version,
+};
 use crate::engine::{Engine, Failure, say};
 use crate::options::Done;
 use crate::place::{self, logical};
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::settings::Settings;
+use crate::settings::{ByName, Settings};
 use crate::{
     allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, queue_check,
-    space, stop, tracker,
+    reviews, space, stop, tracker,
 };
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
@@ -208,6 +211,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     look_at_issue_check(engine, probe, &mut report);
     look_at_follower(engine, probe, queue.as_ref(), &mut report);
     look_at_card_check(engine, probe, &mut report);
+    look_at_review_tool(engine, probe, &mut report);
 
     // If goals use the terminal too, its own trouble has been said.
     let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
@@ -220,6 +224,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     report
         .about
         .push(format!("State: {}", settings.home.display()));
+    report.about.extend(other_by_name(settings, probe));
     if let Some(sandbox) = settings.sandbox() {
         report.about.push(format!(
             "This is the sandbox {}. Notifications go into {}",
@@ -235,6 +240,24 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         ),
     });
     report
+}
+
+/// What workers would reach if a request called `pefleet` by its name, unless that is this one. Nothing has to be
+/// repaired, because requests name the path then.
+fn other_by_name(settings: &Settings, probe: &Probe) -> Option<String> {
+    let found = match settings.by_name() {
+        ByName::This => return None,
+        ByName::Nothing => "no pefleet is in the PATH".into(),
+        ByName::Another(path) => {
+            let program = Program::new(&path);
+            let version = with_version("pefleet", &program, &["--version"], probe);
+            format!("another {version} is in the PATH, {}", path.display())
+        }
+    };
+    let (own, path) = (env!("CARGO_PKG_VERSION"), settings.executable.display());
+    Some(format!(
+        "As far as doctor can see, {found}. So requests tell workers to call this one, {own}, by its path: {path}"
+    ))
 }
 
 /// What keeps notifications from a person, as far as that is known without showing one
@@ -634,6 +657,22 @@ fn look_at_card_check(engine: &Engine, probe: &Probe, report: &mut Report) {
         Err(why) => {
             let repair =
                 "set PEFLEET_CARD_CHECK to an extension that can run, or leave it empty".into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
+    }
+}
+
+/// The tool in which the person reviews goals, if there is one. No goal stops without it.
+fn look_at_review_tool(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    if settings.review_tool().is_empty() {
+        return;
+    }
+    match reviews::tool(settings) {
+        Ok(tool) => look_at_needs(settings, probe, &tool.path, &settings.review_tool(), report),
+        Err(why) => {
+            let repair =
+                "set PEFLEET_REVIEW_TOOL to an extension that can run, or leave it empty".into();
             report.add(Scope::Later, Obstacle { why, repair });
         }
     }

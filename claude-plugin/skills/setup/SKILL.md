@@ -37,6 +37,7 @@ Run `pefleet doctor`. It changes nothing, and works without a queue. Look also f
 ## 2. The machine
 
 - Pass on what `doctor` says would stop a goal, with its repairs. A login and the question about trust are for the person.
+- If `doctor` says that another pefleet is in the `PATH`, tell the person. Workers reach the right one, but a command that you or the person types can reach the other, so propose to update or remove that one.
 - **The terminal in which the workers run.** If none is set yet, ask `doctor` about each one: `PEFLEET_BACKEND=herdr pefleet doctor`, and the same with `rex`, `tmux` and `orca`, each in a call of its own and not in a loop, which Claude Code may refuse. Propose one that is there, first the one that the person is using. It goes into `STATE/pefleet.conf` as `PEFLEET_BACKEND`.
 - **If there is none,** say that the workers need one, so that the person can watch them and answer them. If they have no preference, suggest tmux: the package manager has it, and pefleet can then be started from any terminal. Give the command. "Requirements" in the documentation has the versions, and the others. Install it only after a yes. The rest of the setup does not have to wait for it.
 
