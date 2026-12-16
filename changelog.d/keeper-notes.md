@@ -1,0 +1,3 @@
+### Added
+
+- A place for what only the agent that looks after your queue has to know, such as what you have decided before: `orchestrator.md` in `.pefleet`. The skills `operate` and `add-goals` read it, `operate` also again after the conversation was compacted. `pefleet check` and `pefleet wait` say where it is. No worker gets it, and it gives the agent no permission. Keep it short, and if you have a file with this name already, look whether it fits. See [Notes for the agent that looks after the queue](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#notes-for-the-agent-that-looks-after-the-queue).

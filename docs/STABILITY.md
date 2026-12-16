@@ -76,6 +76,7 @@ These can still change. They get the promise once they have proved themselves.
 - [Comments on your pull requests](OPERATING.md#comments-on-your-pull-requests): `github/comments`, `github/answers` and their helpers `github/open-comments`, `github/covers` and `github/proposal`, what they print and post, the files that they keep, and the settings that begin with `PEFLEET_GITHUB_COMMENT`, also their names
 - The [output below](#output-that-can-still-change)
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain
+- The [notes for the agent](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue) that looks after the queue: the name of the file, and who reads it
 - The setting [`PEFLEET_GITHUB_RETRY_SECS`](EXTENSIONS.md#shipped-watchers), also its name
 - All other commands and options
 
@@ -111,6 +112,7 @@ One point for each command, with a line for each key or event, in alphabetical o
 - `wait --json`
   - the event `answer`
   - the event `closed`
+  - the event `left_out`
   - the event `next`
   - the event `opened`
   - the event `reply`

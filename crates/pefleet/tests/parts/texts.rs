@@ -2045,6 +2045,39 @@ fn words_of_a_person_never_come_first() {
     }
 }
 
+/// Also if the request for the step is not one of pefleet. A step that says itself what to use otherwise has to count.
+#[test]
+fn every_request_says_what_to_do_if_something_is_not_there() {
+    const MISSING: &str = "\n- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ";
+    let scene = Scene::new();
+    let errand = |kind: &str| {
+        let errand = json!({"key": "k", "kind": kind, "watcher": "w"});
+        scene.goal(json!({"step": 3, "status": "gate", "errand": errand}))
+    };
+    let bare = json!({"id": "a", "prompt": "Do it", "token": TOKEN});
+    let step = || scene.goal(json!({"step": 1}));
+    for (goal, what) in [
+        (bare, What::Step),
+        (step(), What::Step),
+        (step(), What::ResumedStep),
+        (step(), What::CarryOn),
+        (step(), What::DeclareAgain),
+        (step(), What::Fix),
+        (errand("watch"), What::Errand),
+        (errand("card"), What::Errand),
+    ] {
+        let parts = scene.parts(&goal, what, "Go on").unwrap();
+        let last = parts.last().unwrap();
+        assert_eq!(last.layer, Layer::GroundRules);
+        assert_eq!(
+            last.text.matches(MISSING).count(),
+            1,
+            "{what:?}: {}",
+            last.text
+        );
+    }
+}
+
 /// Only the words of a person can lift the rule, and only if this request has them.
 #[test]
 fn only_additional_instructions_can_allow_a_push() {

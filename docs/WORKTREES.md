@@ -87,7 +87,7 @@ The goal leaves the queue also if something stays, and the exit code is `0` then
 
 ### Copying untracked files
 
-A new worktree contains only the files git tracks. Local settings and installed packages are missing. Nothing else is copied by default.
+A new worktree contains only the files git tracks. Local settings and installed packages are missing, and so is a skill or a script that git ignores. Nothing else is copied by default. If a request or a rule names such a file, commit it or have it copied as described here. Otherwise the worker does not find it, and [asks you or goes on without it](PIPELINES.md#what-a-worker-reads). Both help only new worktrees. If a goal has stopped because a file is missing, copy that into its worktree by hand, and use `pefleet continue`.
 
 **For everybody:** a file `.worktreeinclude` at the top of the repository names ignored files for each new worktree. It has the syntax of `.gitignore`. [Claude Code](https://code.claude.com/docs/en/worktrees#copy-gitignored-files-into-worktrees) and other tools read the same file.
 

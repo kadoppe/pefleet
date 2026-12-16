@@ -17,6 +17,8 @@ use crate::settings::{Settings, Setup};
 use crate::store;
 
 pub const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
+/// What the person has written for the session that looks after the queue, and for no worker
+pub const NOTES: &str = "orchestrator.md";
 
 /// Where the files are that come with pefleet: next to the executable, after links. A build has none of
 /// them there. For that, it is the nearest directory above that has all three, so that some other
@@ -177,6 +179,12 @@ pub fn rules(settings: &Settings, step: &str) -> Result<[Vec<PathBuf>; 2], Strin
         of(settings.project.dir.as_deref()),
         of(Some(&settings.home)),
     ])
+}
+
+/// The notes for whoever looks after the queue, if there are any. pefleet only says where they are, and the skills say who
+/// reads them. A project cannot bring any: that session may approve and push, and takes them for the person's own words.
+pub fn notes(settings: &Settings) -> Option<PathBuf> {
+    Some(settings.home.join(NOTES)).filter(|path| path.is_file())
 }
 
 /// What the user has in the place of something of the project, or in addition to it, one line each

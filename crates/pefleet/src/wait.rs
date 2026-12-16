@@ -10,11 +10,14 @@
 //! Answers of the person to cards are not in the log. They are looked up in the cards themselves, where each one knows
 //! whether an agent has taken it. This never prints what an answer says: only `card --take` does, and uses it up.
 //!
+//! If nobody has called this for long, most of what is in the log since then is over. The queue says then what still
+//! matters, as at the first call, and of the log only that is told which the queue does not have.
+//!
 //! It changes neither the queue nor the log, and does not take the lock of the queue. Its own file says how far it has
 //! read. While it waits, it holds another file, so that a command can tell an agent that nobody does: after its context
 //! was compacted, an agent may not know that it has to call this again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -22,14 +25,19 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Card;
-use pefleet_kernel::text::{AT_DIALOG, QUICK_DECISION, fmt_secs, one_line};
-use pefleet_kernel::{ForWhat, Goal, Queue, Status, Time};
+use pefleet_kernel::follow::Next;
+use pefleet_kernel::text::{
+    AT_DIALOG, FOLLOWER_BROKEN, NO_ANSWER, NO_CARD, QUICK_DECISION, SHORT_OF_SPACE, fmt_secs,
+    one_line,
+};
+use pefleet_kernel::{Config, ForWhat, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::cards::{self, Cards, Place};
 use crate::daemon;
 use crate::drivers::Harness;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
+use crate::files;
 use crate::flock;
 
 const POSITION: &str = "wait.json";
@@ -49,6 +57,10 @@ const GONE_AT_MOST: Duration = Duration::from_secs(60);
 const FOR_AUTHOR: Time = 120;
 /// After how many seconds an answer is told again that nobody has taken. Without a pause, each call would end at once.
 const TELL_AGAIN: Time = 600;
+/// Are there more events than this, and is the oldest older than this many seconds? Then nobody has called this for long,
+/// and most of it is over. Each alone would be wrong: a busy hour can have many, and a few cost nothing after a week.
+const MANY: usize = 20;
+const LONG_AGO: Time = 24 * 60 * 60;
 
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
 pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
@@ -80,26 +92,40 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         _ => Vec::new(),
     };
     if is_first {
-        let mut events = waiting(&queue, now());
-        events.extend(shortage(&queue));
-        events.extend(usage_limit(&queue, now()));
+        let mut events = as_at_first(&queue, now());
         events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
             position.save(&file)?;
             // Only now is it true. It is for whoever looks at the output, so it is not among the events.
             complain(FIRST);
+            name_notes(engine, json);
             return Ok(());
         }
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
     }
+    // What comes while this waits is told as it comes.
+    let mut may_be_late = !is_first;
     let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events: Vec<Event> = updated.take().into_iter().collect();
-        let news = position.news(log, me.as_deref())?.into_iter();
-        events.extend(news.map(|event| with_answer(engine, event)));
+        let me = me.as_deref();
+        let entries = position.news(log, me)?;
+        let news = entries.iter().filter(|entry| !entry.is_by(me));
+        let news: Vec<Event> = news.filter_map(Event::of_entry).collect();
+        if std::mem::take(&mut may_be_late) && is_late(&news, now()) {
+            // Only a look after the log knows about everything that is skipped there.
+            let queue = engine.store.read()?;
+            events.extend(position.catch_up(engine, &queue, &entries, me));
+        } else {
+            events.extend(news);
+        }
+        events = events
+            .into_iter()
+            .map(|event| with_answer(engine, event))
+            .collect();
         events.extend(answers(&mut position));
         let daemon = daemon::running(home).is_some();
         if daemon {
@@ -123,7 +149,9 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         if !events.is_empty() {
             // In this order: if this process is stopped in between, the next one tells it again.
             print(&events, json)?;
-            return Ok(position.save(&file)?);
+            position.save(&file)?;
+            name_notes(engine, json);
+            return Ok(());
         }
         sleep(PAUSE);
     }
@@ -136,6 +164,22 @@ fn with_answer(engine: &Engine, mut event: Event) -> Event {
         event.text += &format!(". To read that: {read}");
     }
     event
+}
+
+/// Remind an agent of the notes of the person. It goes on working here after its context was compacted, and may have
+/// forgotten them. It is no event, because nothing has happened.
+fn name_notes(engine: &Engine, json: bool) {
+    if json || engine.asker().is_none() {
+        return;
+    }
+    // They may have come with a pull while this waited, and then they are not the person's.
+    let notes = files::notes(&engine.settings).filter(|_| engine.has_own_home());
+    if let Some(notes) = notes {
+        complain(&format!(
+            "Notes for whoever looks after this queue are in {}. If you look after it and your context was compacted since you read them, read them again.",
+            notes.display()
+        ));
+    }
 }
 
 /// That this is the first call since an update, from this version if it is known. The agent that reads it may have the
@@ -373,13 +417,10 @@ impl Position {
         events
     }
 
-    /// What is new, without what the commands of `me` have decided
-    fn news(&mut self, log: &Path, me: Option<&str>) -> Result<Vec<Event>, String> {
-        let mut events = Vec::new();
-        for Entry { at, text, asker } in entries(&self.lines(log)?) {
-            if me.is_some() && asker.as_deref() == me {
-                continue;
-            }
+    /// What is new, also what the commands of `me` have decided
+    fn news(&mut self, log: &Path, me: Option<&str>) -> Result<Vec<Entry>, String> {
+        let news = entries(&self.lines(log)?);
+        for Entry { text, .. } in news.iter().filter(|entry| !entry.is_by(me)) {
             if text.starts_with("RUN started") {
                 self.gone_since = None;
                 self.told_gone = false;
@@ -388,10 +429,116 @@ impl Position {
             if text.starts_with("RUN finished") {
                 self.told_gone = true;
             }
-            events.extend(Event::of(at, &text));
         }
-        Ok(events)
+        Ok(news)
     }
+
+    /// What still matters after a long time without a call, instead of all `entries`: what waits now, as at the first
+    /// call, and the entries about something else that may still be true. Of those that say the same, the last one counts.
+    fn catch_up(
+        &mut self,
+        engine: &Engine,
+        queue: &Queue,
+        entries: &[Entry],
+        me: Option<&str>,
+    ) -> Vec<Event> {
+        let (mut seen, mut ended) = (BTreeSet::new(), BTreeSet::new());
+        let (mut kept, mut left_out, mut since) = (Vec::new(), 0, 0);
+        for entry in entries.iter().rev() {
+            let Some(event) = Event::of_entry(entry) else {
+                continue;
+            };
+            if event.event == "done" {
+                ended.extend(event.goal.clone());
+            }
+            if entry.is_by(me) {
+                continue;
+            }
+            let has_ended = event.goal.as_ref().is_some_and(|id| ended.contains(id));
+            let matters = match event.event {
+                "run_finished" => self.told_gone,
+                // The queue knows about a usage limit.
+                "warning" if entry.text.starts_with("LIMIT ") => false,
+                _ => still_matters(&event, has_ended, queue, &engine.settings.kernel),
+            };
+            if matters && seen.insert(event.subject()) {
+                kept.push(event);
+            } else {
+                (left_out, since) = (left_out + 1, event.at);
+            }
+        }
+        // Whoever calls now may not know that there is no daemon, even if somebody was told long ago.
+        self.told_gone = kept.iter().any(|event| event.event == "run_finished");
+        kept.reverse();
+        if left_out == 0 {
+            return kept;
+        }
+        let text = format!(
+            "{left_out} events since {} are left out, because they are over or told as they are now. All of them are in {}",
+            local_time(since),
+            engine.settings.log.display()
+        );
+        let mut events = vec![Event::new("left_out", None, since, text)];
+        events.extend(as_at_first(queue, now()));
+        events.extend(kept);
+        events
+    }
+}
+
+/// Has nobody heard of these events for so long that most of them are over?
+fn is_late(news: &[Event], now: Time) -> bool {
+    news.len() > MANY && news.first().is_some_and(|first| now - first.at > LONG_AGO)
+}
+
+/// May this event still be true, without being among what waits now? The queue decides as far as it can. What it knows
+/// nothing about counts as true, because an event that is told in vain costs little. `has_ended` says whether the goal was
+/// done after it. No times are compared: those of the log are local, and the person may have travelled.
+fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config) -> bool {
+    let text = event.text.as_str();
+    // An entry about no goal that has no colon looks as if all of it were one.
+    let Some(id) = event.goal.as_ref().filter(|id| !id.contains(' ')) else {
+        return match event.event {
+            "warning" if text.starts_with(SHORT_OF_SPACE) => false,
+            "warning" if text.starts_with(FOLLOWER_BROKEN) => queue.follow_record().1.is_some(),
+            _ => true,
+        };
+    };
+    let Some(goal) = queue.goal(id) else {
+        return false;
+    };
+    match event.event {
+        // Either it is among what waits now, or it is over.
+        "gate" | "opened" | "dialog" | "ready" | "done" => false,
+        // So is this, unless the goal was parked for a check that does not end, and has gone on without it.
+        "park" => goal.has_stuck_check() && !matches!(goal.status(), Status::Park { .. }),
+        "watch" => goal.watchers_with_word().any(|name| name == watcher(text)),
+        "errand_failed" => {
+            // The entry has the reason on one line.
+            let is_now = |failure: Option<(Time, &str)>, why: &str| {
+                failure.is_some_and(|(_, now)| now.split_whitespace().eq(why.split_whitespace()))
+            };
+            if let Some(why) = text.strip_prefix(NO_CARD) {
+                is_now(goal.card_failure(), why)
+            } else if let Some(why) = text.strip_prefix(NO_ANSWER) {
+                is_now(goal.question_failure(), why)
+            } else {
+                goal.watchers_with_word().next().is_some()
+            }
+        }
+        // Whoever decides at the gate may not have read the answer.
+        "reply" => matches!(goal.status(), Status::Gate { .. }),
+        "next" => goal
+            .next_move(config)
+            .is_some_and(|now| now.next.map(Next::word) == text.split(':').next()),
+        "kept" => goal.kept().is_some(),
+        // Errors and warnings. A check that does not end keeps its resources, whatever has become of its goal.
+        _ => !has_ended || goal.has_stuck_check(),
+    }
+}
+
+/// The name at the beginning of what a watcher says
+fn watcher(text: &str) -> &str {
+    text.split([':', ' ']).next().unwrap_or_default()
 }
 
 /// A log that is not there yet is empty.
@@ -422,6 +569,13 @@ struct Entry {
     text: String,
     /// Who gave the command that led to it, if it was one and that is known
     asker: Option<String>,
+}
+
+impl Entry {
+    /// Did a command of `me` lead to it?
+    fn is_by(&self, me: Option<&str>) -> bool {
+        me.is_some() && self.asker.as_deref() == me
+    }
 }
 
 /// The entries of the log. A text with line breaks takes several lines, of which only the first one begins with the
@@ -473,6 +627,23 @@ impl Event {
             text: text.into(),
             quick: false,
         }
+    }
+
+    fn of_entry(entry: &Entry) -> Option<Event> {
+        Event::of(entry.at, &entry.text)
+    }
+
+    /// Of two events with the same, the later one says how it is now.
+    fn subject(&self) -> (&'static str, Option<String>, String) {
+        let about = match self.event {
+            "run_finished" | "next" | "kept" => "",
+            // That it asks again says nothing about what it has found before.
+            "watch" if self.text[watcher(&self.text).len()..].starts_with(':') => {
+                watcher(&self.text)
+            }
+            _ => &self.text,
+        };
+        (self.event, self.goal.clone(), about.into())
     }
 
     /// An entry of the log, if it matters here: whatever leads to a notification, and what went wrong or came to
@@ -570,6 +741,14 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
         .map_err(|error| format!("cannot print what is new: {error}"))
 }
 
+/// What the queue says to somebody who does not know the past
+fn as_at_first(queue: &Queue, now: Time) -> Vec<Event> {
+    let mut events = waiting(queue, now);
+    events.extend(shortage(queue));
+    events.extend(usage_limit(queue, now));
+    events
+}
+
 /// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first.
 fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     let event = |goal: &Goal| {
@@ -611,7 +790,7 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
 /// The same for what keeps goals from starting until a person makes room
 fn shortage(queue: &Queue) -> Option<Event> {
     let shortage = queue.shortage()?;
-    let text = format!("little disk space is left: {}", shortage.in_words());
+    let text = format!("{SHORT_OF_SPACE}{}", shortage.in_words());
     Some(Event::new("warning", None, shortage.since, text))
 }
 

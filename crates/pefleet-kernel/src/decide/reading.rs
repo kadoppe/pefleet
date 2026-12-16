@@ -9,7 +9,7 @@ use crate::event::{By, Facts, Origin, Stop};
 use crate::json::{Map, get, int};
 use crate::queue::{Reading, minutes};
 use crate::status::Status;
-use crate::text::{brief, fmt_secs};
+use crate::text::{NO_ANSWER, NO_CARD, brief, fmt_secs};
 use serde_json::{Value, json};
 
 /// What a round knows about a goal whose worker is asked for something
@@ -266,18 +266,18 @@ impl Work<'_> {
     pub(super) fn reading_failed(&mut self, id: &str, reading: Reading, why: &str) {
         let mut failed = json!({"at": self.now, "why": why});
         let (nothing, title) = match reading {
-            Reading::Card => ("no card", format!("pefleet: no card for {id}")),
+            Reading::Card => (NO_CARD, format!("pefleet: no card for {id}")),
             Reading::Question => {
                 // So that the person sees which one it was
                 failed["text"] = self.goal(id).question().into();
-                ("no answer", format!("pefleet: no answer about {id}"))
+                (NO_ANSWER, format!("pefleet: no answer about {id}"))
             }
         };
         self.update(id, |g| {
             g.del(&[reading.wish()]);
             g.set(reading.failed(), failed.clone());
         });
-        self.log(format!("ERRAND {id}: failed: {nothing}: {why}"));
+        self.log(format!("ERRAND {id}: {nothing}{why}"));
         self.notify(title, why.into());
     }
 

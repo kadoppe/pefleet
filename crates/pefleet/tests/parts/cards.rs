@@ -770,6 +770,28 @@ fn wait_tells_the_author_of_an_answer_at_once_and_others_later() {
 }
 
 #[test]
+fn wait_tells_of_an_answer_after_a_long_gap_too() {
+    let scene = Scene::new();
+    scene.run_as("me", "web", &ASK);
+    let wait = ["wait", "--timeout-min", "0"];
+    scene.run_as("me", "web", &wait);
+    let now = common::now();
+    scene.answer("text", "secret", now - 121);
+    let old = pefleet::engine::local_time(now - 3 * 86400);
+    let log = scene.dir("web/.pefleet/pefleet.log");
+    write(&log, &format!("{old} DONE b\n").repeat(21));
+    let told = scene.run_as("other", "web", &wait).out;
+    let lines: Vec<&str> = told.lines().collect();
+    assert_eq!(lines.len(), 3, "{told}");
+    for (line, part) in lines
+        .iter()
+        .zip([" left_out: 21 ", " gate a: ", " answer: ask has"])
+    {
+        assert!(line.contains(part), "{told}");
+    }
+}
+
+#[test]
 fn a_session_without_a_queue_can_wait_for_its_own_card() {
     let scene = Scene::new();
     let wait = ["wait", "--card", "ask", "--timeout-min", "0"];
@@ -960,6 +982,9 @@ fn a_card_for_somebody_else_keeps_its_name() {
             .says("web", &wait)
             .contains("nobody has answered a yet")
     );
+    // Whoever waits for a card need not look after the queue, so the notes for that are not named.
+    write(&scene.dir("web/.pefleet/orchestrator.md"), "Be short.");
+    assert_eq!(scene.run_as("me", "web", &wait).err, "");
 }
 
 #[test]
