@@ -653,5 +653,29 @@
       {"reply": "a has no theme now"},
       {"reply": "The next round starts it (use run or tick if no daemon is running)"}
     ]
+  },
+  {
+    "name": "a malformed theme makes the whole queue invalid, so it can also be taken from a done goal",
+    "now": 10000,
+    "queue": {
+      "focus": ["inbox"],
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "theme": "In\nbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "change": {"a": {"unset": ["theme"]}},
+    "do": [{"log": "CHANGE a: theme none (before: In\\nbox)"}, {"reply": "a has no theme now"}]
+  },
+  {
+    "name": "a done goal does not lose one that is fine",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "theme": "inbox"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "theme": ""},
+    "refuse": {"kind": "no", "text": "a is done"}
   }
 ]

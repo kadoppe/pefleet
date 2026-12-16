@@ -6,7 +6,7 @@ use super::{Done, Work};
 use crate::effect::Refusal;
 use crate::event::Spot;
 use crate::json::{get, items, text, unique};
-use crate::problems::CYCLE;
+use crate::problems::{CYCLE, is_theme};
 use crate::queue::{Goal, Queue};
 use crate::rules::dependency;
 use crate::status::Status;
@@ -563,12 +563,15 @@ impl Work<'_> {
     }
 }
 
-/// Is it too late for what a person wants? Only a theme, a place and the repair of `after` still mean something later.
+/// Is it too late for what a person wants? Only a theme, a place and repairs still mean something later.
 fn may_change(goal: &Goal, wish: &Wish) -> Done {
     let (id, status) = (goal.id(), goal.status_text());
+    // A malformed one makes the whole queue invalid, also that of a done goal.
+    let repairs_theme =
+        wish.theme == Some("") && goal.theme().is_some_and(|theme| !is_theme(theme));
     let only_repair = wish.after.is_empty()
         && wish.prompt.is_none()
-        && wish.theme.is_none()
+        && (wish.theme.is_none() || repairs_theme)
         && wish.place.is_none()
         && wish.steps.is_none();
     if is_done(goal) && !only_repair {

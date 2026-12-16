@@ -4,6 +4,8 @@ use super::{Done, Work};
 use crate::effect::Refusal;
 use crate::json::unique;
 use crate::rules::dependency;
+use crate::status::Status;
+use crate::text::visible;
 use crate::themes::check_names;
 
 impl Work<'_> {
@@ -87,7 +89,8 @@ impl Work<'_> {
                 let mut others = queue.goals().iter().filter(|other| other.id() != id);
                 let is_new = !others.any(|other| other.theme() == Some(theme));
                 let known = queue.themes().into_iter().filter_map(|entry| entry.theme);
-                let known: Vec<String> = known.filter(|other| other != theme).collect();
+                let known = known.filter(|other| other != theme);
+                let known: Vec<String> = known.map(|other| visible(&other)).collect();
                 if is_new && !known.is_empty() {
                     let known = known.join(", ");
                     lines.push(format!("{theme} is a new theme. The others: {known}"));
@@ -115,11 +118,14 @@ impl Work<'_> {
                 theme => g.set("theme", theme),
             });
             let or_none = |theme: &str| if theme.is_empty() { "none" } else { theme }.to_string();
-            let (new, old) = (or_none(theme), or_none(&old));
+            let (new, old) = (or_none(theme), or_none(&visible(&old)));
             self.log(format!("CHANGE {id}: theme {new} (before: {old})"));
             self.reply(format!("{id} has {} now", has(theme)));
         }
-        self.reply_theme(id);
+        // After the repair of a done one, nothing goes first any more.
+        if !matches!(self.goal(id).status(), Status::Done { .. }) {
+            self.reply_theme(id);
+        }
     }
 }
 

@@ -418,7 +418,7 @@ All times are in seconds since 1970, and durations in seconds.
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |
 | `order` | The goals that wait for their turn, the next one first. See [Who goes first](CONCEPTS.md#who-goes-first). Goals that need something that only a person can free are not in it. Those behind a worker at a dialog are, because it can go on by itself |
-| `focus` | The [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first, or `[]` |
+| `focus` | The [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first, or `[]`. It is also `[]` if the key in `queue.json` cannot be read. `pefleet check` and `list` say so then |
 | `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
 | `disk` | Why no new goal starts, if [little disk space](OPERATING.md#when-little-disk-space-is-left) is left, or `null`: `path` (on that disk), `limit` and `needed` (so many bytes have to be free before goals start again), `since` and `text`. It is what the last round has found |
 | `goals` | The goals, see below |

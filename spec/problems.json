@@ -557,9 +557,10 @@
   {
     "name": "a theme has a name like an ID",
     "queue": {
-      "goals": [{"id": "a", "theme": "inbox-2"}, {"id": "b", "theme": null}, {"id": "c", "theme": "In box"}, {"id": "d", "theme": ""}]
+      "goals": [{"id": "a", "theme": "inbox-2"}, {"id": "b", "theme": null}, {"id": "c", "theme": "In box"}, {"id": "d", "theme": ""},
+        {"id": "e", "theme": "a2345678901234567890123456789"}, {"id": "f", "theme": "a23456789012345678901234567890"}]
     },
-    "problems": ["c: malformed theme: In box", "d: malformed theme: "]
+    "problems": ["c: malformed theme: In box", "d: malformed theme: ", "f: malformed theme: a23456789012345678901234567890"]
   },
   {
     "name": "a theme that is no text",

@@ -2250,5 +2250,16 @@
       {"theme": "old", "place": null, "open": 0, "not_started": 0, "under_way": 0, "for_a_person": 0},
       {"theme": null, "place": null, "open": 1, "not_started": 1, "under_way": 0, "for_a_person": 0}
     ]
+  },
+  {
+    "name": "a goal whose check does not end is there for a person, although it counts as running",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "t1", "theme": "inbox", "steps": [{"name": "one", "prompt": "x", "checks": ["c/a"]}],
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r1", "token": "t1", "stuck": true}}
+      ]
+    },
+    "themes": [{"theme": "inbox", "place": null, "open": 1, "not_started": 0, "under_way": 0, "for_a_person": 1}]
   }
 ]

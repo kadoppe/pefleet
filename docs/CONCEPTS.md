@@ -163,6 +163,7 @@ If several goals belong together and have to come before others, give them a the
 ```text
 $ pefleet add answer-cards "..." --theme inbox
 Added answer-cards
+inbox is a new theme. The others: docs
 $ pefleet focus fixes,inbox
 In focus: fixes, inbox
 No open goal has the theme fixes

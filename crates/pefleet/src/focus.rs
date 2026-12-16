@@ -1,5 +1,6 @@
 //! `focus`: which themes go first
 
+use pefleet_kernel::text::visible;
 use pefleet_kernel::themes::ThemeGoals;
 use pefleet_kernel::{Event, Queue};
 
@@ -69,7 +70,7 @@ fn in_words(queue: &Queue) -> String {
         false => align(&rows),
     };
     let others = others.iter().filter_map(|entry| match &entry.theme {
-        Some(theme) => Some(format!("{theme} ({})", open(entry))),
+        Some(theme) => Some(format!("{} ({})", visible(theme), open(entry))),
         None if entry.open == 0 => None,
         None => Some(format!("{} without a theme", open(entry))),
     });

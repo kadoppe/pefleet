@@ -2585,5 +2585,28 @@
       },
       {"from": 201, "to": 400, "expect": {"themes": []}}
     ]
+  },
+  {
+    "name": "the theme of a goal comes from the queue if that knows a newer place than the history. Goals without a theme are last, also with the most work",
+    "steps": [{"name": "one"}, {"name": "two"}],
+    "lines": [
+      [100, "a", "start", "one", "working", {"theme": "docs"}],
+      [100, "b", "start", "one", "working"]
+    ],
+    "looks": [
+      {
+        "from": 100,
+        "to": 400,
+        "as_of": 400,
+        "goals": [
+          {"id": "a", "prompt": "x", "status": "running", "step": 1, "step_started_at": 300, "started_at": 300, "theme": "inbox"},
+          {"id": "b", "prompt": "x", "status": "running", "started_at": 100}
+        ],
+        "expect": {"unknown_secs": 200, "themes": [
+          {"theme": "inbox", "goals": 1, "done": 0, "working_secs": 100, "waited_secs": 0, "person_secs": 0},
+          {"theme": null, "goals": 1, "done": 0, "working_secs": 300, "waited_secs": 0, "person_secs": 0}
+        ]}
+      }
+    ]
   }
 ]
