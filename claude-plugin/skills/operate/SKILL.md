@@ -189,7 +189,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 | The worker is still busy, or got the last request after all | Leave it. `wait` reports `ready` when it has finished |
 | It is finished after all, and was parked only because of a timeout, a stall or the like | Look at the result, then `accept` |
 | The request was too long, or its size is named as a possible cause | Shorten what makes it long, and keep that part in a file that the text names. If that is the prompt of the goal, its feedback or your own text for `continue`, only an edit of `queue.json` helps, so ask the person. Then `continue`. If the goal has no `instructions` in `queue.json`, your version of pefleet does not keep your text, so give it again |
-| It declared completion, but has not said whether it asks a person something | If its result leaves nothing open, `pefleet card --goal ID --nothing-open`, if `pefleet help` lists it, and then `accept`. If something is open, or you cannot tell, `continue` with the request to say it |
+| It declared completion, but has not said whether it asks a person something | Look in its result for what it has "asked the person": a card about the park replaces the one with its questions. If nothing is open, `pefleet card --goal ID --nothing-open`, if `pefleet help` lists it, and then `accept`. If something is open, or you cannot tell, `continue` with the request to say it |
 | It stopped halfway, or on the wrong track within the step | `continue` with what to do differently |
 | The mistake was made in an earlier step | `reject --to` that step, with what is wrong and what right looks like. Without `--to` it goes back one work step |
 

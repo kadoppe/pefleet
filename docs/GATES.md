@@ -54,6 +54,7 @@ A design can leave something open that only you can decide. A gate with `only_if
 
 - **The request says what is worth a question:** what the goal does not settle and what would be expensive to guess wrong. Everything else the worker decides, and says so in its result. If your workers ask too much or too little, say so in a [rule](PIPELINES.md#prompt-files-and-rules) for that step.
 - **Nobody checks whether the worker is right that nothing is open.** You see its decisions at the next gate. If you want to read every design, use a gate without this key.
+- **If the goal is parked after the worker has asked,** the questions stay. `pefleet accept` takes the goal to the gate, where you can answer them.
 - **`--nothing-open` counts for one turn of the step.** After a rejection, the worker has to say it again. A damaged file counts like none.
 - A gate that was passed in this way counts as reached for goals that wait for it with [`--after`](CONCEPTS.md#dependencies-and-resources). Nobody has approved it, so `pefleet opened` does not list it.
 - **With `ask-person`,** the goal stops there in any case, and the gate is one like the others: the worker writes a card for it, and a text from you is a rejection. `PEFLEET_APPROVE_IF=0` changes nothing, because the gate has no conditions.
