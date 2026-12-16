@@ -387,6 +387,10 @@ fn a_yes_in_the_view_waits_until_the_card_is_there() {
         s.run("card --ask --all");
         view.wait_until_it_shows("The worker has been writing it for");
         view.wait_until_it_shows("card…");
+        // The view says so before the worker has the request.
+        s.wait_until("the errand is sent", || {
+            s.goal("search")["errand"]["sent_at"].is_number()
+        });
         write_as_the_request_says(s, &tip(s));
         s.finish("search");
         s.wait_until("the errand ends", || results(s, "search") == ["done"]);
