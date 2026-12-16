@@ -326,7 +326,7 @@ echo "Your branch conflicts with origin/main. Merge origin/main into it and reso
 exit 10
 ```
 
-While the worker is on an errand from a watcher (one for [a card](OPERATING.md#asking-the-worker-for-a-card) changes nothing, so it needs no commit, runs no `watch_checks` and holds no resources):
+While the worker is on an errand from a watcher (one for [a card](OPERATING.md#asking-the-worker-for-a-card) or [a question](GATES.md#asking-the-worker-something) changes nothing, so it needs no commit, runs no `watch_checks` and holds no resources):
 
 - The goal stays at its gate, or done. `list` shows the errand.
 - The errand is complete under the same conditions as a step: a declaration, everything committed, and the right branch. Then the `watch_checks` run, with one chance to fix each. The worker may push and switch branches if an earlier step was allowed to. [What a worker reads](PIPELINES.md#what-a-worker-reads) says what else is in the request. The timeout is that of the goal.

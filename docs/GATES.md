@@ -35,6 +35,51 @@ pefleet reject search - < review.txt
 - The goal goes through all steps after that point again, including the gates.
 - `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
 
+### Having something small changed
+
+`pefleet reject ID "..."` without `--to`, or `n` in [`inbox`](OPERATING.md#yes-and-no-at-a-gate), does not begin the goal again. It goes back to the last work step before the gate and no further, so a design and its reviews are not repeated. What runs again is what has to look at the new commit:
+
+| Pipeline | At the gate | It goes back to | Checks that run again |
+|---|---|---|---|
+| `full-trunk`, `quick-trunk` | `await-review` | `suite` | `suite/ran`, so all tests |
+| `full-pr` | `await-review` | `verify` | `split/check` and `github/pr`, and `github/screenshots` as a warning |
+| `quick-pr` | `await-review` | `pr` | `github/pr` |
+
+- The worker gets the request of that step with your text. Say exactly what has to change, and that nothing else should.
+- The reviews of `impl` do not run again, so nobody but you looks at the new commit itself. For more than something small, or if the approach is wrong, name the step with `--to`, such as `--to impl`. Then all steps from there on run again.
+- In a pipeline of your own, look at which step comes right before the gate. If that is a long one, a small change costs all of it.
+- If you do not want to see the change before the goal goes on, `approve --tell` is enough.
+
+## Asking the worker something
+
+`reject` tells the worker that its step was rejected, so a question in it can be taken for an order. To only ask, use `ask`:
+
+```bash
+# The worker answers with its reasons, and changes nothing
+pefleet ask search "Why is the old index kept?"
+
+# The question from a file, or from standard input
+pefleet ask search --prompt-file question.md
+
+# Read what was asked and answered at this gate
+pefleet ask search
+```
+
+In [`inbox`](OPERATING.md#answering), `?` does the same, and the answer is in the text of the goal, below YOU ASKED. You get a notification when it is there.
+
+The goal stays at its gate. The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that only reads: it is told to look at its work again, to give its reasons and to say what it does not know. If something should change, it says so and does not do it. If the question is one that you have to decide, it is told to say that first, with the options, and not to choose. The answer is what the worker says, and nobody has checked it.
+
+- **pefleet does not guess whether a text is a question.** What you send with `ask` is one, and what you send with `reject` is an order.
+- **The daemon sends the question,** in the next round with room for it: `PEFLEET_MAX_ERRANDS` counts it too. `list` and `inbox` say how far it is.
+- **Until the worker has the question,** you can approve and reject as always, and the question goes away with that. Then `approve` and `y` are refused until it has answered, and `reject` cancels the errand.
+- **One question at a time for each goal.** The answers stay until the goal leaves the gate. No later step gets them. If one leads to a change, say so with `reject` or `approve --tell`.
+- **If the worker is gone,** the command says so. With `PEFLEET_ERRAND_NEW_WORKER=1`, [a new one starts](EXTENSIONS.md#if-the-worker-is-gone) and reads the goal, its notes and the work, unless there are uncommitted changes. It did not do the work itself, so it can only say what it finds.
+- **If there is no answer,** you are notified with the reason, and nothing is tried again until somebody asks again. If the worker is only busy, or the terminal or git gives no answer, the next rounds try again until the timeout of the goal.
+- **pefleet does not prevent a commit,** but it notices one: if the branch has moved when the errand ends, you are notified. It can be a commit of yours.
+- **The card stays as it is,** and so does what your yes is for.
+- A worker without [the permission for `pefleet card`](OPERATING.md#writing-a-card) can stop at a dialog, because it hands in its answer with `pefleet card --goal ID --answer FILE`. An answer has at most 4,000 characters, and so has a question. Write no secrets into them: the question is also in the queue and in the log.
+- Not for a parked goal: there, `continue` with a text reaches the worker. And a worker cannot ask.
+
 ## Gates for questions
 
 A design can leave something open that only you can decide. A gate with `only_if_asked` stops the goal for that, and only for that:
@@ -60,6 +105,7 @@ A design can leave something open that only you can decide. A gate with `only_if
 - A gate that was passed in this way counts as reached for goals that wait for it with [`--after`](CONCEPTS.md#dependencies-and-resources). Nobody has approved it, so `pefleet opened` does not list it.
 - **With `ask-person`,** the goal stops there in any case, and the gate is one like the others: the worker writes a card for it, and a text from you is a rejection. `PEFLEET_APPROVE_IF=0` changes nothing, because the gate has no conditions.
 - An answer with a text is a rejection for pefleet. So if a later gate of the goal has [conditions](#gates-that-open-by-themselves), they leave the decision to you.
+- To ask the worker back before you answer, use [`ask`, or `?` in `inbox`](#asking-the-worker-something). The goal stays at the gate, and the worker does not touch its result.
 - A [follower](OPERATING.md#who-has-the-next-move) is not asked about such a gate: the next move is always yours.
 - **Workers that are shut in** need to write into `~/.local/state/pefleet`, or below `XDG_STATE_HOME`. Otherwise they can do neither, and each goal is parked after this step.
 

@@ -284,14 +284,15 @@ With a [follower](#who-has-the-next-move), a gate is in the list only if the nex
 
 #### Answering
 
-What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) goes to pefleet, and no agent is needed for that. If a card says that a program such as `github/comments` acts on your answer, that [program](EXTENSIONS.md#asking-a-person) reads it, and no agent looks at it before.
+What you answer goes into the card, and the agent that looks after the queue gets it from there. pefleet itself does nothing with it. Only a [yes or no at a gate](#yes-and-no-at-a-gate) and a question with `?` go to pefleet, and no agent is needed for them. If a card says that a program such as `github/comments` acts on your answer, that [program](EXTENSIONS.md#asking-a-person) reads it, and no agent looks at it before.
 
 | Key | What it does |
 |---|---|
 | `y`, `n` | Yes or no. At a gate, `n` asks what has to change |
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
-| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it |
+| `?` | Ask the worker of a goal at a gate [something](GATES.md#asking-the-worker-something). It answers and changes nothing, and the goal stays at its gate |
+| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
 
@@ -307,7 +308,7 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 ##### Yes and no at a gate
 
-`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and the gate stays shut.
+`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and `?` a question to the worker. With both, the gate stays shut.
 
 At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommendations of the worker. `a` and `n` do the same: your text goes to the worker, which puts the answers into its result. Below your text, it gets the questions and recommendations of the card once more.
 
@@ -744,6 +745,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `next` | A [follower](#who-has-the-next-move) says that the next move at a gate is yours. The text begins with `you`, `merge` or `over` |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |
 | `errand_failed` | An errand has failed |
+| `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |

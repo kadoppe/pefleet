@@ -1963,6 +1963,23 @@ and is idle. It is the same record, with the same token, declaration, nudge and 
   the person knows whether they need it.
 - A worker does not replace the card of somebody who has looked at its work.
 
+**A question to the worker is such an errand too.** At a gate, a remark like "do we need this at all?" used to reach the
+worker only through `reject`, whose request says that the step was rejected and what to address. Workers took the question
+for an order and began to rewrite. So whoever sends the text says what it is, with `ask` or `?`, and pefleet does not guess. The
+points above hold for a question as well, with these differences:
+
+- **The answer is no card.** A goal can have none, a new one would delete the answers, and a yes is for what the card said. So the
+  answers are in a file beside it, and neither the card nor the commit of a yes changes with them. They are not in the queue, because
+  nothing is decided by them. No later step gets them: what has to change is said with `reject` or `approve --tell`.
+- **It comes back through `pefleet card`,** because that is the one command that workers may run without asking.
+- **The question is a quotation in the request,** and no instruction. Instructions count over everything else and can allow a push.
+- **The worker does not choose for the person.** If they have to decide, it is told to say so first. Nothing checks that, so the answer
+  stands there as the word of the worker.
+- **The question goes before the card,** because somebody waits for it.
+
+Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
+it is that and no errand of its own. An errand would save one run of that step, but leave a commit at the gate that fewer checks have seen.
+
 ### Who has the next move
 
 At a gate that waits for days, the move is often not that of the person: a reviewer has to look, CI runs, or only

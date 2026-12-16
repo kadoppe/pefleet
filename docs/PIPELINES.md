@@ -88,6 +88,7 @@ Other requests have fewer layers:
 | Request | Between the opening and the ground rules |
 |---|---|
 | [Errand](EXTENSIONS.md#watching-goals-that-wait) | What an errand is, the goal as a quotation if the worker may not know it, what the watcher found as a quotation, and the rules: `all.md`, and that with the name of the **gate** |
+| [A question](GATES.md#asking-the-worker-something) | That this is an errand that changes nothing, the goal as a quotation if the worker may not know it, the question as a quotation, how to answer, and the same rules as for an errand |
 | [Errand for a card](OPERATING.md#asking-the-worker-for-a-card) | The same, with how to write the card in place of what a watcher found. It forbids every change, whatever the rules say |
 | A [check](EXTENSIONS.md#checks) asks for a fix | What the check said. No rules: the worker has had them with the step |
 | `continue`, if the worker has the step already | Your text as additional instructions, or "Carry on from where you stopped." No rules either |
