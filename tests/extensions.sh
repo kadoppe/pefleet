@@ -509,7 +509,7 @@ test_github_covers_only_what_has_the_base_on_top() {
   # A base that has gone on since does not matter, and one from before the merge does.
   on_main later; ok covers "$a" "$h" "$(tip main)"; ng covers "$a" "$h" "$BASE"
   echo x >> one.txt; git commit -qam more; ng covers "$a" "$(tip pefleet/a)" "$t"
-  git commit -q --amend -m other; ng covers "$h^" "$h" "$t"; git checkout -q -b rewritten main; git commit -q --allow-empty -m x; ng covers "$a" "$(tip rewritten)" "$t"
+  git checkout -q -b same "$a"; git commit -q --amend -m "the same files"; ng covers "$a" "$(tip same)" "$t"; git checkout -q -b rewritten main; git commit -q --allow-empty -m x; ng covers "$a" "$(tip rewritten)" "$t"
 }
 
 test_github_covers_a_conflict_but_nothing_beside_it() {
@@ -548,6 +548,7 @@ test_github_ask_again_only_people_who_are_left_behind() {
   change_pull 12 '.behind.author.login = "ada" | .behind.viewer = 1 | .behind.reviewRequests = {nodes: [{requestedReviewer: null}, {requestedReviewer: {}}, {requestedReviewer: {login: "alice"}}]}'; twice; answers 0
   reviewed 12 "$(said_by alice APPROVED "$head" 2)" "$(said_by alice CHANGES_REQUESTED "$OLD" 1)"; twice; answers 0
   ng grep -q -- '--from' "$STUB/cards.log"
+  reviewed 12 "$(said_by alice CHANGES_REQUESTED "$OLD" 1)" "$(said_by alice APPROVED "$head" 2)"; twice; answers 0
   # The last one counts, and one that was dismissed is one too. The name of a team may be missing.
   reviewed 12 "$(said_by alice DISMISSED "$OLD" 2)" "$(said_by alice APPROVED "$OLD" 1)"; change_pull 12 '.unread = [["reviewRequests", "nodes", 0, "requestedReviewer"]]'
   again; answers 20; has "$(shown about)" "that was dismissed"; has "$(shown recommend)" "Yes."
@@ -584,9 +585,9 @@ test_github_ask_again_about_several_people() {
 
 test_github_ask_again_fits_into_a_card() {
   left_behind; local i many=(); for i in {10..22}; do many+=("$(said_by "$(printf 'l%.0s' {1..37})$i" CHANGES_REQUESTED "$OLD")"); done
-  reviewed 12 "${many[@]}"; for i in {1..12}; do push "EVIL$i $(printf 'x%.0s' {1..200})"$'\033'; done
+  reviewed 12 "${many[@]}"; for i in {1..12}; do push "EVIL$i"$'\033'" $(printf 'x%.0s' {1..200})"; done
   change_pull 12 '.behind.reviewThreads = {nodes: [.behind.reviews.nodes[].author.login | {isResolved: false, start: {nodes: [{author: {login: .}}]}, end: {nodes: [{author: {login: .}}]}}]}'
-  twice; answers 20; has "$(shown about)" "And 5 more."; eq 10 "$(grep -c '^- .* EVIL' <<<"$(shown about)")"; has "$(shown about)" "12 commits ago"
+  twice; answers 20; has "$(shown about)" "And 5 more."; eq 10 "$(grep -c '^- .* EVIL' <<<"$(shown about)")"; has "$(shown about)" "12 commits ago"; ng grep -q $'\033' <<<"$(shown about)"
 }
 
 test_github_ask_again_about_a_branch_that_was_rewritten() {
