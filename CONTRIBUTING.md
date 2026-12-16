@@ -230,7 +230,15 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 
 6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, installs the packages for Ubuntu and Debian once, and creates a draft. Read the draft when the run is green.
 7. Publish the draft. Before that, nobody can download the archives and packages without an account.
-8. Update the formula in the tap, the repository `homebrew-tap` of the same owner. From the top of this repository, with the path of your clone of the tap:
+8. The tap, the repository `homebrew-tap` of the same owner, fetches the new version by itself at about 06:23 and 07:23 in Japan. Before it pushes the formula, it installs and tests pefleet with it on Linux. If you do not want to wait, start its workflow by hand:
+
+   ```bash
+   gh workflow run update.yml --repo kadoppe/homebrew-tap
+   ```
+
+   The workflow follows whatever GitHub calls the latest release, also back to an older one. Its source is `packaging/tap-update.yml` here. If you change that, copy it to `.github/workflows/update.yml` in the tap.
+
+   If it fails and you cannot wait for a repair, make the formula yourself. From the top of this repository, with the path of your clone of the tap:
 
    ```bash
    gh release download v1.2.3 --pattern SHA256SUMS --output - |
@@ -270,6 +278,7 @@ examples/crit-adapter.sh     one for a real tool, crit, that a person starts for
 examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
 examples/review-pr/          the files for reviewing a pull request of somebody else, as docs/EXAMPLES.md describes it
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
+                             tap-update.yml is the workflow with which the tap fetches a new version.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
