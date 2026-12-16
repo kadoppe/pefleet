@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- A template for launchd, which starts tests/nightly-real-run.sh with it. "Real runs at night" in CONTRIBUTING.md has the
+     command that fills in what is between two @. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>pefleet.nightly-real-run</string>
+  <!-- Each terminal is an argument of its own -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>@REPOSITORY@/tests/nightly-real-run.sh</string>
+    <string>tmux</string>
+  </array>
+  <!-- If the Mac is asleep then, it starts when the Mac wakes up -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>1</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <!-- launchd knows neither the PATH nor the language of a shell -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@PATH@</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>@HOME@/Library/Logs/pefleet-nightly.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/Library/Logs/pefleet-nightly.log</string>
+  <!-- If it has to end, it closes its worker first -->
+  <key>ExitTimeOut</key>
+  <integer>120</integer>
+</dict>
+</plist>

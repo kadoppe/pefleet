@@ -474,7 +474,8 @@ to the declaration and the artifacts. If they are not met, the worker is asked o
 then the goal is parked, just as with a missing artifact.
 
 The prompt tells the worker that its directory is a worktree used only for this goal, that changes
-have to be committed to its branch, and that it must not switch branches or push.
+have to be committed to its branch, and that it must not switch branches or push. Without a worktree, it
+still says whether the worker may push.
 
 Some steps need more. One that opens a pull request has to push, and one that splits the work ends on
 another branch. Both are permissions of a single step, so that the rule stays in force everywhere
@@ -1191,6 +1192,24 @@ decisions it made) is useful in the next.
 Still, each request is written so that it works without that context. It contains the prompt of the
 whole goal and the prompt of the current step. A worker can be lost on the way, and its replacement
 does not know what happened in earlier steps.
+
+A request has text from several people: whoever added the goal, the pipeline, the project, the user, and whoever
+rejected or resumed the goal. They do not know of each other, so they can contradict each other, and an agent then
+picks one. So the request for a step says what wins: the later part. That fits the order in which people speak. What was said
+last, by somebody who has seen the most, comes last.
+
+The ground rules of the orchestrator come at the very end and count above everything. They have what the orchestrator
+itself relies on, such as the form of the declaration, the branch and the card for the gate. A project that
+replaces every request must not lose that, so there is no file for them, and nothing can be added. At the end is also the
+best place for the token, because the worker needs it last. What only a single check needs, such as the record of the
+tested commit, is not in them but in the request of the step. Otherwise every worker would read about files that its
+pipeline does not have. The price is that whoever replaces such a request has to keep that part.
+
+One ground rule can be lifted: a person who resumes a goal or approves a gate can ask for a push. Otherwise the worker
+would have to refuse the very person it works for. The exception is in the request only if such a text is too,
+and it names the place: directly above the ground rules, where nobody else can write. So a heading that looks the same,
+in a goal or in the output of a check, is not meant. That is an instruction to the agent and no lock. The orchestrator cannot tell
+whether a person or their agent ran the command. The same is true of an approval.
 
 Completion is decided per step, with the same three conditions: declaration, artifacts, commits.
 Each step has a new token, so the declaration of one step is never read as that of the next.

@@ -523,7 +523,7 @@ impl Goal {
     /// What a person has said about the current step, as far as the worker has not been given it yet: with `continue`, or
     /// when they approved a gate before it. This is no feedback: nobody has rejected anything, so the gates of the goal can
     /// still open by themselves.
-    pub(crate) fn pending_instructions(&self) -> Vec<String> {
+    pub fn pending_instructions(&self) -> Vec<String> {
         self.instructions_for(self.step_idx())
     }
 
