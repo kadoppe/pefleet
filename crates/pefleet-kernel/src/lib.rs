@@ -25,6 +25,7 @@ pub mod rules;
 pub mod sleeps;
 pub mod status;
 pub mod text;
+pub mod themes;
 pub mod tidying;
 pub mod times;
 pub mod usage;

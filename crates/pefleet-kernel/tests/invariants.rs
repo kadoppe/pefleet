@@ -98,6 +98,9 @@ fn invariants_hold_in_random_sequences() {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
+            if let Some(turn) = player.turn_about_themes() {
+                witness.look(&player, turn, &format!("seed {seed}, before event {i}"));
+            }
             let asked = player
                 .rng
                 .chance(3)
@@ -141,6 +144,9 @@ fn invariants_hold_in_random_sequences() {
         "another after",
         "another prompt",
         "another place",
+        "focus",
+        "another theme",
+        "THE FOCUS FIRST",
         "other steps for a goal that has not started",
         "other steps for a goal that stays where it is",
         "a place for a new goal",
@@ -187,6 +193,9 @@ fn invariants_hold_while_goals_land() {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
+            if let Some(turn) = player.turn_about_themes() {
+                witness.look(&player, turn, &format!("landing {seed}, before event {i}"));
+            }
             let turn = match player.rng.below(10) {
                 0 => Some(player.turn()),
                 1..3 => player.turn_of_a_person(),
@@ -203,6 +212,7 @@ fn invariants_hold_while_goals_land() {
         everything_gets_done(&mut player, witness, &format!("landing {seed}"));
     });
     for event in [
+        "THE FOCUS FIRST",
         "BEYOND THE LIMIT",
         "URGENT BEYOND THE LIMIT",
         "URGENT WITHOUT A SLOT",
@@ -255,9 +265,10 @@ fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
 }
 
 /// Where a goal stands among those that wait, as docs/PATTERN.md says it: urgent goals first, then landings, then goals
-/// that are under way, then new ones, and then the order of the queue. Written once more, and not taken from the kernel. `at` is
+/// that are under way, then new ones. Within each of these, the themes go in the order of the focus, with all that are not in
+/// it at the end, and then the order of the queue counts. For urgent goals, only that does. Written once more, and not taken from the kernel. `at` is
 /// the goal with its step, `queue` has its status.
-fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
+fn place(queue: &Queue, at: &Goal) -> (u8, usize, usize) {
     let goals = queue.goals().iter();
     let index = goals.clone().position(|g| g.id() == at.id()).unwrap();
     let new = queue.goals()[index].get("status") == "pending";
@@ -267,7 +278,20 @@ fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
         (_, false, false) => 2,
         (_, false, true) => 3,
     };
-    (class, index)
+    let focus = focus(queue);
+    let theme = queue.goals()[index].get("theme");
+    let in_focus = focus.iter().position(|name| name == theme);
+    let theme = match urgent(at) {
+        true => 0,
+        false => in_focus.unwrap_or(focus.len()),
+    };
+    (class, theme, index)
+}
+
+/// The key as it is in the queue
+fn focus(queue: &Queue) -> Vec<Value> {
+    let focus = queue.to_json()["focus"].take();
+    focus.as_array().cloned().unwrap_or_default()
 }
 
 fn lands(at: &Goal) -> bool {
@@ -419,6 +443,12 @@ impl Witness {
                 }
             }
             if begins && matches!(event, Event::Start {}) {
+                let (class, theme, index) = place(before, goal);
+                let passes = line(before, "", config).into_iter().any(|other| {
+                    let (other_class, other_theme, other_index) = place(before, other);
+                    other_class == class && other_theme > theme && other_index < index
+                });
+                *self.seen.entry("THE FOCUS FIRST".into()).or_default() += usize::from(passes);
                 let active =
                     |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
                 let full = before.goals().iter().filter(active).count() >= config.max_parallel;
@@ -506,9 +536,31 @@ impl Witness {
         assert!(!has_place || lines.is_empty(), "another place is no move");
         self.note_lines(lines);
         self.note_evidence(event, &id, &turn.before);
+
+        // 15. Only a person changes the focus, or the theme of a goal.
+        match event {
+            Event::Focus { themes } => assert_eq!(focus(queue), *themes),
+            _ => assert_eq!(focus(queue), focus(&turn.before)),
+        }
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
             self.check_done(event, before, goal);
+            if let Some(before) = before {
+                let was = before.get("theme").as_str().unwrap_or_default();
+                let wanted = match event {
+                    Event::Change {
+                        goal: changed,
+                        theme: Some(theme),
+                        ..
+                    } if changed == goal.id() => theme,
+                    _ => was,
+                };
+                let theme = goal.get("theme").as_str().unwrap_or_default();
+                assert_eq!(theme, wanted, "the theme of {}", goal.id());
+                if theme != was {
+                    self.saw("another theme");
+                }
+            }
 
             self.check_times(goal, player.now);
             check_usage(before, goal);
@@ -801,7 +853,7 @@ impl Witness {
             ];
             let same = |key: &str| {
                 key == "passed"
-                    || mine && ["after", "prompt"].contains(&key)
+                    || mine && ["after", "prompt", "theme"].contains(&key)
                     || mine && steps.is_some() && with_steps.contains(&key)
                     || moves && moving.contains(&key)
                     // A parked goal spends its time at another first step then.

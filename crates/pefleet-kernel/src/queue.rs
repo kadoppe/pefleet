@@ -352,6 +352,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
     ),
     ("urgent_at", Type::Number),
+    ("theme", Type::Text),
     ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     ("other_branches", Type::Texts),
     (

@@ -555,6 +555,29 @@
     "unknown_keys": []
   },
   {
+    "name": "a theme has a name like an ID",
+    "queue": {
+      "goals": [{"id": "a", "theme": "inbox-2"}, {"id": "b", "theme": null}, {"id": "c", "theme": "In box"}, {"id": "d", "theme": ""}]
+    },
+    "problems": ["c: malformed theme: In box", "d: malformed theme: "]
+  },
+  {
+    "name": "a theme that is no text",
+    "queue": {
+      "goals": [{"id": "a", "theme": ["inbox"]}]
+    },
+    "problems": ["a: malformed theme: [\"inbox\"]"],
+    "unreadable": "cannot read queue.json: a: theme: not a string"
+  },
+  {
+    "name": "a focus that cannot be read stops nothing",
+    "queue": {
+      "focus": ["inbox", "inbox"],
+      "goals": [{"id": "a", "theme": "inbox"}]
+    },
+    "problems": []
+  },
+  {
     "name": "nothing in a problem can change what a terminal shows, or look like another line",
     "queue": {
       "goals": [

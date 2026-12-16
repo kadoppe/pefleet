@@ -38,6 +38,8 @@ struct Expected {
     order: Option<Vec<String>>,
     /// Keys beside `goals` that have another value after the event
     top: Map<String, Value>,
+    /// Keys beside `goals` that are gone after the event
+    top_unset: Vec<String>,
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
@@ -121,6 +123,7 @@ struct View {
     #[serde(default)]
     holds_up: BTreeMap<String, Vec<String>>,
     order: Option<Vec<String>>,
+    themes: Option<Value>,
     /// `null` stands for none.
     #[serde(default, deserialize_with = "given")]
     bottleneck: Option<Value>,
@@ -344,6 +347,9 @@ fn wrong_views(case: &View) -> Vec<String> {
         let order_found = queue.order(&case.config).into_iter();
         let answer: Vec<&str> = order_found.map(Goal::id).collect();
         answers.push(("order".into(), json!(order), json!(answer)));
+    }
+    if let Some(themes) = &case.themes {
+        answers.push(("themes".into(), themes.clone(), json!(queue.themes())));
     }
     if let Some(bottleneck) = &case.bottleneck {
         let answer = json!(waits.bottleneck(case.now));
@@ -946,6 +952,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "finish",
         "reset",
         "urgent",
+        "focus",
         "add",
         "change",
         "adopt",
@@ -1010,7 +1017,12 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         }
         goals.sort_by_key(place);
     }
-    after.as_object_mut().unwrap().extend(expected.top.clone());
+    let top = after.as_object_mut().unwrap();
+    top.extend(expected.top.clone());
+    for key in &expected.top_unset {
+        top.shift_remove(key)
+            .ok_or(format!("{key} is not there anyway"))?;
+    }
     let mut actual = decision.queue.to_json();
     let records = ["times", "usage"];
     for record in records.iter().filter(|r| file != format!("{r}.json")) {

@@ -1,6 +1,8 @@
 //! Who is next. All goals that could go on stand in one line, and nobody takes what a goal ahead in it needs.
 //! `rules.rs` says what a goal holds and needs by itself.
 
+use std::cmp::Ordering;
+
 use crate::config::Config;
 use crate::event::Spot;
 use crate::queue::{Goal, Queue};
@@ -11,8 +13,18 @@ use crate::waits::{Wait, sorted};
 /// How long a goal waits before the other attempt, if its worker could not start for a reason that may pass
 pub(crate) const START_AGAIN_SECS: i64 = 60;
 
-/// The place of a goal in the line. The lowest comes first, and within a class, the place in the queue decides.
-type Rank = (Class, usize);
+/// The place of a goal in the line: its class, the place of its theme in the focus, and its place in the queue. The lowest
+/// comes first.
+type Rank = (Class, usize, usize);
+
+/// Which goals go before another one wherever that is in the queue, by the reason for it
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct FirstAllTheSame<'a> {
+    pub urgent: Vec<&'a str>,
+    pub further_on: Vec<&'a str>,
+    /// Their theme is in the focus, and that of the goal is later there or not at all.
+    pub in_focus: Vec<&'a str>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Class {
@@ -95,7 +107,7 @@ impl Queue {
             })
             .filter(|(_, g)| g.running_check().is_none())
             .filter(|(_, g)| g.lacks(config).iter().all(|r| !blocked.contains(r)))
-            .map(|(place, g)| ((g.class(), place), g))
+            .map(|(place, g)| ((g.class(), self.focus_place(g), place), g))
             .collect();
         line.sort_by_key(|(rank, _)| *rank);
         line
@@ -110,7 +122,8 @@ impl Queue {
     /// `goal` can be a copy that is at another step already. Its place in line depends on that.
     fn ahead_of(&self, goal: &Goal, config: &Config) -> Vec<&Goal> {
         let place = self.goals().iter().position(|g| g.id() == goal.id());
-        let rank = (goal.class(), place.unwrap_or(usize::MAX));
+        let place = place.unwrap_or(usize::MAX);
+        let rank = (goal.class(), self.focus_place(goal), place);
         let line = self.in_line(Some(goal), config).into_iter();
         line.filter(|(other, g)| g.id() != goal.id() && *other < rank)
             .map(|(_, g)| g)
@@ -151,21 +164,29 @@ impl Queue {
         started.for_each(|g| g.del(&["passed"]));
     }
 
-    /// Which of these are in line at the moment and go before a goal wherever it is in the queue: the urgent ones, and
-    /// those that are further on
+    /// Which of these are in line at the moment and go before a goal wherever it is in the queue
     pub(crate) fn first_all_the_same<'a>(
         &self,
         goal: &Goal,
         among: &'a [String],
         config: &Config,
-    ) -> (Vec<&'a str>, Vec<&'a str>) {
+    ) -> FirstAllTheSame<'a> {
         let line = self.in_line(None, config);
-        let before = among.iter().filter(|id| {
-            let mut line = line.iter();
-            line.any(|((class, _), g)| g.id() == **id && *class < goal.class())
-        });
-        let is_urgent = |id: &&str| self.goal(id).is_some_and(Goal::is_urgent);
-        before.map(String::as_str).partition(is_urgent)
+        let (own_class, own_place) = (goal.class(), self.focus_place(goal));
+        let mut first = FirstAllTheSame::default();
+        for id in among {
+            let Some(((class, place, _), _)) = line.iter().find(|(_, g)| g.id() == id) else {
+                continue;
+            };
+            let group = match class.cmp(&own_class) {
+                Ordering::Less if *class == Class::Urgent => &mut first.urgent,
+                Ordering::Less => &mut first.further_on,
+                Ordering::Equal if *place < own_place => &mut first.in_focus,
+                _ => continue,
+            };
+            group.push(id);
+        }
+        first
     }
 
     /// What the goal cannot have: the resources of which others hold all places, or would if each goal in `ahead`

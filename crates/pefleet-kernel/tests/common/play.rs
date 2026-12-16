@@ -10,6 +10,8 @@ use std::num::NonZeroUsize;
 
 pub struct Player {
     pub rng: Rng,
+    /// Numbers of their own for the themes, so that everything else comes as it would without them
+    themes: Rng,
     pub queue: Queue,
     pub config: Config,
     pub now: i64,
@@ -70,6 +72,7 @@ impl Player {
         let places = rng.chance(50);
         let mut player = Player {
             rng,
+            themes: Rng(!seed),
             queue,
             config,
             now: NOW,
@@ -607,6 +610,34 @@ impl Player {
         Some(self.play(Event::Urgent { goal, on }))
     }
 
+    /// Now and then, a person sets the focus, or gives a goal another theme.
+    pub fn turn_about_themes(&mut self) -> Option<Turn> {
+        if !self.themes.chance(12) {
+            return None;
+        }
+        if self.themes.chance(30) {
+            let mut themes = self.themes.some(&["inbox", "fixes", "docs"], 50);
+            if self.themes.chance(50) {
+                themes.reverse();
+            }
+            return Some(self.play(Event::Focus { themes }));
+        }
+        let goals = self.queue.goals();
+        let goal = (!goals.is_empty()).then(|| self.themes.pick(goals))?;
+        let goal = goal.id().to_string();
+        let theme = *self.themes.pick(&["inbox", "inbox", "fixes", "docs", ""]);
+        Some(self.play(Event::Change {
+            goal,
+            after: Vec::new(),
+            not_after: Vec::new(),
+            prompt: None,
+            theme: Some(theme.into()),
+            place: None,
+            steps: None,
+            pipeline: String::new(),
+        }))
+    }
+
     fn any_goal(&mut self) -> Option<Goal> {
         let goals = self.queue.goals();
         (!goals.is_empty()).then(|| self.rng.pick(goals).clone())
@@ -921,6 +952,7 @@ impl Player {
             after,
             not_after,
             prompt,
+            theme: None,
             place,
             steps,
             pipeline: "other".into(),
@@ -994,6 +1026,7 @@ impl Player {
             after: Vec::new(),
             not_after: Vec::new(),
             prompt: None,
+            theme: None,
             place: None,
             steps,
             pipeline: "other".into(),

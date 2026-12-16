@@ -122,6 +122,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
         after,
         not_after,
         prompt,
+        theme: None,
         place,
         steps,
         pipeline: name.unwrap_or_default(),
