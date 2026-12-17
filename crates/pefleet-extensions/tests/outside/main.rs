@@ -4,6 +4,7 @@
 mod changes;
 mod ci;
 mod conflicts;
+mod form;
 mod gate;
 mod pr;
 mod review;
@@ -12,4 +13,5 @@ mod screenshots;
 mod split;
 mod start;
 mod suite;
+mod tracker;
 mod trunk;

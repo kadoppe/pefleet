@@ -397,7 +397,13 @@ impl Goal {
     /// The same, with something to read. If there is an example in shell that does the same, it has to give the same answer.
     #[track_caller]
     pub fn run_with(&self, extension: &str, input: &[u8]) -> Said {
-        let run = |dir: &str| Said::with_input(&mut self.command(dir, extension), input);
+        self.run_args(extension, &[], input)
+    }
+
+    /// The same, with arguments
+    #[track_caller]
+    pub fn run_args(&self, extension: &str, args: &[&str], input: &[u8]) -> Said {
+        let run = |dir: &str| Said::with_input(self.command(dir, extension).args(args), input);
         let said = run("extensions");
         let example = "examples/extensions";
         if root().join(example).join(extension).exists() {
