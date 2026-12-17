@@ -793,7 +793,8 @@ impl Worktrees {
         let wt = place.to_string_lossy();
         let branch = &spec.branch;
         // This can take a while and be cut short. Nothing is there yet then, so the next launch does it all again.
-        let start = match spec.base_known {
+        // The work on a branch of somebody else starts at its tip, so nothing has to be fetched for it.
+        let start = match spec.base_known || spec.existing_branch {
             true => None,
             false => self.plan(spec, top, tell)?.into_iter().next(),
         };

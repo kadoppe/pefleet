@@ -573,6 +573,10 @@ fn github_pr_stops_at_a_named_pull_request_that_does_not_fit() {
         20,
         "The pull request https://github.invalid/o/r/pull/99 that the goal names does not exist",
     );
+    for odd in ["12", "https://github.invalid/o/r/issues/12"] {
+        set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", odd)]);
+        goal.run(PR).answers(20, "is no address of a pull request.");
+    }
     // GitHub's spelling is the one that the others compare with.
     let typed = format!("{NAMED}/files");
     set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", &typed)]);
@@ -635,6 +639,9 @@ fn github_pr_stops_at_a_named_pull_request_that_does_not_fit() {
     goal.change_pull(12, "state", json!("MERGED"));
     goal.run(PR).answers(0, "");
     empty_commit(&goal);
+    // What the worker writes does not make it complete.
+    let forged = json!([{"url": NAMED, "branch": "pefleet/a", "state": "MERGED", "headRefOid": goal.tip("pefleet/a")}]);
+    fs::write(goal.state("prs.json"), forged.to_string()).unwrap();
     goal.run(PR).answers(
         20,
         "was merged without the latest commits of pefleet/a. A goal that names its pull request opens no other one.",

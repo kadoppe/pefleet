@@ -127,6 +127,12 @@ fn named(world: &World, url: &str) -> Result<Answer, End> {
     if branch.is_empty() {
         return Err(End::Broken("the goal has no branch".into()));
     }
+    // GitHub would not answer at all about something that is no address, and it would be asked again and again.
+    if repository_of(url).is_none() {
+        return Err(End::Person(
+            format!("{url}, which the goal names, is no address of a pull request.").into_bytes(),
+        ));
+    }
     let git = Git::plain();
     let remotes = repositories(&git.read(&["remote", "-v"])?);
     let owners: Vec<String> = remotes.iter().map(|(owner, _)| owner.clone()).collect();
@@ -176,9 +182,9 @@ fn named(world: &World, url: &str) -> Result<Answer, End> {
                 "The pull request {url} that the goal names is closed."
             ));
         }
+        // Only git counts here, and not prs.json, which the worker can write.
         (State::Merged, Some(here)) => {
-            let before = state::last_pull_requests(world).unwrap_or_default();
-            if !has_all_of(&git, &pull, here, &before)? {
+            if !has_all_of(&git, &pull, here, &[])? {
                 return person(format!(
                     "The pull request {url} was merged without the latest commits of {branch}. A goal that names its pull request opens no other one."
                 ));
