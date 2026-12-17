@@ -1,0 +1,16 @@
+[package]
+name = "pefleet-extensions"
+version.workspace = true
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+description = "The checks and watchers that come with pefleet, in one program"
+
+[lints]
+workspace = true
+
+# Neither pefleet nor its kernel: an extension knows them only through variables, files, text and exit codes.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }

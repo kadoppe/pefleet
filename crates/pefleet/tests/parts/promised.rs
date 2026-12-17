@@ -154,7 +154,10 @@ fn extensions_still_get_every_variable() {
     for name in names("settings") {
         let start = format!("${{{name}");
         let mut places = extensions.split(&start).skip(1);
-        let read = places.any(|rest| rest.starts_with([':', '-', '}']));
+        let mut read = places.any(|rest| rest.starts_with([':', '-', '}']));
+        // One that is written in Rust has its settings in the small file that starts it. That the program knows the same
+        // ones is tested in crates/pefleet-extensions.
+        read |= extensions.contains(&format!("\n#   {name} "));
         assert!(seen.contains(&*name) || read, "nothing knows {name}");
     }
 }

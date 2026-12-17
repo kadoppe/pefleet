@@ -18,7 +18,7 @@ use pefleet::engine::Failure;
 use pefleet::settings::Settings;
 use serde_json::{Value, json};
 
-use crate::common::{Stage, read, script, within, words, write};
+use crate::common::{Stage, commit, put, read, repository, run_git, script, within, words, write};
 use crate::plain::plain;
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -40,8 +40,13 @@ fn story(play: impl Fn(&Scene)) {
 
 impl Scene {
     fn settings(&self) -> Settings {
+        // Goals get worktrees once there is a repository.
+        let worktree = match self.repo().exists() {
+            true => "1",
+            false => "0",
+        };
         let mut settings = self.stage.settings_for_rounds(&[
-            ("PEFLEET_WORKTREE", "0"),
+            ("PEFLEET_WORKTREE", worktree),
             ("PEFLEET_MAX_PARALLEL", "2"),
             // `Plain` shows them.
             ("PEFLEET_NOTIFY", ""),
@@ -106,6 +111,11 @@ impl Scene {
 
     fn home(&self) -> PathBuf {
         self.stage.home()
+    }
+
+    /// Where a test can put a repository
+    fn repo(&self) -> PathBuf {
+        self.stage.dir.join("repo")
     }
 
     #[track_caller]
@@ -453,5 +463,51 @@ fn done_during_a_check_warns_about_a_busy_worker() {
         s.during_check("tick", finish).unwrap();
         let warning = "WARN a: its worker pf-a is still working, but these resources will be free when the check slow has ended: db. Stop";
         assert!(s.log().contains(warning), "{}", s.log());
+    });
+}
+
+// --- Worktrees ---------------------------------------------------------------------
+
+/// What git does with this is in `workspace.rs`. Here it has to get there from the queue, and the answer into the queue.
+#[test]
+fn a_worktree_is_made_from_what_the_queue_says() {
+    story(|s| {
+        let repo = s.repo();
+        repository(&repo);
+        run_git(&repo, &["switch", "-q", "-c", "pefleet/x"]);
+        let design = commit(&repo, "design.txt");
+        commit(&repo, "impl.txt");
+        run_git(&repo, &["switch", "-q", "-c", "pefleet/y", "main"]);
+        commit(&repo, "y.txt");
+        run_git(&repo, &["switch", "-q", "main"]);
+        // git does not ignore it.
+        write(&repo.join("scratch.txt"), "");
+
+        let steps = json!([{"name": "design", "prompt": "D"}, {"name": "impl", "prompt": "I"}]);
+        put(
+            &s.stage,
+            &json!([
+                {"id": "x", "prompt": "X", "status": "done", "cwd": repo, "steps": steps,
+                    "reached": {"impl": {"at": 5, "commit": design}}},
+                {"id": "y", "prompt": "Y", "status": "done", "cwd": repo},
+            ]),
+        );
+        s.behave("a", "working");
+        s.run("add a A --cwd repo --after x@impl,y --copy scratch.txt");
+        s.run("tick");
+
+        let a = s.goal("a");
+        assert_eq!(a["status"], "running", "{}", s.log());
+        assert_eq!(a["base_ref"], "pefleet/x@impl + pefleet/y");
+        let worktree = PathBuf::from(a["worktree"].as_str().unwrap());
+        assert_eq!(a["base_commit"], run_git(&worktree, &["rev-parse", "HEAD"]));
+        let there = ["design.txt", "y.txt", "impl.txt", "scratch.txt"];
+        let there = there.map(|file| worktree.join(file).exists());
+        assert_eq!(there, [true, true, false, false]);
+        assert_eq!(a["copied"], json!([]));
+        let skipped = &a["copy_skipped"][0];
+        assert_eq!(skipped["path"], "scratch.txt");
+        let why = skipped["reason"].as_str().unwrap();
+        assert!(why.contains("not ignored by git"), "{why}");
     });
 }

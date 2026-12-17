@@ -197,6 +197,26 @@ These come with pefleet, in [`extensions/`](../extensions). Read them in this or
 
 `trunk/land` changes something. It shows how much care that takes, and is no example for a beginning.
 
+## Shipped extensions in Rust
+
+The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, this is only `github/conflicts`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+
+That file is still there for one in Rust, as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
+
+**To change what one does,** look for a setting first. Otherwise, write an extension of your own that calls it, and name yours in the pipeline. This one sends no errand on a Friday:
+
+```bash
+#!/usr/bin/env bash
+# .pefleet/extensions/conflicts-not-on-friday
+# pefleet-needs: gh
+[ "$(date +%u)" -ne 5 ] || exit 0
+exec "$PEFLEET_DIR/extensions/github/conflicts"
+```
+
+A copy of the small file works too, but has nothing in it that you could change. If you have a copy of the old script in your `extensions/`, it goes on working and takes the place of the shipped one, as before.
+
+If an extension ends with `pefleet-extensions is missing`, its program is not where it should be, and the extension counts as broken. The message says what to do. The [documented ways to install](INSTALL.md#install) all bring the program.
+
 ## Checks
 
 A check looks at the result of a step after the worker has declared completion.

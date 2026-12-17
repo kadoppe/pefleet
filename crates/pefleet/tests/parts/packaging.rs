@@ -4,6 +4,7 @@
 use crate::common;
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -238,13 +239,46 @@ fn output(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// The package of this version, made from something that stands for the executable
+/// The package of this version, made from something that stands for the executables
 fn package(version: &str, target: &str, dir: &Path) -> PathBuf {
-    let program = dir.join("program");
+    packed("deb.sh", version, target, dir)
+}
+
+/// What a script in `packaging/` makes of them
+fn packed(script: &str, version: &str, target: &str, dir: &Path) -> PathBuf {
+    let (program, extensions) = (dir.join("program"), dir.join("extensions"));
     std::fs::write(&program, "the program").unwrap();
-    let mut command = Command::new(repository().join("packaging/deb.sh"));
-    let words = command.args([version, target]).arg(&program).arg(dir);
+    std::fs::write(&extensions, "the extensions").unwrap();
+    let mut command = Command::new(repository().join("packaging").join(script));
+    let words = command.args([version, target]);
+    let words = words.arg(&program).arg(&extensions).arg(dir);
     output(words).trim_end().into()
+}
+
+/// `extensions/start` finds the program behind the extensions only there, and a daemon keeps only these directories.
+#[test]
+fn an_archive_has_both_executables_in_their_places() {
+    let dir = common::Temp::new();
+    let target = "aarch64-apple-darwin";
+    let archive = packed("pack.sh", "1.2.3", target, &dir);
+    let name = format!("pefleet-1.2.3-{target}");
+    assert_eq!(archive, dir.join(format!("{name}.tar.gz")));
+    let mut tar = Command::new("tar");
+    output(tar.arg("-xzf").arg(&archive).arg("-C").arg(&*dir));
+    for (file, text) in [
+        ("pefleet", "the program"),
+        ("extensions/pefleet-extensions", "the extensions"),
+    ] {
+        let file = dir.join(&name).join(file);
+        assert_eq!(common::read(&file), text);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755, "{}", file.display());
+    }
+    for file in ["extensions/start", "extensions/github/conflicts"] {
+        let file = dir.join(&name).join(file);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert!(mode & 0o111 != 0, "{}", file.display());
+    }
 }
 
 fn field(package: &Path, name: &str) -> String {
@@ -304,6 +338,8 @@ fn a_package_belongs_to_root_and_has_the_files_next_to_the_executable() {
     has("-rwxr-xr-x", "./usr/lib/pefleet/pefleet");
     has("-rw-r--r--", "./usr/lib/pefleet/pipelines/quick-pr.json");
     has("-rwxr-xr-x", "./usr/lib/pefleet/extensions/github/pr");
+    let extensions = "./usr/lib/pefleet/extensions/pefleet-extensions";
+    has("-rwxr-xr-x", extensions);
     has("-rw-r--r--", "./usr/share/doc/pefleet/copyright");
 
     let link = "./usr/bin/pefleet -> ../lib/pefleet/pefleet";

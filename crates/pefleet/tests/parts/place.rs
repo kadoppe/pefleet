@@ -556,7 +556,14 @@ fn the_program_works_in_the_main_checkout() {
     let added = run("linked/sub", &add);
     assert_eq!(added.code, Some(0), "{}", added.err);
     assert!(read(&repo.join("mine.json")).contains("\"id\": \"a\""));
-    assert_eq!(run("repo/sub", &["check"]).out, "OK: DIR/repo/.pefleet\n");
+    let checked = run("repo/sub", &["check"]);
+    assert_eq!(checked.out, "OK: DIR/repo/.pefleet\n");
+    let note = "There is another queue in DIR/linked/.pefleet";
+    assert!(!checked.err.contains(note), "{}", checked.err);
+    queue(&stage.dir.join("linked/.pefleet"));
+    let checked = run("linked", &["check"]);
+    assert_eq!(checked.out, "OK: DIR/repo/.pefleet\n");
+    assert!(checked.err.contains(note), "{}", checked.err);
 }
 
 // --- A queue that is part of the repository -----------------------------------------
