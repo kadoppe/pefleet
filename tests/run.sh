@@ -115,35 +115,6 @@ worker_says() {
 }
 # Make a stub worker that was left busy declare completion with its current token
 finish() { worker_says "$1" "PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")"; echo "idle 99" > "$STUB/agents/pf-$1"; }
-tokens() { grep -o "\`$1\` and \`[0-9a-f]*\`" "$STUB/out/pf-$1" | sort -u | wc -l | tr -d ' '; }
-
-# The directory in which Claude Code keeps the transcripts of the worker of a goal
-transcript_dir() { echo "$PEFLEET_TRANSCRIPT_ROOT/$(printf '%s' "$(field "$1" '.workdir // .cwd')" | sed 's/[^A-Za-z0-9]/-/g')"; }
-# Write a made-up transcript whose last record is a tool call (as it looks while a long command runs).
-# Usage: transcript_tool <id> <seconds>
-transcript_tool() {
-  local id="$1" age="$2" dir
-  dir=$(transcript_dir "$id"); mkdir -p "$dir"
-  jq -cn --arg id "$id" --arg tok "$(field "$id" .token)" --argjson age "$age" '
-    def ts($a): (now - $a | floor | todate | sub("Z$"; ".000Z"));
-    {type: "user", timestamp: ts($age + 30), message: {role: "user", content: "request `\($id)` and `\($tok)`"}},
-    {type: "assistant", timestamp: ts($age + 20), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_1", name: "Read", input: {}}]}},
-    {type: "user", timestamp: ts($age + 19), message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", content: "ok"}]}},
-    {type: "assistant", timestamp: ts($age), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_2", name: "Bash", input: {command: "make slow-check"}}]}},
-    {type: "mode", sessionId: "fixture"}' > "$dir/session-$id.jsonl"
-}
-# Set up the processes in the pane of a worker. The agent (pid 100) and its helper process (110) are in
-# the foreground process group 100.
-# Usage: procs <id> <running|zombie>
-procs() {
-  mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field "$1" .pane)"
-  { echo "  1   0   1 Ss"; echo " 50   1  50 Ss"; echo "100  50 100 S+"; echo "110 100 100 S+"
-    case "$2" in
-      running) echo "200 100 200 Ss"; echo "201 200 200 S" ;;
-      zombie) echo "200 100 200 Z" ;;
-    esac
-    echo "900   1 900 S"; } > "$STUB/ps"
-}
 
 # Wait until a condition holds (about 15 seconds at most). Usage: wait_until <command...>
 wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 300 ] || return 1; sleep 0.1; done; }
@@ -280,9 +251,6 @@ test_running_daemon_picks_up_continue() {
   ok wait_until is_status a "done"
   wait "$RUN_PID"; eq 0 "$?"
 }
-
-# Run a command that frees resources. It has to succeed. What it printed goes to OUT
-frees() { OUT=$(p "$@" 2>&1 >/dev/null); RC=$?; answers 0; }
 
 # --- The daemon ---------------------------------------------------------------
 test_run_exits_when_nothing_can_progress() {
@@ -456,7 +424,6 @@ at_watched_gate() {
 # The same, and the worker is busy with an errand
 on_errand() { at_watched_gate "$@"; broken_build; behave "$1" working; quiet p tick; eq ci:1 "$(field "$1" .errand.key)"; }
 prompts() { calls "^agent prompt pf-$1"; }
-notices() { cat "$STUB/notify.log" 2>/dev/null | grep -c -- "${1:-}" || true; }
 set_queue() { jq "$1" "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
 
 test_daemon_that_stops_during_an_errand() {

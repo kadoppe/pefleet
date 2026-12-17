@@ -932,9 +932,10 @@ fn a_worker_that_waits_for_a_command_is_not_stalled_until_the_command_has_ended(
     });
 }
 
-/// Herdr has to say also who would read the nudge, so it sends nothing then. The others do.
+/// Without what runs in its place, a worker does not count as waiting for a command. Herdr has to say also who would read
+/// the nudge, so it sends nothing then. The others do.
 #[test]
-fn without_what_runs_in_its_place_a_worker_is_nudged_as_usual() {
+fn a_worker_whose_processes_nobody_can_see_does_not_wait_for_a_command() {
     play(|s| {
         s.set("PEFLEET_STALL_SECS", "600");
         s.set("PEFLEET_MAX_PARALLEL", "3");
@@ -953,6 +954,8 @@ fn without_what_runs_in_its_place_a_worker_is_nudged_as_usual() {
         if s.terminal == "herdr" {
             write(&s.stage.stub.join("procinfo").join(pane("a")), "none\n");
         }
+        // c waits for its command, until the list of processes is gone.
+        write(&s.stage.stub.join("procinfo").join(pane("c")), "100\n");
         s.run("tick");
         if s.terminal == "herdr" {
             assert_eq!(s.prompts("a"), 1);
@@ -963,14 +966,33 @@ fn without_what_runs_in_its_place_a_worker_is_nudged_as_usual() {
         }
         assert_eq!(s.prompts("b"), 1, "the others are still told apart");
 
+        assert_eq!(s.prompts("c"), 1, "{}", s.log());
+
         // c: there is no list of processes.
-        write(&s.stage.stub.join("procinfo").join(pane("c")), "100\n");
         s.set("PEFLEET_PS", "/nonexistent/ps");
         if let Some(at) = s.goal("a")["nudged_at"].as_i64() {
             s.edit("a", "nudged_at", json!(at - 100_000));
         }
         s.run("tick");
-        assert_eq!(s.prompts("c"), 2, "{}", s.log());
+        // Herdr needs the list also to see whether the agent reads what is typed, so it sends nothing and says why. Orca
+        // finds its agents through the list, so it does not know what the worker does, and nothing is decided yet.
+        match s.terminal {
+            "herdr" => {
+                let reason = s.goal("c")["park_reason"].to_string();
+                assert!(
+                    reason.contains("see whether `ps` and `stty` work"),
+                    "{reason}"
+                );
+            }
+            "orca" => assert_eq!(s.status("c"), "running"),
+            _ => {}
+        }
+        let sent = if matches!(s.terminal, "herdr" | "orca") {
+            1
+        } else {
+            2
+        };
+        assert_eq!(s.prompts("c"), sent, "{}", s.log());
     });
 }
 
@@ -991,6 +1013,8 @@ fn a_home_with_a_blank_and_an_ampersand_in_its_path_works() {
         s.run("tick");
         let queue: Value = serde_json::from_str(&read(&home.join("queue.json"))).unwrap();
         assert_eq!(queue["goals"][0]["status"], "done", "{queue}");
+        let log = read(&home.join("pefleet.log"));
+        assert!(!log.contains("crashed"), "{log}");
     });
 }
 
