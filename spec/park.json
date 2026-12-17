@@ -576,6 +576,70 @@
     ]
   },
   {
+    "name": "rejected by a person who names where it is parked: it goes back while it is still parked there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 1,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "reject", "goal": "a", "text": "comments", "to": "one", "by": {"source": "inbox", "via": "inbox"},
+      "stop": {"gate": "two", "since": 9000, "commit": "c1"}, "commit": "c1"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 0,
+          "turned_down": "c1",
+          "reserved": false,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "two", "text": "comments", "at": 10000, "source": "inbox", "via": "inbox"}]
+        },
+        "unset": ["prompted_step", "park_reason"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/2 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "rejected by a person who names where it was parked before: nothing changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 1,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "reject", "goal": "a", "text": "comments", "to": "one", "by": {"source": "inbox", "via": "inbox"},
+      "stop": {"gate": "two", "since": 8000}, "commit": "c1"
+    },
+    "refuse": {"kind": "no", "text": "a has moved since, so nothing was done"}
+  },
+  {
     "name": "done by a person: nobody has to hear any more what was to be done, also after a reset",
     "now": 10000,
     "queue": {

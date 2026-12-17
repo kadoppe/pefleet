@@ -1,22 +1,24 @@
 //! What an answer of the person in `inbox` does. It goes into the card, where an agent finds it. Only a yes or no at a gate
-//! goes to pefleet, as a verdict that the next round applies, and so does a question for the worker. The view only says which key was pressed, and everything that
-//! can be in the way is looked at here, at that moment.
+//! goes to pefleet, as a verdict that the next round applies, and so does a question for the worker. A yes or no to a parked
+//! goal that the person has reviewed goes to pefleet at once, as `accept` and a rejection, because no verdict names a parked
+//! goal. The view only says which key was pressed, and everything that can be in the way is looked at here, at that moment.
 
 use std::fs;
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::Goal;
 use pefleet_kernel::cards::{ANSWER, Answer, Card, Fit, Kind};
 use pefleet_kernel::review::Reviews;
-use serde_json::Value;
+use pefleet_kernel::{Goal, Status};
+use serde_json::{Value, json};
 
 use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
-use crate::facts::{At, is_at};
+use crate::facts::{At, is_at, is_stopped_at};
 use crate::inbox::{given, given_at_gate};
 use crate::options::LONGEST;
 use crate::reviews::{self, How, Review};
@@ -31,6 +33,12 @@ const PATIENCE: Duration = Duration::from_secs(1);
 const GIT_PATIENCE: Duration = Duration::from_secs(5);
 /// The same for the comments of a review. No view waits for that.
 const PATIENCE_OF_REVIEW: Duration = Duration::from_secs(20);
+/// For the process that sends a parked goal back, with `pefleet review`: the time since when it is parked
+pub const SEND_BACK: &str = "--send-back";
+/// With it, the commit that the comments are about. They go only while the branch is there, and while no review is open.
+pub const ABOUT: &str = "--about";
+/// With it, a file with what the person has written besides the comments
+pub const WRITTEN: &str = "--written";
 /// What is below this line in the file for the editor is only for reading.
 const END: &str = "------ >8 ------";
 
@@ -62,6 +70,13 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         return into_card(&places.cards, entry, say, via);
     }
     let gate = || AtGate::of(places, entry);
+    if entry["verdict"]["parked"] == true {
+        return match say {
+            Say::Yes => gate()?.accept(),
+            Say::Reject(feedback) => gate()?.send_back(feedback),
+            _ => Err("It is parked, so only a yes or a no goes to pefleet.".into()),
+        };
+    }
     match say {
         Say::Yes => gate()?.approve(),
         Say::Reject(feedback) => gate()?.reject(feedback),
@@ -79,7 +94,9 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     if shown.part.is_some() {
         return Err("They are about one part, and there can be more.".into());
     }
+    let is_parked = |goal: &Goal| matches!(goal.status(), Status::Park { .. });
     let is_there = |goal: &Goal| match is_at(goal, at) {
+        false if is_parked(goal) && is_stopped_at(goal, at) => Ok(()),
         false => Err("The goal is not at this gate any more."),
         true if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) => {
             Err("This gate is for questions, so they are for your answer.")
@@ -95,6 +112,14 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     };
     // Not under the lock, because git can take long. The verdict names the commit, so a later one is noticed too.
     let now = goal()?;
+    if is_parked(&now) {
+        // No verdict names a parked goal, so it goes back at once. That needs no daemon.
+        let mut words = vec!["review", at.goal, SEND_BACK];
+        let since = at.since.to_string();
+        words.push(&since);
+        words.extend([ABOUT, &*shown.to]);
+        return pefleet(settings, &words).map(drop);
+    }
     let has_moved = match shown.is_change() {
         true => facts::hear_branch_tip(settings, &now)? != shown.to,
         false => facts::artifacts(settings, &now) != shown.files,
@@ -128,8 +153,28 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     Ok(())
 }
 
+/// Call this pefleet for the queue of these settings, as a person would, and wait for it. Returns what it has said, and fails
+/// with that.
+fn pefleet(settings: &Settings, words: &[&str]) -> Result<String, String> {
+    let given = settings
+        .given
+        .as_ref()
+        .ok_or("Nobody knows how pefleet was called.")?;
+    let mut command = daemon::in_background(given);
+    let output = command.args(words).stdin(Stdio::null()).output();
+    let output = output.map_err(|error| format!("cannot start pefleet: {error}"))?;
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let said = said + &String::from_utf8_lossy(&output.stderr);
+    let said = said.trim().trim_start_matches("pefleet: ").to_string();
+    match output.status.success() {
+        true => Ok(said),
+        false if said.is_empty() => Err(format!("pefleet {} has failed.", words.join(" "))),
+        false => Err(said),
+    }
+}
+
 /// What these reviews say, for the worker. Fails if a request cannot be so long.
-fn all_comments(reviews: &[&Review]) -> Result<String, String> {
+pub fn all_comments(reviews: &[&Review]) -> Result<String, String> {
     let text = reviews::feedback(reviews);
     if text.len() <= LONGEST {
         return Ok(text);
@@ -315,6 +360,54 @@ impl<'a> AtGate<'a> {
     ) -> Result<Value, String> {
         let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
         Ok(given_at_gate(&own))
+    }
+
+    /// The goal, if it is still parked where the person has seen it
+    fn parked(&self) -> Result<Goal, String> {
+        let queue = self.settings.store().read()?;
+        let goal = queue.goal(self.at.goal);
+        let is_there = |goal: &&Goal| {
+            matches!(goal.status(), Status::Park { .. }) && is_stopped_at(goal, self.at)
+        };
+        goal.filter(is_there)
+            .cloned()
+            .ok_or_else(|| "It is not parked there any more. Nothing was answered.".into())
+    }
+
+    /// Accept a parked goal, as `accept` does, but only if its work is still the one on the screen.
+    fn accept(&self) -> Result<Value, String> {
+        let goal = self.parked()?;
+        // Not under any lock, because git can take long.
+        let (tip, _, _) = self.work(&goal)?;
+        if self.entry["commit"].as_str() != Some(&tip) {
+            return Err(
+                "The work has changed since you have seen it. Nothing was accepted. Look at it again."
+                    .into(),
+            );
+        }
+        self.parked()?;
+        let said = pefleet(self.settings, &["accept", self.at.goal])?;
+        Ok(self.given(Kind::Yes, "", said))
+    }
+
+    /// Send a parked goal back with what the person has written and the comments of their reviews. Like at a gate, that is
+    /// right also if there is more work by now.
+    fn send_back(&self, feedback: &str) -> Result<Value, String> {
+        let feedback = feedback.trim();
+        let scratch = Scratch::new("answer")?;
+        let file = scratch.path().join("written");
+        let failed = |error| format!("cannot write {}: {error}", file.display());
+        fs::write(&file, feedback).map_err(failed)?;
+        let file = file.to_string_lossy();
+        let since = self.at.since.to_string();
+        let words = ["review", self.at.goal, SEND_BACK, &since, WRITTEN, &file];
+        let said = pefleet(self.settings, &words)?;
+        Ok(self.given(Kind::No, feedback, said))
+    }
+
+    /// What the view shows of an answer that pefleet has already taken
+    fn given(&self, answer: Kind, text: &str, said: String) -> Value {
+        json!({"answer": answer, "option": null, "text": text, "at": now(), "via": "", "said": said})
     }
 
     /// This works without a daemon too.

@@ -1222,7 +1222,7 @@ fn comments_left(engine: &Engine, id: &str) -> Option<String> {
     let queue = engine.store.read().ok()?;
     let goal = queue.goal(id)?;
     let mut all = reviews::of_goal(&engine.settings, id);
-    all.retain(|review| facts::is_at(goal, review.record.at()));
+    all.retain(|review| facts::is_stopped_at(goal, review.record.at()));
     let wait = reviews::with_comments(&all);
     let files = wait.iter().map(|it| it.said().display().to_string());
     let files = files.collect::<Vec<_>>().join(" and ");

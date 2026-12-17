@@ -1,18 +1,20 @@
-//! `pefleet review`, and the key for the same in `inbox`: opening a goal at a gate in the review tool of the person. Whoever
-//! opens it, the result is that of the person, because only they can finish the review in the tool.
+//! `pefleet review`, and the key for the same in `inbox`: opening a goal at a gate, or the change of a parked one, in the
+//! review tool of the person. Whoever opens it, the result is that of the person, because only they can finish the review
+//! in the tool.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Stop;
+use pefleet_kernel::event::{INBOX, Stop as Seen};
 use pefleet_kernel::review::Look;
-use pefleet_kernel::{Goal, Status};
+use pefleet_kernel::{Event, Goal, Origin, Status};
 use serde_json::Value;
 
-use crate::answer::{self, Places};
+use crate::answer::{self, ABOUT, Places, SEND_BACK, WRITTEN};
 use crate::engine::{Engine, Failure, complain, say};
-use crate::facts::At;
-use crate::options::{Done, Options, told};
+use crate::facts::{self, At};
+use crate::options::{Done, Options, failure, finish, told};
 use crate::reviews::{self, Begun, How, New, Review, Subject, Tool};
 use crate::settings::Settings;
 use crate::{card, stop, top};
@@ -52,6 +54,8 @@ struct Found {
     gate: String,
     since: i64,
     subject: Subject,
+    /// Accepting it is the yes, and not approving.
+    is_parked: bool,
 }
 
 impl Found {
@@ -77,6 +81,10 @@ impl Found {
     /// Run the tool on the terminal, and send what came of it.
     fn run_here(&self, settings: &Settings, new: New) -> Review {
         answer::after_review(settings, new.run(settings, &self.goal, &self.tool))
+    }
+
+    fn in_words(&self, review: &Review) -> String {
+        in_words(review, self.is_parked)
     }
 
     /// For a question about a review that shows something else
@@ -107,8 +115,9 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
     let tool = reviews::tool(settings)?;
     let queue = settings.store().read()?;
     let goal = queue.goal(id).ok_or(format!("no such goal: {id}"))?;
-    if !matches!(goal.status(), Status::Gate { .. }) {
-        return Err(format!("{id} is not waiting at a gate"));
+    let is_parked = matches!(goal.status(), Status::Park { .. });
+    if !matches!(goal.status(), Status::Gate { .. }) && !is_parked {
+        return Err(format!("{id} is neither waiting at a gate nor parked"));
     }
     let since = Stop::of(goal).and_then(|stop| stop.since);
     let since = since.ok_or(format!("nobody knows since when {id} waits"))?;
@@ -121,7 +130,12 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
                 true => ", so approve opens its gate without a review",
                 false => "",
             };
-            subject.ok_or(format!("{id} has changed nothing that could be shown{and}"))?
+            subject.ok_or(match look {
+                Look::Commits => {
+                    format!("{id} has committed nothing of its own that could be shown")
+                }
+                _ => format!("{id} has changed nothing that could be shown{and}"),
+            })?
         }
         Some(name) => {
             let mut parts = reviews::parts(settings, goal)?.into_iter();
@@ -135,6 +149,7 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
         goal: goal.clone(),
         since,
         subject,
+        is_parked,
     })
 }
 
@@ -149,7 +164,11 @@ pub fn open(
     asks: bool,
     on_terminal: bool,
 ) -> Result<Opened, String> {
-    let shown = &entry["verdict"];
+    // A parked goal has no verdict to give, until somebody has reviewed it.
+    let shown = match entry["verdict"].is_object() {
+        true => &entry["verdict"],
+        false => &entry["review"]["stop"],
+    };
     let queue = places
         .queues
         .iter()
@@ -158,7 +177,12 @@ pub fn open(
     let id = entry["goal"].as_str().unwrap_or_default();
     let found = find(settings, id, which)?;
     if shown["gate"] != *found.gate || shown["since"] != found.since {
-        return Err("It is not at this gate any more. Nothing was opened.".into());
+        let stop = if found.is_parked {
+            "parked there"
+        } else {
+            "at this gate"
+        };
+        return Err(format!("It is not {stop} any more. Nothing was opened."));
     }
     if asks && found.subject.is_change() {
         let (parts, trouble) = match reviews::parts(settings, &found.goal) {
@@ -191,7 +215,7 @@ pub fn open(
             None => format!("{tool} is starting."),
         }),
         Begun::New(new) if found.tool.terminal => {
-            Opened::Said(in_words(&found.run_here(settings, new)))
+            Opened::Said(found.in_words(&found.run_here(settings, new)))
         }
         Begun::New(new) => {
             found.start(settings, new)?;
@@ -200,8 +224,8 @@ pub fn open(
     })
 }
 
-/// What came of a review that has ended, for the person
-fn in_words(review: &Review) -> String {
+/// What came of a review that has ended, for the person. The yes to a parked goal accepts it.
+fn in_words(review: &Review, is_parked: bool) -> String {
     let tool = &review.record.tool;
     let Some(ended) = &review.record.ended else {
         return format!("The review in {tool} is open.");
@@ -213,7 +237,9 @@ fn in_words(review: &Review) -> String {
         }
         How::Comments => format!("{} wait for your no. {why}.", reviews::how_much(&[review])),
         How::Nothing => format!(
-            "You have no comments in {tool}. That approves nothing yet: y in inbox or approve {} does.",
+            "You have no comments in {tool}. That {} nothing yet: y in inbox or {} {} does.",
+            if is_parked { "accepts" } else { "approves" },
+            if is_parked { "accept" } else { "approve" },
             review.record.goal
         ),
         How::Broken => format!("{tool} has ended without a result: {why}."),
@@ -226,6 +252,7 @@ fn in_words(review: &Review) -> String {
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let (mut id, mut which) = (None, Which::default());
     let (mut waits, mut ends, mut own) = (false, false, None);
+    let (mut back, mut about, mut written) = (None, None, None);
     let mut words = Options::of(words, USAGE);
     while let Some(word) = words.pop() {
         match word {
@@ -236,6 +263,10 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
             "--end" => ends = words.flag(word)?,
             // Only for the process that this starts
             "--run" => own = Some(words.value_of(word)?),
+            // Only for the processes that send a parked goal back
+            SEND_BACK => back = Some(words.value_of(word)?),
+            ABOUT => about = Some(words.value_of(word)?),
+            WRITTEN => written = Some(words.value_of(word)?),
             _ if word.starts_with('-') => return words.unknown(word),
             "" => return told(USAGE),
             _ if id.is_some() => return told(USAGE),
@@ -253,6 +284,10 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     }
     if let Some(name) = own {
         return wait_for(settings, id, name);
+    }
+    if let Some(since) = back {
+        let since = since.parse().map_err(|_| Failure::Told(USAGE.into()))?;
+        return send_back(engine, id, since, about, written);
     }
     if ends {
         if which.base.is_some() || which.again || waits {
@@ -292,7 +327,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
             // Ctrl-C there is for the tool.
             let _deaf = stop::Deaf::to_keys();
             let review = found.run_here(settings, new);
-            complain(&in_words(&review));
+            complain(&found.in_words(&review));
             return Ok(());
         }
         Begun::New(new) => found.start(settings, new)?,
@@ -311,7 +346,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     }
     let review = follow(settings, id, review, waits)?;
     if !review.is_open {
-        complain(&in_words(&review));
+        complain(&found.in_words(&review));
         if !review.ended(How::Comments) && !review.ended(How::Nothing) {
             return Err(Failure::Exit(1));
         }
@@ -375,10 +410,85 @@ fn wait_for(settings: &Settings, id: &str, name: &str) -> Done {
         let goal = queue.goal(id).ok_or("the goal is gone")?;
         Ok((goal.clone(), reviews::tool(settings)?))
     });
-    let review = match result {
-        Ok((goal, tool)) => answer::after_review(settings, new.run(settings, &goal, &tool)),
-        Err(why) => reviews::finish(&new.review, How::Broken, &why),
+    let (review, is_parked) = match result {
+        Ok((goal, tool)) => (
+            answer::after_review(settings, new.run(settings, &goal, &tool)),
+            matches!(goal.status(), Status::Park { .. }),
+        ),
+        Err(why) => (reviews::finish(&new.review, How::Broken, &why), false),
     };
-    complain(&in_words(&review));
+    complain(&in_words(&review, is_parked));
     Ok(())
+}
+
+/// Send a parked goal back with the comments of the reviews where it is parked, and with what the person has written. The
+/// kernel takes it only while the goal is still parked there since then. With `about`, only while its branch is at that
+/// commit and no other review of it is open, because the comments have to be about the work as it is.
+fn send_back(
+    engine: &Engine,
+    id: &str,
+    since: i64,
+    about: Option<&str>,
+    written: Option<&str>,
+) -> Done {
+    let settings = &engine.settings;
+    let typed = match written {
+        Some(file) => std::fs::read_to_string(file)
+            .map_err(|error| Failure::Told(format!("cannot read {file}: {error}")))?,
+        None => String::new(),
+    };
+    let queue = engine.store.read()?;
+    let goal = queue.goal(id).ok_or(format!("no such goal: {id}"))?;
+    let gate = goal.step_name();
+    let at = At {
+        goal: id,
+        gate: &gate,
+        since,
+    };
+    if !matches!(goal.status(), Status::Park { .. }) || !facts::is_stopped_at(goal, at) {
+        return told("The goal is not parked there any more.");
+    }
+    let all = reviews::of_stop(settings, at);
+    if about.is_some() && all.iter().any(|other| other.is_open) {
+        return told("Another review of this goal is open.");
+    }
+    let commented = reviews::with_comments(&all);
+    let comments = answer::all_comments(&commented)?;
+    let feedback = format!("{}\n\n{comments}", typed.trim());
+    let feedback = feedback.trim();
+    if feedback.is_empty() {
+        return told("Nothing is written yet. Its worker has to know what to change.");
+    }
+    // Not under the lock, because git can take long. The kernel compares it with the commit of the comments.
+    let tip = facts::hear_branch_tip(settings, goal)?;
+    if about.is_some_and(|about| about != tip) {
+        return told("The work has changed during the review.");
+    }
+    let to = goal.sent_back_to().and_then(|at| goal.step(at));
+    let to = to.ok_or(Failure::Told(
+        "There is no work step that could do it again.".into(),
+    ))?;
+    let source = match about {
+        Some(_) => commented
+            .first()
+            .map_or(INBOX.into(), |it| it.record.tool.clone()),
+        None => INBOX.into(),
+    };
+    let event = Event::Reject {
+        goal: id.into(),
+        text: feedback.into(),
+        to: Some(to.name()),
+        by: Origin {
+            source,
+            via: INBOX.into(),
+        },
+        stop: Some(Seen {
+            gate,
+            since: since.into(),
+            commit: about.map(String::from),
+        }),
+        commit: tip,
+    };
+    let settled = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
+    finish(engine, engine.follow(settled)).map(drop)
 }

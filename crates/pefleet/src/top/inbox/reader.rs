@@ -675,6 +675,24 @@ impl Reader {
                     }
                 }
             }
+            // pefleet has taken it already, so nothing waits and nothing can be taken back.
+            Ok(given)
+                if self
+                    .mode
+                    .held()
+                    .is_some_and(|held| held.entry().is_parked()) =>
+            {
+                let said = text_of(&given, "said").lines().next().unwrap_or_default();
+                let text = match text_of(&given, "answer") {
+                    _ if !said.is_empty() => said.to_string(),
+                    "yes" => "Accepted.".into(),
+                    _ => "Sent back.".into(),
+                };
+                self.note = Some(text);
+                if let Mode::Write(held, _) = std::mem::take(&mut self.mode) {
+                    self.drafts.remove(&held.draft());
+                }
+            }
             Ok(given) => {
                 let text = match &self.mode {
                     Mode::Write(held, _) if held.writes == Writes::Ask => {
