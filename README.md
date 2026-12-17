@@ -18,7 +18,7 @@ Agents do not grade themselves: after they declare a step done, the files you na
 
 pefleet itself never pushes or opens pull requests. It tells the agents not to push either, except in steps that you mark with `push`, or if you [ask for it](docs/PIPELINES.md#what-a-worker-reads) when you resume or approve a goal. pefleet moves a branch of yours only if you choose a pipeline that [lands on the trunk](docs/PIPELINES.md#landing-on-the-trunk), and only after your approval, or that of [conditions that you have put into the pipeline](docs/GATES.md#gates-that-open-by-themselves).
 
-> **Status:** a personal project with one maintainer, published as a small reference implementation. There is no promise of support. [What stays stable](docs/STABILITY.md) says what your scripts, checks and pipelines can rely on. It is a short list, and everything else can change with any version. pefleet also depends on details of Herdr, Rex, tmux, Orca and Claude Code that can change and break it. See [What has been tested](docs/TERMINALS.md#what-has-been-tested).
+> **Status:** a beta, and it stays one: no 1.0 is planned. It is a personal project with one maintainer, published as a small reference implementation. There is no promise of support. [What stays stable](docs/STABILITY.md) says what your scripts, checks and pipelines can rely on. It is a short list, and everything else can change with any version. pefleet also depends on details of Herdr, Rex, tmux, Orca and Claude Code that can change and break it. See [What has been tested](docs/TERMINALS.md#what-has-been-tested).
 
 ## Who it is for
 
