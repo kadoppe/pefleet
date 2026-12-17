@@ -66,5 +66,7 @@ mod tests {
         let found = ask(Want::FittingInAnyCase, "A$", b"a\nb\n");
         assert_eq!(found, Ok(b"a\n".into()));
         assert_eq!(ask(Want::Others, "a", b"a\nA\n"), Ok(b"A\n".into()));
+        // Not "Binary file matches"
+        assert_eq!(ask(Want::Others, "b", b"a\0\nb\n"), Ok(b"a\0\n".into()));
     }
 }
