@@ -29,7 +29,8 @@ use std::process::ExitCode;
 
 use answer::{Answer, End};
 use github::{
-    ask_again, ci, conflicts, covers, merge, mergeable, open_comments, pr, proposal, screenshots,
+    answers, ask_again, ci, conflicts, covers, merge, mergeable, open_comments, pr, proposal,
+    screenshots,
 };
 use world::{Setting, World};
 
@@ -79,6 +80,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: gate::SETTINGS_OF_SMALL,
         run: gate::small,
+    },
+    Extension {
+        name: "github/answers",
+        needs: &["gh", "pefleet>=0.14"],
+        changes: Some(answers::CHANGES),
+        settings: &[],
+        run: answers::run,
     },
     Extension {
         name: "github/ask-again",

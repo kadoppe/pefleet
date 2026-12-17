@@ -144,6 +144,59 @@ pub fn sorted(value: &Value) -> Value {
     }
 }
 
+/// A value as `@tsv` of jq writes it into a column, or `None` for an array or an object
+pub fn tsv(value: &Value) -> Option<String> {
+    Some(match value {
+        Value::Null => String::new(),
+        Value::String(text) => {
+            let mut column = String::with_capacity(text.len());
+            for c in text.chars() {
+                match c {
+                    '\\' => column.push_str("\\\\"),
+                    '\t' => column.push_str("\\t"),
+                    '\n' => column.push_str("\\n"),
+                    '\r' => column.push_str("\\r"),
+                    c => column.push(c),
+                }
+            }
+            column
+        }
+        Value::Array(_) | Value::Object(_) => return None,
+        other => text(other),
+    })
+}
+
+/// `length` of any value: of a text its characters, of a number its amount, of nothing 0. `None` for `true` and `false`.
+pub fn length_of(value: &Value) -> Option<i64> {
+    Some(match value {
+        Value::Null => 0,
+        Value::Bool(_) => return None,
+        Value::Number(n) => n.as_f64()?.abs() as i64,
+        Value::String(text) => length(text) as i64,
+        Value::Array(all) => all.len() as i64,
+        Value::Object(all) => all.len() as i64,
+    })
+}
+
+/// `{a, b}` of jq: these keys of an object, or all of them nothing. `None` for anything else.
+pub fn pick(value: &Value, keys: &[&str]) -> Option<Value> {
+    let picked = keys
+        .iter()
+        .map(|key| Some((key.to_string(), at(value, key)?.clone())));
+    Some(Value::Object(picked.collect::<Option<_>>()?))
+}
+
+/// `$one + $other` of two objects: the keys of the second win, and keep the place of those of the first
+pub fn merged(
+    mut one: serde_json::Map<String, Value>,
+    other: serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
+    for (key, value) in other {
+        one.insert(key, value);
+    }
+    one
+}
+
 /// `length` of a text, which counts characters
 pub fn length(text: &str) -> usize {
     text.chars().count()
@@ -268,5 +321,18 @@ mod tests {
         assert!(is_unseen('\u{200b}') && !is_unseen('\u{200c}') && is_unseen('\u{202e}'));
         assert!(is_blank('\u{3000}') && !is_blank('\u{1c}'));
         assert_eq!(before_the_end("a\n"), "a");
+        assert_eq!(tsv(&json!("a\tb\\\n")), Some("a\\tb\\\\\\n".into()));
+        assert_eq!(
+            (tsv(&json!(null)), tsv(&json!(12)), tsv(&json!([]))),
+            (Some(String::new()), Some("12".into()), None)
+        );
+        assert_eq!(
+            (
+                length_of(&json!("ét")),
+                length_of(&json!(-3)),
+                length_of(&json!(null))
+            ),
+            (Some(2), Some(3), Some(0))
+        );
     }
 }

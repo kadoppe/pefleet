@@ -1,5 +1,6 @@
 //! GitHub, and what only these extensions know about it
 
+pub mod answers;
 pub mod ask_again;
 pub mod ci;
 pub mod conflicts;

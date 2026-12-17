@@ -342,6 +342,7 @@ impl<'a> Card<'a> {
 
     /// Send a mutation. `true`: done, `false`: GitHub has refused, and will again. What it has said comes with it.
     fn change(&self, query: &str, variables: Value) -> Result<(bool, Vec<u8>), Stop> {
+        self.world.may_change();
         // Texts go through the input and not through the arguments, which other users can see.
         let question = crate::json::as_jq_writes(&json!({"query": query, "variables": variables}));
         let args = [
@@ -489,7 +490,7 @@ impl<'a> Card<'a> {
         }
         let url = self.get(&["pr", "url"]);
         // Whatever has kept it from an answer, the next look asks again.
-        let live = match open_comments::read(&comments_world(), &url) {
+        let live = match open_comments::read(&open_comments::world(), &url) {
             Ok(live) => live,
             Err(End::Person(text)) => {
                 return Err(End::Later(String::from_utf8_lossy(&text).into()).into());
@@ -657,15 +658,6 @@ impl<'a> Card<'a> {
     }
 }
 
-/// The world of `github/open-comments`, which this asks about the comments
-fn comments_world() -> World {
-    World {
-        needs: &["gh"],
-        changes: None,
-        settings: open_comments::SETTINGS,
-    }
-}
-
 /// Seconds since 1970, as `now | floor` of jq
 pub fn now() -> i64 {
     let now = SystemTime::now()
@@ -815,20 +807,12 @@ fn to_ask_again(live: &Value, file: &Value) -> Option<Vec<(String, String)>> {
         }
         let opinion = jq::at(reviewer, "opinion")?;
         let commit = match jq::at(opinion, "state")? == "APPROVED" {
-            true => tsv(jq::at(opinion, "commit")?),
+            true => jq::tsv(jq::at(opinion, "commit")?)?,
             false => String::new(),
         };
-        asked.push((tsv(id), commit));
+        asked.push((jq::tsv(id)?, commit));
     }
     Some(asked)
-}
-
-/// A value as `@tsv` of jq writes it, for what can be in an ID
-fn tsv(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        other => text(other),
-    }
 }
 
 /// The sentence with which the card is closed. `None` is an error of jq.
