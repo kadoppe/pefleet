@@ -597,6 +597,24 @@ fn tracker_github_without_a_proper_answer() {
     goal.set.push(("PEFLEET_GH", gh.to_str().unwrap().into()));
     refuses(find(&goal, 1), 30, "cannot ask GitHub: gh: too many");
     goal.set.pop();
+    for (errors, code, why) in [
+        (r#"[{"type":"NOT_FOUND"}]"#, 1, "there is no issue at"),
+        (
+            r#"[{"type":"NOT_FOUND"},{"type":"RATE_LIMITED"}]"#,
+            30,
+            "cannot ask GitHub: gh: limit",
+        ),
+    ] {
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"nameWithOwner":"o/r","issue":null}}}},"errors":{errors}}}"#
+        );
+        let script =
+            format!("#!/bin/sh\ncat >/dev/null\necho '{answer}'\necho 'gh: limit' >&2\nexit 1\n");
+        fs::write(&gh, script).unwrap();
+        goal.set.push(("PEFLEET_GH", gh.to_str().unwrap().into()));
+        refuses(find(&goal, 1), code, why);
+        goal.set.pop();
+    }
     goal.set
         .push(("PEFLEET_GH", goal.stub("none").to_str().unwrap().into()));
     refuses(find(&goal, 1), 30, "cannot ask GitHub: ");
