@@ -136,18 +136,20 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `run.rs` | Other programs, also several at once with a time limit. Nothing else starts one | Nothing |
 | `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
-| `state.rs` | The files in the state of a goal, such as `prs.json` and `segments.json`. Nothing else knows their form | `answer`, `json`, `world` |
+| `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form | `answer`, `json`, `world` |
 | `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
 | `gate.rs` | The conditions for gates: `gate/*` | The same, and `changes` |
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
 | `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
 | `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
 | `issue.rs` | What an issue lacks: `issue/form`. It never says what is in the issue | `answer`, `json`, `world` |
+| `card.rs` | Questions to the person through `$PEFLEET_PROGRAM card`: writing one, how it stands, taking the answer, closing it. What may be in a card is up to pefleet | `run` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
 | `github/request.rs` | What the errands of several watchers say in the same way | Nothing |
 | The others in `github/`, but for the two below | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
 | `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
 | `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed. They ask the follower as a function, and no longer as a program | All above but `main` |
+| `github/ask_again.rs` | Asking reviewers again after a push, once the person has said yes in a card. It asks `github/ci`, `github/open_comments.rs` and `github/covers.rs` as functions, and keeps `ask-again.json` through `state.rs` | All above but `main` |
 | `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped

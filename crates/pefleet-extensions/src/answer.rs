@@ -23,6 +23,8 @@ pub enum End {
     Later(String),
     /// 30 too, with nothing on the standard output, and the reason on the standard error. A follower ends so.
     Unanswered(String),
+    /// 1 too, with nothing said: a helper such as `github/covers` says no so.
+    No,
     /// 1: the extension cannot work, and this is for whoever repairs it. It is never a yes.
     Broken(String),
 }

@@ -1,101 +1,11 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Helper: the comments on a pull request, and which of them nobody has dealt with. It only asks.
-# pefleet-needs: jq gh
+# pefleet-needs: gh
 # Usage: open-comments URL
 # Prints one JSON object and ends with 0. 10 is never an answer. 20: too much to read, 30: no answer, 1: broken
 #   PEFLEET_GITHUB_COMMENT_PEOPLE   whose comments count: IDs such as github:1001, with blanks between them
 #
 # The texts in the output are those of these people, and of the answers of pefleet. Whatever others have written is only
 # counted, because an agent reads the output.
-set -uo pipefail
-: "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_COMMENT_PEOPLE:=}"
-url="${1:-}"; [[ "$url" =~ ^https://([A-Za-z0-9.:-]+)/[!-~]+$ ]] || { echo "usage: open-comments URL" >&2; exit 1; }
-host=${BASH_REMATCH[1]}
-people=$(tr -s '[:space:]' '\n' <<<"$PEFLEET_GITHUB_COMMENT_PEOPLE" | grep .)
-[ -n "$people" ] || { echo "PEFLEET_GITHUB_COMMENT_PEOPLE is empty, so nobody's comments count" >&2; exit 1; }
-! grep -qvE '^github:[A-Za-z0-9_=-]+$' <<<"$people" \
-  || { echo "PEFLEET_GITHUB_COMMENT_PEOPLE has to be IDs such as github:1001, with blanks between them" >&2; exit 1; }
-dir=$(mktemp -d) || exit 1; trap 'rm -rf "${dir:?}"' EXIT
-# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
-reason() { sed '/^hint: /,$d' "$dir/err" | grep . | tail -1 | grep . || echo "no answer"; }
-later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
-
-# shellcheck disable=SC2016
-query='query comments($url: URI!, $threads: String, $reviews: String, $talk: String) {
-  viewer { id }
-  resource(url: $url) { ... on PullRequest { id number state headRefName headRefOid baseRef { target { oid } } author { ...who }
-    reviewRequests(first: 100) { nodes { requestedReviewer { ... on Node { id } } } }
-    latestOpinionatedReviews(first: 100) { nodes { state submittedAt author { ...who } commit { oid } } }
-    reviewThreads(first: 50, after: $threads) { pageInfo { hasNextPage endCursor }
-      nodes { id isResolved path line originalLine comments(first: 100) { totalCount nodes { url state ...said } } } }
-    reviews(first: 100, after: $reviews) { pageInfo { hasNextPage endCursor } nodes { url state submittedAt ...said } }
-    comments(first: 100, after: $talk) { pageInfo { hasNextPage endCursor } nodes { url ...said } } } } }
-fragment who on Actor { __typename login ... on Node { id } ... on User { databaseId } }
-fragment said on Comment { id body createdAt lastEditedAt authorAssociation viewerDidAuthor author { ...who } editor { ...who }
-  ... on Minimizable { isMinimized } ... on Reactable { reactionGroups { content viewerHasReacted } } }'
-
-next='{}'; : >"$dir/pages"
-for call in 1 2 3 4 5 6 7 8 9 10 over; do
-  if [ "$call" = over ]; then
-    echo "#$(jq -s '.[0].number' "$dir/pages") has too many comments to read. Look yourself"; exit 20
-  fi
-  # Without the header, old comments have another ID, until GitHub changes that. An answer with errors makes gh fail.
-  jq -n --arg query "$query" --arg url "$url" --argjson next "$next" '{$query, variables: ({$url} + $next)}' \
-    | "$PEFLEET_GH" api graphql --hostname "$host" -H "X-Github-Next-Global-ID: 1" --input - >"$dir/answer" 2>"$dir/err" || later
-  # A blank answer is a good one for jq -e before 1.7, but not with -s.
-  jq -s -c -e 'def pages: (.nodes | type) == "array" and all(.nodes[]; . != null) and (.pageInfo.hasNextPage | type) == "boolean";
-    if length == 1 and .[0].errors == null then .[0].data else error("errors") end | .viewer.id as $me | .resource
-    | if ($me | type) == "string" and (.number | type) == "number" and all(.id, .state, .headRefName, .headRefOid, .baseRef.target.oid // ""; type == "string")
-        and (.reviewThreads | pages) and (.reviews | pages) and (.comments | pages) then . + {me: $me} else error("unexpected") end' \
-    "$dir/answer" >>"$dir/pages" 2>/dev/null || later "unexpected answer about $url"
-  jq -s -e '(map(.headRefOid) | unique | length) == 1' "$dir/pages" >/dev/null || later "somebody pushed to $url just now"
-  # A connection that has ended keeps its cursor, so it is empty from then on.
-  next=$(jq -s -c --argjson before "$next" '.[-1] | [.reviewThreads, .reviews, .comments] as $all
-    | if any($all[]; .pageInfo.hasNextPage) then
-        {threads: ($all[0].pageInfo.endCursor // $before.threads), reviews: ($all[1].pageInfo.endCursor // $before.reviews), talk: ($all[2].pageInfo.endCursor // $before.talk)}
-      else empty end' "$dir/pages") || exit 1
-  [ -n "$next" ] || break
-done
-if jq -s -e 'any(.[].reviewThreads.nodes[] | select(.isResolved | not) | .comments; .totalCount > (.nodes | length))' "$dir/pages" >/dev/null; then
-  echo "#$(jq -s '.[0].number' "$dir/pages") has too many comments to read. Look yourself"; exit 20
-fi
-
-# jq 1.6 takes no variable whose name is a keyword.
-jq -s -c --arg url "$url" --arg people "$people" '
-  # Only a person has a number, so that nothing else can have the ID of one. Who has deleted their account is nobody.
-  def person: if . == null then "nobody" elif .__typename == "User" and (.databaseId | type) == "number" then "github:\(.databaseId)"
-    elif .__typename != "User" and (.id | type) == "string" then "github:\(.id)" else "nobody" end;
-  def listed: person | IN($people | split("\n")[]);
-  def seen: any(.reactionGroups[]?; .content == "EYES" and .viewerHasReacted == true);
-  def time: .lastEditedAt // .createdAt;
-  def marker: [.body | capture("<!-- pefleet:answer (?<thread>[!-~]+) (?<at>[0-9]+) -->\\s*$") | .at |= tonumber][0];
-  .[0] as $pr | $pr.me as $me
-  # Anybody can write a marker, and a maintainer of the repository can edit what I have written.
-  | def answer: if .viewerDidAuthor == true and (.lastEditedAt == null or .editor.id == $me) then marker else null end;
-    def said: (answer) as $answer | ((.author | listed) and (.lastEditedAt == null or (.editor | listed)) and (.isMinimized | not)) as $heard
-      | {id, url, person: (.author | person), node: .author.id, login: (.author.login // "ghost"), is_user: (.author.__typename == "User"),
-         text: .body, at: time, is_answer: ($answer != null), counts: ($heard and $answer == null and (seen | not)), shown: ($heard or $answer != null)};
-    def thread($kind; $path; $line; $resolved): map(said) as $all | ($all | map(select(.counts))) as $open
-      | {kind: $kind, path: $path, line: $line, open: ($resolved != true and $open != []), newest: ($open | map(.at | fromdateiso8601) | max),
-         version: ($open | map("\(.id)@\(.at)")), left_out: ($all | map(select(.shown | not)) | length),
-         comments: ($all | map(select(.shown) | del(.shown)))};
-    ([.[].reviewThreads.nodes[]] | unique_by(.id) | map(.comments.nodes |= map(select(.state != "PENDING"))) | map(select(.comments.nodes != []))) as $threads
-  | ([.[].reviews.nodes[]] | unique_by(.id)) as $reviews | ($reviews | map(select(.state != "PENDING"))) as $submitted
-  | ([.[].comments.nodes[]] | unique_by(.id)) as $talk
-  | ($submitted | map(select(.body | test("\\S")))) as $bodies
-  | ([$threads[] | .isResolved as $over | .comments.nodes[] | . + {over: $over}] + $bodies + $talk) as $all
-  | ([$pr.latestOpinionatedReviews.nodes[]? | select(.state == "APPROVED") | .submittedAt] | max) as $approved
-  | {url: $url, number: $pr.number, id: $pr.id, state: $pr.state, author: $pr.author.id, branch: $pr.headRefName, head: $pr.headRefOid, base: $pr.baseRef.target.oid,
-     me: $me, draft_review: any($reviews[]; .state == "PENDING" and .viewerDidAuthor == true),
-     requested: [$pr.reviewRequests.nodes[]?.requestedReviewer.id | strings],
-     reviewers: ($submitted | map(.author | select(.id)) | unique_by(.id) | map(.id as $id | {id, login, is_bot: (.__typename != "User"),
-       opinion: ([$pr.latestOpinionatedReviews.nodes[]? | select(.author.id == $id) | {state, commit: .commit.oid, at: .submittedAt}] | last)})),
-     threads: ([$threads[] | . as $thread | {id, url: .comments.nodes[0].url} + (.comments.nodes | thread("thread"; $thread.path; $thread.line // $thread.originalLine; $thread.isResolved))]
-         + [$bodies[] | {id, url} + ([.] | thread("review"; null; null; false))] + [$talk[] | {id, url} + ([.] | thread("comment"; null; null; false))]
-       | map(select(.comments != []))),
-     markers: [$all[] | .url as $at | answer | select(. != null) | {thread, decided: .at, url: $at}],
-     unheard: [$all[] | select((.author | listed | not) or (.lastEditedAt != null and (.editor | listed | not)))
-       | select((.viewerDidAuthor or .isMinimized or .over == true or seen) | not) | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
-       | select($approved == null or time > $approved) | {url, login: (.author.login // "ghost"), at: time}]}
-' "$dir/pages" >"$dir/out" 2>/dev/null || later "unexpected answer about $url"
-cat "$dir/out"
+# It is written in Rust: crates/pefleet-extensions/src/github/open_comments.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/open-comments "$@"
