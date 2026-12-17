@@ -153,9 +153,12 @@ fn without_the_program_an_extension_is_broken() {
 fn a_program_in_the_worktree_is_not_taken_for_ours() {
     let place = Place::new();
     place.program_in("shipped");
-    let mut command = place.small_file();
-    command.env("PEFLEET_PROGRAM", "pefleet");
-    place.finds_nothing(&mut command);
+    place.program_in("shipped/target/debug");
+    for pefleet in ["pefleet", "./pefleet", "target/debug/pefleet"] {
+        let mut command = place.small_file();
+        command.env("PEFLEET_PROGRAM", pefleet);
+        place.finds_nothing(&mut command);
+    }
 }
 
 #[test]
@@ -168,5 +171,8 @@ fn the_program_says_its_version_and_refuses_an_unknown_name() {
     Said::of(&mut command(program())).answers(1, "no extension \"\"");
     // pefleet always sets it, and somebody who tries this by hand may not.
     let mut by_hand = command(program());
-    Said::of(by_hand.arg("github/conflicts")).answers(1, "PEFLEET_GOAL_STATE is not set");
+    by_hand.arg("github/conflicts");
+    Said::of(&mut by_hand).answers(1, "PEFLEET_GOAL_STATE is not set");
+    by_hand.env("PEFLEET_GOAL_STATE", "");
+    Said::of(&mut by_hand).answers(1, "PEFLEET_GOAL_STATE is not set");
 }

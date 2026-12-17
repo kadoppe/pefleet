@@ -15,9 +15,10 @@ pub struct World {
 }
 
 impl World {
-    /// The directory for the files of the goal
+    /// The directory for the files of the goal. With an empty one, they would be looked up in the worktree.
     pub fn state(&self) -> Result<PathBuf, End> {
-        Ok(known("PEFLEET_GOAL_STATE")?.into())
+        let name = "PEFLEET_GOAL_STATE";
+        Ok(set(name).ok_or_else(|| is_missing(name))?.into())
     }
 
     /// The branch of the goal
@@ -47,5 +48,9 @@ fn set(name: &str) -> Option<OsString> {
 }
 
 fn known(name: &str) -> Result<OsString, End> {
-    std::env::var_os(name).ok_or_else(|| End::Broken(format!("{name} is not set")))
+    std::env::var_os(name).ok_or_else(|| is_missing(name))
+}
+
+fn is_missing(name: &str) -> End {
+    End::Broken(format!("{name} is not set"))
 }
