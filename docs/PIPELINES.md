@@ -209,13 +209,13 @@ Save it as `quick-pr.json`, and `--pipeline quick-pr` takes yours in place of th
 |---|---|
 | `base` | The name of a pipeline that comes with pefleet. Not one of yours, and not one of the project |
 | `change` | For each step of the base that changes, by its name: what changes in it |
-| `insert` | Steps of your own, each as `{ "after": STEP, "step": { ... } }` with the whole step. `after` names a step of the base or one inserted before. Several after the same step keep their order |
+| `insert` | Steps of your own, each as `{ "after": STEP, "step": { ... } }` with the whole step. `after` names a step of the base or one inserted before. Several after the same step keep their order, and one that follows an inserted step stays right after it. A change is only for steps of the base |
 
 A change of a step can have these keys:
 
 | Key | Meaning |
 |---|---|
-| `add_checks`, `add_watch`, `add_watch_checks`, `add_approve_if`, `add_resources`, `add_artifacts` | Add to `checks`, `watch`, `watch_checks`, `approve_if`, `resources` or `done_when.artifacts` of the step, at the end. One that the step has already is left out, and `preview` says so |
+| `add_checks`, `add_watch`, `add_watch_checks`, `add_approve_if`, `add_resources`, `add_artifacts` | Add to `checks`, `watch`, `watch_checks`, `approve_if`, `resources` or `done_when.artifacts` of the step, at the end. One that the step has already is left out, and `preview` and `doctor` say so. If the step has it with other settings, such as another `on_fail`, the pipeline is refused |
 | `checks_before` | The name of a check of the step: the added checks come right before it. Checks run in their order, and the last one can change something, such as `trunk/land`, which lands the work. A check after it would come too late |
 | `prompt`, `prompt_file` | The request. One of them takes the place of the other |
 | Any other key of a step that is not a list, such as `timeout_min`, `push` or `note` | Its new value |

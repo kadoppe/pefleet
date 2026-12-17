@@ -49,19 +49,32 @@
     },
     {
       "name": "a check that the base has already is left out",
-      "file": { "base": "quick-trunk", "change": { "impl": { "add_checks": ["review/ran", "deny"] }, "suite": { "add_checks": [{ "run": "suite/ran", "on_fail": "warn" }] } } },
+      "file": { "base": "quick-trunk", "change": { "impl": { "add_checks": ["review/ran", "deny"] }, "suite": { "add_checks": ["suite/ran"], "add_watch": [] } } },
       "steps": { "impl": { "checks": ["review/ran", "deny"] } },
       "parts": ["impl: checks + deny", "suite", "await-review", "land"],
       "left_out": ["impl: checks: review/ran", "suite: checks: suite/ran"]
     },
     {
+      "name": "a check that the base has with other settings, or one that is added twice",
+      "file": { "base": "quick-trunk", "change": { "suite": { "add_checks": [{ "run": "suite/ran", "on_fail": "warn" }] }, "impl": { "add_checks": ["deny", "deny"] } } },
+      "refused": [
+        "change of suite: checks has suite/ran already, but not as in \"add_checks\". Take it out of \"add_checks\", or copy the whole pipeline",
+        "change of impl: \"add_checks\" has deny twice"
+      ]
+    },
+    {
+      "name": "a change of a step of one's own",
+      "file": { "base": "quick-trunk", "change": { "deny": { "timeout_min": 5 } }, "insert": [{ "after": "impl", "step": { "name": "deny", "prompt": "Run cargo deny." } }] },
+      "refused": ["change of deny: it is a step of your own, so write it whole under insert"]
+    },
+    {
       "name": "steps inserted after a step of the base keep their order, and one can follow an inserted one",
       "file": { "base": "quick-trunk", "insert": [
         { "after": "impl", "step": { "name": "deny", "prompt": "Run cargo deny." } },
-        { "after": "impl", "step": { "name": "docs", "prompt": "Write the docs." } },
-        { "after": "docs", "step": { "name": "lint", "prompt": "Lint." } }
+        { "after": "deny", "step": { "name": "lint", "prompt": "Lint." } },
+        { "after": "impl", "step": { "name": "docs", "prompt": "Write the docs." } }
       ] },
-      "parts": ["impl", "deny: after impl", "docs: after impl", "lint: after docs", "suite", "await-review", "land"]
+      "parts": ["impl", "deny: after impl", "lint: after deny", "docs: after impl", "suite", "await-review", "land"]
     },
     {
       "name": "a step that the base no longer has",
@@ -82,7 +95,7 @@
       "name": "nothing can be taken away or replaced",
       "file": { "base": "quick-trunk", "change": { "impl": { "checks": ["x"], "name": "build", "timeout_min": null, "done_when": {} } } },
       "refused": [
-        "change of impl: \"checks\" cannot be changed. use add_checks to add to it. To take something away, copy the whole pipeline",
+        "change of impl: \"checks\" cannot be changed. Use add_checks to add to it. To take something away, copy the whole pipeline",
         "change of impl: \"name\" cannot be changed. To take something away, copy the whole pipeline",
         "change of impl: \"timeout_min\" is null. Nothing can be taken away from the base: copy the whole pipeline for that",
         "change of impl: \"done_when\" cannot be changed. To take something away, copy the whole pipeline"

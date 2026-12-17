@@ -127,7 +127,18 @@ pub fn compose(base_name: &str, base: &Value, file: &Value) -> Result<Composed, 
             Map::new()
         }
     };
+    let inserted = |name: &str| {
+        let mut steps = items(get(file, "insert")).iter();
+        steps.any(|entry| get(get(entry, "step"), "name").as_str() == Some(name))
+    };
     for (name, change) in &changes {
+        if inserted(name) && !names.contains(name) {
+            wrong.push(format!(
+                "change of {}: it is a step of your own, so write it whole under insert",
+                visible(name)
+            ));
+            continue;
+        }
         let Some(at) = names.iter().position(|known| known == name) else {
             wrong.push(format!(
                 "{theirs} has no step {} (it has: {})",
@@ -197,14 +208,19 @@ pub fn compose(base_name: &str, base: &Value, file: &Value) -> Result<Composed, 
             ));
             continue;
         };
-        // After the step and after what was inserted after it before, so that several keep their order
+        // After the step and after all that was inserted after it before, directly or after one of those, so that
+        // several keep their order and a step stays right after the one it names
+        let mut below = vec![after.clone()];
         let mut at = at + 1;
-        while parts.get(at).is_some_and(|part| {
-            part.from
-                == From::Inserted {
-                    after: after.clone(),
-                }
-        }) {
+        while let Some(Part {
+            step,
+            from: From::Inserted { after },
+        }) = parts.get(at)
+        {
+            if !below.contains(after) {
+                break;
+            }
+            below.push(step.clone());
             at += 1;
         }
         steps.insert(at, step);
@@ -260,6 +276,9 @@ fn changed(
                 wrong.push(format!("{} has to be a list", quoted(key)));
                 continue;
             };
+            if added.is_empty() {
+                continue;
+            }
             let mut at_end = Vec::new();
             let target = if *list == "artifacts" {
                 let done_when = keys
@@ -281,10 +300,25 @@ fn changed(
                 continue;
             };
             for entry in added {
-                if entries.iter().any(|known| run(known) == run(entry)) {
-                    left_out.push(format!("{}: {list}: {}", visible(name), run(entry)));
-                } else {
-                    at_end.push(entry.clone());
+                let known = entries
+                    .iter()
+                    .chain(&at_end)
+                    .find(|known| run(known) == run(entry));
+                match known {
+                    None => at_end.push(entry.clone()),
+                    // The base has it now, which is what was wanted.
+                    Some(known) if known == entry && !at_end.contains(entry) => {
+                        left_out.push(format!("{}: {list}: {}", visible(name), run(entry)));
+                    }
+                    Some(known) if known == entry => {
+                        wrong.push(format!("{} has {} twice", quoted(key), run(entry)));
+                    }
+                    Some(_) => wrong.push(format!(
+                        "{list} has {} already, but not as in {}. Take it out of {}, or copy the whole pipeline",
+                        run(entry),
+                        quoted(key),
+                        quoted(key)
+                    )),
                 }
             }
             let place = match (key.as_str(), before) {
@@ -321,7 +355,7 @@ fn changed(
         }
         if NOT_SET.contains(&key.as_str()) {
             let hint = match ADDS.iter().find(|(_, list)| list == key) {
-                Some((add, _)) => format!("use {add} to add to it. "),
+                Some((add, _)) => format!("Use {add} to add to it. "),
                 None => String::new(),
             };
             wrong.push(format!(
