@@ -111,6 +111,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `usage_limit`
   - the key `usage_limit` of a goal
   - the kind `usage_limit` in `waits_for` of a goal
+  - the key `waits_elsewhere` of a goal
 - `times --tokens`
   - all of its JSON
 - `wait --json`

@@ -659,7 +659,7 @@ mod tests {
         let line = json!({"at": 9200, "event": "turn", "goal": "a", "next": "others"});
         assert_eq!(
             turns(Some("you"), Some("others"), &follows()),
-            [line.clone()]
+            std::slice::from_ref(&line)
         );
         assert_eq!(turns(None, Some("others"), &follows()), [line]);
         let gone = json!({"at": 9200, "event": "turn", "goal": "a"});
