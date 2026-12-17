@@ -778,3 +778,47 @@ fn github_merge_takes_only_the_lowest_of_a_stack() {
     m.mergeable()
         .answers(0, "pefleet/a has other files than this last pull request");
 }
+
+/// What the follower cannot answer, and what git cannot tell about the last segment
+#[test]
+fn github_mergeable_when_the_follower_or_git_cannot_answer() {
+    let mut m = Merging::new();
+    let set = [("PEFLEET_GOAL_ID", "a\nb")];
+    m.run(MERGEABLE, &set, &[])
+        .answers(1, "follow/github is broken: the question has to be");
+    m.goal.segments(&[["one", "pefleet/a", "main"]]);
+    m.mergeable()
+        .answers(0, "may-merge")
+        .lacks("Nobody can tell");
+    let bin = m.goal.path("first");
+    fs::create_dir_all(&bin).unwrap();
+    let git = bin.join("git");
+    let text = "#!/bin/bash\ncase \"$*\" in *'diff --quiet'*) exit 128 ;; esac\nPATH=$REAL_PATH exec git \"$@\"\n";
+    fs::write(&git, text).unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    m.goal
+        .set
+        .push(("PATH", format!("{}:{path}", bin.display())));
+    m.goal.set.push(("REAL_PATH", path));
+    m.mergeable().answers(
+        0,
+        "Nobody can tell whether this last pull request has everything that is on pefleet/a.",
+    );
+}
+
+/// GitHub refuses, and has merged it all the same, because somebody else was faster
+#[test]
+fn github_merge_believes_what_github_says_after_a_refusal() {
+    let mut m = Merging::new();
+    let head = m.head.clone();
+    let allowed = m.allowed();
+    let refused = r#"{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}"#;
+    m.stub("gh-answer-merge", refused);
+    let merged = format!(
+        r#"{{"data":{{"resource":{{"state":"MERGED","headRefOid":"{head}","baseRefName":"main","mergeCommit":{{"oid":"abc"}}}}}}}}"#
+    );
+    m.stub("gh-answer-merged", &merged);
+    let said = m.merge(&allowed).answers(0, "");
+    assert_eq!(said.out, "#12 is merged into main as abc\n");
+}

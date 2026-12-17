@@ -148,7 +148,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | The others in `github/`, but for the two below | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
 | `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
 | `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed. They ask the follower as a function, and no longer as a program | All above but `main` |
-| `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | The same |
+| `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
 one in a test also runs the example, and wants the same answer. So if one of these gets another rule, its example does too.
