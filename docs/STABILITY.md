@@ -70,6 +70,7 @@ These can still change. They get the promise once they have proved themselves.
 - `card` and `inbox`, the [form of a card](OPERATING.md#writing-a-card), what `card --take` [prints](OPERATING.md#reading-an-answer), and `wait --card`
 - [A checker for the text of cards](OPERATING.md#a-checker-for-the-text-of-cards): what it gets and answers, and what pefleet makes of it. Only the name of the setting `PEFLEET_CARD_CHECK` stays
 - [Reviewing in a tool of your own](GATES.md#reviewing-in-a-tool-of-your-own): the command `review`, which gates offer it, what a review tool gets and answers, and what `review/crit` and `split/parts` do. Only the name of the setting `PEFLEET_REVIEW_TOOL` stays
+- [Gates that need a review](GATES.md#gates-that-need-a-review): the key `needs_review` of a gate in a pipeline, what counts as a review, and `approve --without-review`. Only the name of the setting `PEFLEET_NEEDS_REVIEW` stays
 - [Questions of programs](EXTENSIONS.md#asking-a-person): `card` with `--to`, `--with` and `--state`, what they print, the key `yes` of a card, and the variable `PEFLEET_PROGRAM`, also its name
 - [Who has the next move](OPERATING.md#who-has-the-next-move) at a gate: what a follower gets and answers, and what pefleet makes of it. Also when a gate [opens after the merge](OPERATING.md#gates-that-open-after-the-merge). Only the names of the settings `PEFLEET_FOLLOW` and `PEFLEET_FOLLOW_APPROVES` stay
 - [Merging what you have allowed](OPERATING.md#merging-what-you-have-allowed): `github/mergeable` and `github/merge`, what they print, when they say yes, `PEFLEET_MERGE_ALLOWED`, the files `before-merge.md` and `after-merge.md`, and the settings that begin with `PEFLEET_GITHUB_MERGE`, also their names
@@ -90,6 +91,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `conditions`
   - the key `from`
   - the key `look`
+  - the key `needs_review`
   - the key `next_move`
   - the key `quick_decision`
 - `insights`

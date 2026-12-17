@@ -666,6 +666,11 @@ fn look_at_card_check(engine: &Engine, probe: &Probe, report: &mut Report) {
 fn look_at_review_tool(engine: &Engine, probe: &Probe, report: &mut Report) {
     let settings = &engine.settings;
     if settings.review_tool().is_empty() {
+        if settings.kernel.needs_review {
+            let why = "PEFLEET_NEEDS_REVIEW is on, but PEFLEET_REVIEW_TOOL is empty, so you can open a gate that needs a review only with approve --without-review".into();
+            let repair = "set PEFLEET_REVIEW_TOOL to an extension for reviews, such as review/crit, unless another program of yours writes verdicts".into();
+            report.add(Scope::Later, Obstacle { why, repair });
+        }
         return;
     }
     match reviews::tool(settings) {

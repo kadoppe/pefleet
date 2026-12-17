@@ -23,6 +23,8 @@ const NO_ADDRESS: i64 = 15;
 const LOCKED: &str = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
 /// Why there is no yes to a goal at a gate for the moment
 pub const CHANGED: &str = "The work has changed while you were reading, so look at it again. y works after d for the diff, or after j, k, g or G.";
+/// The rank of what was answered. All before it needs the person.
+pub const ANSWERED: i64 = 3;
 /// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
 pub const FOR_OTHERS: i64 = 5;
 pub const FOR_WORKER: i64 = 6;
@@ -82,6 +84,16 @@ impl Entry<'_> {
         is_asked.then(|| (errand["state"] == "failed", errand))
     }
 
+    /// Does it still wait for the person, and is neither answered nor with somebody else?
+    pub fn needs_person(&self) -> bool {
+        self.rank < ANSWERED
+    }
+
+    /// Is it in the list because of its answer?
+    pub fn was_answered(&self) -> bool {
+        (ANSWERED..FOR_OTHERS).contains(&self.rank)
+    }
+
     pub fn waits_elsewhere(&self) -> bool {
         self.rank >= FOR_OTHERS
     }
@@ -103,6 +115,11 @@ impl Entry<'_> {
     /// Can the person open it in their review tool?
     pub fn can_be_reviewed(&self) -> bool {
         self.value["review"]["offers"] == true
+    }
+
+    /// Does a yes open the review that the gate needs, because nobody has finished one of this work?
+    pub fn opens_review_first(&self) -> bool {
+        self.value["verdict"]["review_first"] == true && self.can_be_reviewed()
     }
 
     /// Is the person still reviewing it?
@@ -223,7 +240,7 @@ pub fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>>
     }
     let place = |entry: &Entry| {
         let since = entry.since;
-        let since = if (3..FOR_OTHERS).contains(&entry.rank) {
+        let since = if entry.was_answered() {
             since.map(|at| -at)
         } else {
             since
@@ -240,11 +257,15 @@ pub struct Entries<'a> {
     pub hidden: Vec<Entry<'a>>,
 }
 
-impl Entries<'_> {
+impl<'a> Entries<'a> {
+    /// All of them, whether or not they are shown
+    pub fn each(&self) -> impl Iterator<Item = &Entry<'a>> {
+        self.shown.iter().chain(&self.hidden)
+    }
+
     /// How many wait for others, and how many for their worker, whether or not they are shown
     pub fn elsewhere(&self) -> (usize, usize) {
-        let all = || self.shown.iter().chain(&self.hidden);
-        let of_rank = |rank| all().filter(|entry| entry.rank == rank).count();
+        let of_rank = |rank| self.each().filter(|entry| entry.rank == rank).count();
         (of_rank(FOR_OTHERS), of_rank(FOR_WORKER))
     }
 }
@@ -418,10 +439,20 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
 fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
     let review = &entry.value["review"];
     let all = list(review, "list");
-    if all.is_empty() {
+    let first = &entry.value["verdict"]["review_first"];
+    if all.is_empty() && first.is_null() {
         return;
     }
     pages.heading("REVIEW");
+    if !first.is_null() {
+        let text = match reading {
+            Reading::Open(..) if entry.opens_review_first() => {
+                "This gate needs a finished review of the work as it is now. y opens it."
+            }
+            _ => text_of(&entry.value["verdict"], "not_yes"),
+        };
+        pages.put(2, text, Style::bold(INK));
+    }
     for one in all {
         let tool = text_of(one, "tool");
         let part = text_of(one, "part");

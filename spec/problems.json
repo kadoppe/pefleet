@@ -651,6 +651,93 @@
     "problems": ["a: step decisions: only_if_asked and approve_if cannot be together, because no program can answer a question"]
   },
   {
+    "name": "needs_review at a gate, and false beside anything",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "look", "type": "gate", "needs_review": true},
+            {"name": "two", "prompt": "do two"},
+            {"name": "second", "type": "gate", "needs_review": false, "approve_if": ["gate/x"]}
+          ]
+        }
+      ]
+    },
+    "problems": []
+  },
+  {
+    "name": "needs_review and only_if_asked",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "look", "type": "gate", "needs_review": true, "only_if_asked": true}
+          ]
+        }
+      ]
+    },
+    "problems": ["a: step look: needs_review and only_if_asked cannot be together, because a review does not answer a question"]
+  },
+  {
+    "name": "needs_review and quick_decision",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "look", "type": "gate", "needs_review": true, "quick_decision": true}
+          ]
+        }
+      ]
+    },
+    "problems": ["a: step look: needs_review and quick_decision cannot be together, because a review takes longer than a minute"]
+  },
+  {
+    "name": "needs_review and approve_if",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "look", "type": "gate", "needs_review": true, "approve_if": ["gate/x"]}
+          ]
+        }
+      ]
+    },
+    "problems": ["a: step look: needs_review and approve_if cannot be together, because no program can review for a person"]
+  },
+  {
+    "name": "needs_review at a work step, and one that is neither true nor false",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "x",
+          "status": "pending",
+          "steps": [
+            {"name": "impl", "prompt": "do it", "needs_review": true},
+            {"name": "look", "type": "gate", "needs_review": "yes"}
+          ]
+        }
+      ]
+    },
+    "problems": ["a: step impl: needs_review is only for a gate", "a: step look: needs_review must be true or false"]
+  },
+  {
     "name": "only_if_asked that is neither true nor false",
     "queue": {
       "goals": [

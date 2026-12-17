@@ -136,11 +136,18 @@ fn send_later(view: &mut Pty, keys: &str) {
     view.keys.write_all(keys.as_bytes()).unwrap();
 }
 
+/// Wait until the answer is in the card, and go back to it: the goal waits too, so it is chosen now.
+fn is_sent(view: &mut Pty) {
+    view.wait_until_it_shows("u takes it back.");
+    view.keys.write_all(b"j").unwrap();
+    view.wait_until_it_shows("Nobody reads this: no daemon is running.");
+}
+
 fn picks(view: &mut Pty, key: &str, asks: &str) {
     send_later(view, key);
     view.wait_until_it_shows(asks);
     send_later(view, "\r");
-    view.wait_until_it_shows("Nobody reads this: no daemon is running.");
+    is_sent(view);
 }
 
 /// The report on the card that was closed last
@@ -204,7 +211,7 @@ fn what_the_person_has_typed_is_done_and_its_reply_is_shown_first() {
         send_later(&mut view, "Use a longer one");
         view.wait_until_it_shows("Use a longer one");
         send_later(&mut view, "\r");
-        view.wait_until_it_shows("Nobody reads this: no daemon is running.");
+        is_sent(&mut view);
         drop((view, daemon));
         errand(s, "Do what", "pr-done.json", |s| {
             let decided = fs::read_to_string(s.goal_dir("a").join("pr-decided.json")).unwrap();

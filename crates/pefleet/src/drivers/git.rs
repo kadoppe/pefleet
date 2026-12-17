@@ -377,6 +377,24 @@ impl Repo<'_> {
         }
     }
 
+    /// Has this commit, or one before it, exactly the files of `other`? Nobody looks at what `since` contains, nor at what
+    /// came in only with a merge of `other`, as in `extensions/split/check`. False also if git does not say.
+    pub fn has_had_files_of(&self, commit: &str, other: &str, since: Option<&str>) -> bool {
+        let Some(tree) = self.ask(&["log", "-1", "--format=%T", other, "--"]) else {
+            return false;
+        };
+        let without = |commit: &str| format!("^{commit}");
+        let (since, other) = (since.map(without), without(other));
+        let has_had = |more: &str| {
+            let mut ask = vec!["log", "--format=%T", commit, more];
+            ask.extend(since.as_deref());
+            ask.push("--");
+            let trees = self.ask(&ask).unwrap_or_default();
+            trees.lines().any(|one| one == tree.trim())
+        };
+        has_had("--first-parent") || has_had(&other)
+    }
+
     /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
     pub fn is_on_a_ref(&self, commit: &str) -> bool {
         let refs = ["refs/heads", "refs/remotes", "refs/tags"];
@@ -724,6 +742,12 @@ impl Repo<'_> {
         let (_, message) = commit.split_once("\n\n")?;
         message.lines().next().map(String::from)
     }
+}
+
+/// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
+pub fn is_full(commit: &str) -> bool {
+    let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
 }
 
 /// Does git say that there is no repository? A bare one has no files of its own to look at. Needs `LC_ALL=C`.

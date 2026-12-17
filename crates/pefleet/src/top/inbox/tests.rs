@@ -113,7 +113,7 @@ impl View {
                 let objects: Vec<&Value> = self.objects.iter().collect();
                 let names = queue_names(&objects);
                 let entries = self.reader.divide(entries(&objects, &names));
-                self.reader.give(&entries.shown, back, &give);
+                self.reader.give(&entries, back, &give);
             }
             self.draw();
         }
@@ -791,8 +791,9 @@ fn a_chosen_entry_that_goes_to_others_says_so_and_is_new_when_it_comes_back() {
     assert!(text.contains("Still here"), "{text}");
     assert_eq!(view.chosen(), "web/search");
     assert_eq!(view.say("\r", None), [own("search", "Text(\"h\")")]);
-    // The queue does not know of the answer yet, and u must not mean another entry.
-    assert_eq!(view.chosen(), "web/search");
+    // The queue does not know of the answer yet. It stays in the list until the person goes on with a key.
+    assert_eq!(view.chosen(), "web/help-typo");
+    assert!(view.text().contains(" web/search "));
     view.say("k", None);
     assert!(!view.text().contains("web/search"));
 }
@@ -885,8 +886,14 @@ fn an_answer_is_asked_once_and_every_other_key_ends_that() {
         view.say("y", None);
     }
     assert_eq!(view.say("\r", None), [own("release-0-12", "Yes")]);
-    assert!(view.text().contains("Sent. u takes it back"));
+    let text = view.text();
+    assert!(
+        text.contains("Answered release-0-12. u takes it back."),
+        "{text}"
+    );
+    view.say("k", None);
     assert_eq!(view.say("n\r", None), [own("release-0-12", "No")]);
+    view.say("k", None);
     // A paste is no key.
     for ch in "y\n".chars() {
         assert_eq!(view.act(Key::Pasted(ch)), Act::Nothing);
@@ -952,7 +959,7 @@ fn a_text_is_written_in_place_and_stays_until_it_is_sent() {
     assert_eq!(view.say("\r", None), [sent]);
     assert!(view.draw().cursor.is_none());
     // It was sent, so the next one begins anew.
-    view.say("a", None);
+    view.say("ka", None);
     assert!(matches!(&view.reader.mode, Mode::Write(_, field) if field.text().is_empty()));
 }
 
@@ -1151,7 +1158,6 @@ fn at_a_gate_yes_names_the_commit_and_what_comes_next() {
         "{text}"
     );
     assert_eq!(view.say("\r", None), [own("search", "Yes")]);
-    assert!(view.text().contains("Approved with the next round."));
     view.say("G", None);
     assert_eq!(view.chosen(), "web/help-typo");
     let text = view.press(Key::Char('y'));
@@ -1183,11 +1189,11 @@ fn at_a_gate_no_needs_a_text_which_is_not_the_one_for_the_agent() {
     assert!(view.text().contains("Not now."));
     assert_eq!(view.say("\r", None), [sent]);
     assert_eq!(
-        view.say("a\r", None),
+        view.say("ga\r", None),
         [own("search", "Text(\"for the agent\")")]
     );
 
-    view.say("nsomething", None);
+    view.say("gnsomething", None);
     view.entries(0)[0]["needs_person"]["since"] = (NOW - 5).into();
     assert_eq!(view.say("\r", None), []);
     assert!(view.text().contains("so nothing was sent"));
@@ -1205,7 +1211,7 @@ fn at_a_gate_for_questions_a_text_is_the_answer_and_yes_takes_the_recommendation
     assert!(text.contains(question), "{text}");
     assert_eq!(view.say("\r", None), [own("search", "Yes")]);
     // Both keys are for the same text, and both send it to the worker.
-    view.say("a1: the old one\x1b", None);
+    view.say("ga1: the old one\x1b", None);
     let text = view.press(Key::Char('n'));
     for what in ["Your answer for the worker of web/search", "1: the old one"] {
         assert!(text.contains(what), "no {what:?} in\n{text}");
@@ -1214,10 +1220,7 @@ fn at_a_gate_for_questions_a_text_is_the_answer_and_yes_takes_the_recommendation
     let refused = view.say("\r", Some("Not now."));
     assert_eq!(refused, std::slice::from_ref(&sent));
     assert_eq!(view.say("\x1ba\r", None), [sent]);
-    assert!(
-        view.text()
-            .contains("Its worker gets this with the next round.")
-    );
+    view.say("g", None);
 
     // What was taken back is there again, for whichever key.
     let entry = &mut view.entries(0)[0];
@@ -1380,6 +1383,7 @@ fn yes_can_stand_for_an_option() {
     assert!(text.contains("Answer 2, \"Delete it\", to"), "{text}");
     let sent = view.say("\r", None);
     assert_eq!(sent, [own("release-0-12", "Option(2)")]);
+    view.say("k", None);
     let text = view.press(Key::Char('a'));
     assert!(text.contains("To team/thread, about"), "{text}");
     view.say("\x1b", None);
@@ -1577,6 +1581,39 @@ fn comments_that_wait_go_along_with_a_no_and_a_yes_says_that_they_get_lost() {
 }
 
 #[test]
+fn a_yes_opens_the_review_that_a_gate_needs_or_says_what_is_missing() {
+    let at_gate = |first: Value, offers: bool| {
+        let mut view = at_review(&[]);
+        let entry = &mut view.entries(0)[0];
+        entry["keys"]["yes"] = false.into();
+        entry["review"]["offers"] = offers.into();
+        entry["verdict"]["review_first"] = first;
+        entry["verdict"]["not_yes"] = "search needs a finished review: so it is.".into();
+        view.draw();
+        view
+    };
+    let mut view = at_gate(true.into(), true);
+    let text = view.text();
+    assert!(
+        text.contains("REVIEW") && text.contains("y opens it."),
+        "{text}"
+    );
+    assert!(!text.contains("y yes"), "{text}");
+    assert!(matches!(view.act(Key::Char('y')), Act::Review(order) if !order.is_chosen));
+
+    for (first, offers) in [(false, true), (true, false)] {
+        let mut view = at_gate(first.into(), offers);
+        let text = view.text();
+        assert!(
+            text.contains("needs a finished review: so it is."),
+            "{text}"
+        );
+        assert!(matches!(view.act(Key::Char('y')), Act::Nothing));
+        assert!(matches!(view.reader.mode, Mode::Look));
+    }
+}
+
+#[test]
 fn a_part_is_chosen_and_an_older_review_ends_only_after_a_question() {
     let open = |view: &mut View, order: Order, comes: fn() -> Opened| {
         let mut asked = None;
@@ -1754,4 +1791,150 @@ fn what_the_worker_has_answered_stands_below_the_card() {
         let line = text.lines().find(|line| line.contains("web/search"));
         assert!(line.is_some_and(|line| line.contains(kind)), "{text}");
     }
+}
+
+/// Three goals at a gate and nothing else, the oldest first
+fn three_gates() -> View {
+    let mut view = of_ranks((140, 40), &[(2, 3)]);
+    for (at, name) in ["one", "two", "three"].into_iter().enumerate() {
+        let entry = &mut view.entries(0)[at];
+        entry["name"] = name.into();
+        entry["goal"] = name.into();
+        entry["since"] = (NOW - 100 + at as i64).into();
+    }
+    view.draw();
+    view
+}
+
+/// The next look at the queue, which has this answer now. The harness gives the same one to each.
+fn now_in_view(view: &mut View, at: usize) {
+    let entry = &mut view.entries(0)[at];
+    entry["rank"] = 3.into();
+    entry["since"] = (NOW + at as i64).into();
+    entry["keys"] = json!({"yes": false, "no": false, "options": [], "text": false, "back": true});
+    entry["answered"] =
+        json!({"state": "to_apply", "given": {"answer": "yes", "at": 5, "via": "here"}});
+    view.draw();
+}
+
+#[test]
+fn after_an_answer_the_next_one_that_waits_is_chosen() {
+    let yes = |name: &str| own(name, "Yes");
+    // Also before the queues were looked at again
+    for is_in_view in [false, true] {
+        let mut view = three_gates();
+        for (at, name) in ["one", "two", "three"].into_iter().enumerate() {
+            assert_eq!(view.say("y\r", None), [yes(name)], "{is_in_view}");
+            if is_in_view {
+                now_in_view(&mut view, at);
+            }
+        }
+        // Nothing waits any more, so it stays.
+        assert_eq!(view.chosen(), "three");
+        let text = view.text();
+        assert!(text.contains("Approved with the next round."), "{text}");
+    }
+    // After the last one comes the one above it, which is not what was answered a moment ago.
+    let mut view = three_gates();
+    assert_eq!(view.say("jy\rnall\r", None).len(), 2);
+    assert_eq!(view.chosen(), "one");
+    // A refusal moves nothing, and neither does a question for the worker.
+    view.say("y\r", Some("Not now."));
+    assert_eq!(view.chosen(), "one");
+    view.entries(0)[0]["keys"]["ask"] = true.into();
+    assert_eq!(view.say("?why\r", None).len(), 1);
+    assert_eq!(view.chosen(), "one");
+}
+
+#[test]
+fn the_last_answer_can_be_taken_back_from_another_entry() {
+    let back = |name: &str| [own(name, "Back")];
+    let mut view = three_gates();
+    view.say("y\r", None);
+    let text = view.text();
+    assert!(text.contains("Answered one. u takes it back."), "{text}");
+    // What is in view is from before the answer, and must not be sent.
+    assert!(!text.contains("u take back"), "{text}");
+    assert_eq!(view.say("u", None), []);
+    assert!(view.text().contains("not in view yet"));
+    now_in_view(&mut view, 0);
+    assert_eq!(view.chosen(), "two");
+    assert!(view.text().contains("u take back"));
+    let before = view.entries(0)[0].clone();
+    // Other keys change nothing about that, and the person sees what they have taken back.
+    assert_eq!(view.say("jn\x1bu", None), back("one"));
+    assert_eq!(view.chosen(), "one");
+    assert!(view.text().contains("Took back the answer to one."));
+    // Only once
+    view.entries(0)[0] = three_gates().entries(0)[0].clone();
+    view.draw();
+    assert_eq!(view.say("Gu", None), []);
+
+    // Right after an answer, it is that one, also if the next entry has something to take back too.
+    let mut view = three_gates();
+    view.say("y\r", None);
+    now_in_view(&mut view, 0);
+    view.entries(0)[1]["keys"]["back"] = true.into();
+    assert_eq!(view.say("u", None), back("one"));
+    view.entries(0)[0] = three_gates().entries(0)[0].clone();
+    view.say("y\r", None);
+    now_in_view(&mut view, 0);
+    // After another key, it is the chosen one.
+    assert_eq!(view.say("jku", None), back("two"));
+
+    // Somebody has read it, or has given another answer.
+    let mut view = three_gates();
+    view.say("y\r", None);
+    now_in_view(&mut view, 0);
+    view.entries(0)[0]["keys"]["back"] = false.into();
+    assert_eq!(view.say("u", None), []);
+    assert!(
+        view.text()
+            .contains("The answer to one cannot be taken back any more.")
+    );
+    view.entries(0)[0] = before;
+    view.entries(0)[0]["answered"]["given"]["at"] = 6.into();
+    assert_eq!(view.say("u", None), []);
+    assert!(view.text().contains("one has another answer now."));
+    // There, it is as for every other answer.
+    assert_eq!(view.say("Gu", None), back("one"));
+
+    // Whoever goes to an older answer means that one, and not the last, also if it is too late for it.
+    let mut view = three_gates();
+    view.say("y\r", None);
+    now_in_view(&mut view, 0);
+    view.say("y\r", None);
+    now_in_view(&mut view, 1);
+    view.entries(0)[0]["keys"]["back"] = false.into();
+    view.say("G", None);
+    assert_eq!(view.chosen(), "one");
+    assert_eq!(view.say("u", None), []);
+    assert!(
+        view.text()
+            .contains("The answer to one cannot be taken back any more.")
+    );
+    assert_eq!(view.say("gu", None), back("two"));
+}
+
+#[test]
+fn an_answer_that_never_comes_into_view_does_not_hide_its_goal_for_ever() {
+    let mut view = three_gates();
+    // A round can take a question before the next look, and then the goal is as before.
+    view.entries(0)[0]["keys"]["ask"] = true.into();
+    view.say("?why\r", None);
+    view.reader.sent[0].1 -= std::time::Duration::from_secs(6);
+    assert_eq!(view.say("jy\ry\r", None).len(), 2);
+    assert_eq!(view.chosen(), "one");
+}
+
+#[test]
+fn the_only_answer_for_a_worker_says_until_when_it_can_be_taken_back() {
+    let mut view = three_gates();
+    view.entries(0).truncate(1);
+    view.entries(0)[0]["verdict"]["asks"] = true.into();
+    view.say("n1: the old one\r", None);
+    assert!(
+        view.text()
+            .contains("Its worker gets this with the next round.")
+    );
 }
