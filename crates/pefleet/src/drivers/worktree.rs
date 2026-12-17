@@ -473,6 +473,12 @@ impl Worktrees {
                 "create the branch again, or remove the goal",
             );
         }
+        if spec.existing_branch {
+            return in_the_way(
+                format!("the branch {branch} of this goal does not exist here"),
+                &format!("fetch it, for example git fetch origin {branch}:{branch}"),
+            );
+        }
         Ok(Way::Create)
     }
 
@@ -765,7 +771,7 @@ impl Worktrees {
             format!("{lock}If nobody works there, use {remove}")
         };
         // Nobody may make a new branch for work that was taken over.
-        let other_branch = match spec.adopted {
+        let other_branch = match spec.adopted || spec.existing_branch {
             true => "",
             false => {
                 " Or set another `branch` for the goal in queue.json, which starts without the commits of this one."
@@ -800,9 +806,13 @@ impl Worktrees {
         })?;
         let text = format!("created the worktree {wt} from the existing branch {branch}");
         tell(Fact::Log(Level::Info, text));
-        if let Some(first) = start
-            && let Some(commit) = self.repo(place).merge_base("HEAD", &first.commit)
-        {
+        // The work on a branch of somebody else starts where they have left it.
+        let commit = match spec.existing_branch {
+            true if !spec.base_known => self.repo(place).commit("HEAD"),
+            true => None,
+            false => start.and_then(|first| self.repo(place).merge_base("HEAD", &first.commit)),
+        };
+        if let Some(commit) = commit {
             let label = None;
             tell(Fact::Base { commit, label });
         }
