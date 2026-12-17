@@ -8,6 +8,7 @@ mod scene;
 mod space;
 
 mod adopt;
+mod agents;
 mod ask_again;
 mod card_errands;
 mod change;

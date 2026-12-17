@@ -381,8 +381,8 @@ fn resets_at(records: &[Value]) -> Option<i64> {
     let counts = records.iter().rev().filter(|record| {
         record["type"] == "event_msg" && record["payload"]["type"] == "token_count"
     });
-    let limits = counts.filter_map(|record| record["payload"]["rate_limits"].as_object());
-    let latest = limits.into_iter().next()?;
+    let mut limits = counts.map(|record| &record["payload"]["rate_limits"]);
+    let latest = limits.find(|limits| limits.is_object())?;
     let windows = ["primary", "secondary"].map(|name| &latest[name]);
     let full = windows.into_iter().filter(|window| {
         window["used_percent"]
