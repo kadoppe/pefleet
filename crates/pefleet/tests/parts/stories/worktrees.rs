@@ -430,6 +430,8 @@ fn the_target_and_the_state_fill_prompts_and_files() {
         assert!(request.contains("goals/a/a.md"), "{request}");
         let screen = read(&s.stage.stub.join("out/pf-a"));
         assert!(!screen.contains("{{"), "{screen}");
+        // The worker can write it there.
+        assert!(s.home().join("goals/a").is_dir());
         write(&s.home().join("goals/a/a.md"), "");
         s.run("tick");
         assert_eq!(s.status("a"), "done", "{}", s.log());
