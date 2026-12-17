@@ -7,7 +7,22 @@ use std::fs;
 use std::os::unix::fs::symlink;
 
 use common::{Stage, executable, outcome, read, repository, root, script};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+/// The issues 12 and 14 of team/bookmarks, in the form of the API of GitHub. ada (1001) has accepted both.
+fn issues() -> Value {
+    let ada = json!({"__typename": "User", "login": "ada", "id": "U_1001", "databaseId": 1001});
+    let issue = |number: u32| {
+        json!({
+            "__typename": "Issue", "id": format!("I_{number}"), "url": format!("https://github.com/team/bookmarks/issues/{number}"),
+            "state": "OPEN", "title": format!("Issue {number}"), "body": "It is broken", "createdAt": "2026-12-15T09:00:00Z",
+            "lastEditedAt": null, "editor": null, "repository": {"nameWithOwner": "team/bookmarks"}, "author": ada,
+            "labels": ["accepted"], "userContentEdits": [],
+            "timelineItems": [{"__typename": "LabeledEvent", "createdAt": "2026-12-15T10:00:00Z", "label": {"name": "accepted"}, "actor": ada}],
+        })
+    };
+    json!([issue(12), issue(14)])
+}
 
 /// The examples by their titles, each with its blocks of commands
 fn examples() -> Vec<(String, Vec<String>)> {
@@ -79,6 +94,9 @@ fn every_example_makes_a_queue_that_is_valid() {
         fs::create_dir(&bin).unwrap();
         symlink(executable(), bin.join("pefleet")).unwrap();
         script(&bin.join("make"), "#!/bin/sh\necho \"make $*\"");
+        // GitHub, with the issues that the page makes goals from
+        symlink(root().join("tests/fake-gh"), bin.join("gh")).unwrap();
+        fs::write(stage.stub.join("gh-issues.json"), issues().to_string()).unwrap();
         let mut path = bin.into_os_string();
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap());
@@ -86,11 +104,22 @@ fn every_example_makes_a_queue_that_is_valid() {
         // Those that add or change goals or write files. The others need workers, and so does the daemon.
         let begin = blocks.iter().filter(|block| {
             let mut typed = typed(block).into_iter();
-            let begins = ["pefleet add ", "pefleet change ", "mkdir ", "echo ", "cp "];
+            let begins = [
+                "pefleet add ",
+                "pefleet change ",
+                "mkdir ",
+                "echo ",
+                "cp ",
+                "cat >",
+            ];
             typed.any(|line| begins.iter().any(|begin| line.starts_with(begin)))
         });
         let begin: String = begin.cloned().collect();
         let begin = begin.replace("pefleet start\n", "");
+        // The repository has no remote, and nobody answers the question of `allow`, so it allows what it shows.
+        let begin = begin.replace("git pull\n", "");
+        let allow = "pefleet allow \"$(pefleet allow | sed -n 's/^To allow exactly this: pefleet allow //p')\"\n";
+        let begin = begin.replace("pefleet allow\n", allow);
         // A clone of pefleet, for an example whose files are not on the page
         let begin = begin.replace("path/to/pefleet", &format!("'{}'", root().display()));
         assert!(begin.contains("pefleet add "), "{title}");
