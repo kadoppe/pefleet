@@ -67,7 +67,7 @@ pefleet ask search
 
 In [`inbox`](OPERATING.md#answering), `?` does the same, and the answer is in the text of the goal, below YOU ASKED. You get a notification when it is there.
 
-The goal stays at its gate. The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that only reads: it is told to look at its work again, to give its reasons and to say what it does not know. If something should change, it says so and does not do it. If the question is one that you have to decide, it is told to say that first, with the options, and not to choose. The answer is what the worker says, and nobody has checked it.
+The goal stays at its gate. The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that only reads: it is told to look at its work again, and to answer first in one to three sentences with the reason. It adds more only if the answer would be wrong or misleading without it, such as what it does not know. If something should change, it says so and does not do it. If the question is a choice that you would have to live with, it is told not to choose or recommend, also if you tell it to decide, but to say in one sentence that you have to decide and on what it depends, with one line for each option. The answer is what the worker says, and nobody has checked it.
 
 - **pefleet does not guess whether a text is a question.** What you send with `ask` is one, and what you send with `reject` is an order.
 - **The daemon sends the question,** in the next round with room for it: `PEFLEET_MAX_ERRANDS` counts it too. `list` and `inbox` say how far it is.

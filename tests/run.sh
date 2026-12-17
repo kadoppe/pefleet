@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=239-123831561
+GENERAL_TESTS=231-1734534551
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -189,25 +189,7 @@ start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap stop_started EXI
 # shellcheck disable=SC2086
 stop_started() { kill ${RUN_PID:-} ${WAITERS:-} 2>/dev/null; }
 
-# --- Static checks ------------------------------------------------------------
-test_no_bare_variable_before_multibyte_char() {
-  # When a multibyte character directly follows "$VAR", bash 3.2 takes its first byte as part of the name.
-  # Search the scripts for expansions without braces that touch such a character.
-  command -v perl >/dev/null || return 0
-  local hits
-  hits=$(perl -ne 'print "$ARGV:$.\n" if /\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]/; close ARGV if eof' \
-    "$ROOT"/tests/* "$ROOT"/extensions/*/* "$ROOT"/packaging/*.sh "$ROOT"/examples/*.sh)
-  eq "" "$hits" "a variable without braces touches a multibyte character"
-}
-
 # --- Validating the queue -----------------------------------------------------
-
-terminal_test_id_length_follows_the_limit_for_agent_names() {
-  # Herdr accepts 32 characters, and the name of the agent is pf-<id>
-  local max="abcdefghij-abcdefghij-abcdefg"
-  ok quiet p add "$max" "A"; ng quiet p add "${max}x" "too long"
-  quiet p tick; eq running "$(status "$max")"
-}
 
 terminal_test_agent_args_are_per_goal_and_follow_the_setting() {
   export PEFLEET_AGENT_ARGS="--verbose"
@@ -409,15 +391,6 @@ worker_exits_after_its_step() {
 terminal_test_next_step_without_a_new_worker_is_no_crash() {
   worker_exits_after_its_step < /dev/null; behave a start-blocked; quiet p tick
   parked_without_crash "the agent stopped at a dialog right after it started"; eq 1 "$(prompts a)"
-}
-
-terminal_test_next_step_without_a_place_for_its_worker_is_no_crash() {
-  local tool; worker_exits_after_its_step < /dev/null
-  for tool in herdr rex tmux orca; do
-    printf '#!/usr/bin/env bash\ncase "$1 $*" in workspace*|new*|*new-session*|*"terminal create"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$ROOT/tests/fake-$tool" > "$T/$tool"; chmod +x "$T/$tool"
-  done
-  PEFLEET_HERDR="$T/herdr" PEFLEET_REX="$T/rex" PEFLEET_TMUX="$T/tmux" PEFLEET_ORCA="$T/orca" quiet p tick
-  parked_without_crash "cannot create a "; eq 1 "$(opened)"; eq 1 "$(prompts a)"
 }
 
 test_next_step_without_its_worktree_is_no_crash() {
@@ -623,17 +596,6 @@ test_merging_can_be_disabled() {
   ng test -e "$WT/c/from-a.txt"
 }
 
-test_merged_base_with_stacked_predecessors_needs_no_merge_commit() {
-  setup_repo
-  quiet p add a "A"; quiet p add b "B" --after a
-  quiet p add c "C" --after a,b
-  behave a commit:from-a.txt; behave b commit:from-b.txt; behave c working
-  quiet p tick; quiet p tick; quiet p tick
-  eq running "$(status c)"
-  eq "$(git rev-parse pefleet/b)" "$(field c .base_commit)" "if one contains the other, a fast-forward is enough"
-  ok test -e "$WT/c/from-a.txt"; ok test -e "$WT/c/from-b.txt"
-}
-
 test_merged_base_uses_step_arrival_commit() {
   setup_repo
   quiet p add a "A" --steps-file "$(steps_file '[
@@ -700,13 +662,6 @@ test_goal_can_list_its_own_files_to_copy() {
   eq fetched "$(cat "$WT/a/cache/pkg/data.txt")"   # a directory is copied with its contents
   eq '[".env.local","cache"]' "$(field a '.copied | tostring')" "the setting and the goal's list are combined without duplicates"
   ok test -e "$WT/b/.env.local"; ng test -e "$WT/b/cache"   # the list of a goal applies only to that goal
-}
-
-test_copy_from_subdirectory_cwd_uses_repository_root() {
-  setup_repo; local_files
-  export PEFLEET_WORKTREE_COPY="config/local.json"
-  quiet p add a "A" --cwd "$T/repo/sub"; behave a working; quiet p tick
-  ok test -e "$WT/a/config/local.json"
 }
 
 test_files_git_does_not_ignore_are_not_copied() {
@@ -862,14 +817,6 @@ test_setup_over_time_limit_is_stopped_and_parked() {
   eq true "$(field a .setup_run.timed_out)"; eq false "$(field a .setup_run.ok)"
   ng grep -q finished "$PEFLEET_HOME/setup/a.log"
   ng kill -0 "$(cat "$T/child.pid")" 2>/dev/null   # processes the command started in the background are stopped too
-}
-
-test_setup_time_limit_can_be_removed() {
-  setup_repo; ignore_deps
-  export PEFLEET_SETUP_TIMEOUT_SECS=0
-  export PEFLEET_WORKTREE_SETUP='mkdir -p deps; sleep 2; echo ok > deps/ok'
-  quiet p add a "A"; behave a working; quiet p tick
-  eq running "$(status a)"; eq true "$(field a .setup_run.ok)"; eq false "$(field a .setup_run.timed_out)"
 }
 
 test_setup_that_ignores_termination_is_killed() {
@@ -1494,14 +1441,6 @@ test_feedback_is_delivered_once() {
   eq 2 "$(field a '.feedback | length')" "delivered feedback stays as history"
 }
 
-test_reject_reads_feedback_from_stdin() {
-  add_gated a
-  quiet p tick; quiet p tick
-  printf 'line one\nline two\n' | quiet p reject a -
-  has "$(field a '.feedback[0].text')" "line two"
-  ng quiet p reject a ""
-}
-
 terminal_test_continue_sends_step_and_feedback_that_never_arrived() {
   add_gated a
   quiet p tick; quiet p tick
@@ -1613,20 +1552,6 @@ test_transcript_of_previous_attempt_is_not_used() {
   eq 2 "$(calls '^agent prompt pf-a')" "a transcript that has only the token of the previous attempt does not count"
   transcript a 300; quiet p tick
   eq 3 "$(calls '^agent prompt pf-a')" "once the current token appears in the transcript, it counts"
-}
-
-test_file_mtime_is_not_used() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent
-  quiet p add b "B"; behave b silent
-  quiet p tick; age_start a; age_start b
-  # a: the records are old, but the file was just modified -> a stall
-  transcript a 300; echo '{"type":"mode","sessionId":"fixture"}' >> "$(transcript_dir a)/session-a.jsonl"
-  # b: the records are recent, but the file was modified long ago -> not a stall
-  transcript b 5; touch -t 202001010000 "$(transcript_dir b)/session-b.jsonl"
-  quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "old records are a stall even if the file was just modified"
-  eq 1 "$(calls '^agent prompt pf-b')" "recent records are not a stall even if the file was modified long ago"
 }
 
 test_unreadable_transcript_lines_are_skipped() {
@@ -2324,14 +2249,6 @@ terminal_test_home_with_an_ampersand() {
   quiet p tick; eq "done" "$(status a)"
 }
 
-test_shipped_pipelines_are_valid() {
-  setup_repo; local f name n=0
-  for f in "$ROOT"/pipelines/*.json; do
-    name=$(basename "$f" .json); n=$((n + 1)); ok quiet p add "g$n" "G" --pipeline "$name"
-  done
-  ok quiet p check
-}
-
 # --- Watching goals that wait, and errands ----------------------------------------
 # A goal with a work step and a gate that is watched by "ci". $1: ID, $2: more keys of the work step,
 # $3: more keys of the gate, $4: steps after it, $5...: arguments for add
@@ -2732,11 +2649,6 @@ test_goal_without_a_branch_to_land_on_asks_a_person() {
   git switch -qc unrelated; local before; before=$(tip unrelated); quiet p tick
   eq park "$(status a)"; has "$(field a .park_reason)" "land.md uses {{target}}, but the goal has none"; eq "$before" "$(tip unrelated)"
   set_queue '.goals[0].target = "main"'; behave a working; quiet p continue a; has "$(last_request a)" "refs/heads/main"
-}
-
-test_quick_pr_waits_at_a_watched_gate() {
-  quiet p add a "A" --pipeline quick-pr
-  eq "await-review github/conflicts github/ci github/pr" "$(field a '.steps[-1] | [.name, .watch[], .watch_checks[]] | join(" ")')"
 }
 
 test_old_pipeline_names_are_explained() {

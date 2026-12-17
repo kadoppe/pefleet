@@ -1,4 +1,4 @@
-//! Rounds, as far as `tests/run.sh` cannot see them: crashes, writes that fail, signals.
+//! Rounds in which something goes wrong: crashes, writes that fail, signals, a terminal that cannot do what it is asked.
 
 use crate::common;
 
@@ -40,6 +40,8 @@ struct Trap {
     spring: fn(&Path),
     answer: Option<SendAnswer>,
     state: Option<Presence>,
+    /// Does it open only one place?
+    has_one_place: bool,
 }
 
 impl Terminal for Trap {
@@ -53,6 +55,10 @@ impl Terminal for Trap {
         self.answer.unwrap_or_else(|| self.inner.send(worker, text))
     }
     fn open(&self, opening: &Opening) -> Result<Place, StartError> {
+        let calls = self.home.with_file_name("stub/calls.log");
+        if self.has_one_place && calls.exists() && read(&calls).contains("workspace create") {
+            return Err(StartError::Final("cannot create a workspace: full".into()));
+        }
         self.inner.open(opening)
     }
     fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError> {
@@ -94,6 +100,7 @@ fn trap(settings: &Settings, backend: &str, spring: fn(&Path)) -> Option<Box<dyn
         spring,
         answer: None,
         state: None,
+        has_one_place: false,
     }))
 }
 
@@ -108,6 +115,7 @@ fn that_answers(
         spring: |_| {},
         answer: Some(answer),
         state: None,
+        has_one_place: false,
     }))
 }
 
@@ -118,6 +126,7 @@ fn that_panics(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> 
         spring: |_| panic!("the terminal\nbroke"),
         answer: None,
         state: None,
+        has_one_place: false,
     }))
 }
 
@@ -132,6 +141,7 @@ fn that_spoils_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn T
             status: Status::Idle,
             marker: String::new(),
         }),
+        has_one_place: false,
     }))
 }
 
@@ -228,6 +238,7 @@ fn happens_after(
             spring: |_| {},
             answer: None,
             state: None,
+            has_one_place: false,
         },
         after,
         happens,
@@ -296,6 +307,51 @@ fn a_goal_is_parked_with_what_the_terminal_knows() {
             (&json!("park"), &json!(why))
         );
     }
+}
+
+/// The worker exits while the round looks at its step, so the next step needs another one.
+#[test]
+fn the_next_step_without_a_place_for_its_worker_is_no_crash() {
+    let stage = Stage::new();
+    let leave = stage.home().join("extensions/leave");
+    std::fs::create_dir_all(leave.parent().unwrap()).unwrap();
+    let agent = stage.stub.join("agents/pf-a");
+    let text = format!("#!/usr/bin/env bash\nrm '{}'", agent.display());
+    script(&leave, &text);
+    let steps = json!([{"name": "one", "prompt": "ONE", "checks": ["leave"]}, {"name": "two", "prompt": "TWO"}]);
+    add(&stage, "a", &steps);
+    let mut engine = engine(&stage);
+    engine.settings.terminals = |settings, backend| {
+        Some(Box::new(Trap {
+            inner: plain(settings, backend)?,
+            home: settings.home.clone(),
+            spring: |_| {},
+            answer: None,
+            state: None,
+            has_one_place: true,
+        }))
+    };
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    engine.tick();
+    let (a, log) = (goal(&stage, "a"), log(&stage));
+    let why = "cannot create a workspace: full";
+    assert_eq!((&a["status"], &a["step"]), (&json!("park"), &json!(1)));
+    assert_eq!(a["park_reason"], why);
+    assert!(log.contains(&format!("PARK a: {why}")), "{log}");
+    assert!(!log.contains("ERROR") && !log.contains("crash"), "{log}");
+    assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+}
+
+/// Herdr takes names of up to 32 characters, also its stand-in.
+#[test]
+fn the_longest_id_makes_a_name_that_herdr_takes() {
+    let id = "a-name-that-has-29-characters";
+    assert_eq!(id.len(), 29);
+    let stage = Stage::new();
+    add(&stage, id, &two_steps());
+    engine(&stage).tick();
+    assert_eq!(goal(&stage, id)["status"], "running", "{}", log(&stage));
 }
 
 // --- A terminal that does not answer -----------------------------------------------
@@ -1666,6 +1722,7 @@ fn that_breaks_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn T
             status: Status::Idle,
             marker: String::new(),
         }),
+        has_one_place: false,
     }))
 }
 

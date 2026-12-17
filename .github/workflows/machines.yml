@@ -1,0 +1,65 @@
+# If GitHub had no machine for some jobs of a run, and nothing else was wrong, run these jobs again. A mail about a run
+# that has failed has the name of the workflow in its subject, so the name says what was wrong.
+# What it decides is in packaging/repeat.sh, because only that can be tried without GitHub.
+name: Missing machines
+
+on:
+  workflow_run:
+    workflows: [CI, Daily release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The ID of a run, which is the number in its address
+        type: string
+        required: true
+      look:
+        description: Only say what was wrong with it, and repeat nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# GitHub does not say whether a repetition by the token of a workflow starts this again when it ends. So one run of this
+# stays until the other one is green or the limit is reached. If another one starts all the same, it waits here, and
+# then finds nothing to do.
+concurrency:
+  group: machines-${{ github.event.workflow_run.id || inputs.run }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repeat:
+    name: Repeat what got no machine
+    # A branch of a fork can be called main too, so pull requests are left out by their event. Without "format", GitHub
+    # takes a variable that is not set for 0.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (format('{0}', vars.REPEAT_LIMIT) != '0' && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350   # a job and its token live for 6 hours
+    permissions:
+      actions: write   # to repeat the jobs
+      contents: read
+    steps:
+      # What this workflow itself was started with, which is main, and never the commit of the other run
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look, wait and repeat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run }}
+          LOOK: ${{ inputs.look }}
+          REPEAT_LIMIT: ${{ vars.REPEAT_LIMIT }}
+        run: |
+          code=0
+          packaging/repeat.sh "$RUN" || code=$?
+          # A run that has failed by itself speaks for itself
+          [ "$code" -eq 10 ] || exit "$code"

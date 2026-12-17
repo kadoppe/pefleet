@@ -13,7 +13,9 @@ use common::{Temp, commit_text, read, root, run_git, write};
 use serde_json::{Value, json};
 
 /// GitHub, as far as a release asks it. Its repository is a real one, in $STUB/github. releases.json, statuses.json and
-/// runs.json have the rest. The latter is an array of answers: each call takes the first one, and the last one stays.
+/// runs.json have the rest. The latter is an array of answers about runs of CI: each call about one or all of them takes
+/// the first one, and the last one stays. jobs.json has the jobs of each attempt, with the annotations in them, and
+/// daily.json the runs of the daily release.
 ///
 /// $STUB/calls gets every call. The first line of $STUB/trouble is about the next call that begins like it. After a tab,
 /// it says what happens: `refuse` (nothing is done), `lose` (it is done, and the answer does not arrive), or a command
@@ -56,6 +58,10 @@ case "$how" in
 esac
 # The token of a workflow may not do it if the workflows of the commit are not those of main
 may_release() { [ "$(g rev-parse "$1:.github/workflows")" = "$(g rev-parse main:.github/workflows)" ] || fails 403 "Resource not accessible by integration"; }
+next_runs() {
+  jq '.[0]' "$STUB/runs.json"
+  jq 'if length > 1 then .[1:] else . end' "$STUB/runs.json" > "$STUB/new.json"; mv "$STUB/new.json" "$STUB/runs.json"
+}
 change() { jq "$@" "$STUB/releases.json" > "$STUB/new.json" && mv "$STUB/new.json" "$STUB/releases.json"; }
 
 case "$call" in
@@ -74,8 +80,15 @@ case "$call" in
     esac
     answer="{\"status\": \"$status\"}" ;;
   "GET actions/workflows/ci.yml/runs?head_sha="*)
-    answer=$(jq '{workflow_runs: .[0]}' "$STUB/runs.json")
-    jq 'if length > 1 then .[1:] else . end' "$STUB/runs.json" > "$STUB/new.json"; mv "$STUB/new.json" "$STUB/runs.json" ;;
+    answer=$(next_runs | jq '{workflow_runs: .}') ;;
+  "GET actions/workflows/daily.yml/runs?"*) answer=$(jq '{workflow_runs: .}' "$STUB/daily.json") ;;
+  "GET actions/runs/"*"/attempts/"*"/jobs?per_page=100")
+    attempt="${path#*/attempts/}"
+    answer=$(jq --arg n "${attempt%%/*}" '.[$n] | {total_count: length, jobs: .}' "$STUB/jobs.json") ;;
+  "GET actions/runs/"*) answer=$(next_runs | jq --argjson id "${path#actions/runs/}" '.[] | select(.id == $id)') ;;
+  "GET check-runs/"*"/annotations")
+    job="${path#check-runs/}"
+    answer=$(jq --argjson id "${job%%/*}" '[.[][] | select(.id == $id)][0].annotations' "$STUB/jobs.json") ;;
   "POST actions/"*) answer="" ;;
   "POST git/refs "*) answer="{}"; g update-ref "$(field ref)" "$(field sha)" "" || fails 422 "Reference already exists" ;;
   "PATCH git/refs/"*)
@@ -183,6 +196,8 @@ impl Scene {
         scene.json("releases", json!([release(1, "v0.1.0", 72)]));
         scene.json("statuses", json!([]));
         scene.json("runs", json!([[]]));
+        scene.json("jobs", json!({}));
+        scene.json("daily", json!([]));
         scene
     }
 
@@ -215,6 +230,9 @@ impl Scene {
             .env("GITHUB_ACTIONS", "true")
             .env("GITHUB_STEP_SUMMARY", self.dir.join("summary"))
             .env("CI_LOOK_EVERY", "0")
+            // Long enough for a busy machine, and a script that waits for nothing still ends
+            .env("CI_WAIT", "60")
+            .env("REPEAT_PAUSE", "0")
             .env("LAND_PAUSE", "0")
             .envs(
                 common::git_env()
@@ -489,57 +507,140 @@ fn the_rows_of_the_real_runs_come_from_github_if_it_has_them() {
 }
 
 fn ci(id: u32, attempt: u32, state: &str, conclusion: Option<&str>) -> Value {
-    json!({"id": id, "event": "push", "run_attempt": attempt, "status": state, "conclusion": conclusion, "html_url": format!("https://run/{id}")})
+    json!({"id": id, "event": "push", "run_attempt": attempt, "status": state, "conclusion": conclusion,
+        "html_url": format!("https://run/{id}"), "path": ".github/workflows/ci.yml", "name": "CI"})
 }
 
+/// Run 5 of CI, in this attempt
+fn runs(attempt: u32) -> Value {
+    ci(5, attempt, "in_progress", None)
+}
+
+fn red(attempt: u32) -> Value {
+    ci(5, attempt, "completed", Some("failure"))
+}
+
+fn green(attempt: u32) -> Value {
+    ci(5, attempt, "completed", Some("success"))
+}
+
+const NO_MACHINE: &str =
+    "The job was not acquired by Runner of type hosted even after multiple attempts";
+
+/// A job as GitHub shows it, with the annotations of its check run. Those without a machine are
+/// like real ones of December 2026.
+fn job(id: u32, conclusion: &str, steps: usize, says: &[(&str, &str)]) -> Value {
+    let annotations: Vec<_> = says
+        .iter()
+        .map(|(level, message)| json!({"annotation_level": level, "message": message}))
+        .collect();
+    json!({"id": id, "name": format!("Job {id} (macos, x)"), "conclusion": conclusion,
+        "steps": vec![json!({}); steps], "annotations": annotations})
+}
+
+const BUSY: (&str, &str) = (
+    "notice",
+    "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.",
+);
+
+fn passed(id: u32) -> Value {
+    job(id, "success", 8, &[])
+}
+
+fn waited(id: u32) -> Value {
+    job(id, "cancelled", 0, &[("failure", NO_MACHINE), BUSY])
+}
+
+fn failed(id: u32) -> Value {
+    let why = ("failure", "Process completed with exit code 101.");
+    job(id, "failure", 8, &[why, BUSY])
+}
+
+const REPEAT_JOBS: &str = "POST actions/runs/5/rerun-failed-jobs";
+const REPEAT_ALL: &str = "POST actions/runs/5/rerun";
+
 #[test]
-fn ci_is_started_if_it_has_not_run_and_repeated_once() {
-    let green = || ci(5, 1, "completed", Some("success"));
-    let red = |attempt| ci(5, attempt, "completed", Some("cancelled"));
-    let runs = |attempt| ci(5, attempt, "in_progress", None);
+fn ci_is_started_if_it_has_not_run_and_repeated_once_after_a_failure() {
     let mut other = ci(9, 1, "completed", Some("success"));
     other["event"] = "pull_request".into();
     let start = "POST actions/workflows/ci.yml/dispatches ref=main";
-    let repeat = "POST actions/runs/5/rerun";
-    for (answers, calls, fine, says) in [
-        (json!([[green()]]), &[][..], true, ""),
-        (json!([[runs(1)], [runs(1)], [green()]]), &[], true, ""),
+    // What the jobs of the first attempts say
+    let bad = || json!([passed(1), failed(2)]);
+    let none = || json!([passed(1), waited(3)]);
+    for (answers, jobs, calls, fine, says) in [
+        (json!([[green(1)]]), json!({}), &[][..], true, ""),
+        (
+            json!([[runs(1)], [runs(1)], [green(1)]]),
+            json!({}),
+            &[],
+            true,
+            "",
+        ),
         // The newest one counts
         (
-            json!([[ci(4, 2, "completed", Some("failure")), green()]]),
+            json!([[ci(4, 2, "completed", Some("failure")), green(1)]]),
+            json!({}),
             &[],
             true,
             "",
         ),
         // GitHub shows the new one, or the new attempt, only after a while
         (
-            json!([[], [], [other], [runs(1)], [green()]]),
+            json!([[], [], [other], [runs(1)], [green(1)]]),
+            json!({}),
             &[start],
             true,
             "",
         ),
         (
-            json!([
-                [red(1)],
-                [red(1)],
-                [runs(2)],
-                [ci(5, 2, "completed", Some("success"))]
-            ]),
-            &[repeat],
+            json!([[red(1)], [red(1)], [red(1)], [runs(2)], [green(2)]]),
+            json!({"1": bad()}),
+            &[REPEAT_ALL],
             true,
-            "only after a repetition",
+            "look whether a test is flaky",
         ),
         (
-            json!([[red(1)], [runs(2)], [red(2)]]),
-            &[repeat],
+            json!([[red(1)], [red(1)], [runs(2)], [red(2)]]),
+            json!({"1": bad(), "2": bad()}),
+            &[REPEAT_ALL],
             false,
-            "also after a repetition (cancelled): https://run/5",
+            "CI is not green, also after a repetition (failure): https://run/5",
         ),
         // Somebody has repeated it before
-        (json!([[red(2)]]), &[], false, "also after a repetition"),
+        (
+            json!([[red(2)]]),
+            json!({"1": bad(), "2": bad()}),
+            &[],
+            false,
+            "also after a repetition",
+        ),
+        // A missing machine does not use up the repetition after a failure, and the other way round
+        (
+            json!([[red(1)], [red(1)], [red(1)], [red(2)], [green(3)]]),
+            json!({"1": none(), "2": bad()}),
+            &[REPEAT_JOBS, REPEAT_ALL],
+            true,
+            "",
+        ),
+        (
+            json!([[red(1)], [red(1)], [red(2)], [red(2)], [red(3)]]),
+            json!({"1": bad(), "2": none(), "3": bad()}),
+            &[REPEAT_ALL, REPEAT_JOBS],
+            false,
+            "also after a repetition",
+        ),
+        // However the two mix, missing machines have one limit
+        (
+            json!([[red(4)]]),
+            json!({"1": bad(), "2": none(), "3": none(), "4": none()}),
+            &[],
+            false,
+            "no test has failed, but GitHub had no machine for: Job 3",
+        ),
     ] {
         let here = Scene::new("");
         here.json("runs", answers.clone());
+        here.json("jobs", jobs);
         let said = here.run("wait-for-ci.sh", &[&here.base], &[]);
         if fine {
             assert_eq!(said.code, 0, "{answers}: {}", said.err);
@@ -548,6 +649,219 @@ fn ci_is_started_if_it_has_not_run_and_repeated_once() {
             here.stops(&said, says);
         }
         assert_eq!(here.changes(), calls, "{answers}");
+    }
+}
+
+/// `REPEAT_LIMIT=0` is how it was before: any reason is one to repeat the whole run, once.
+#[test]
+fn without_repetitions_for_machines_ci_is_still_repeated_once() {
+    let here = Scene::new("");
+    here.json("jobs", json!({"1": [waited(3)], "2": [waited(3)]}));
+    here.json("runs", json!([[red(1)], [red(1)], [red(2)]]));
+    let off = [("REPEAT_LIMIT", "0")];
+    let said = here.run("wait-for-ci.sh", &[&here.base], &off);
+    here.stops(&said, "CI is not green, also after a repetition");
+    assert_eq!(here.changes(), [REPEAT_ALL]);
+}
+
+/// So a question that is new does not cost a release that the old repetition would have saved.
+#[test]
+fn ci_is_also_repeated_once_if_github_does_not_say_why_it_failed() {
+    let here = Scene::new("");
+    here.json("jobs", json!({"1": [waited(3)], "2": [waited(3)]}));
+    let refused = ["GET check-runs\trefuse"; 30];
+    let mut answers = vec![json!([red(1)]); 11];
+    answers.push(json!([red(2)]));
+    here.json("runs", json!(answers));
+    here.trouble(&refused);
+    let said = here.run("wait-for-ci.sh", &[&here.base], &[]);
+    here.stops(&said, "CI is not green, also after a repetition");
+    assert_eq!(here.changes(), [REPEAT_ALL]);
+
+    here.json("runs", json!([[red(1)], [red(1)], [green(2)]]));
+    here.trouble(&refused);
+    let off = [("REPEAT_LIMIT", "0")];
+    let said = here.run("wait-for-ci.sh", &[&here.base], &off);
+    assert_eq!(said.code, 0, "{}", said.err);
+    assert_eq!(here.changes(), [REPEAT_ALL]);
+}
+
+#[test]
+fn jobs_without_a_machine_run_again_up_to_a_limit() {
+    let here = Scene::new("");
+    let jobs = || json!([passed(1), waited(2), job(3, "skipped", 0, &[]), waited(4)]);
+    here.json(
+        "jobs",
+        json!({"1": jobs(), "2": jobs(), "3": jobs(), "4": jobs()}),
+    );
+    let again = |attempt| [json!([red(attempt)]), json!([red(attempt)])];
+    let answers = |attempts: &[u32], last| {
+        let mut all: Vec<_> = attempts.iter().flat_map(|it| again(*it)).collect();
+        all.push(json!([last]));
+        here.json("runs", json!(all));
+    };
+    answers(&[1, 2], green(3));
+    let said = here.run("repeat.sh", &["5"], &[]);
+    assert_eq!(said.code, 0, "{}", said.err);
+    assert_eq!(here.changes(), [REPEAT_JOBS; 2]);
+
+    answers(&[1, 2, 3], red(4));
+    let said = here.run("repeat.sh", &["5"], &[("REPEAT_LIMIT", "")]);
+    here.stops(
+        &said,
+        "In attempt 4 of CI, no test has failed, but GitHub had no machine for: Job 2 (macos, x); Job 4 (macos, x).",
+    );
+    assert_eq!(here.changes(), [REPEAT_JOBS; 3]);
+
+    answers(&[1], red(2));
+    let said = here.run("repeat.sh", &["5"], &[("REPEAT_LIMIT", "1")]);
+    here.stops(&said, "In attempt 2 of CI");
+    assert_eq!(here.changes(), [REPEAT_JOBS]);
+}
+
+#[test]
+fn what_has_failed_by_itself_is_not_repeated() {
+    let many: Vec<_> = (1..=101).map(waited).collect();
+    let mut cancelled = red(1);
+    cancelled["conclusion"] = "cancelled".into();
+    for (run, jobs) in [
+        (red(1), json!([passed(1), failed(2)])),
+        // To run one of them again would run the other one again too
+        (red(1), json!([failed(1), waited(2)])),
+        // Somebody has cancelled it before it began
+        (red(1), json!([waited(1), job(2, "cancelled", 0, &[])])),
+        (red(1), json!([job(1, "cancelled", 0, &[BUSY])])),
+        (
+            red(1),
+            json!([job(1, "cancelled", 0, &[("failure", "No money")])]),
+        ),
+        (
+            red(1),
+            json!([job(1, "cancelled", 0, &[("notice", NO_MACHINE)])]),
+        ),
+        // It has started
+        (
+            red(1),
+            json!([job(1, "cancelled", 3, &[("failure", NO_MACHINE)])]),
+        ),
+        (cancelled, json!([waited(1)])),
+        (red(1), json!([passed(1)])),
+        (red(1), json!(many)),
+    ] {
+        let here = Scene::new("");
+        here.json("runs", json!([[run]]));
+        here.json("jobs", json!({"1": jobs}));
+        let said = here.run("repeat.sh", &["5"], &[]);
+        assert_eq!(said.code, 10, "{jobs}: {}", said.err);
+        assert!(here.summary().contains("CI has failed by itself"), "{jobs}");
+        assert!(here.changes().is_empty(), "{jobs}");
+    }
+}
+
+/// `machines.yml` and the daily release can watch the same run of CI, and a person can click.
+#[test]
+fn two_who_repeat_the_same_run_do_it_once() {
+    let here = Scene::new("");
+    here.json("jobs", json!({"1": [waited(1)], "2": [waited(1)]}));
+    let repeat = |answers: Value, trouble: &[&str]| {
+        here.json("runs", answers);
+        here.trouble(trouble);
+        let said = here.run("repeat.sh", &["5"], &[]);
+        (said, here.changes())
+    };
+    // During the pause
+    let (said, changes) = repeat(json!([[red(1)], [runs(2)], [green(2)]]), &[]);
+    assert_eq!((said.code, changes.len()), (0, 0), "{}", said.err);
+    // After the last look
+    let refused = ["POST actions\trefuse"; 3];
+    let answers = json!([[red(1)], [red(1)], [runs(2)], [green(2)]]);
+    let (said, changes) = repeat(answers.clone(), &refused[..1]);
+    assert_eq!((said.code, changes.len()), (0, 1), "{}", said.err);
+    // It is done, and the answer does not arrive
+    let (said, changes) = repeat(answers, &["POST actions\tlose"]);
+    assert_eq!((said.code, changes.len()), (0, 1), "{}", said.err);
+    let (said, changes) = repeat(json!([[red(1)]]), &refused);
+    assert_eq!(changes.len(), 3);
+    here.stops(&said, "GitHub refuses to repeat the run: https://run/5");
+}
+
+#[test]
+fn an_older_daily_release_is_left_to_the_newer_one() {
+    let mut daily = red(1);
+    daily["path"] = ".github/workflows/daily.yml".into();
+    let here = Scene::new("");
+    here.json("jobs", json!({"1": [waited(1)]}));
+    let mut done = green(2);
+    done["path"] = daily["path"].clone();
+    let other =
+        |id: u32, event| json!({"id": id, "event": event, "html_url": format!("https://run/{id}")});
+    here.json("daily", json!([other(5, "schedule"), other(4, "schedule")]));
+    here.json("runs", json!([[daily], [daily], [done]]));
+    assert_eq!(here.run("repeat.sh", &["5"], &[]).code, 0);
+    assert_eq!(here.changes(), [REPEAT_JOBS]);
+
+    // It begins during the pause
+    let begins = |event| {
+        here.json("runs", json!([[daily]]));
+        here.json("daily", json!([other(5, "schedule")]));
+        let runs = json!([other(6, event), other(5, "schedule")]);
+        here.trouble(&[
+            "GET actions/workflows/daily.yml\t:",
+            &format!("GET actions/runs/5\techo '{runs}' > \"$STUB/daily.json\""),
+        ]);
+        let said = here.run("repeat.sh", &["5"], &[]);
+        assert!(here.changes().is_empty());
+        said
+    };
+    let said = begins("schedule");
+    assert_eq!(said.code, 10, "{}", said.err);
+    assert!(here.summary().contains("The schedule has started CI anew"));
+    // This can be a rehearsal, and then there is no release
+    here.stops(
+        &begins("workflow_dispatch"),
+        "No test has failed, but GitHub had no machine for: Job 1",
+    );
+    assert!(here.summary().contains("https://run/6"));
+
+    // Each commit of main has its own run of CI, so a newer one does not matter there
+    here.json("runs", json!([[red(1)], [red(1)], [green(2)]]));
+    assert_eq!(here.run("repeat.sh", &["5"], &[]).code, 0);
+    assert_eq!(here.changes(), [REPEAT_JOBS]);
+}
+
+#[test]
+fn without_an_answer_why_it_failed_nothing_is_repeated() {
+    let here = Scene::new("");
+    here.json("jobs", json!({"1": [waited(1)]}));
+    for call in ["GET actions/runs/5/attempts", "GET check-runs"] {
+        let trouble = format!("{call}\trefuse");
+        here.json("runs", json!([[red(1)]]));
+        here.trouble(&[&*trouble; 10]);
+        let said = here.run("repeat.sh", &["5"], &[]);
+        here.stops(&said, "GitHub has not said for a while how this run");
+        assert!(here.changes().is_empty(), "{call}");
+        // One that comes late is early enough
+        here.json("runs", json!([[red(1)], [red(1)], [red(1)], [green(2)]]));
+        here.trouble(&[&trouble]);
+        assert_eq!(here.run("repeat.sh", &["5"], &[]).code, 0, "{call}");
+        assert_eq!(here.changes(), [REPEAT_JOBS], "{call}");
+    }
+}
+
+#[test]
+fn a_look_at_a_run_repeats_nothing() {
+    let here = Scene::new("");
+    here.json("jobs", json!({"1": [waited(1)], "2": [failed(1)]}));
+    for (run, says) in [
+        (red(1), "only machines were missing, for: Job 1"),
+        (red(2), "failed by itself (failure): Job 1"),
+        (runs(3), "has not ended yet"),
+    ] {
+        here.json("runs", json!([[run]]));
+        let said = here.run("repeat.sh", &["5"], &[("LOOK", "true")]);
+        assert_eq!(said.code, 0, "{}", said.err);
+        assert!(here.summary().contains(says), "{}", here.summary());
+        assert!(here.changes().is_empty());
     }
 }
 
@@ -950,6 +1264,8 @@ fn the_scripts_refuse_words_that_they_do_not_expect() {
     for (script, words) in [
         ("decide.sh", &["main"][..]),
         ("wait-for-ci.sh", &["main"]),
+        ("repeat.sh", &["main"]),
+        ("repeat.sh", &[]),
         ("real-rows.sh", &["main"]),
         ("branch.sh", &["release/next", ""]),
         ("commit.sh", &["release/next", "main", "Release 0.2.0"]),
@@ -959,6 +1275,8 @@ fn the_scripts_refuse_words_that_they_do_not_expect() {
     ] {
         assert_eq!(here.run(script, words, &[]).code, 2, "{script} {words:?}");
     }
+    let wrong = [("REPEAT_LIMIT", "often")];
+    here.stops(&here.run("repeat.sh", &["5"], &wrong), "and not: often");
     assert!(!here.dir.join("calls").exists());
 }
 
@@ -1017,7 +1335,7 @@ fn tests_run_with_the_same_variables_in_a_release_as_in_ci() {
     // Those that are meant for the tests, and say which executable they are about or what has to be there
     let meant = ["FAKE_CLOCK", "PEFLEET_BEFORE", "PEFLEET_UNDER_TEST"];
     let meant = BTreeSet::from(meant.map(String::from));
-    for (name, count) in [("ci.yml", 4), ("release.yml", 4)] {
+    for (name, count) in [("ci.yml", 5), ("release.yml", 4)] {
         let steps = steps_with_tests(&workflow(name));
         assert_eq!(steps.len(), count, "{name}: {steps:?}");
         for (step, variables) in steps {
@@ -1078,4 +1396,31 @@ fn the_daily_release_goes_on_without_the_rows() {
     let file = "\"$RUNNER_TEMP/rows\"";
     assert!(step.contains(&format!("real-rows.sh \"$BASE\" > {file}")));
     assert!(text.contains(&format!("prepare.sh \"$VERSION\" {file}")));
+}
+
+/// A workflow that a run of another one starts may write, so it must never run what that one was about.
+#[test]
+fn missing_machines_is_about_the_workflows_that_are_there() {
+    let text = workflow("machines.yml");
+    let names = ["ci.yml", "daily.yml"].map(|name| {
+        let other = workflow(name);
+        let name = other.lines().find_map(|line| line.strip_prefix("name: "));
+        name.unwrap().to_owned()
+    });
+    assert!(text.contains(&format!("\n    workflows: [{}]\n", names.join(", "))));
+    for word in ["head_sha", "head_branch", "head_repository", "ref:"] {
+        assert!(!text.contains(word), "{word}");
+    }
+    let writes: Vec<_> = text.lines().filter(|it| it.contains(": write")).collect();
+    assert!(
+        matches!(writes[..], [line] if line.trim_start().starts_with("actions: write")),
+        "{writes:?}"
+    );
+    assert!(text.contains("workflow_run.event != 'pull_request'"));
+    // GitHub compares a variable that is not set with '0' as a number, and then they are equal
+    assert!(text.contains("format('{0}', vars.REPEAT_LIMIT) != '0'"));
+    // The switch is for both
+    for text in [text, workflow("daily.yml")] {
+        assert!(text.contains("REPEAT_LIMIT: ${{ vars.REPEAT_LIMIT }}"));
+    }
 }

@@ -170,6 +170,11 @@ fn last_record_is_the_newest_time() {
     write(&file, &session.keeps_books(20).text());
     assert_eq!(claude.last_record(&file), Some(DAY + 300));
 
+    // When the file was written says nothing.
+    let written = fs::File::options().append(true).open(&file).unwrap();
+    written.set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(claude.last_record(&file), Some(DAY + 300));
+
     let subagent = Session::new(400, "0a1b").text();
     write(&t.join("s/subagents/agent-1.jsonl"), &subagent);
     assert_eq!(claude.last_record(&file), Some(DAY + 400));
