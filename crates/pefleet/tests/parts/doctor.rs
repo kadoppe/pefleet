@@ -311,10 +311,17 @@ fn the_agent_of_a_goal() {
     assert!(text.contains("give it `--approve-for-me`"), "{text}");
     write(&stage.stub.join("codex-login"), "no");
     let text = says(&stage, 1, &[]);
-    assert!(
-        every(&text).starts_with("- Codex CLI has no login\n  Repair: run `codex login`"),
+    // Only the goal with Codex needs it.
+    assert_eq!(
+        some(&text),
+        "- a: Codex CLI has no login\n  Repair: run `codex login`",
         "{text}"
     );
+    assert_eq!(every(&text), "", "{text}");
+    std::fs::remove_file(stage.dir.join("bin/codex")).unwrap();
+    let text = says(&stage, 1, &[]);
+    assert!(some(&text).starts_with("- a: "), "{text}");
+    assert_eq!(every(&text), "", "{text}");
 }
 
 const LOGIN: &str = "- login, trust and permissions of the agent: run `claude` once in DIR/repo.";

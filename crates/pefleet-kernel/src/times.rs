@@ -9,6 +9,7 @@
 //!
 //! [`moves`] tells about the same changes one by one, for a history outside of the queue.
 
+use crate::Config;
 use crate::event::Event;
 use crate::json::{Map, get, int, items};
 use crate::queue::{Goal, Queue, object_at};
@@ -354,7 +355,13 @@ fn asked_for_fix(was: Option<&Goal>, goal: &Goal, event: &Event) -> Option<Strin
 
 /// What a decision has done to the goals: first those that are gone, then the others, each in the order of their queue.
 /// Another place in the queue is no move, so whoever is looked for is found by the ID.
-pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Move> {
+pub fn moves(
+    before: &Queue,
+    after: &Queue,
+    event: &Event,
+    now: Time,
+    config: &Config,
+) -> Vec<Move> {
     let old = after.pairs(before);
     let stays = |was: &Goal| old.iter().flatten().any(|old| std::ptr::eq(*old, was));
     let gone = before.goals().iter().filter(|was| !stays(was));
@@ -374,7 +381,7 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
             });
         }
     }
-    let ready = (!moves.is_empty()).then(|| after.ready_to_start());
+    let ready = (!moves.is_empty()).then(|| after.ready_to_start(config));
     for line in &mut moves {
         line.ready = ready;
     }
@@ -383,12 +390,12 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
 
 impl Queue {
     /// How many goals have not started although their `after` is met. See [`Move::ready`].
-    pub(crate) fn ready_to_start(&self) -> usize {
+    pub(crate) fn ready_to_start(&self, config: &Config) -> usize {
         // More slots would not help those that wait for room on a disk or for the end of a usage limit.
         let is_short = self.shortage().is_some();
         let ready = |goal: &&Goal| {
             let is_new = goal.status() == Status::Pending && self.unmet_after(goal).is_empty();
-            is_new && !is_short && !self.waits_behind_limit(goal)
+            is_new && !is_short && !self.waits_behind_limit(goal, &config.agent_kind)
         };
         self.goals().iter().filter(ready).count()
     }
@@ -529,7 +536,13 @@ mod tests {
             Queue::from_json(json!({"goals": goals})).unwrap()
         };
         let lines = |before: &[&str], after: &[&str]| -> Vec<(String, String)> {
-            let moves = moves(&queue(before), &queue(after), &Event::Start {}, 9);
+            let moves = moves(
+                &queue(before),
+                &queue(after),
+                &Event::Start {},
+                9,
+                &Config::default(),
+            );
             let lines = moves.into_iter().map(|line| (line.event, line.goal));
             lines.collect()
         };

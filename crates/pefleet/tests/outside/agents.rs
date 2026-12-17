@@ -31,6 +31,7 @@ fn an_agent_kind_needs_a_name() {
 #[test]
 fn herdr_starts_codex_with_its_own_arguments_only() {
     play_only_on("herdr", |s| {
+        s.set("PEFLEET_AGENT_ARGS", "--model opus");
         s.run("add a A --agent-kind codex --agent-args '--approve-for-me'");
         s.run("add b B");
         s.run("tick");
@@ -46,6 +47,9 @@ fn herdr_starts_codex_with_its_own_arguments_only() {
         assert!(codex.ends_with(" -- --approve-for-me"), "{codex}");
         assert!(start("b").contains(" --kind claude "));
         assert!(start("b").contains(" --allowedTools="));
+        // The arguments of the setting are for Claude Code.
+        assert!(start("b").contains("--model opus"), "{}", start("b"));
+        assert!(!codex.contains("opus"), "{codex}");
         assert_eq!(s.goal("a")["agent_kind"], "codex");
         assert_eq!(s.goal("b")["agent_kind"], "claude");
         s.run("tick");

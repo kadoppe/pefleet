@@ -1153,7 +1153,12 @@ impl Settings {
     /// The agent of this kind. This is the only place that knows agents by their names. The arguments of the setting go
     /// only to agents of the kind of the setting, because another agent would not understand them.
     pub fn harness_of(&self, kind: &str) -> Box<dyn Harness> {
-        let args = match kind == self.agent_kind() {
+        // A known agent is the same by the name of its program, also in a path.
+        let known = |kind: &str| [ClaudeCode::is_kind(kind), Codex::is_kind(kind)];
+        let setting = self.agent_kind();
+        let same =
+            kind == setting || (known(kind) == known(&setting) && known(kind).contains(&true));
+        let args = match same {
             true => Values(&self.values).text("PEFLEET_AGENT_ARGS"),
             false => String::new(),
         };

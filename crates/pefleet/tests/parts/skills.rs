@@ -98,6 +98,7 @@ const OMITTED: &[Omitted] = &[
             "adopt --copy",
             "adopt --setup",
             "adopt --backend",
+            "adopt --agent-kind",
             "adopt --agent-args",
             "adopt --ask-person",
         ],

@@ -18,6 +18,7 @@ mod merges;
 pub mod orca;
 pub mod processes;
 pub mod program;
+mod records;
 pub mod reports;
 pub mod rex;
 pub mod terminals;

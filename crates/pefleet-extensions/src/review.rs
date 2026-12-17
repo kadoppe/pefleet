@@ -85,8 +85,9 @@ fn is_rollout(transcript: &[u8]) -> bool {
     json::read(first).is_some_and(|line| line["type"] == "session_meta")
 }
 
-/// The same in a rollout: a call of `spawn_agent` whose result names the agent that it has started. A rollout does not
-/// say whether a call failed, and a failure names no agent.
+/// The same in a rollout: a call of `spawn_agent` whose result names the agent that it has started, by its `agent_id`, or
+/// by its `task_name` in the second version of subagents. A rollout does not say whether a call failed, and a failure is
+/// a text and no object.
 fn has_rollout_review(transcript: &[u8], agent: &str, since: i64) -> bool {
     let lines = transcript.split(|byte| *byte == b'\n');
     let matters = |line: &&[u8]| {
@@ -105,7 +106,7 @@ fn has_rollout_review(transcript: &[u8], agent: &str, since: i64) -> bool {
     let started: Vec<&Value> = items
         .iter()
         .filter(|(_, item)| item["type"] == "function_call_output")
-        .filter(|(_, item)| item["output"].to_string().contains("agent_id"))
+        .filter(|(_, item)| names_agent(&item["output"]))
         .map(|(_, item)| &item["call_id"])
         .collect();
     let mut calls = items.iter().filter(|(at, item)| {
@@ -117,6 +118,14 @@ fn has_rollout_review(transcript: &[u8], agent: &str, since: i64) -> bool {
         (agent.is_empty() || arguments["agent_type"] == *agent)
             && started.contains(&&call["call_id"])
     })
+}
+
+fn names_agent(output: &Value) -> bool {
+    let parsed = output
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok());
+    let output = parsed.as_ref().unwrap_or(output);
+    output["agent_id"].is_string() || output["task_name"].is_string()
 }
 
 /// What a line says, if it can be about an agent. Most lines cannot, and reading them all would take long.

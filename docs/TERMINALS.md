@@ -35,7 +35,7 @@ pefleet knows an agent by the name of its program, also in a path such as `/opt/
 | A usage limit is no stall | Yes | Yes, with the end of the limit if Codex says it | No |
 | The card and the notes | pefleet allows them on its command line | pefleet cannot allow anything: Codex takes no permission on its command line, and its rules do not match the command of the card. See [what pefleet allows a worker](OPERATING.md#what-pefleet-allows-a-worker) | pefleet allows nothing |
 | Commits | As you allow it | Its sandbox lets no commit through in a worktree. Give it `--approve-for-me`, or rules of your own | As you allow it |
-| `review/ran` | A call of the tool `Agent` | A call of `spawn_agent` | Cannot tell |
+| `review/ran` | A call of the tool `Agent` | A call of `spawn_agent` that has started an agent. `PEFLEET_REVIEW_AGENT` is compared with its `agent_type`, so it holds for all goals of the queue, also those with Claude Code | Cannot tell |
 | `doctor` | Version, login, trust | Version, and login with `codex login status` | Only whether there is such a program |
 | Which session ran a command of pefleet | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` | No |
 | `orchestrate` and the skills | Yes | No: the session of the person is always Claude Code | No |

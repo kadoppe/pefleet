@@ -58,6 +58,29 @@ fn agents_with_other_arguments_are_others() {
     assert!(!secret.contains("secret"), "{secret}");
 }
 
+/// The arguments of the setting go to its agent, also if a goal names it in another way, and to no other one.
+#[test]
+fn the_arguments_of_the_setting_go_only_to_its_agent() {
+    let start = Start::new(&[
+        ("PEFLEET_AGENT_KIND", "/opt/bin/claude"),
+        ("PEFLEET_AGENT_ARGS", "--model m"),
+    ]);
+    let settings = start.load().settings;
+    let args = |kind: &str| settings.harness_of(kind).launch(None, &[]).args;
+    for kind in ["/opt/bin/claude", "claude"] {
+        assert!(
+            args(kind).ends_with(&["--model".into(), "m".into()]),
+            "{kind}: {:?}",
+            args(kind)
+        );
+    }
+    assert!(
+        !args("codex").contains(&"m".to_string()),
+        "{:?}",
+        args("codex")
+    );
+}
+
 #[test]
 fn seen_from_another_queue_the_files_of_goals_are_where_the_home_is() {
     let start = Start::new(&[]);

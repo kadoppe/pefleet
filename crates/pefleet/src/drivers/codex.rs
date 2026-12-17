@@ -19,9 +19,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::claude::activity::whole_lines;
-use super::claude::{all_lines, contains, last_lines, record, seconds};
 use super::program::{End, Program};
+use super::records::{all_lines, contains, last_lines, record, seconds, whole_lines};
 use super::{
     Act, Background, Build, Call, Found, Harness, LaunchSpec, Login, Look, Mark, Obstacle, Permit,
     Probe, Request, Said, Tokens, Usage, last_words, not_found, version_in,
@@ -330,11 +329,15 @@ fn meta(file: &Path) -> Option<Value> {
     (line["type"] == "session_meta").then(|| line["payload"].clone())
 }
 
-/// Was the session started in this directory? Codex may have resolved its links.
+/// Was the session started in this directory, and not by another one? Codex may have resolved its links. A subagent that
+/// was forked has a copy of the messages of its parent, with the token, so its file would pass for that of the worker.
 fn is_of(file: &Path, dir: &Path) -> bool {
     let Some(meta) = meta(file) else {
         return false;
     };
+    if !meta["parent_thread_id"].is_null() {
+        return false;
+    }
     let Some(cwd) = meta["cwd"].as_str().map(Path::new) else {
         return false;
     };

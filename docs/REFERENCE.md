@@ -337,7 +337,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](REPORTS.md#tokens) from it |
 | `PEFLEET_TRANSCRIPT_ROOT` | `~/.claude/projects` | Where Claude Code keeps its transcripts. With `CLAUDE_CONFIG_DIR` set, `projects` in that directory |
-| `PEFLEET_CODEX_HOME` | `~/.codex` | Where Codex CLI keeps its records, in `sessions`. With `CODEX_HOME` set, that directory |
+| `PEFLEET_CODEX_HOME` | `~/.codex` | Where Codex CLI keeps its records, in `sessions`. With `CODEX_HOME` set where pefleet runs, that directory. If you set `CODEX_HOME` only for the terminal of the workers, set this too, or pefleet finds no records |
 | `PEFLEET_TRANSCRIPT_TAIL` | `200` | Lines to read from the end of a transcript |
 
 For settings that are on or off, `1` means on and `0` means off.

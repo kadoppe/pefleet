@@ -202,8 +202,15 @@ fn review_ran_reads_the_transcript_of_codex() {
     let [_, failed] = spawned(None, "collab spawn failed: agent limit reached");
     write(&goal, &[meta.clone(), call.clone(), failed]);
     none_of_codex(&goal);
+    let [_, failed] = spawned(None, "missing field `task_name` and no agent_id");
+    write(&goal, &[meta.clone(), call.clone(), failed]);
+    none_of_codex(&goal);
     write(&goal, &[meta.clone(), call]);
     none_of_codex(&goal);
+    // The second version of subagents names them by their task.
+    let named = spawned(None, r#"{"task_name":"/root/review","nickname":null}"#);
+    write(&goal, &[vec![meta.clone()], named.to_vec()].concat());
+    one(&goal);
     // Of the kind that the settings want
     let typed = spawned(Some("reviewer"), r#"{"agent_id":"a2"}"#);
     write(&goal, &[vec![meta], typed.to_vec()].concat());

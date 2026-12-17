@@ -398,7 +398,7 @@ pub fn find(
     }
     if period.to == as_of {
         // A goal that somebody adds is in no line of the history until another one moves.
-        found.not_started.end = Some(queue.ready_to_start());
+        found.not_started.end = Some(queue.ready_to_start(config));
     }
     visits(past, period, &mut found, &mut steps);
     found.steps = steps.in_order();

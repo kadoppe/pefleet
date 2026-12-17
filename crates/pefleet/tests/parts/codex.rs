@@ -94,7 +94,10 @@ fn the_session_is_the_newest_in_the_directory_with_the_token() {
         &sessions,
         "2026/12/18",
         "2026-12-18T10-00-00-two",
-        &[meta("10:00:00", "two", &temp.join("other"), None), asked],
+        &[
+            meta("10:00:00", "two", &temp.join("other"), None),
+            asked.clone(),
+        ],
     );
     let without = user("10:00:01", "Something else");
     rollout(
@@ -102,6 +105,13 @@ fn the_session_is_the_newest_in_the_directory_with_the_token() {
         "2026/12/18",
         "2026-12-18T11-00-00-three",
         &[meta("11:00:00", "three", &dir, None), without],
+    );
+    // A subagent that was forked later has a copy of the messages of its parent.
+    rollout(
+        &sessions,
+        "2026/12/18",
+        "2026-12-18T12-00-00-four",
+        &[meta("12:00:00", "four", &dir, Some("one")), asked.clone()],
     );
     assert_eq!(agent.session(&dir, "abc1", None), Some(wanted.clone()));
     assert_eq!(agent.session(&dir, "", None), None);
@@ -269,8 +279,10 @@ fn the_tokens_of_a_request_end_where_the_next_one_begins() {
         tokens("11:00:02", "gpt-5.5", 3000, 0, 10),
     ];
     rollout(&sessions, "2026/12/18", "a-main", &lines);
+    // Forked, so with a copy of the message of its parent, but not of its tokens
     let sub = [
         meta("10:10:00", "sub", &dir, Some("main")),
+        user("10:00:01", "`abc1`"),
         tokens("10:10:05", "gpt-5.5-mini", 100, 0, 5),
     ];
     rollout(&sessions, "2026/12/18", "b-sub", &sub);

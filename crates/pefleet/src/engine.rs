@@ -340,7 +340,7 @@ impl Engine {
             lock.replace(&queue)
                 .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
             // Under the same lock, so that the lines are in the order of the decisions
-            let moves = moves(&before, &queue, event, now);
+            let moves = moves(&before, &queue, event, now, &self.settings.kernel);
             let lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
             self.remember(&lines);
         }
@@ -567,25 +567,40 @@ impl Engine {
     /// Variables are inherited, also by the shell of a person in a terminal that an agent has opened. That person has
     /// a terminal in front of them, and an agent reads from a file or a pipe.
     pub fn asker(&self) -> Option<String> {
+        self.askers().into_iter().next()
+    }
+
+    /// The same for each agent whose variable is set. An agent inherits the variables of another one that has started
+    /// its terminal, so more than one can be.
+    pub fn askers(&self) -> Vec<String> {
         if std::io::stderr().is_terminal() {
-            return None;
+            return Vec::new();
         }
-        self.session_around()
+        self.sessions_around()
     }
 
     /// Does the environment say that an agent has opened this? Also if a person sits there by now, because nobody can tell
     /// the two apart then.
     pub fn is_of_agent(&self) -> bool {
-        self.session_around().is_some()
+        !self.sessions_around().is_empty()
     }
 
-    fn session_around(&self) -> Option<String> {
-        let given = &self.settings.given.as_ref()?.environment;
-        let variable = |name: &str| given.get(OsStr::new(name))?.to_str().map(String::from);
+    fn sessions_around(&self) -> Vec<String> {
+        let Some(given) = &self.settings.given else {
+            return Vec::new();
+        };
+        let variable = |name: &str| {
+            given
+                .environment
+                .get(OsStr::new(name))?
+                .to_str()
+                .map(String::from)
+        };
         let harnesses = self.settings.harnesses();
         harnesses
             .iter()
-            .find_map(|harness| harness.asker(&variable))
+            .filter_map(|harness| harness.asker(&variable))
+            .collect()
     }
 
     pub fn notify(&self, title: &str, body: &str) {

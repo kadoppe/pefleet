@@ -71,6 +71,8 @@ impl Player {
             max_errands: 1 + rng.below(2),
             errand_new_worker: rng.chance(60),
             approve_if: rng.chance(90),
+            // As the settings give it, and as a launch writes it to the goal
+            agent_kind: "claude".into(),
             ..Config::default()
         };
         let todo = Vec::new();

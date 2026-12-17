@@ -14,6 +14,7 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
+                             --agent-kind KIND   the agent, such as codex. Only Herdr and Rex run another one
                              --ask-person        no gate opens without a person, whatever its conditions say
                              --theme NAME        what it is about. Goals of a theme in focus go first
                              --first             put it ahead of all others, or with --ahead-of ID, of one
@@ -33,7 +34,7 @@ Usage: pefleet <command> [arguments]
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --prompt-file --resources --timeout-min --cwd --base --copy --setup
-                             --backend --agent-args --ask-person
+                             --backend --agent-kind --agent-args --ask-person
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
