@@ -193,6 +193,8 @@ impl Background {
         }
         if !self.has_ended() {
             let _ = self.child.kill();
+            // That cannot be refused, but takes a moment.
+            self.ended = self.child.wait().is_ok();
         }
     }
 
@@ -457,6 +459,38 @@ mod tests {
             1,
         );
         assert!(none[0].is_err());
+    }
+
+    #[test]
+    fn both_outputs_can_come_together_in_their_order() {
+        let text = "echo 1; echo 2 >&2; echo ${HOME-none} $ONE";
+        let set = [("ONE", OsString::from("x"))];
+        let said = output_together(OsStr::new("sh"), &["-c", text], &["HOME"], &set).unwrap();
+        assert_eq!((said.code, &*said.out), (Some(0), &b"1\n2\nnone x\n"[..]));
+    }
+
+    #[test]
+    fn a_program_in_the_background_is_killed_if_it_does_not_end() {
+        let text = "trap '' TERM; echo begun >&2; while :; do sleep 0.1; done";
+        let mut running = background(OsStr::new("sh"), &["-c", text]).unwrap();
+        let begin = Instant::now();
+        while !running.said().ends_with(b"\n") && begin.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!running.has_ended());
+        running.end(Duration::from_millis(300));
+        assert!(running.has_ended());
+        assert_eq!(running.finish(), b"begun\n");
+    }
+
+    #[test]
+    fn a_process_that_is_no_child_is_ended() {
+        let left = sh("sleep 30 >/dev/null 2>&1 & echo $!");
+        let pid = String::from_utf8(left.out).unwrap();
+        let pid = pid.trim();
+        assert!(runs(pid));
+        assert!(end(pid.parse().unwrap(), Duration::from_secs(5)));
+        assert!(!runs(pid));
     }
 
     #[test]

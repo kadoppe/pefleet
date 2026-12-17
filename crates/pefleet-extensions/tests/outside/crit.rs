@@ -252,9 +252,12 @@ fn review_in_crit_ends_its_server_whatever_signal_ends_it() {
         let review = started(&goal);
         assert!(runs(&server(&goal)), "{name}");
         let pid = review.id().to_string();
+        let begin = Instant::now();
         signal(&if group { format!("-{pid}") } else { pid }, name);
         no_result(Said::of_child(review), "ended before you finished");
         has_ended(&goal);
+        // pefleet kills everything after 5 seconds.
+        assert!(begin.elapsed() < Duration::from_secs(5), "{name}");
     }
 }
 
