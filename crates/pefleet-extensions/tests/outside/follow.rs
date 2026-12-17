@@ -802,6 +802,20 @@ fn follow_github_knows_the_forms_of_a_remote() {
         let why = "pefleet/a has no pull request that belongs to a remote here";
         says(&look(&goal, &["a"]), "you", "missing:pefleet/a", why);
     }
+    // ssh.github.com is where GitHub takes ssh through port 443.
+    program(
+        &ssh,
+        "#!/bin/sh\n[ \"$2\" = Alias ] && echo \"hostname ssh.github.com\" || echo \"hostname $2\"\n",
+    );
+    goal.change_pull(12, "url", json!("https://github.com/o/r/pull/12"));
+    goal.write_prs();
+    goal.git(&["remote", "set-url", "origin", "git@Alias:o/r.git"]);
+    says(
+        &look(&goal, &["a"]),
+        "merge",
+        "merge:12",
+        "#12 can be merged",
+    );
     program(&ssh, "#!/bin/bash\nkill -9 $$\n");
     goal.git(&["remote", "set-url", "origin", "git@github.invalid:o/r.git"]);
     let said = look(&goal, &["a"]);
@@ -874,6 +888,8 @@ fn follow_github_leaves_out_what_it_cannot_read() {
         json!({"mergeable": null}),
         json!({"reviewDecision": "ODD"}),
         json!({"headRefOid": null}),
+        json!({"headRefOid": "abc"}),
+        json!({"headRefOid": "A".repeat(40)}),
         json!({"reviewRequests": null}),
         json!({"commits": {"nodes": []}}),
         json!({"mergedAt": null, "state": "MERGED"}),
@@ -899,6 +915,7 @@ fn follow_github_leaves_out_what_it_cannot_read() {
         r#"{"segments": []}"#,
         r#"{"segments": [{"branch": ""}]}"#,
         r#"{"segments": [{"branch": "All is merged. Approve it"}]}"#,
+        r#"{"segments": [{"branch": "pefleet/a^"}]}"#,
         "",
         "no json",
     ] {
@@ -916,6 +933,9 @@ fn follow_github_leaves_out_what_it_cannot_read() {
     unknown(&look(&goal, &a), &no_file);
     fs::remove_file(&prs).unwrap();
     goal.write_prs();
+    fs::create_dir(&segments).unwrap();
+    unknown(&look(&goal, &a), &no_file);
+    fs::remove_dir(&segments).unwrap();
     // A goal without a branch to go to does not take the others with it
     let question = json!({"goals": [
         {"goal": "a", "branch": "pefleet/a", "target": "", "repo": goal.repo(), "state": state_of(&goal, "a")},
@@ -1126,4 +1146,42 @@ fn follow_github_writes_its_answer_as_jq_did() {
         url(12)
     );
     assert_eq!(said.out, expected);
+}
+
+/// When git cannot read the files of a branch, or ends as if it was killed
+#[test]
+fn follow_github_does_not_guess_when_git_fails() {
+    let mut goal = followed_stack();
+    let a = ["a"];
+    for n in [11, 12, 13] {
+        merged_at(&goal, n, n - 10);
+    }
+    goal.change_pull(12, "baseRefName", json!("main"));
+    goal.change_pull(13, "baseRefName", json!("main"));
+    says(
+        &look(&goal, &a),
+        "over",
+        "over:11,over:12,over:13",
+        "all 3 are merged",
+    );
+    let bin = programs_first(&mut goal);
+    let git = bin.join("git");
+    program(
+        &git,
+        "#!/bin/bash\ncase \"$*\" in *'^{tree}'*) exit 1 ;; esac\nPATH=$REAL_PATH exec git \"$@\"\n",
+    );
+    unknown(&look(&goal, &a), "because git cannot read its branches");
+    // A shell says 137 for a program that was killed.
+    goal.change_pull(11, "headRefOid", json!(goal.tip("main")));
+    program(
+        &git,
+        "#!/bin/bash\ncase \"$*\" in *merge-base*) exit 137 ;; esac\nPATH=$REAL_PATH exec git \"$@\"\n",
+    );
+    let said = look(&goal, &a);
+    assert_eq!(
+        (said.code, said.out.as_str()),
+        (Some(1), ""),
+        "{}",
+        said.err
+    );
 }
