@@ -272,6 +272,11 @@ impl Goal {
         self.git_in("a", &["reset", "-q", "--hard", "main"]);
     }
 
+    /// The commit at which the branch of the goal started
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     /// A file or directory of the test, which nobody else uses
     pub fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
@@ -364,6 +369,14 @@ impl Goal {
         let mut pulls = self.pulls();
         let pull = pulls.iter_mut().find(|pull| is_number(pull, number));
         pull.unwrap()[key] = value;
+        self.set_pulls(&pulls);
+    }
+
+    /// Change what GitHub says about a pull request in any way.
+    pub fn edit_pull(&self, number: u32, edit: impl FnOnce(&mut Value)) {
+        let mut pulls = self.pulls();
+        let pull = pulls.iter_mut().find(|pull| is_number(pull, number));
+        edit(pull.unwrap());
         self.set_pulls(&pulls);
     }
 

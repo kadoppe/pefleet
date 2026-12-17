@@ -1222,7 +1222,7 @@ fn comments_left(engine: &Engine, id: &str) -> Option<String> {
     let queue = engine.store.read().ok()?;
     let goal = queue.goal(id)?;
     let mut all = reviews::of_goal(&engine.settings, id);
-    all.retain(|review| facts::is_at(goal, review.record.at()));
+    all.retain(|review| facts::is_stopped_at(goal, review.record.at()));
     let wait = reviews::with_comments(&all);
     let files = wait.iter().map(|it| it.said().display().to_string());
     let files = files.collect::<Vec<_>>().join(" and ");
@@ -1590,6 +1590,7 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = only_id(engine, "accept", words, "usage: accept <id>")?;
     recover_check(engine, &id);
+    let left = comments_left(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
     let asked = engine.ask(Some(&id), &|known| Event::Accept {
         goal: id.clone(),
@@ -1597,10 +1598,14 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
         facts: known.facts.clone(),
         checks: known.checks.clone(),
     });
-    match asked.map_err(failure)? {
+    let done = match asked.map_err(failure)? {
         Some(settled) => finish(engine, engine.follow(settled)).map(drop),
         None => Ok(()),
+    };
+    if done.is_ok() {
+        say_left(left);
     }
+    done
 }
 
 /// Remove the worktrees of finished goals. Branches stay, and so do the results on them. Cleaning up takes these goals

@@ -58,6 +58,18 @@ impl Git {
         said.map_err(|error| End::Broken(format!("cannot ask git: {error}")))
     }
 
+    /// The ID that git gives these bytes as a file, as `git hash-object --stdin` does
+    pub fn hash(&self, input: &[u8]) -> Result<String, End> {
+        let args = ["hash-object", "--stdin"].map(OsString::from);
+        let args: Vec<OsString> = self.before.iter().cloned().chain(args).collect();
+        let said = run::output_of(OsStr::new("git"), &args, &self.set, input);
+        let said = said.map_err(|error| End::Broken(format!("cannot ask git: {error}")))?;
+        match said.succeeded() {
+            true => Ok(line(&said.out)),
+            false => Err(failed(&said)),
+        }
+    }
+
     /// What git prints. If it fails, so does the extension.
     pub fn read(&self, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, End> {
         let said = self.ask(args)?;

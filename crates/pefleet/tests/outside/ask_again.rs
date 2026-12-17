@@ -1,5 +1,6 @@
 //! Asking for another review on GitHub, with the real questions of `pefleet card`. What the watcher does in each case is
-//! tested in `tests/extensions.sh`, with a stand-in for them. This keeps the stand-in honest.
+//! tested in `crates/pefleet-extensions/tests/outside/ask_again.rs`, with a stand-in for them. This keeps the stand-in
+//! honest.
 
 use std::fs;
 use std::path::{Path, PathBuf};
