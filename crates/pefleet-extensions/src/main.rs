@@ -23,7 +23,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use answer::{Answer, End};
-use github::conflicts;
+use github::{ci, conflicts, pr, screenshots};
 use world::{Setting, World};
 
 /// One extension, with what its small file says about it too
@@ -31,6 +31,7 @@ struct Extension {
     name: &'static str,
     /// Programs that not everybody has
     needs: &'static [&'static str],
+    changes: Option<&'static str>,
     settings: &'static [Setting],
     run: fn(&World) -> Result<Answer, End>,
 }
@@ -40,60 +41,91 @@ const EXTENSIONS: &[Extension] = &[
     Extension {
         name: "changes/list",
         needs: &[],
+        changes: None,
         settings: &[],
         run: changes::list,
     },
     Extension {
         name: "changes/protected",
         needs: &[],
+        changes: None,
         settings: &[changes::PROTECTED],
         run: changes::protected,
     },
     Extension {
         name: "gate/docs",
         needs: &[],
+        changes: None,
         settings: gate::SETTINGS_OF_DOCS,
         run: gate::docs,
     },
     Extension {
         name: "gate/small",
         needs: &[],
+        changes: None,
         settings: gate::SETTINGS_OF_SMALL,
         run: gate::small,
     },
     Extension {
+        name: "github/ci",
+        needs: &["gh"],
+        changes: None,
+        settings: ci::SETTINGS,
+        run: ci::run,
+    },
+    Extension {
         name: "github/conflicts",
         needs: &["gh"],
+        changes: None,
         settings: conflicts::SETTINGS,
         run: conflicts::run,
     },
     Extension {
+        name: "github/pr",
+        needs: &["gh"],
+        changes: Some(pr::CHANGES),
+        settings: pr::SETTINGS,
+        run: pr::run,
+    },
+    Extension {
+        name: "github/screenshots",
+        needs: &["gh"],
+        changes: None,
+        settings: screenshots::SETTINGS,
+        run: screenshots::run,
+    },
+    Extension {
         name: "review/ran",
         needs: &[],
+        changes: None,
         settings: review::SETTINGS,
         run: review::ran,
     },
     Extension {
         name: "split/check",
         needs: &[],
+        changes: None,
         settings: &[],
         run: split::check,
     },
     Extension {
         name: "split/parts",
         needs: &[],
+        changes: None,
         settings: &[],
         run: split::parts,
     },
     Extension {
         name: "suite/ran",
         needs: &[],
+        changes: None,
         settings: &[],
         run: suite::ran,
     },
     Extension {
         name: "trunk/merged",
         needs: &[],
+        changes: None,
         settings: &[],
         run: trunk::merged,
     },
@@ -126,6 +158,7 @@ fn ask(name: &str) -> Result<Answer, End> {
     let extension = extension.ok_or_else(unknown)?;
     let world = World {
         needs: extension.needs,
+        changes: extension.changes,
         settings: extension.settings,
     };
     (extension.run)(&world)
@@ -181,8 +214,8 @@ mod tests {
                 needs => vec![needs.join(" ")],
             };
             assert_eq!(after("# pefleet-needs: "), needs, "{name}");
-            // None of those that are here changes anything.
-            assert!(!text.contains("pefleet-changes:"), "{name}");
+            let changes: Vec<&str> = extension.changes.into_iter().collect();
+            assert_eq!(after("# pefleet-changes: "), changes, "{name}");
             let settings = after("#   PEFLEET_").into_iter();
             let settings = settings.map(|rest| rest.split(' ').next().unwrap());
             let settings: Vec<_> = settings.map(|name| format!("PEFLEET_{name}")).collect();

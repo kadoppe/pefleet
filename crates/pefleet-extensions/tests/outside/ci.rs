@@ -526,3 +526,31 @@ fn github_ci_with_unexpected_answers() {
     nonsense.push(format!("{}{}", page(), &page().to_string()[..300]));
     goal.nonsense(CI, &nonsense);
 }
+
+/// The script took some of these for `null`, which says that there is nothing, such as no checks.
+#[test]
+fn github_ci_notices_a_missing_field() {
+    let goal = with_pull_request();
+    let node = |rest: &str| format!("{NODES}{rest}");
+    for place in [
+        format!("{COMMIT}/statusCheckRollup"),
+        node("/0/status"),
+        node("/0/conclusion"),
+        node("/0/startedAt"),
+        node("/0/detailsUrl"),
+        node("/0/checkSuite"),
+        node("/0/checkSuite/workflowRun"),
+        node("/0/checkSuite/workflowRun/event"),
+        node("/0/checkSuite/workflowRun/workflow"),
+        node("/0/checkSuite/workflowRun/workflow/name"),
+        node("/1/state"),
+        node("/1/targetUrl"),
+        node("/1/createdAt"),
+        node("/1/__typename"),
+    ] {
+        fs::write(goal.stub("gh-answer"), without(page(), &place).to_string()).unwrap();
+        let said = goal.run(CI).answers(30, "");
+        let why = "unexpected answer about https://github.invalid/pull/1";
+        assert_eq!(said.out, format!("cannot ask GitHub: {why}\n"), "{place}");
+    }
+}

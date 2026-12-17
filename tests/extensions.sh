@@ -40,13 +40,6 @@ goal_with_work() {
   repository; goal
   ( cd "$WT/a" && mkdir ui && echo 1 > one.txt && git add . && git commit -qm one && echo 2 > ui/two.txt && git add . && git commit -qm two )
 }
-# Three stacked pull requests of the goal a, 1 to 3, on the branches pefleet/a-1 to pefleet/a-3
-stack_of_three() {
-  local n; goal_with_work
-  for n in 1 2 3; do git branch "pefleet/a-$n" pefleet/a; pull "pefleet/a-$n" "$n"; change_pull "$n" ".headRefOid = (\"$n\" * 40)"; done
-  change_pull 2 '.baseRefName = "pefleet/a-1"'; change_pull 3 '.baseRefName = "pefleet/a-2"'
-  write_prs
-}
 # From now on, a jq is killed if its arguments contain the text $1, and leaves the file $T/died
 jq_dies_at() {
   local real; real=$(command -v jq); mkdir "$T/bin"
@@ -56,11 +49,6 @@ jq_dies_at() {
 gh_calls() { cat "$STUB/gh-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 key() { head -1 <<<"$OUT"; }
 
-# A split of the goal a into pefleet/a-1 (one.txt) and pefleet/a-2 (everything)
-two_segments() {
-  git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
-  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)"
-}
 # Commit on a branch what a command changes. $1: the branch, $2: the command
 change() {
   local dir; dir=$(mktemp -d "$T/change.XXXXXX")
@@ -122,218 +110,10 @@ test_review_in_crit_that_nobody_needs_any_more() {
   kill $!; wait $!; RC=$?; OUT=$(cat "$T/said"); answers 1 "ended before you finished"; crit_has_ended
 }
 
-test_github_pr_check_after_a_merge() {
-  goal_with_work; pull pefleet/a 1 MERGED; run_ext github/pr; answers 0
-  ( cd "$WT/a" && git commit -q --allow-empty -m more ); run_ext github/pr; answers 10 "was merged without"
-  pull pefleet/a 2; run_ext github/pr; answers 0
-}
-
-test_github_pr_check_compares_the_base() {
-  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2
-  run_ext github/pr; answers 10 "goes to main, but segments.json says pefleet/a-1"
-  rm "$STUB/gh.json"; pull pefleet/a-1 1 MERGED; pull pefleet/a-2 2; run_ext github/pr; answers 0
-}
-
-test_github_pr_check_accepts_what_a_person_closed_during_an_errand() {
-  goal_with_work; git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a~1; git branch pefleet/a-3 pefleet/a
-  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
-  pull pefleet/a-1 1; pull pefleet/a-2 2 CLOSED; pull pefleet/a-3 3; change_pull 2 '.headRefOid = "old"'
-  run_ext github/pr; answers 10 "no pull request for the branch pefleet/a-2"
-  ERRAND=ci:1; run_ext github/pr; answers 0; eq "OPEN CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$S/prs.json")"
-  # An open or a merged one for the same branch counts more
-  pull pefleet/a-2 4 MERGED; run_ext github/pr; answers 0; eq 4 "$(jq -r '.[1].url | split("/") | last' "$S/prs.json")"
-  # The other demands are the same as in a step
-  change_pull 1 '.headRefOid = "old"'; run_ext github/pr; answers 10 "pull/1 are at different commits"
-}
-
-test_github_pr_check_after_somebody_else_pushed_and_merged() {
-  goal_with_work; git branch base pefleet/a; pull pefleet/a 1; run_ext github/pr; answers 0
-  # The commit of the other person is not here
-  change_pull 1 '.state = "MERGED" | .headRefOid = "f" * 40'; run_ext github/pr; answers 0; run_ext github/pr; answers 0
-  ( cd "$WT/a" && git commit -q --allow-empty -m mine ); run_ext github/pr; answers 10 "was merged without"
-  # It is here, and contains what the branch has
-  git branch theirs pefleet/a; commit_on theirs other; change_pull 1 ".headRefOid = \"$(git rev-parse theirs)\""; run_ext github/pr; answers 0
-}
-
-test_github_pr_check_leaves_out_the_forks_of_strangers() {
-  goal_with_work; git remote add origin https://github.invalid/Me/repo.git; pull pefleet/a 2; pull pefleet/a 1
-  change_pull 2 '.isCrossRepository = true | .headRepositoryOwner.login = "stranger"'
-  run_ext github/pr; answers 0; eq "https://github.invalid/pull/1" "$(jq -r '.[].url' "$S/prs.json")"
-  # A fork of one's own is a remote
-  change_pull 1 '.isCrossRepository = true | .headRepositoryOwner.login = "me"'; run_ext github/pr; answers 0
-  change_pull 1 '.headRepositoryOwner = null'; run_ext github/pr; answers 10 "no pull request"
-}
-
-test_github_pr_closes_stale_drafts_only_if_asked() {
-  goal_with_work; git branch pefleet/a-1 pefleet/a
-  pull pefleet/a 1; run_ext github/pr; answers 0
-  pull pefleet/a-1 2; segments "$(segment one pefleet/a-1 main)"
-  cp "$S/prs.json" "$T/before"; run_ext github/pr; answers 0
-  eq OPEN "$(jq -r '.[0].state' "$STUB/gh.json")" "nothing is closed by default"
-  cp "$T/before" "$S/prs.json"; export PEFLEET_GITHUB_CLOSE_STALE=1; refused_by_github github/pr; run_ext github/pr; answers 0
-  eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"
-}
-
-# With jq 1.6, jq -e ends with 0 if there is no value. Only there, this one can fail.
-test_github_pr_check_after_a_merge_with_a_blank_list() {
-  goal_with_work; pull pefleet/a 1 MERGED; ( cd "$WT/a" && git commit -q --allow-empty -m more )
-  echo > "$S/prs.json"; run_ext github/pr; answers 10 "was merged without"
-}
-test_github_pr_closes_nothing_without_an_answer() {
-  goal_with_work; git branch pefleet/a-1 pefleet/a; pull pefleet/a-1 9; write_prs; pull pefleet/a 1
-  # The old draft stays in the list, so that the next run closes it
-  export PEFLEET_GITHUB_CLOSE_STALE=1; echo "pr view" > "$STUB/gh-silent"; run_ext github/pr; answers 30 "unexpected answer about https://github.invalid/pull/9"
-  eq 0 "$(gh_calls "pr close")"; eq "https://github.invalid/pull/9" "$(jq -r '.[].url' "$S/prs.json")"
-  rm "$STUB/gh-silent"; run_ext github/pr; answers 0
-  eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"; eq "https://github.invalid/pull/1" "$(jq -r '.[].url' "$S/prs.json")"
-}
-
-test_github_pr_takes_no_silence_for_an_answer() {
-  goal_with_work; echo "pr list" > "$STUB/gh-silent"; run_ext github/pr; answers 30 "unexpected answer about the branch pefleet/a"
-  rm "$STUB/gh-silent"; run_ext github/pr; answers 10 "no pull request for the branch pefleet/a"
-}
-
-test_github_pr_asks_for_no_branch_without_a_name() {
-  local bad; goal_with_work; git branch other main; pull other 9 CLOSED; pull main 8 CLOSED; ERRAND=ci:1
-  for bad in '' '{"segments": []}' '{"segments": [{"base": "main"}]}' '{"segments": [{"branch": "", "base": "main"}]}' '{} {}' 'no json'; do
-    echo "$bad" > "$S/segments.json"; run_ext github/pr; answers 10 "segments.json has to be"
-  done
-  rm "$S/segments.json"
-  OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BRANCH="" PEFLEET_ERRAND_KEY=ci:1 "$ROOT/extensions/github/pr" 2>&1); RC=$?
-  answers 1 "the goal has no branch"; ng test -e "$S/prs.json"; eq 0 "$(gh_calls "pr list")"
-}
-
-# Each text is in the arguments of one jq in the script
-test_github_pr_keeps_its_list_if_jq_is_killed() {
-  local at; goal_with_work; git branch pefleet/a-1 pefleet/a; pull pefleet/a-1 9; write_prs; pull pefleet/a 1; cp "$S/prs.json" "$T/before"
-  export PEFLEET_GITHUB_CLOSE_STALE=1; jq_dies_at x
-  for at in '. + [$p]' '-r .url' '-r .state' '-r .baseRefName' '-r .headRefOid' 'IN($now'; do
-    JQ_DIES_AT="$at"; run_ext github/pr; answers 1; ok rm "$T/died"; ok cmp "$T/before" "$S/prs.json"
-  done
-  # Nothing else reads the list then
-  unset PEFLEET_GITHUB_CLOSE_STALE; JQ_DIES_AT='. + [$p]'; run_ext github/pr; answers 1; ok rm "$T/died"; ok cmp "$T/before" "$S/prs.json"
-}
-
-test_github_pr_blames_nobody_if_jq_is_killed() {
-  goal_with_work; two_segments; pull pefleet/a-1 1 MERGED; pull pefleet/a-2 2; jq_dies_at '@tsv'
-  run_ext github/pr; answers 1 "jq was killed"; JQ_DIES_AT='.state != "OPEN"'; run_ext github/pr; answers 1 "jq was killed"
-  change_pull 1 '.headRefOid = "f" * 40'; JQ_DIES_AT='.headRefOid == $c'; run_ext github/pr; answers 1 "jq was killed"
-}
-
-test_github_watchers_if_jq_is_killed() {
-  local at; goal_with_work; pull pefleet/a 1; write_prs
-  set_checks 1 "$(check_run a FAILURE)" "$(check_run b "")"; jq_dies_at x
-  for at in '!= "MERGED") | .url' '--arg v unknown' '--arg v running'; do JQ_DIES_AT="$at"; run_ext github/ci; answers 1; ok rm "$T/died"; done
-  set_checks 1 "$(check_run a FAILURE)"; JQ_DIES_AT='--arg v failed'; run_ext github/ci; answers 1; ok rm "$T/died"
-}
-
-test_github_screenshots_check() {
-  goal_with_work; pull pefleet/a 1 OPEN "text"; run_ext github/pr
-  run_ext github/screenshots; answers 0
-  export PEFLEET_SCREENSHOT_PATHS='^ui/'; run_ext github/screenshots; answers 10 "ui/two.txt"
-  ng grep -q one.txt <<<"$OUT"
-  PEFLEET_SCREENSHOT_IGNORE='two' ; export PEFLEET_SCREENSHOT_IGNORE; run_ext github/screenshots; answers 0
-  unset PEFLEET_SCREENSHOT_IGNORE
-  rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "![x](https://github.com/user-attachments/assets/1)"; run_ext github/screenshots; answers 0
-  rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "text"
-  export PEFLEET_SCREENSHOT_PATHS='('; run_ext github/screenshots; answers 1
-  export PEFLEET_SCREENSHOT_PATHS='^ui/é'; ( cd "$WT/a" && echo x > ui/é.txt && git add . && git commit -qm accent )
-  run_ext github/screenshots; answers 10 "ui/é.txt"
-  echo > "$S/prs.json"; run_ext github/screenshots; answers 1 "is not what github/pr writes"
-  rm "$S/prs.json"; run_ext github/screenshots; answers 1
-}
-
-test_github_screenshots_without_an_answer() {
-  goal_with_work; pull pefleet/a 1 OPEN ""; write_prs; export PEFLEET_SCREENSHOT_PATHS='^ui/'
-  run_ext github/screenshots; answers 10 "ui/two.txt"; refused_by_github github/screenshots
-  echo "pr view" > "$STUB/gh-silent"; run_ext github/screenshots; answers 30 "unexpected answer about https://github.invalid/pull/1"
-  rm "$STUB/gh-silent"; jq_dies_at '.[].url'; run_ext github/screenshots; answers 1; ok test -e "$T/died"
-}
-
-test_github_watchers_without_pull_requests() {
-  local w bad; goal_with_work
-  for w in ci ask-again; do
-    run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
-    for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
-    rm "$S/prs.json"
-  done
-}
-
-check_status() { jq -cn --arg n "$1" --arg s "$2" '{__typename: "StatusContext", context: $n, state: $s, targetUrl: "https://status.invalid/\($n)", createdAt: "2026-01-01T00:00:00Z"}'; }
-
-test_github_ci_watcher() {
-  goal_with_work; pull pefleet/a 1; write_prs; run_ext github/ci; answers 0
-  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run c SKIPPED)" "$(check_run d NEUTRAL)" "$(check_run e STALE)" "$(check_status f SUCCESS)"
-  run_ext github/ci; answers 0
-  # The failures are on later pages
-  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run lint FAILURE)" "$(check_run c SKIPPED)" "$(check_status deploy ERROR)"
-  run_ext github/ci; answers 10 "- lint: https://ci.invalid/lint"; has "$OUT" "- deploy: https://status.invalid/deploy"
-  eq "ci:$(git rev-parse pefleet/a | cut -c1-12)" "$(key)"; ng grep -q "ci.invalid/[abc]" <<<"$OUT"; ng grep -q "into pefleet/a" <<<"$OUT"
-  local c; for c in TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do set_checks 1 "$(check_run x "$c")"; run_ext github/ci; answers 10 "- x:"; done
-  set_checks 1 "$(check_run x ODD)"; run_ext github/ci; answers 30 "unexpected state"
-}
-
-test_github_ci_waits_until_all_checks_have_ended() {
-  stack_of_three; set_checks 1 "$(check_run a FAILURE)"; set_checks 3 "$(check_run b "")"
-  run_ext github/ci; answers 30 "still running on https://github.invalid/pull/3"
-  set_checks 3 "$(check_status b PENDING)"; run_ext github/ci; answers 30
-  set_checks 3 "$(check_status b SUCCESS)"; run_ext github/ci; answers 10
-  set_checks 1 "$(check_run a FAILURE)" "$(check_run c "")"; run_ext github/ci; answers 30
-}
-
-test_github_ci_counts_only_the_latest_run() {
-  goal_with_work; pull pefleet/a 1; write_prs; local old=2026-01-01T00:00:00Z new=2026-01-02T00:00:00Z
-  set_checks 1 "$(check_run a FAILURE $old)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 0
-  set_checks 1 "$(check_run a FAILURE $new)" "$(check_run a SUCCESS $old)"; run_ext github/ci; answers 10
-  set_checks 1 "$(check_run a "" | jq -c '.startedAt = null')" "$(check_run a FAILURE $old)"; run_ext github/ci; answers 30
-  set_checks 1 "$(check_run a FAILURE $old push)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 10
-}
-
-test_github_ci_ignores_checks_by_name() {
-  goal_with_work; pull pefleet/a 1; write_prs; export PEFLEET_GITHUB_CI_IGNORE='^(cov|rev)'
-  set_checks 1 "$(check_run coverage FAILURE)" "$(check_status review PENDING)"; run_ext github/ci; answers 0
-  set_checks 1 "$(check_run coverage FAILURE)" "$(check_run discover FAILURE)"; run_ext github/ci; answers 10 "- discover"; ng grep -q "coverage" <<<"$OUT"
-  PEFLEET_GITHUB_CI_IGNORE=""; run_ext github/ci; answers 10 "- coverage"
-  PEFLEET_GITHUB_CI_IGNORE="("; run_ext github/ci; answers 1 "not a valid regular expression"
-  change_pull 1 'del(.checks)'; run_ext github/ci; answers 1
-  # A killed jq does not make an ignored check count
-  set_checks 1 "$(check_run coverage FAILURE)"; PEFLEET_GITHUB_CI_IGNORE="cov"; jq_dies_at '.checks[].name'; run_ext github/ci; answers 1; ok test -e "$T/died"
-}
-
-test_github_ci_key_has_only_heads_with_failures() {
-  stack_of_three; set_checks 2 "$(check_run a FAILURE)"; run_ext github/ci; answers 10; eq "ci:222222222222" "$(key)"
-  has "$OUT" "into pefleet/a, which"; ng grep -q "segments.json" <<<"$OUT"
-  change_pull 1 '.state = "MERGED"'; set_checks 1 "$(check_run a FAILURE)"; segments '{}'; run_ext github/ci; eq "ci:222222222222" "$(key)"
-  has "$OUT" "in the order of $S/segments.json"
-  set_checks 3 "$(check_run a FAILURE)"; run_ext github/ci; eq "ci:222222222222,333333333333" "$(key)"
-  change_pull 2 '.state = "CLOSED"'; change_pull 3 '.state = "CLOSED"'; run_ext github/ci; answers 0
-}
-
-test_github_ci_passes_on_names_and_links_only() {
-  goal_with_work; pull pefleet/a 1 OPEN "EVIL body"; write_prs
-  set_checks 1 "$(check_run $'two\nlines\033[2J' FAILURE | jq -c '.description = "EVIL" | .detailsUrl = "javascript:EVIL"')" \
-    "$(check_status spaced ERROR | jq -c '.description = "EVIL" | .targetUrl = "https://x.invalid/ EVIL"')"
-  run_ext github/ci; answers 10; ng grep -q EVIL <<<"$OUT"
-  ok grep -qx -- '- two lines \[2J' <<<"$OUT"; ok grep -qx -- "- spaced" <<<"$OUT"
-}
-
-test_github_ci_output_fits() {
-  stack_of_three; local n i long checks; long=$(printf 'n%.0s' {1..78})
-  for n in 1 2 3; do
-    checks=(); for i in 10 11 12 13 14 15 16 17 18 19; do
-      checks+=("$(check_run "$i$long" FAILURE | jq -c '.detailsUrl = "https://ci.invalid/" + "l" * 180 + "E"')"); done
-    set_checks "$n" "${checks[@]}"
-  done
-  run_ext github/ci; answers 10; ok test "${#OUT}" -le 3800; local shown; shown=$(grep -c '^- 1' <<<"$OUT")
-  ok test "$shown" -gt 5; eq "- and $((30 - shown)) more" "$(tail -1 <<<"$OUT")"; eq "$shown" "$(grep -c '^- 1.*: https.*lE$' <<<"$OUT")"
-}
-
-test_github_ci_with_unexpected_answers() {
-  goal_with_work; pull pefleet/a 1; write_prs
-  local page='{"data":{"resource":{"number":1,"state":"OPEN","commits":{"nodes":[{"commit":{"oid":"h","statusCheckRollup":null}}]}}}}'
-  echo "$page" > "$STUB/gh-answer"; run_ext github/ci; answers 0
-  local oid='"h"' other='"pushed"' broken='{"contexts":{"nodes":null}}'
-  nonsense github/ci '{"data":{"resource":{"number":1,"state":"OPEN"}}}' "$page${page/$oid/$other}" "${page/null/$broken}"
+test_github_ask_again_without_pull_requests() {
+  local bad; goal_with_work; run_ext github/ask-again; answers 0
+  echo '[]' > "$S/prs.json"; run_ext github/ask-again; answers 0; eq 0 "$(gh_calls .)"
+  for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext github/ask-again; answers 1 "is not what"; done
 }
 
 # Answers of gh that make no sense. $1: the watcher

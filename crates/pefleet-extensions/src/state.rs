@@ -3,25 +3,43 @@
 use std::fs;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::answer::End;
 use crate::json::{self, Object};
 use crate::world::World;
 
-/// An entry of `prs.json`, as far as anybody here needs it: a pull request of the goal when `github/pr` has looked. They
-/// are in the order in which they are stacked, the lowest first.
+/// An entry of `prs.json`, as far as anybody here reads it: a pull request of the goal when `github/pr` has looked. They are
+/// in the order in which they are stacked, the lowest first.
+///
+/// An older version can have written the file, and an older one or somebody's own extension can read it.
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct PullRequest {
     pub url: String,
     pub branch: String,
     pub state: String,
+    /// The commit that the branch had here
+    #[serde(default, rename = "headRefOid", deserialize_with = "word")]
+    pub commit: Option<String>,
+}
+
+/// The same entry with everything that `github/pr` writes into it
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewPullRequest {
+    pub branch: String,
+    pub url: String,
+    pub state: String,
+    pub is_draft: bool,
+    /// The commit that the branch has here, also if GitHub has merged a later one
+    pub head_ref_oid: String,
+    pub base_ref_name: String,
 }
 
 /// The pull requests of the goal. `None` if `github/pr` has not written any file yet.
 pub fn pull_requests(world: &World) -> Result<Option<Vec<Object<PullRequest>>>, End> {
-    let path = world.state()?.join("prs.json");
+    let path = prs(world)?;
     if !path.exists() {
         return Ok(None);
     }
@@ -30,6 +48,31 @@ pub fn pull_requests(world: &World) -> Result<Option<Vec<Object<PullRequest>>>, 
         .and_then(|text| serde_json::from_slice(&text).ok());
     let wrong = || End::Broken(format!("{} is not what github/pr writes", path.display()));
     found.map(Some).ok_or_else(wrong)
+}
+
+/// The pull requests that `github/pr` has found the last time. It is about to write the file again, so an empty one is none.
+pub fn last_pull_requests(world: &World) -> Result<Vec<Object<PullRequest>>, End> {
+    let text = fs::read(prs(world)?);
+    if text.is_ok_and(|text| text.trim_ascii().is_empty()) {
+        return Ok(vec![]);
+    }
+    Ok(pull_requests(world)?.unwrap_or_default())
+}
+
+/// Write `prs.json` as a whole, since somebody can read it at any time.
+pub fn write_pull_requests(world: &World, found: &[NewPullRequest]) -> Result<(), End> {
+    let path = prs(world)?;
+    let new = path.with_extension("json.tmp");
+    let write = || {
+        fs::write(&new, serde_json::to_string(found)? + "\n")?;
+        fs::rename(&new, &path)
+    };
+    write().map_err(|error| End::Broken(format!("cannot write {}: {error}", path.display())))
+}
+
+/// Where `prs.json` is
+pub fn prs(world: &World) -> Result<PathBuf, End> {
+    Ok(world.state()?.join("prs.json"))
 }
 
 /// `segments.json`, in which the worker says into which branches it has split the work of the goal

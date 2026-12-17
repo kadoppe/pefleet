@@ -387,7 +387,7 @@ fn github_pr_closes_nothing_without_its_list() {
     goal.pull("pefleet/a", 1, "OPEN");
     set(&mut goal, &[CLOSE_STALE]);
     fs::write(goal.state("prs.json"), "no json").unwrap();
-    goal.run(PR).answers(1, "cannot read ");
+    goal.run(PR).answers(1, "prs.json");
     assert_eq!(fs::read(goal.state("prs.json")).unwrap(), b"no json");
     // An empty one names none.
     for text in ["", "\n", "[]"] {
@@ -468,4 +468,39 @@ fn github_pr_asks_for_no_branch_without_a_name() {
     goal.run(PR).answers(1, "the goal has no branch");
     assert!(!goal.state("prs.json").exists());
     assert_eq!(goal.gh_calls("pr list"), 0);
+}
+
+/// The script went on with most of these.
+#[test]
+fn github_pr_with_unexpected_answers() {
+    let mut goal = Goal::new();
+    goal.pull("pefleet/a", 1, "OPEN");
+    let pull = goal.on_github(1);
+    for (key, value) in [
+        ("url", json!(null)),
+        ("url", json!("")),
+        ("state", json!("ODD")),
+        ("isDraft", json!(null)),
+        ("headRefOid", json!(null)),
+        ("headRefOid", json!("")),
+        ("baseRefName", json!("")),
+        ("isCrossRepository", json!(null)),
+        ("headRepositoryOwner", json!({})),
+    ] {
+        goal.change_pull(1, key, value);
+        says_later(&goal, "unexpected answer about the branch pefleet/a");
+        goal.forget_pulls();
+        goal.pull("pefleet/a", 1, "OPEN");
+        assert_eq!(goal.on_github(1), pull);
+    }
+    assert!(!goal.state("prs.json").exists());
+
+    goal.git(&["branch", "old", "pefleet/a"]);
+    goal.pull("old", 9, "OPEN");
+    goal.change_pull(9, "isDraft", json!("yes"));
+    goal.write_prs();
+    let before = fs::read(goal.state("prs.json")).unwrap();
+    set(&mut goal, &[CLOSE_STALE]);
+    says_later(&goal, &format!("unexpected answer about {}", url(9)));
+    assert_eq!(fs::read(goal.state("prs.json")).unwrap(), before);
 }

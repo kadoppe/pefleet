@@ -26,6 +26,15 @@ impl<T> Deref for Object<T> {
     }
 }
 
+/// For a field that can be `null`: with `deserialize_with`, it has to be there. Otherwise a missing one would count as `null`.
+pub fn given<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Option::deserialize(deserializer)
+}
+
 /// The one document in this text, as far as it can be read
 ///
 /// Some programs cut a text in the middle of an emoji, and bytes get lost. Then a character is unknown, which is no reason to

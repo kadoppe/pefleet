@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use super::gh::{self, Word};
+use super::request::{leave_alone, numbered, short};
 use crate::answer::{Answer, End};
 use crate::json::Object;
 use crate::world::{Setting, World};
@@ -181,35 +182,22 @@ fn request(live: &[Live], goal: &str, segments: Option<&str>) -> String {
     }
     steps.push("Run the checks that the repository asks for before a commit.".into());
     steps.push("Only then push the branches listed below, and nothing else.".into());
-    let steps: Vec<String> = (1..)
-        .zip(steps)
-        .map(|(n, step)| format!("{n}. {step}"))
-        .collect();
-
-    let segments = segments.map(|file| format!(
-        " If a pull request was merged into a branch below it, its branch is no longer part of the stack: take its segment out of {file}, and base what was built on it, there and on GitHub, on the branch it was merged into."
-    ));
     format!(
         "conflict:{}
 {}
 
 {}
 
-Leave merged branches alone. Do not reopen a closed pull request, and do not open another one for it.{}
+{}
 
 Branches:
 {}",
         keys.join(","),
         conflicts.join("\n"),
-        steps.join("\n"),
-        segments.unwrap_or_default(),
+        numbered(&steps),
+        leave_alone(segments),
         branches.join("\n"),
     )
-}
-
-/// The beginning of the ID of a commit, as it is in the key
-fn short(oid: &str) -> String {
-    oid.chars().take(12).collect()
 }
 
 #[cfg(test)]
@@ -237,11 +225,5 @@ mod tests {
     fn whether_a_closed_one_can_be_merged_does_not_matter() {
         let pull = json!({"number": 1, "state": "CLOSED", "baseRefName": "main", "mergeable": "NEW", "baseRef": null});
         assert!(read(pull).is_some());
-    }
-
-    #[test]
-    fn a_short_id_is_counted_in_characters() {
-        assert_eq!(short("0123456789abcdef"), "0123456789ab");
-        assert_eq!(short("ä"), "ä");
     }
 }

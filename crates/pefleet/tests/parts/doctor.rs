@@ -869,7 +869,10 @@ fn tools_are_named_only_if_something_here_needs_them() {
     assert!(!says(&stage, 0, &gh).contains("gh"));
 
     // Only a pipeline of one's own, with which no goal has been added. What it needs is there, so jq is not mentioned
-    let check = json!([{"name": "one", "prompt": "x", "checks": [{"run": "github/pr"}]}]);
+    let reads = stage.home().join("extensions/reads");
+    write(&reads, "");
+    script(&reads, "#!/bin/bash\n# pefleet-needs: jq\n");
+    let check = json!([{"name": "one", "prompt": "x", "checks": [{"run": "github/pr"}, "reads"]}]);
     write(
         &stage.home().join("pipelines/mine.json"),
         &check.to_string(),
