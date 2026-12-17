@@ -130,15 +130,18 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 |---|---|---|
 | `main.rs` | The table of all extensions, with what their small files say. From the result to the output and the exit code | Everything |
 | `answer.rs` | How an extension ends: with an answer, or early, for a person, until later or as broken. Where the name of a file can be in what it says, that is bytes and no text | Nothing |
-| `json.rs` | What types do not say by themselves about a JSON document | Nothing |
+| `json.rs` | What `serde` does not do by itself with a JSON document, such as one with half of an emoji | Nothing |
+| `time.rs` | Times as other programs write them | Nothing |
 | `world.rs` | The variables and the settings of an extension. Nothing else reads the environment | `answer` |
 | `run.rs` | Other programs. Nothing else starts one | Nothing |
 | `git.rs` | Questions to git, as a person would ask them or so that the repository cannot sway the answer | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
-| `state.rs` | The files in the state of a goal, such as `prs.json` | `answer`, `json`, `world` |
+| `state.rs` | The files in the state of a goal, such as `prs.json` and `segments.json`. Nothing else knows their form | `answer`, `json`, `world` |
 | `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
 | `gate.rs` | The conditions for gates: `gate/*` | The same, and `changes` |
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
+| `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
+| `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
 | `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
 

@@ -73,6 +73,16 @@ impl Git {
             _ => Err(failed(&said)),
         }
     }
+
+    /// The commit at which the histories of the two have parted, if they have one in common
+    pub fn fork(&self, one: &str, other: &str) -> Result<Option<String>, End> {
+        let said = self.ask(&["merge-base", one, other])?;
+        match said.code {
+            Some(0) => Ok(Some(line(&said.out))),
+            Some(1) => Ok(None),
+            _ => Err(failed(&said)),
+        }
+    }
 }
 
 /// The full name of a local branch, which cannot be taken for a tag or anything else

@@ -201,7 +201,7 @@ For a condition of a gate, read [`gate/docs`](../examples/extensions/gate/docs),
 
 ## Shipped extensions in Rust
 
-The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, `gate/docs`, `gate/small`, `github/conflicts`, `suite/ran` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, `gate/docs`, `gate/small`, `github/conflicts`, `review/ran`, `split/check`, `split/parts`, `suite/ran` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
 
 That file is still there for one in Rust, such as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
 

@@ -10,9 +10,12 @@ mod git;
 mod github;
 mod grep;
 mod json;
+mod review;
 mod run;
+mod split;
 mod state;
 mod suite;
+mod time;
 mod trunk;
 mod world;
 
@@ -63,6 +66,24 @@ const EXTENSIONS: &[Extension] = &[
         needs: &["gh"],
         settings: conflicts::SETTINGS,
         run: conflicts::run,
+    },
+    Extension {
+        name: "review/ran",
+        needs: &[],
+        settings: review::SETTINGS,
+        run: review::ran,
+    },
+    Extension {
+        name: "split/check",
+        needs: &[],
+        settings: &[],
+        run: split::check,
+    },
+    Extension {
+        name: "split/parts",
+        needs: &[],
+        settings: &[],
+        run: split::parts,
     },
     Extension {
         name: "suite/ran",
