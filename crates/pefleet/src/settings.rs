@@ -91,6 +91,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_ISSUE_CHECK", ISSUE_CHECK),
     ("PEFLEET_FOLLOW", ""),
     ("PEFLEET_FOLLOW_APPROVES", "0"),
+    ("PEFLEET_NEEDS_REVIEW", "0"),
     (PROJECT, "1"),
 ];
 
@@ -693,6 +694,7 @@ impl Settings {
                 goal_state: files::goal_state_pattern(&home),
                 follows: !read.text("PEFLEET_FOLLOW").is_empty(),
                 follow_approves: read.on("PEFLEET_FOLLOW_APPROVES"),
+                needs_review: read.on("PEFLEET_NEEDS_REVIEW"),
             },
             base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),

@@ -15,14 +15,17 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use pefleet_kernel::event::Stop;
+use pefleet_kernel::event::{INBOX, Stop, UNKNOWN};
 use pefleet_kernel::json::Map;
-use pefleet_kernel::{Event, Kind, Origin, Queue, Refusal, Time, decide};
+use pefleet_kernel::review::Change;
+use pefleet_kernel::{Event, Kind, Need, Origin, Queue, Refusal, Time, decide};
 use serde_json::{Deserializer, Value, json};
 
 use crate::chain::{Chain, Halt, contain};
+use crate::drivers::git::is_full;
 use crate::engine::{Engine, local_time, now};
-use crate::facts;
+use crate::facts::{self, At};
+use crate::reviews;
 use crate::store::{self, is_alive};
 
 /// Process all verdicts in the directory.
@@ -138,6 +141,20 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
                 }
             }
             _ => {}
+        }
+        // Only if the kernel asks for it, because this takes git, and perhaps a helper.
+        let asked = decide(&queue, &event, &engine.settings.kernel, now()).err();
+        if asked.is_some_and(|refusal| refusal.kind == Kind::Need(Need::Reviews))
+            && let Event::Approve { goal, reviews, .. } = &mut event
+            && let Some(goal) = queue.goal(goal)
+        {
+            let known = reviews::known(&engine.settings, goal);
+            if known.change == Change::Silent {
+                engine.log(&format!(
+                    "WARN the verdict {name} has to wait: git does not answer"
+                ));
+            }
+            *reviews = Some(known);
         }
         // Whatever else is against it goes first.
         if has_other_files(engine, &queue, &event, &claimed)
@@ -269,7 +286,7 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
         return Err("commit is not the full name of a commit, in lower case");
     }
     let by = Origin {
-        source: source.unwrap_or_else(|| "unknown".into()),
+        source: source.unwrap_or_else(|| UNKNOWN.into()),
         via: format!("verdict:{name}"),
     };
     let since = at("since").clone();
@@ -286,6 +303,8 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             text: String::new(),
             stop,
             commit: String::new(),
+            reviews: None,
+            without_review: false,
         },
         Verdict::Ask => Event::AskWorker {
             goal,
@@ -307,12 +326,6 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
 
 fn names_commit(stop: Option<&Stop>) -> bool {
     stop.is_some_and(|stop| stop.commit.is_some())
-}
-
-/// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
-pub fn is_full(commit: &str) -> bool {
-    let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
-    matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
 }
 
 // --- What the person answers in `inbox` ---------------------------------------------
@@ -351,19 +364,10 @@ pub struct Reviewed<'a> {
     pub how_much: &'a str,
 }
 
-/// The stop of a goal at a gate that an answer in `inbox` is for
-#[derive(Clone, Copy)]
-pub struct At<'a> {
-    pub goal: &'a str,
-    pub gate: &'a str,
-    pub since: Time,
-}
-
-impl At<'_> {
-    /// There is one file for each stop, so nobody can say yes and no to the same one. An ID has no dot or slash in it.
-    fn file(&self) -> String {
-        format!("inbox-{}-{}.json", self.goal, self.since)
-    }
+/// The file with the answer for this stop. There is one for each, so nobody can say yes and no to the same one. An ID has no
+/// dot or slash in it.
+fn file_of(at: At) -> String {
+    format!("inbox-{}-{}.json", at.goal, at.since)
 }
 
 /// What an answer from `inbox` does
@@ -420,7 +424,7 @@ impl Files<'_> {
 
     /// The answer for this stop that has still to be applied
     pub fn waiting(&self, at: At) -> Option<(Own, Fate)> {
-        let name = at.file();
+        let name = file_of(at);
         if self.waiting.contains(&name)
             && let Some(own) = own(&self.dir.join(&name))
         {
@@ -433,7 +437,7 @@ impl Files<'_> {
 
     /// The latest answer for this stop that did not count
     pub fn ignored(&self, at: At) -> Option<(Own, Fate)> {
-        let name = at.file();
+        let name = file_of(at);
         // Before the name is the time, such as 20261215-140210, as `place_for` writes it.
         let is_it = |file: &&String| {
             let (time, of) = file.split_at_checked(16).unwrap_or_default();
@@ -468,9 +472,6 @@ fn own(file: &Path) -> Option<Own> {
         at,
     })
 }
-
-/// The `source` of what the person has answered in the view
-const INBOX: &str = "inbox";
 
 /// Write the answer of the person for this stop. With `Ok`, it is a yes to this work, and with `Err`
 /// the text goes to its worker. The caller has made sure that nobody else answers in `inbox` at this moment.
@@ -542,9 +543,9 @@ fn write(dir: &Path, at: At, mut verdict: Value) -> Result<Own, String> {
     verdict["goal"] = at.goal.into();
     verdict["gate"] = at.gate.into();
     verdict["since"] = at.since.into();
-    let file = dir.join(at.file());
+    let file = dir.join(file_of(at));
     // No round looks at a name like this.
-    let new = dir.join(format!(".new.{}.{}", process::id(), at.file()));
+    let new = dir.join(format!(".new.{}.{}", process::id(), file_of(at)));
     let write = || {
         fs::create_dir_all(dir)?;
         let mut options = OpenOptions::new();
@@ -574,7 +575,7 @@ pub fn take_back(dir: &Path, at: At, given_at: Time) -> Result<(), String> {
         }
         _ => return Err(LATE.into()),
     }
-    let file = dir.join(at.file());
+    let file = dir.join(file_of(at));
     fs::remove_file(&file).map_err(|error| match error.kind() {
         ErrorKind::NotFound => LATE.into(),
         _ => format!("cannot remove {}: {error}", file.display()),

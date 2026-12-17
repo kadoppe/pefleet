@@ -84,8 +84,8 @@ fn the_worker_answers_and_the_goal_stays_as_it_was() {
         for what in [
             "waits for a person at the gate `look`",
             "Only read: change no file, commit nothing, push nothing",
-            "If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose.",
-            "Give your reasons, and say what you do not know.",
+            "Then do not choose or recommend: say in one sentence that they have to decide and on what it depends, and give each option one line with the one thing that counts most.",
+            "First answer in one to three sentences with the reason, or in the form above if the person has to decide.",
             &format!("> {QUESTION}\n"),
             "Change nothing in it. Do not commit, do not push",
             "Write no card.",
@@ -148,6 +148,29 @@ fn the_worker_answers_and_the_goal_stays_as_it_was() {
             shown.contains("nobody has asked the worker of search"),
             "{shown}"
         );
+    });
+}
+
+#[test]
+fn only_a_question_and_not_reading_its_answer_is_followed_by_the_hint_about_wait() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.set("PEFLEET_TICK_SECS", "60"); // Nobody misses a daemon here.
+        s.set("CLAUDE_CODE_SESSION_ID", "me");
+        s.behave("search", "working");
+        let hint = "Nobody waits for news";
+        assert!(s.run(&format!("ask search '{QUESTION}'")).contains(hint));
+        let shown = s.run("ask search");
+        assert!(shown.contains(QUESTION), "{shown}");
+        assert!(!shown.contains(hint), "how far it is: {shown}");
+
+        s.run("tick");
+        answer_as_the_request_says(s, ANSWER);
+        s.finish("search");
+        s.run("tick");
+        let shown = s.run("ask search");
+        assert!(shown.contains(ANSWER), "{shown}");
+        assert!(!shown.contains(hint), "the answer: {shown}");
     });
 }
 

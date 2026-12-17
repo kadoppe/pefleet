@@ -5,15 +5,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Stop;
+use pefleet_kernel::review::Look;
 use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
 use crate::answer::{self, Places};
 use crate::engine::{Engine, Failure, complain, say};
+use crate::facts::At;
 use crate::options::{Done, Options, told};
-use crate::reviews::{self, Begun, How, Look, New, Review, Subject, Tool};
+use crate::reviews::{self, Begun, How, New, Review, Subject, Tool};
 use crate::settings::Settings;
-use crate::verdicts::At;
 use crate::{card, stop, top};
 
 const USAGE: &str = "usage: review <id> [--part NAME] [--base REF] [--again] [--wait] | review <id> --end [--part NAME]";
@@ -114,9 +115,13 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
     let subject = match which.part {
         None => {
             // Whoever asks for it gets it also at a gate that does not offer it.
-            let look = reviews::wanted(goal).unwrap_or(Look::Change);
+            let look = goal.wants_look().unwrap_or(Look::Change);
             let subject = reviews::subject(settings, goal, look, which.base)?;
-            subject.ok_or(format!("{id} has changed nothing that could be shown"))?
+            let and = match goal.needs_review(&settings.kernel) {
+                true => ", so approve opens its gate without a review",
+                false => "",
+            };
+            subject.ok_or(format!("{id} has changed nothing that could be shown{and}"))?
         }
         Some(name) => {
             let mut parts = reviews::parts(settings, goal)?.into_iter();
@@ -207,7 +212,10 @@ fn in_words(review: &Review) -> String {
             format!("Sent back with {}.", reviews::how_much(&[review]))
         }
         How::Comments => format!("{} wait for your no. {why}.", reviews::how_much(&[review])),
-        How::Nothing => format!("You have no comments in {tool}. That approves nothing yet."),
+        How::Nothing => format!(
+            "You have no comments in {tool}. That approves nothing yet: y in inbox or approve {} does.",
+            review.record.goal
+        ),
         How::Broken => format!("{tool} has ended without a result: {why}."),
         How::Left => format!("The review in {tool} was ended: {why}."),
     }

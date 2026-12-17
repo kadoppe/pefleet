@@ -484,6 +484,9 @@ impl Reader {
         let is_for_pefleet = entry.is_for_pefleet();
         let say = match key {
             'r' if entry.can_be_reviewed() => return Act::Review(Order::default()),
+            'y' if entry.opens_review_first() && !entry.offers("back") => {
+                return Act::Review(Order::default());
+            }
             'y' if entry.offers("yes") && self.has_changed => {
                 self.note = Some(CHANGED.into());
                 return Act::Nothing;

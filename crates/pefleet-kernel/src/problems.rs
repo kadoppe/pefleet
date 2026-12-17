@@ -3,6 +3,7 @@
 
 use crate::json::{alt, get, items, order, same, text, truthy};
 use crate::queue::{check_version, minutes};
+use crate::review::NEEDS_REVIEW;
 use crate::rules::dependency;
 use crate::text::visible;
 use serde_json::{Value, json};
@@ -231,6 +232,24 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
         };
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }
+    for step in steps {
+        let wrong = match get(step, NEEDS_REVIEW) {
+            Value::Null | Value::Bool(false) => continue,
+            Value::Bool(true) if work(step) => "needs_review is only for a gate",
+            Value::Bool(true) if truthy(get(step, "only_if_asked")) => {
+                "needs_review and only_if_asked cannot be together, because a review does not answer a question"
+            }
+            Value::Bool(true) if truthy(get(step, "quick_decision")) => {
+                "needs_review and quick_decision cannot be together, because a review takes longer than a minute"
+            }
+            Value::Bool(true) if !get(step, "approve_if").is_null() => {
+                "needs_review and approve_if cannot be together, because no program can review for a person"
+            }
+            Value::Bool(true) => continue,
+            _ => "needs_review must be true or false",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
     for (i, step) in steps.iter().enumerate() {
         let value = get(step, "gate_again_min");
         let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
@@ -364,6 +383,7 @@ pub(crate) const KNOWN_KEYS: &[&str] = &[
     "quick_decision",
     "only_if_asked",
     "approve_if",
+    NEEDS_REVIEW,
     "watch",
     "watch_checks",
 ];

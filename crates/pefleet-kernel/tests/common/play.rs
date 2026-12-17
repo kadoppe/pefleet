@@ -4,6 +4,7 @@
 use super::{NOW, Rng, gated_queue, landing_queue, pending_queue};
 use pefleet_kernel::cards::Asks;
 use pefleet_kernel::event::{Asked, CheckResult, Spot, Stop};
+use pefleet_kernel::review::{Change, Finished, Reviews};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -50,6 +51,7 @@ impl Player {
         };
         player.config.follows = player.rng.chance(60);
         player.config.follow_approves = player.rng.chance(80);
+        player.config.needs_review = player.themes.chance(20);
         player
     }
 
@@ -610,7 +612,7 @@ impl Player {
             }
             Status::Gate { .. } => {
                 let (source, via) = ("human".into(), "cli".into());
-                let (by, commit) = (Origin { source, via }, String::new());
+                let (by, commit) = (Origin { source, via }, "c0ffee".into());
                 Event::Approve {
                     goal: id,
                     seen,
@@ -618,6 +620,8 @@ impl Player {
                     text: String::new(),
                     stop: None,
                     commit,
+                    reviews: None,
+                    without_review: false,
                 }
             }
             Status::Park { .. } if self.rng.chance(50) => {
@@ -910,6 +914,8 @@ impl Player {
                         text: String::new(),
                         stop,
                         commit,
+                        reviews: None,
+                        without_review: false,
                     }
                 }
                 1 => Event::Reject {
@@ -926,7 +932,9 @@ impl Player {
                     by,
                     text: String::new(),
                     stop: None,
-                    commit: String::new(),
+                    commit: "c0ffee".into(),
+                    reviews: None,
+                    without_review: false,
                 },
             },
             Status::Park { .. } if self.rng.chance(80) => match self.rng.below(7) {
@@ -1209,6 +1217,26 @@ impl Player {
             *arrived = Some(self.rng.chance(50));
             return;
         }
+        if let (Event::Approve { reviews, .. }, Need::Reviews) = (&mut *event, need) {
+            let commit = if self.good || self.rng.chance(70) {
+                "c0ffee"
+            } else {
+                "0ld"
+            };
+            *reviews = Some(Reviews {
+                change: Change::Some,
+                has_tool: true,
+                whole: (self.good || self.rng.chance(70)).then(|| Finished {
+                    tool: "crit".into(),
+                    commit: commit.into(),
+                    comments: !self.good && self.rng.chance(10),
+                    base: None,
+                }),
+                parts: Vec::new(),
+                parts_show_all: false,
+            });
+            return;
+        }
         let event_kind = value(event, "type");
         let event_kind = event_kind.as_str().unwrap();
         let moved = self.commit();
@@ -1298,7 +1326,9 @@ impl Player {
                 facts.uncommitted = Some(self.rng.chance(10).into());
                 facts.git_silent |= self.rng.chance(5);
             }
-            Need::Check(_) | Need::Arrival => panic!("{need:?} has no place in {event:?}"),
+            Need::Check(_) | Need::Arrival | Need::Reviews => {
+                panic!("{need:?} has no place in {event:?}")
+            }
         }
     }
 }

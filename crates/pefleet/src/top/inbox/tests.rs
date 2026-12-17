@@ -1581,6 +1581,39 @@ fn comments_that_wait_go_along_with_a_no_and_a_yes_says_that_they_get_lost() {
 }
 
 #[test]
+fn a_yes_opens_the_review_that_a_gate_needs_or_says_what_is_missing() {
+    let at_gate = |first: Value, offers: bool| {
+        let mut view = at_review(&[]);
+        let entry = &mut view.entries(0)[0];
+        entry["keys"]["yes"] = false.into();
+        entry["review"]["offers"] = offers.into();
+        entry["verdict"]["review_first"] = first;
+        entry["verdict"]["not_yes"] = "search needs a finished review: so it is.".into();
+        view.draw();
+        view
+    };
+    let mut view = at_gate(true.into(), true);
+    let text = view.text();
+    assert!(
+        text.contains("REVIEW") && text.contains("y opens it."),
+        "{text}"
+    );
+    assert!(!text.contains("y yes"), "{text}");
+    assert!(matches!(view.act(Key::Char('y')), Act::Review(order) if !order.is_chosen));
+
+    for (first, offers) in [(false, true), (true, false)] {
+        let mut view = at_gate(first.into(), offers);
+        let text = view.text();
+        assert!(
+            text.contains("needs a finished review: so it is."),
+            "{text}"
+        );
+        assert!(matches!(view.act(Key::Char('y')), Act::Nothing));
+        assert!(matches!(view.reader.mode, Mode::Look));
+    }
+}
+
+#[test]
 fn a_part_is_chosen_and_an_older_review_ends_only_after_a_question() {
     let open = |view: &mut View, order: Order, comes: fn() -> Opened| {
         let mut asked = None;

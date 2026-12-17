@@ -43,7 +43,8 @@ pub fn usage() -> String {
 }
 
 const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
-const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
+const APPROVE_USAGE: &str =
+    "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const CLEAN_USAGE: &str = "usage: clean [id...]";
@@ -60,7 +61,8 @@ const ALONE: &[&str] = &[
     "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
 ];
 
-/// The commands after which something is going to happen that somebody has to hear of
+/// The commands after which something is going to happen that somebody has to hear of. `ask` is one of them only with a
+/// question.
 const MOVES_GOALS: &[&str] = &["add", "approve", "ask", "reject", "continue", "accept"];
 
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
@@ -153,8 +155,10 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         Err(Failure::Exit(_)) => !engine.settings.stopped(),
         Err(_) => false,
     };
+    let moves_goals =
+        MOVES_GOALS.contains(command) && !(*command == "ask" && ask::only_shows(rest));
     if has_moved
-        && MOVES_GOALS.contains(command)
+        && moves_goals
         && let Some(hint) = wait::hint(&engine)
     {
         complain(&hint);
@@ -820,6 +824,7 @@ fn gates(engine: &Engine) -> Done {
             },
             "hold": *of_step("hold") == true,
             "quick_decision": goal.needs_quick_decision(),
+            "needs_review": goal.needs_review(&engine.settings.kernel),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
@@ -1126,15 +1131,22 @@ fn by_cli() -> Origin {
 /// a second goal.
 const TELL: &str = "--tell";
 
+/// The way around a gate that needs a finished review. The approval says that it was used.
+const WITHOUT_REVIEW: &str = "--without-review";
+
+/// What comes with an approval
+struct Told<'a> {
+    here: Option<&'a str>,
+    from_file: Option<&'a str>,
+    without_review: bool,
+}
+
 /// The text for the next step of a goal whose gate is approved, and the file to read one from, as far as they are given.
 /// `words` are all of the command, from the ID on.
-fn more_to_tell<'a>(
-    settings: &Settings,
-    words: &[&'a str],
-) -> Result<(Option<&'a str>, Option<&'a str>), Failure> {
+fn more_to_tell<'a>(settings: &Settings, words: &[&'a str]) -> Result<Told<'a>, Failure> {
     let (_, options) = until_option(&words[1..]);
     let mut options = Options::of(options, APPROVE_USAGE);
-    let (mut told_here, mut from_file) = (None, None);
+    let (mut told_here, mut from_file, mut without_review) = (None, None, false);
     while let Some(option) = options.pop() {
         match option {
             TELL => {
@@ -1150,10 +1162,15 @@ fn more_to_tell<'a>(
                 need_one_text(settings, &before, text, rest, "text")?;
             }
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
+            WITHOUT_REVIEW => without_review = options.flag(option)?,
             _ => return options.unknown(option),
         }
     }
-    Ok((told_here, from_file))
+    Ok(Told {
+        here: told_here,
+        from_file,
+        without_review,
+    })
 }
 
 fn approve(engine: &Engine, words: &[&str]) -> Done {
@@ -1165,16 +1182,23 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
         false => words,
     };
     let id = only_id(engine, "approve", alone, APPROVE_USAGE)?;
-    let (told_here, from_file) = more_to_tell(&engine.settings, words)?;
+    let told = more_to_tell(&engine.settings, words)?;
     let queue = engine.store.read()?;
-    let commit = match queue.goal(&id) {
+    let goal = queue.goal(&id);
+    let at_commit = || match goal {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
-            facts::hear_branch_tip(&engine.settings, goal)?
+            facts::hear_branch_tip(&engine.settings, goal)
         }
-        _ => String::new(),
+        _ => Ok(String::new()),
     };
+    let mut commit = at_commit()?;
     // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
-    let text = text_from(&engine.settings, told_here, from_file, "text")?.unwrap_or_default();
+    let text = text_from(&engine.settings, told.here, told.from_file, "text")?.unwrap_or_default();
+    if goal.is_some_and(|goal| goal.needs_review(&engine.settings.kernel)) {
+        // Here, a commit that came meanwhile has to be reviewed too.
+        commit = at_commit()?;
+    }
+    let reviews = goal.and_then(|goal| reviews::needed(&engine.settings, goal));
     let left = comments_left(engine, &id);
     change(
         engine,
@@ -1185,6 +1209,8 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
             text,
             stop: None,
             commit,
+            reviews,
+            without_review: told.without_review,
         },
     )?;
     say_left(left);
@@ -1196,7 +1222,7 @@ fn comments_left(engine: &Engine, id: &str) -> Option<String> {
     let queue = engine.store.read().ok()?;
     let goal = queue.goal(id)?;
     let mut all = reviews::of_goal(&engine.settings, id);
-    all.retain(|review| reviews::is_at(goal, review.record.at()));
+    all.retain(|review| facts::is_at(goal, review.record.at()));
     let wait = reviews::with_comments(&all);
     let files = wait.iter().map(|it| it.said().display().to_string());
     let files = files.collect::<Vec<_>>().join(" and ");

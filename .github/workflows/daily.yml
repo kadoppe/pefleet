@@ -6,7 +6,8 @@ name: Daily release
 
 on:
   # 02:43 and 05:13 in Japan. GitHub can start a run late or drop it, so there are two. The second one also tries again what
-  # has failed in the first, and has nothing to do after a release. A run from here has no inputs, so it is no rehearsal.
+  # has failed in the first, and has nothing to do after a release. Jobs that got no machine do not wait for it: machines.yml
+  # runs them again. A run from here has no inputs, so it is no rehearsal.
   # NOT SWITCHED ON YET. To begin, remove this line and the next, and the "# " of the three that follow. Whoever commits
   # that gets the mails of GitHub about nights that fail, so the maintainer has to do it.
   # schedule:
@@ -45,7 +46,7 @@ jobs:
   decide:
     name: Is it time?
     runs-on: ubuntu-latest
-    timeout-minutes: 200   # wait-for-ci.sh waits up to 90 minutes, and once more after a repetition
+    timeout-minutes: 350   # wait-for-ci.sh waits up to 90 minutes for each attempt. A job and its token live for 6 hours
     permissions:
       actions: write   # to start CI and to repeat it
       contents: read
@@ -77,6 +78,7 @@ jobs:
         if: steps.decide.outputs.version != ''
         env:
           BASE: ${{ steps.decide.outputs.base }}
+          REPEAT_LIMIT: ${{ vars.REPEAT_LIMIT }}
         run: packaging/wait-for-ci.sh "$BASE"
 
   prepare:

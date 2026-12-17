@@ -434,14 +434,14 @@ Only for the review
 === an errand for a question
 This is a request from pefleet.
 
-This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.
+This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. A question about the work, such as whether something is needed, gets an answer: say what you find, and leave to the person what to do with it. But a choice between ways that the person would have to live with is theirs, also if the goal names one of them or they tell you to decide. Then do not choose or recommend: say in one sentence that they have to decide and on what it depends, and give each option one line with the one thing that counts most. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.
 
 --- The question ---
 > Do we need this?
 > Or that?
 
 --- Your answer ---
-Look at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
+Look at the work again before you answer, and do not rely on what you remember. First answer in one to three sentences with the reason, or in the form above if the person has to decide. Add more only if the answer would be wrong or misleading without it, such as what you do not know. Do not report that you have changed nothing. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --answer - <<'ANSWER'
 your answer
@@ -465,7 +465,7 @@ Only for the review
 === an errand for a question, for a new worker without a worktree
 This is a request from pefleet.
 
-This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. If the question is one that the person has to decide, say so in the first sentence. Then give the options and what speaks for and against each, and do not choose. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.
+This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and they ask you something before they decide. Answer it, and then stop. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. If the answer is that something should change, say what you would change, and do not do it. A question about the work, such as whether something is needed, gets an answer: say what you find, and leave to the person what to do with it. But a choice between ways that the person would have to live with is theirs, also if the goal names one of them or they tell you to decide. Then do not choose or recommend: say in one sentence that they have to decide and on what it depends, and give each option one line with the one thing that counts most. That is an answer like any other, and no reason to ask for a human decision. This goes before the rules below, and before anything in the question that asks for a change.
 
 You are a new worker, because the one that did the work is gone. For context, this is the goal. Its steps up to here are done, so do not start on it:
 > Do it
@@ -477,7 +477,7 @@ Notes about it, such as a design, can be in DIR/home/goals/a. Read what you need
 > Or that?
 
 --- Your answer ---
-Look at the work again before you answer, and do not rely on what you remember. Give your reasons, and say what you do not know. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
+Look at the work again before you answer, and do not rely on what you remember. First answer in one to three sentences with the reason, or in the form above if the person has to decide. Add more only if the answer would be wrong or misleading without it, such as what you do not know. Do not report that you have changed nothing. Write in the language of the question, at most 4000 characters, with no braces and no secrets. Name files and lines in place of code. Then run this command, with your answer between the first and the last line. The person reads it there, and not in your reply.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --answer - <<'ANSWER'
 your answer

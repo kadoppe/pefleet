@@ -18,13 +18,18 @@ use crate::screen::harmless;
 
 const USAGE: &str = "usage: ask <id> <question>|--prompt-file FILE | ask <id>";
 
+/// Whether these arguments only show what was asked and answered. Nothing happens after that.
+pub fn only_shows(words: &[&str]) -> bool {
+    words.len() == 1
+}
+
 pub fn run(engine: &Engine, words: &[&str], by: Origin) -> Done {
     let (id, rest) = match words {
         [id, rest @ ..] if !id.is_empty() && !id.starts_with('-') => (*id, rest),
         _ => return told(USAGE),
     };
     need_queue(engine)?;
-    if rest.is_empty() {
+    if only_shows(words) {
         return show(engine, id);
     }
     let settings = &engine.settings;

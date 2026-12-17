@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Wait until CI is green for a commit of main. If there is no run, it starts one: GitHub starts none for what a workflow
-# has pushed. If the first attempt is not green, it repeats the whole run once, because sometimes there is no machine.
-# How often there was an attempt is known to GitHub, so somebody who asks again later does not repeat it once more.
+# has pushed. The rest is the work of packaging/repeat.sh: it runs jobs again that got no machine, and repeats the whole
+# run once if it has failed by itself. Both is known to GitHub, so somebody who asks again later does not begin anew.
 # Exit codes: 0 green, anything else it is not, or there is no answer.
 # CI_LOOK_EVERY, CI_WAIT and CI_APPEAR are seconds: between two looks, for each attempt, and until a run that was
-# started is there.
+# started is there. REPEAT_LIMIT is explained in packaging/repeat.sh.
 # Usage: GITHUB_REPOSITORY=owner/name packaging/wait-for-ci.sh <commit>
 set -euo pipefail
 
@@ -12,44 +12,28 @@ set -euo pipefail
 base="$1"
 cd "$(dirname "$0")/.."
 . packaging/github.sh
-every="${CI_LOOK_EVERY:-30}" wait="${CI_WAIT:-5400}"
-to_appear="${CI_APPEAR:-600}"
+every="${CI_LOOK_EVERY:-30}" to_appear="${CI_APPEAR:-600}"
 
 # The newest run. One for a pull request has tested something else: the commit merged into its base.
 look() {
   gh api "$repository/actions/workflows/ci.yml/runs?head_sha=$base&per_page=100" --jq '
-    [.workflow_runs[] | select(.event != "pull_request")] | max_by(.id)
-    | if . then "\(.id) \(.run_attempt) \(.status) \(.conclusion) \(.html_url)" else "none" end'
+    [.workflow_runs[] | select(.event != "pull_request")] | max_by(.id) | if . then .id else "none" end'
 }
 
-started="" repeated="" silent=0
-end=$((SECONDS + wait))
+started="" silent=0
 while :; do
-  if run=$(look) && [ -n "$run" ]; then
+  if id=$(look) && [ -n "$id" ]; then
     silent=0
-    read -r id attempt status conclusion url <<< "$run"
-    if [ "$id" = none ]; then
-      url="there is no run"
-      if [ -z "$started" ]; then
-        ask "$repository/actions/workflows/ci.yml/dispatches" --method POST -f ref=main > /dev/null
-        started="$SECONDS"
-      elif [ $((SECONDS - started)) -ge "$to_appear" ]; then
-        stop "CI was started, but not for $base. Probably main has moved on, so begin again with what it has now."
-      fi
-    elif [ "$status" = completed ] && [ "$conclusion" = success ]; then
-      [ "$attempt" -eq 1 ] || note "CI was green only after a repetition, so look whether a test is flaky: $url"
-      exit 0
-    elif [ "$status" = completed ] && [ "$attempt" -gt 1 ]; then
-      stop "CI is not green, also after a repetition ($conclusion): $url"
-    elif [ "$status" = completed ] && [ -z "$repeated" ]; then
-      ask "$repository/actions/runs/$id/rerun" --method POST > /dev/null
-      repeated=1
-      end=$((SECONDS + wait))
-    fi # else it runs, or GitHub still shows the attempt before
+    [ "$id" = none ] || WHOLE_ONCE=true exec packaging/repeat.sh "$id"
+    if [ -z "$started" ]; then
+      ask "$repository/actions/workflows/ci.yml/dispatches" --method POST -f ref=main > /dev/null
+      started="$SECONDS"
+    elif [ $((SECONDS - started)) -ge "$to_appear" ]; then
+      stop "CI was started, but not for $base. Probably main has moved on, so begin again with what it has now."
+    fi
   else
     silent=$((silent + 1))
     [ "$silent" -lt 10 ] || stop "GitHub has not said for a while whether CI is green for $base."
   fi
-  [ "$SECONDS" -lt "$end" ] || stop "CI has not ended within $((wait / 60)) minutes: ${url:-no answer}"
   sleep "$every"
 done

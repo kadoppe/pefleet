@@ -94,6 +94,27 @@ jobs:
         env:
           PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
 
+  # The same executable with the tests from outside in Rust. The job "rust" runs them too, but against a debug build.
+  outside:
+    name: Outside, release build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked
+      - uses: ./.github/actions/bash-3.2
+        if: runner.os == 'macOS'
+      - run: cargo test -p pefleet --test outside --locked
+        env:
+          PEFLEET_UNDER_TEST: ${{ github.workspace }}/target/release/pefleet   # absolute, unlike for tests/run.sh
+          FAKE_CLOCK: required
+
   # An older release begins with a queue, and this version goes on with it: the newest one, and 0.10.0 for those who skip
   # versions. That is the first one with the promise in docs/STABILITY.md. If it can no longer work with the stand-ins,
   # take the oldest one that can, and say here why.

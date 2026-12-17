@@ -24,10 +24,11 @@ use serde_json::{Value, json};
 
 use crate::cards::{Cards, counts, id};
 use crate::engine::now;
+use crate::facts::At;
 use crate::reviews::{self, How, Outlook, Review};
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, in_words, next_move};
-use crate::verdicts::{At, Does, Fate, Files, Own};
+use crate::verdicts::{Does, Fate, Files, Own};
 use crate::{daemon, facts, files, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
@@ -93,7 +94,11 @@ impl Works {
         if self.answers.is_none() {
             let is_old = |goal: &Goal| {
                 let known = self.known.get(goal.id());
-                known.is_none_or(|(_, work)| !(work.at..work.at + LOOK_AGAIN).contains(&now))
+                known.is_none_or(|(_, work)| {
+                    !(work.at..work.at + LOOK_AGAIN).contains(&now)
+                        || goal.needs_review(&settings.kernel)
+                            && reviews::has_ended_since(settings, goal, work.at)
+                })
             };
             let due = wanted.iter().filter(|(goal, _)| is_old(goal));
             let due: Vec<(Goal, String)> = due
@@ -127,10 +132,11 @@ fn ask(settings: Arc<Settings>, due: Vec<(Goal, String)>) -> Receiver<Found> {
     let work = move || {
         for (goal, card) in due {
             let work = Work {
+                // Before the look, so that a review that ends during it counts as a later one
+                at: now(),
                 tip: facts::hear_branch_tip(&settings, &goal).ok(),
                 files: facts::artifacts(&settings, &goal),
                 outlook: Outlook::of(&settings, &goal),
-                at: now(),
             };
             if to.send((goal.id().into(), card, work)).is_err() {
                 return;
@@ -544,6 +550,11 @@ fn add_verdict(
     let since = Stop::of(goal).and_then(|stop| stop.since);
     let tip = work.and_then(|work| work.tip.as_deref());
     let approve = settings.command(&format!("approve {}", goal.id()));
+    let missing = match (work, tip) {
+        (Some(work), Some(tip)) => work.outlook.missing(settings, goal, tip),
+        _ => None,
+    };
+    let mut review_first = None;
     let not_yes = match tip {
         _ if goal.writes_card() => Some(
             "Its worker is on the errand for the card. You can say yes when that has ended.".into(),
@@ -558,6 +569,10 @@ fn add_verdict(
         Some("") if goal.text("branch").is_some() => Some(format!(
             "git does not find its branch, so there is no commit to approve. If that is right: {approve}"
         )),
+        _ if let Some((missing, can_open)) = missing => {
+            review_first = Some(can_open);
+            Some(format!("{}.", missing.text))
+        }
         _ if entry["fit"] == json!(Fit::Changed) => Some(format!(
             "The work has changed since the card was written. Ask for a new card, or read the work and use: {approve}"
         )),
@@ -610,6 +625,8 @@ fn add_verdict(
         "next": goal.step(goal.step_idx() + 1).map(|step| step.name()),
         "back_to": back_to,
         "not_yes": not_yes,
+        // Not `null` if only a finished review is missing. `true` if a yes opens it
+        "review_first": review_first,
         "not_no": not_no,
         "not_ask": not_ask,
     });

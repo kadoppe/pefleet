@@ -131,6 +131,49 @@
     ]
   },
   {
+    "name": "not asked: the gate needs a review",
+    "config": {"needs_review": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "the gate needs a finished review"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the gate needs a finished review)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the gate needs a finished review)"}}
+    ]
+  },
+  {
     "name": "not asked: a person wants to decide",
     "now": 10000,
     "queue": {
@@ -713,6 +756,36 @@
     "do": [
       {"log": "GATE a: waiting for a person at 2/3 look (the settings turn conditions off)"},
       {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the settings turn conditions off)"}}
+    ]
+  },
+  {
+    "name": "not asked: the gate needs a review since",
+    "config": {"needs_review": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {}},
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "the gate needs a finished review"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the gate needs a finished review)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the gate needs a finished review)"}}
     ]
   },
   {
@@ -1889,6 +1962,46 @@
     "do": [
       {"log": "GATE a: waiting for a person at 2/3 look (the settings turn conditions off)"},
       {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the settings turn conditions off)"}}
+    ]
+  },
+  {
+    "name": "stays shut: the gate needs a review since",
+    "config": {"needs_review": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "the gate needs a finished review"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the gate needs a finished review)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the gate needs a finished review)"}}
     ]
   },
   {

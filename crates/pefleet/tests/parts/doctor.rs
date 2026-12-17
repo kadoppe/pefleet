@@ -944,6 +944,13 @@ fn the_review_tool() {
     let stage = scene();
     let tool = |name: &'static str| says(&stage, 0, &[("PEFLEET_REVIEW_TOOL", name)]);
     assert!(!tool("").contains("REVIEW_TOOL"));
+    let needed = |name: &'static str| {
+        let settings = [("PEFLEET_REVIEW_TOOL", name), ("PEFLEET_NEEDS_REVIEW", "1")];
+        says(&stage, 0, &settings)
+    };
+    let why = "PEFLEET_NEEDS_REVIEW is on, but PEFLEET_REVIEW_TOOL is empty";
+    assert!(later(&needed("")).contains(why));
+    assert!(!needed("review/none").contains(why));
     let text = tool("review/none");
     let why = "PEFLEET_REVIEW_TOOL is review/none, but there is no such extension";
     assert!(later(&text).contains(why), "{text}");

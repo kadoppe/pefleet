@@ -4,6 +4,7 @@ mod common;
 
 use common::play::{Player, Turn, value};
 use pefleet_kernel::cards::Asks;
+use pefleet_kernel::review::{Change, Finished, Reviews};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -681,6 +682,14 @@ impl Witness {
                     text: String::new(),
                     stop: None,
                     commit: String::new(),
+                    reviews: Some(Reviews {
+                        change: Change::Some,
+                        has_tool: false,
+                        whole: None,
+                        parts: Vec::new(),
+                        parts_show_all: false,
+                    }),
+                    without_review: true,
                 };
                 assert!(possible(approve) == errand.is_none());
             }
@@ -1185,8 +1194,20 @@ impl Witness {
             assert!(about, "an event moves another goal from its gate");
             match event {
                 Event::Approve {
-                    by, stop, commit, ..
+                    by,
+                    stop,
+                    commit,
+                    reviews,
+                    ..
                 } => {
+                    if goal.needs_review(config) {
+                        let whole = reviews.as_ref().and_then(|all| all.whole.as_ref());
+                        let is_now = |it: &Finished| it.commit == *commit && !it.comments;
+                        let is_foreign = by.via != "cli" && by.source != "inbox";
+                        let is_merged = was["next_move"]["next"] == "over";
+                        let is_seen = is_foreign || is_merged || whole.is_some_and(is_now);
+                        assert!(is_seen, "nobody has reviewed it");
+                    }
                     assert!(by.via == "cli" || by.via.starts_with("verdict:"));
                     let seen = stop.as_ref().and_then(|stop| stop.commit.as_ref());
                     assert!(seen.is_none_or(|seen| seen == commit));
