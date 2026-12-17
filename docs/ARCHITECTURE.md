@@ -23,6 +23,9 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, and what a goal is in the middle of. They do not read the environment or the settings by themselves, but get both from the caller |
 | Commands | `main.rs`, `commands.rs`, a module for each larger command, and `options.rs` with what they share | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
+The extensions are in none of these layers. They are programs of their own, also those that come with pefleet and are
+[written in Rust](#the-extensions-in-rust).
+
 Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
 runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
 `terminals.rs` has the table of all terminals, `include.rs` finds the ignored files that patterns name,
@@ -32,7 +35,7 @@ The compiler keeps the kernel apart, because it is a crate of its own that does 
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
 points outwards: [`crates/pefleet/tests/parts/layers.rs`](../crates/pefleet/tests/parts/layers.rs). Its table `LAYERS`
 says which module is in which layer, and divides them more finely than this page. A new module has to be
-added there. The test also notices Rust code that names a file which only requests and extensions know,
+added there. The test also notices if one of these two crates names a file which only requests and extensions know,
 such as `segments.json`. When the test fails, its message says what to do. [Other rules](#what-a-program-checks) are
 checked too.
 
@@ -113,6 +116,30 @@ Six things hold for all of them:
   carries the name of its run instead. What a launch has made is recorded in any case.
   [`spec/README.md`](../spec/README.md#events) has the details.
 
+## The extensions in Rust
+
+`crates/pefleet-extensions` is one program, `pefleet-extensions`, for all shipped extensions that are written in Rust. Its
+first argument is the name of the extension. pefleet does not know this program. It finds and starts a small file in
+`extensions/`, as it does with everybody's extensions, and reads there what the extension needs. That file calls
+`extensions/start`, the only place that knows where the program is.
+
+This crate and the other two do not depend on each other, and share no code. They meet only through variables, files in the
+state of a goal, text and exit codes. Otherwise a shipped extension could do what one of somebody else cannot.
+
+| Module | Subject | May use |
+|---|---|---|
+| `main.rs` | The table of all extensions, with what their small files say. From the result to the output and the exit code | Everything |
+| `answer.rs` | How an extension ends: with an answer, or early, for a person, until later or as broken | Nothing |
+| `json.rs` | What types do not say by themselves about a JSON document | Nothing |
+| `world.rs` | The variables and the settings of an extension. Nothing else reads the environment | `answer` |
+| `run.rs` | Other programs. Nothing else starts one | Nothing |
+| `state.rs` | The files in the state of a goal, such as `prs.json` | `answer`, `json`, `world` |
+| `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
+| `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
+
+To change one, change its file there, and for another setting or program that it needs, also the table in `main.rs` and
+the small file. A test compares the two.
+
 ## What a program checks
 
 CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists.rs` are in `crates/pefleet/tests/parts/`.
@@ -123,7 +150,10 @@ CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists
 | No new circle between modules of `crates/pefleet` through their paths, also not within a row. A directory counts as one module | `CIRCLES` in `layers.rs` |
 | Only a driver knows its tool by name, and only `settings.rs` picks one | `NAMES` and `DRIVERS` in `layers.rs` |
 | A driver does not read the environment | `ENVIRONMENT` in `layers.rs` |
-| No Rust code names a file that only requests and extensions know | `FILES_OF_EXTENSIONS` in `layers.rs` |
+| Neither the kernel nor `crates/pefleet` names a file that only requests and extensions know | `FILES_OF_EXTENSIONS` in `layers.rs` |
+| `pefleet` depends on the kernel, and no other crate of these on another one | `DEPENDS` in `layers.rs` |
+| In `crates/pefleet-extensions`, only `world.rs` reads the environment, only `run.rs` starts programs, and only what is about GitHub uses `github` | `check_extensions` in `layers.rs` |
+| A small file in `extensions/` says the same as the program behind it | A test in `main.rs` of `crates/pefleet-extensions` |
 | `top` knows only the object that it shows and the screen | `ONLY` in `layers.rs` |
 | The kernel uses no files, clocks, processes or environment, and prints nothing | `OUTSIDE` and `PRINTING` in `layers.rs` |
 | The kernel does not look at the disk through a `Path` | clippy, with `crates/pefleet-kernel/clippy.toml` |
@@ -149,7 +179,7 @@ one write, and that a module has one subject.
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
 | A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/parts/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the documentation. In `crates/pefleet/tests/parts/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card` and the file with notes](OPERATING.md#what-pefleet-allows-a-worker). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
-| A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
+| A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in `crates/pefleet`. Those that come with pefleet are in `extensions/`, and move [to Rust](#the-extensions-in-rust) one after the other. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and no Rust code names it |
 | What an issue has to say before a goal is made from it | An extension: a [check of issues](ISSUES.md#a-check-of-your-own). It knows the headings, and no Rust code does |
 | A checker for the language or the style of cards | An extension of the person: [a program](OPERATING.md#a-checker-for-the-text-of-cards) that gets the texts and answers with its exit code. None comes with pefleet, and no Rust code names one |

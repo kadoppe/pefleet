@@ -65,6 +65,8 @@ mkdir -p ~/.local/bin
 ln -s "$PWD/target/release/pefleet" ~/.local/bin/pefleet    # or another directory in your PATH
 ```
 
+This builds two programs. The second one, `pefleet-extensions`, is behind the [shipped extensions that are written in Rust](EXTENSIONS.md#shipped-extensions-in-rust), and is found beside the first. An archive and a package have it in `extensions/`. If you copy the files of a build to another place yourself, put `target/release/pefleet-extensions` there too, as `extensions/pefleet-extensions`.
+
 On Ubuntu and Debian, `~/.local/bin` gets into the `PATH` when you log in, if it exists then. The installer of Claude Code uses it too. So log in again if the shell finds `pefleet` or `claude` only with its path. On macOS, add the directory to your `PATH` yourself.
 
 `pefleet --version` prints the version. [CHANGELOG.md](../CHANGELOG.md) says what is new, and how to change over from `pefleet.sh`, the bash script that pefleet was before.
@@ -77,7 +79,7 @@ There can be a new version every day, usually only one, if something has changed
 
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](OPERATING.md#when-a-goal-waits-for-a-person) at the next start.
 
-The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](REFERENCE.md#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable.
+The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](REFERENCE.md#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable. Of an extension that is [written in Rust](EXTENSIONS.md#shipped-extensions-in-rust), you find only a small file there.
 
 The [skills for Claude Code](OPERATING.md#skills-for-claude-code) do not come with pefleet, so update them too. An agent that looks after a queue hears of it from its next `pefleet wait`, and asks you.
 

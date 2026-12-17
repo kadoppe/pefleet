@@ -391,7 +391,15 @@ fn check_crates(manifests: &[(String, String)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (file, text) in manifests {
         let from = name(file);
+        // In a table such as `[dev-dependencies]` or `[dependencies.serde]`, with that line itself
+        let mut in_table = false;
         for (line, n) in text.lines().zip(1..) {
+            if line.starts_with('[') {
+                in_table = line.contains("dependencies");
+            }
+            if !in_table {
+                continue;
+            }
             // The name of a crate is also in a path, or in `package = "..."`.
             let is_part = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
             let line = line.split('#').next().unwrap_or_default();
@@ -998,12 +1006,12 @@ fn the_crates_know_nothing_of_each_other() {
     let told = |from: &str, line: &str| {
         let all = ["pefleet", "pefleet-extensions", "pefleet-kernel"].map(|name| {
             let more = if name == from { line } else { "" };
-            let text = format!("[package]\nname = \"{name}\"\n{more}\n");
+            let text = format!("[package]\ndescription = \"pefleet\"\n{more}\n");
             (format!("crates/{name}/Cargo.toml"), text)
         });
         check_crates(&all)
     };
-    let dependency = |name: &str| format!("{name} = {{ path = \"../{name}\" }}");
+    let dependency = |name: &str| format!("[dependencies.{name}]\npath = \"../{name}\"");
     assert!(told("pefleet", &dependency("pefleet-kernel")).is_empty());
     for (from, to) in [
         ("pefleet", "pefleet-extensions"),
@@ -1013,11 +1021,14 @@ fn the_crates_know_nothing_of_each_other() {
         ("pefleet-extensions", "pefleet-kernel"),
     ] {
         let words = [&format!("crates/{from}/Cargo.toml:3"), &*format!("`{to}`")];
-        assert_told(&told(from, &dependency(to)), &words);
-        let other_name = format!("x = {{ package = \"{to}\", path = \"..\" }}");
+        let both = told(from, &dependency(to));
+        assert_told(&both[..1], &words);
+        let words = [&format!("crates/{from}/Cargo.toml:4"), &*format!("`{to}`")];
+        let other_name = format!("[dev-dependencies]\nx = {{ package = \"{to}\", path = \"..\" }}");
         assert_told(&told(from, &other_name), &words);
     }
-    assert!(told("pefleet-extensions", "# not pefleet").is_empty());
+    let comment = "[dependencies]\n# not pefleet";
+    assert!(told("pefleet-extensions", comment).is_empty());
 }
 
 #[test]
