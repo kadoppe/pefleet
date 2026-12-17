@@ -27,7 +27,7 @@ Each takes the ID of one goal, where it is about a goal.
 | Command | What it goes on doing |
 |---|---|
 | `init` | Creates an empty queue, and never overwrites one |
-| `add` | Puts a goal into the queue, with its prompt or `--prompt-file`, and with the options `--after`, `--resources`, `--steps-file`, `--pipeline`, `--artifact`, `--timeout-min`, `--cwd`, `--base`, `--branch`, `--agent-args`, `--copy`, `--setup` and `--backend` |
+| `add` | Puts a goal into the queue, with its prompt or `--prompt-file`, and with the options `--after`, `--resources`, `--steps-file`, `--pipeline`, `--artifact`, `--timeout-min`, `--cwd`, `--base`, `--branch`, `--agent-args`, `--copy`, `--setup` and `--backend`, and in versions after 0.16.0 `--pr` |
 | `approve`, `reject` with `--to` | Open a gate, or send the goal back with your feedback |
 | `continue`, `accept` | Let the worker of a parked goal go on, with a text from you if you give one, or take its work as it is if it meets the conditions |
 | `done`, `reset`, `rm` | End a goal, begin it again, or take it out of the queue |

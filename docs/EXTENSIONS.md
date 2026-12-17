@@ -274,6 +274,7 @@ Checks and watchers get these variables, and every `PEFLEET_*` setting, includin
 | `PEFLEET_GOAL_BASE` | The commit the branch started from |
 | `PEFLEET_GOAL_STATE` | A directory for files of this goal outside the repository |
 | `PEFLEET_GOAL_TARGET` | The branch the work is meant for, as in `{{target}}`. Empty if there is none |
+| `PEFLEET_GOAL_PULL_REQUEST` | The address of the pull request that the goal [works on](WORKTREES.md#working-on-a-pull-request-that-exists), from `add --pr`. Empty if it opens its own |
 | `PEFLEET_GOAL_REJECTED_BASES` | The goals that were rejected after this one had started from their work, directly or through another goal. One per line: the ID, a blank, and the commit with that work. It stays when that work has landed or is no longer in the branch, so ask git. Mostly empty |
 | `PEFLEET_GOAL_STATUS` | The [status](CONCEPTS.md#goal-status) of the goal. `park` means that a person runs the check with `accept` |
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
@@ -446,6 +447,7 @@ All look at the pull requests in `prs.json`, which the check `github/pr` writes 
 
 - An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
 - Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one. It leaves out pull requests from forks, unless the fork is a git remote of the repository.
+- For a goal that [names its pull request](WORKTREES.md#working-on-a-pull-request-that-exists), `github/pr` asks GitHub about that address only, and writes only that one into `prs.json`. It parks the goal (`20`) if there is no such pull request, if it is in a repository that is no remote here, if it comes from another branch than the goal's, if it goes into another branch than the target, if it is closed outside of an errand, or if it was merged without the latest commits. It asks for a push (`10`) if the branch here is at another commit, and for the removal of a `segments.json`. All watchers, the follower and `github/merge` leave out every other address that `prs.json` may have.
 - If there is a `segments.json`, put `split/check` before it. It makes sure that the commits of each branch are in the later ones too, and that [nothing got lost](PIPELINES.md#fixes-after-a-split). Without a `segments.json` it fails.
 - For `github/comments`, put `github/answers` right before `github/pr`. An errand that only proposes must not commit, and `github/pr` would tell the worker to push what it has committed all the same. For all other errands, `github/answers` does nothing.
 

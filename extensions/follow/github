@@ -5,7 +5,8 @@
 # pefleet calls it if PEFLEET_FOLLOW names it, and github/mergeable does. What it reads and prints can still change.
 # docs/OPERATING.md says what a follower gets and answers. Called as `follow/github look`, with the goals on standard
 # input. Their pull requests are those in the prs.json of the check github/pr, and their branches those in
-# segments.json, or that of the goal. A goal that cannot be judged now is left out, and the standard error says why.
+# segments.json, or that of the goal. If a person has named the pull request of a goal, only that one counts. A goal
+# that cannot be judged now is left out, and the standard error says why.
 # Exit code 30: GitHub gave no answer at all.
 # It is written in Rust: crates/pefleet-extensions/src/follow.rs
 exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" follow/github "$@"

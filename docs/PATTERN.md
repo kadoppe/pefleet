@@ -2246,6 +2246,31 @@ was taken over is not created again after it is gone, because a new one under th
 pull request would look like the old one. Setup does not run in a worktree that somebody else has
 prepared.
 
+### Working on a pull request that exists
+
+A goal can be meant to repair a pull request that is open already. It names that pull request when it is added, together
+with its branch, and works on that branch. One goal names one pull request. Much of the orchestrator assumes that the work
+of a goal is on its own branch: completion, the starting point that checks compare with, the card, cleaning up, and the
+follower, whose word that a goal is over names the tip of that branch. A worktree on a branch of its own that pushed to
+other branches would leave each of these with nothing or the wrong thing. Two pull requests are two goals, with a
+dependency if one is stacked on the other.
+
+The work starts at the tip of the branch when the worktree is made, and not where the branch has left the target. Otherwise
+checks, reviews and cards would judge the whole pull request of somebody else, and not what this goal added. A merge of the
+base counts as its work, as it does for every goal.
+
+The orchestrator itself does not ask GitHub, so `add` checks only what it can know without it: that the branch is here, and
+where its remote-tracking branch was at the last fetch. Whether the pull request exists, is open and belongs to that branch,
+the check of the pull request step finds out, and it stops the goal with the reason. A typo in the number is caught there
+too, because the branch of another pull request is not the goal's.
+
+What pefleet follows and may merge is what a person named. The worker writes the list of pull requests that the watchers
+read, and could add any address to it. So every reader of that list keeps only the named one, and the follower and the merge
+get the address from the queue, which only `add` writes. That covers the watchers too and not only the merge, because the
+comments on a pull request and the requests for reviews go out with the login of the person. A worker can still use the
+GitHub CLI by itself. Nothing prevents that, but pefleet does nothing on GitHub and follows nothing that the person did not
+name.
+
 ## The files that a daemon started with
 
 An orchestrator runs for a long time, and people update or improve it in the meantime. The running

@@ -557,8 +557,11 @@ The last line goes to the standard error, and says why the follower is broken if
 
 ```json
 {"goals": [{"goal": "search", "gate": "await-review", "since": 1797170530, "branch": "pefleet/search",
-  "target": "main", "repo": "/path/repo", "worktree": "/path/repo.worktrees/search", "state": "/path/repo/.pefleet/goals/search"}]}
+  "target": "main", "repo": "/path/repo", "worktree": "/path/repo.worktrees/search", "state": "/path/repo/.pefleet/goals/search",
+  "pull_request": null}]}
 ```
+
+`pull_request` is the address of the pull request that a person has [named for the goal](WORKTREES.md#working-on-a-pull-request-that-exists), or `null`. If it is set, follow that one only, whatever `prs.json` and `segments.json` say, and nothing until `prs.json` names it.
 
 It prints one object, with an entry for each goal that it can judge now:
 
