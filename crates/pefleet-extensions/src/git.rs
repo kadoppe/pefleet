@@ -9,12 +9,28 @@ use crate::world::World;
 /// How git is asked
 pub struct Git {
     set: Vec<(&'static str, OsString)>,
+    /// Arguments before those of the question
+    before: Vec<OsString>,
 }
 
 impl Git {
     /// As a person would ask it
     pub fn plain() -> Self {
-        Git { set: vec![] }
+        Git {
+            set: vec![],
+            before: vec![],
+        }
+    }
+
+    /// About the repository at this path. git must not fetch a commit that is missing in a partial clone, and refs/replace
+    /// must not give a commit other parents.
+    pub fn of(repo: &str) -> Self {
+        let set = vec![
+            ("GIT_NO_LAZY_FETCH", "1".into()),
+            ("GIT_NO_REPLACE_OBJECTS", "1".into()),
+        ];
+        let before = vec!["-C".into(), repo.into()];
+        Git { set, before }
     }
 
     /// What the repository says about its own history does not count, because the worker can write that too. This is for
@@ -28,12 +44,17 @@ impl Git {
             // Nor is there such an index. With that of the worktree, git can read a file from there instead of its own copy.
             ("GIT_INDEX_FILE", world.shipped()?.join("no-index").into()),
         ];
-        Ok(Git { set })
+        Ok(Git {
+            set,
+            before: vec![],
+        })
     }
 
     /// What git answers, whatever its exit code says
     pub fn ask(&self, args: &[impl AsRef<OsStr>]) -> Result<Output, End> {
-        let said = run::output_of(OsStr::new("git"), args, &self.set, b"");
+        let args = args.iter().map(|arg| arg.as_ref().to_owned());
+        let args: Vec<OsString> = self.before.iter().cloned().chain(args).collect();
+        let said = run::output_of(OsStr::new("git"), &args, &self.set, b"");
         said.map_err(|error| End::Broken(format!("cannot ask git: {error}")))
     }
 

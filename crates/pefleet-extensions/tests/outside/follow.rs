@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::scene::{Goal, Said};
+use crate::scene::{Goal, Said, with, without};
 
 const FOLLOW: &str = "follow/github";
 
@@ -223,7 +223,13 @@ fn follow_github_says_who_is_next_for_a_pull_request() {
     let no = review("alice", "CHANGES_REQUESTED", 2);
     let draft = ("isDraft", json!(true));
     let decision = |value: &str| word("reviewDecision", value);
-    case_of(&goal, &[draft.clone()], "you", "draft:12", "#12 is a draft");
+    case_of(
+        &goal,
+        std::slice::from_ref(&draft),
+        "you",
+        "draft:12",
+        "#12 is a draft",
+    );
     case_of(
         &goal,
         &[
@@ -327,7 +333,7 @@ fn follow_github_says_who_is_next_for_a_pull_request() {
     let queue = ("isInMergeQueue", json!(true));
     case_of(
         &goal,
-        &[queue.clone()],
+        std::slice::from_ref(&queue),
         "others",
         "",
         "#12 merges by itself",
@@ -543,7 +549,7 @@ fn follow_github_sums_up_several_pull_requests() {
         "merge:11",
         "0 of 3 merged; #11 can be merged",
     );
-    goal.change_pull(11, "moves", moves(&[bob.clone()]));
+    goal.change_pull(11, "moves", moves(std::slice::from_ref(&bob)));
     says(
         &look(&goal, &a),
         "others",
@@ -1046,4 +1052,63 @@ fn follow_github_if_the_question_or_a_tool_is_broken() {
         "{}",
         said.err
     );
+}
+
+/// A field that GitHub leaves out could otherwise stand for one without a value, such as a commit without checks, or a pull
+/// request that was merged into the repository that it is meant for.
+#[test]
+fn follow_github_notices_a_missing_field() {
+    let goal = followed(json!({}));
+    let answer = goal.stub("gh-answer");
+    let good = json!({"number": 12, "state": "OPEN", "isDraft": false, "headRefName": "pefleet/a", "headRefOid": goal.tip("pefleet/a"),
+        "baseRefName": "main", "mergedAt": null, "reviewDecision": "APPROVED", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+        "isCrossRepository": false, "headRepositoryOwner": {"login": "o"}, "baseRepository": {"parent": null}, "isInMergeQueue": false,
+        "autoMergeRequest": null, "reviewRequests": {"totalCount": 1, "nodes": [{"requestedReviewer": {"login": "bob"}}]},
+        "latestOpinionatedReviews": {"nodes": [{"state": "APPROVED", "submittedAt": "2026-01-01T00:00:00Z", "author": {"login": "alice"}}]},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}});
+    let ask = |pull: &Value| {
+        fs::write(&answer, json!({"data": {"p0": pull}}).to_string()).unwrap();
+        look(&goal, &["a"])
+    };
+    let merge = "#12 can be merged, but bob has not reviewed it yet";
+    says(&ask(&good), "merge", "merge:12", merge);
+    let unread = format!("because {} cannot be read", url(12));
+    for place in [
+        "/commits/nodes/0/commit/statusCheckRollup",
+        "/commits/nodes/0/commit/statusCheckRollup/state",
+        "/isInMergeQueue",
+        "/autoMergeRequest",
+        "/reviewDecision",
+        "/reviewRequests/nodes/0/requestedReviewer",
+        "/latestOpinionatedReviews/nodes/0/author",
+        "/latestOpinionatedReviews/nodes/0/submittedAt",
+        "/isCrossRepository",
+        "/headRepositoryOwner",
+    ] {
+        unknown(&ask(&without(good.clone(), place)), &unread);
+    }
+    let merged = with(good.clone(), "/state", json!("MERGED"));
+    let merged = with(merged, "/mergedAt", json!("2026-01-02T00:00:00Z"));
+    says(&ask(&merged), "over", "over:12", "#12 is merged");
+    for place in ["/baseRepository", "/baseRepository/parent", "/mergedAt"] {
+        unknown(&ask(&without(merged.clone(), place)), &unread);
+    }
+    // Only what can be about a pull request that is over
+    let closed = with(good.clone(), "/state", json!("CLOSED"));
+    let closed = with(closed, "/mergeable", json!("NEW"));
+    let closed = with(closed, "/reviewDecision", json!("NEW"));
+    let closed = with(closed, "/commits", json!({"nodes": []}));
+    says(
+        &ask(&closed),
+        "you",
+        "closed:12",
+        "#12 was closed without a merge",
+    );
+    // A login that is no text, which no answer of GitHub has
+    let odd = with(
+        good,
+        "/reviewRequests/nodes/0/requestedReviewer/login",
+        json!(5),
+    );
+    unknown(&ask(&odd), &unread);
 }

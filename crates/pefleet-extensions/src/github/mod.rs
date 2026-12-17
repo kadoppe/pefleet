@@ -2,7 +2,7 @@
 
 pub mod ci;
 pub mod conflicts;
-mod gh;
+pub mod gh;
 pub mod pr;
 mod request;
 pub mod screenshots;

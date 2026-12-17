@@ -85,6 +85,11 @@ impl World {
         Ok(set(name).ok_or_else(|| is_missing(name))?.into())
     }
 
+    /// The arguments after the name of the extension
+    pub fn args(&self) -> Vec<OsString> {
+        std::env::args_os().skip(2).collect()
+    }
+
     /// All that somebody gives the extension to read
     pub fn input(&self) -> Result<Vec<u8>, End> {
         let mut input = Vec::new();

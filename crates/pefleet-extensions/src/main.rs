@@ -5,6 +5,7 @@
 
 mod answer;
 mod changes;
+mod follow;
 mod gate;
 mod git;
 mod github;
@@ -51,6 +52,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: &[changes::PROTECTED],
         run: changes::protected,
+    },
+    Extension {
+        name: "follow/github",
+        needs: &["gh"],
+        changes: None,
+        settings: &[],
+        run: follow::look,
     },
     Extension {
         name: "gate/docs",
@@ -142,8 +150,16 @@ fn main() -> ExitCode {
         Ok(Answer::Fine) => ExitCode::SUCCESS,
         Ok(Answer::Says(text)) => say(0, &text),
         Ok(Answer::Fix(text)) => say(10, text.as_bytes()),
+        Ok(Answer::Partly(text, why)) => {
+            note(&why);
+            say(0, &text)
+        }
         Err(End::Person(text)) => say(20, &text),
         Err(End::Later(text)) => say(30, text.as_bytes()),
+        Err(End::Unanswered(why)) => {
+            note(&why);
+            ExitCode::from(30)
+        }
         Err(End::Broken(why)) => {
             // If nobody can hear it, the exit code still says it.
             let _ = writeln!(io::stderr(), "{why}");
@@ -162,6 +178,11 @@ fn ask(name: &str) -> Result<Answer, End> {
         settings: extension.settings,
     };
     (extension.run)(&world)
+}
+
+/// Tell the standard error. If nobody hears it, the answer stays the same.
+fn note(text: &str) {
+    let _ = io::stderr().write_all(text.as_bytes());
 }
 
 /// Print the message and end with this code. A message that does not arrive is no answer.

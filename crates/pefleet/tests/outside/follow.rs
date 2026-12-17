@@ -150,7 +150,7 @@ fn without_the_setting_nobody_asks_and_everything_looks_as_before() {
 fn the_shipped_follower_gets_the_branch_that_the_pull_requests_go_into() {
     play_on_one_terminal(|s| {
         at_gate(s);
-        // The real script, which asks the stand-in for GitHub
+        // The shipped follower, which asks the stand-in for GitHub
         s.set("PEFLEET_FOLLOW", "follow/github");
         s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
         s.git("remote set-url origin https://github.invalid/o/r.git");
@@ -175,7 +175,7 @@ fn the_shipped_follower_gets_the_branch_that_the_pull_requests_go_into() {
 fn a_person_merges_a_pull_request_with_what_the_first_call_has_said() {
     play_on_one_terminal(|s| {
         at_gate(s);
-        // The real scripts, which ask the stand-in for GitHub
+        // The shipped extensions, which ask the stand-in for GitHub
         s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
         s.git("remote set-url origin https://github.invalid/o/r.git");
         let url = "https://github.invalid/o/r/pull/12";
