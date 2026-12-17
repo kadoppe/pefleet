@@ -10,6 +10,7 @@
 //! Each file here has the stories about one subject.
 
 mod checks;
+mod gates;
 mod goals;
 mod worktrees;
 
@@ -108,6 +109,33 @@ impl Scene {
         self.run(&format!("add {id} A --steps-file steps.json {more}"));
     }
 
+    /// Add a goal with three steps: a design, a gate, and the work
+    #[track_caller]
+    fn add_gated(&self, id: &str, more: &str) {
+        let steps = serde_json::json!([
+            {"name": "design", "prompt": "write a design note"},
+            {"name": "review", "type": "gate", "note": "check the design"},
+            {"name": "impl", "prompt": "implement it"},
+        ]);
+        write(&self.stage.dir.join("steps.json"), &steps.to_string());
+        self.run(&format!(
+            "add {id} 'build the search feature' --steps-file steps.json {more}"
+        ));
+    }
+
+    /// Two rounds, after which a goal that was added with [`Scene::add_gated`] is at its gate
+    #[track_caller]
+    fn to_gate(&self, id: &str) {
+        self.run("tick");
+        self.run("tick");
+        assert_eq!(self.status(id), "gate", "{}", self.log());
+    }
+
+    /// The token of the last request that the worker of a goal got
+    fn token(&self, id: &str) -> String {
+        read(&self.stage.stub.join(format!("token.pf-{id}")))
+    }
+
     /// A check of the person's own, in bash
     fn extension(&self, name: &str, text: &str) {
         let path = self.home().join("extensions").join(name);
@@ -123,7 +151,7 @@ impl Scene {
     /// A worker that was left `working` declares its step done.
     #[track_caller]
     fn finish(&self, id: &str) {
-        let token = read(&self.stage.stub.join(format!("token.pf-{id}")));
+        let token = self.token(id);
         assert!(!token.is_empty(), "the worker of {id} has no request");
         let screen = self.stage.stub.join(format!("out/pf-{id}"));
         let screen = OpenOptions::new().append(true).open(screen);
@@ -210,14 +238,67 @@ impl Scene {
         self.goal(id)["park_reason"].as_str().unwrap().into()
     }
 
+    /// Change the queue as a person could with an editor.
+    #[track_caller]
+    fn edit_queue(&self, change: impl FnOnce(&mut Value)) {
+        let mut queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
+        change(&mut queue);
+        write(&self.stage.queue(), &queue.to_string());
+    }
+
+    /// Change a goal as a person could with an editor.
+    #[track_caller]
+    fn edit_goal(&self, id: &str, change: impl FnOnce(&mut Value)) {
+        self.edit_queue(|queue| {
+            let mut goals = queue["goals"].as_array_mut().unwrap().iter_mut();
+            change(goals.find(|goal| goal["id"] == id).unwrap());
+        });
+    }
+
     /// Let a time in a goal be so many seconds earlier.
     #[track_caller]
     fn age(&self, id: &str, key: &str, secs: i64) {
-        let mut queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
-        let mut goals = queue["goals"].as_array_mut().unwrap().iter_mut();
-        let time = &mut goals.find(|goal| goal["id"] == id).unwrap()[key];
-        *time = (time.as_i64().unwrap() - secs).into();
-        write(&self.stage.queue(), &queue.to_string());
+        self.edit_goal(id, |goal| {
+            let time = &mut goal[key];
+            *time = (time.as_i64().unwrap() - secs).into();
+        });
+    }
+
+    /// Put a verdict into the directory for them, under another name first, as a program has to.
+    fn verdict(&self, name: &str, text: &str) {
+        let dir = self.home().join("verdicts");
+        fs::create_dir_all(&dir).unwrap();
+        let writing = dir.join(format!("{name}.tmp"));
+        write(&writing, text);
+        fs::rename(writing, dir.join(format!("{name}.json"))).unwrap();
+    }
+
+    /// A verdict of the program `example-review` for the gate at which a goal is now, with these keys on top
+    #[track_caller]
+    fn verdict_for(&self, id: &str, verdict: &str, more: Value) -> Value {
+        let goal = self.goal(id);
+        let gate = &goal["steps"][self.step(id) as usize]["name"];
+        let mut verdict = serde_json::json!({"goal": id, "gate": gate, "since": goal["gate_since"],
+            "verdict": verdict, "source": "example-review"});
+        let more = more.as_object().into_iter().flatten();
+        verdict
+            .as_object_mut()
+            .unwrap()
+            .extend(more.map(|(key, value)| (key.clone(), value.clone())));
+        verdict
+    }
+
+    /// How many verdicts were moved to `applied` or `ignored`
+    fn verdicts(&self, place: &str) -> usize {
+        let dir = fs::read_dir(self.home().join("verdicts").join(place));
+        let names = dir
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name());
+        names
+            .filter(|name| name.to_string_lossy().ends_with(".json"))
+            .count()
     }
 
     fn log(&self) -> String {

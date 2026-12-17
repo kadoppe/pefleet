@@ -291,3 +291,33 @@ fn the_files_of_a_goal_go_with_it() {
         assert!(!s.home().join("goals/a").exists());
     });
 }
+
+/// What a later version of pefleet writes into the queue, into a goal or into a step
+#[test]
+fn keys_that_nobody_knows_survive_a_rejection_and_an_approval() {
+    story(|s| {
+        s.add_gated("a", "");
+        s.edit_queue(|queue| {
+            queue["later"] = json!({"x": [1, null]});
+            queue["goals"][0]["later"] = json!({"y": null});
+            queue["goals"][0]["steps"][0]["later"] = json!(false);
+        });
+        s.to_gate("a");
+        s.run("reject a again");
+        s.to_gate("a");
+        s.run("approve a");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        let queue: Value = serde_json::from_str(&read(&s.stage.queue())).unwrap();
+        let later = [
+            &queue["later"],
+            &queue["goals"][0]["later"],
+            &queue["goals"][0]["steps"][0]["later"],
+        ];
+        assert_eq!(
+            later,
+            [&json!({"x": [1, null]}), &json!({"y": null}), &json!(false)]
+        );
+    });
+}

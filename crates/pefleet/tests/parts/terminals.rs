@@ -515,7 +515,7 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
         &(facts == [Fact::Place(place.clone())]),
     );
     say("started", &status(t, &place));
-    for behavior in ["done", "silent", "make:out/made.txt", "working"] {
+    for behavior in ["done", "silent", "make:out/made.txt", "human", "working"] {
         stage.behave(NAME, behavior);
         let before = t.state(&at(&place));
         say(behavior, &give(t, &place));
@@ -536,6 +536,8 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
     say("no group", &t.process_group(&at(&NOWHERE)));
     stage.processes(place.pane.as_ref().unwrap(), None);
     say("group", &t.process_group(&at(&place)));
+    stage.agent(NAME, "done 50");
+    say("finished", &status(t, &place));
     stage.agent(NAME, "blocked 50");
     say("dialog", &give(t, &place));
     stage.end_agent(NAME);
@@ -550,6 +552,7 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
         ("calls.log", "agent start pf-a"),
         ("calls.log", "agent prompt pf-a "),
         ("calls.log", "workspace close"),
+        ("calls.log", "notification show title --body body"),
         ("notify.log", "title"),
     ] {
         say(call, &stage.count(log, call));

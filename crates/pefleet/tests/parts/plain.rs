@@ -58,6 +58,11 @@ impl Plain {
         let status = match behavior.trim() {
             "working" => "working",
             "silent" => "idle",
+            "human" => {
+                let asks = format!("⏺ PEFLEET_NEED_HUMAN: {token} please choose an approach");
+                self.append(self.file("out", worker.name), &asks);
+                "idle"
+            }
             behavior => {
                 match behavior.split_once(':') {
                     Some(("make", file)) => {
@@ -114,6 +119,7 @@ impl Terminal for Plain {
         };
         let status = match &*status {
             "idle" => Status::Idle,
+            "done" => Status::Done,
             "working" => Status::Working,
             "blocked" => Status::Blocked,
             other => panic!("unknown: {other}"),
@@ -170,7 +176,8 @@ impl Terminal for Plain {
         true
     }
 
-    fn notify(&self, title: &str, _: &str) -> Result<(), String> {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        self.called(&format!("notification show {title} --body {body}"));
         self.append(self.stub.join("notify.log"), title);
         Ok(())
     }
