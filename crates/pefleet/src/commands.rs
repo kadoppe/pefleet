@@ -42,7 +42,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]] [--pr URL]";
 const APPROVE_USAGE: &str =
     "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
@@ -550,6 +550,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
     let (mut from, mut again) = (None, false);
+    let mut pull_request = None;
     let mut options = Options::of(options, ADD_USAGE);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -597,6 +598,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
                 again = options.flag(option)?;
                 continue;
             }
+            "--pr" => {
+                pull_request = Some(options.value_of(option)?);
+                continue;
+            }
             "--setup" => {
                 setup = Some(options.value_of(option)?);
                 continue;
@@ -624,6 +629,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     }
     if again && from.is_none() {
         return told("--again is for another goal from an issue, so it needs --from");
+    }
+    if let Some(address) = pull_request {
+        pull_request_here(settings, cwd, branch, address)?;
     }
     let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(ADD_USAGE));
@@ -671,12 +679,56 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     if ask_person {
         set("ask_person", json!(true));
     }
+    if let Some(address) = pull_request {
+        set("pull_request", json!(address));
+    }
     Ok(NewGoal {
         goal,
         place,
         from,
         again,
     })
+}
+
+/// What `add` can tell about a pull request that a goal is to work on without asking GitHub: one address, and its
+/// branch here, where it was when it was last fetched. The check `github/pr` finds out the rest.
+fn pull_request_here(settings: &Settings, cwd: &str, branch: &str, address: &str) -> Done {
+    if branch.is_empty() {
+        return told("--pr needs --branch with the branch of that pull request");
+    }
+    if address.is_empty() || address.chars().any(char::is_whitespace) {
+        return told("--pr takes one address on one line");
+    }
+    let git = settings.git();
+    let dir = settings.goal_dir(cwd)?;
+    let repo = Repo {
+        git: &git,
+        dir: &dir,
+    };
+    let fetch = format!("git fetch origin {branch}:{branch}");
+    if !repo.has_branch(branch) {
+        return told(format!(
+            "the branch {branch} is not here. Fetch it first, for example: {fetch}"
+        ));
+    }
+    let local = format!("refs/heads/{branch}");
+    let Some(refs) = repo.refs(&[&local]) else {
+        return told(format!("git does not answer about the branch {branch}"));
+    };
+    let Some(here) = refs.iter().find(|r| r.name == local) else {
+        return Ok(());
+    };
+    // Only a remote-tracking branch says where the pull request was. Another local branch says nothing about it.
+    let Some(remote) = here.upstream.strip_prefix("refs/remotes/") else {
+        return Ok(());
+    };
+    let there = repo.commit(&here.upstream);
+    if there.is_some_and(|there| there != here.commit) {
+        return told(format!(
+            "the branch {branch} is not where {remote} is. Bring it up to date first, for example: {fetch}"
+        ));
+    }
+    Ok(())
 }
 
 fn add(engine: &Engine, words: &[&str]) -> Done {

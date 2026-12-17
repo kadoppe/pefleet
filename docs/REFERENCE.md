@@ -5,7 +5,7 @@
 | Command | What it does |
 |---|---|
 | `init` | Create an empty queue |
-| `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file). With `--from URL`, it is about [an issue](ISSUES.md), which no goal was made from before. `--again` allows another one |
+| `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file). With `--from URL`, it is about [an issue](ISSUES.md), which no goal was made from before. `--again` allows another one. With `--pr URL` and `--branch`, it [works on that pull request](WORKTREES.md#working-on-a-pull-request-that-exists) and opens none. It is refused if the branch is not here, or not where its remote-tracking branch is |
 | `issues [--json]` | Show the open [issues](ISSUES.md#what-issues-shows) that are accepted or were taken |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](WORKTREES.md#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
@@ -145,6 +145,7 @@ To change what a goal waits for, its prompt, its theme, its steps or its place, 
 | `resources` | Array of resource names |
 | `base` | Ref the branch starts from |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
+| `pull_request` | The address of the pull request that the goal [works on](WORKTREES.md#working-on-a-pull-request-that-exists), from `add --pr`. It needs `branch`, the branch of that pull request. Absent if the goal opens its own |
 | `agent_args` | Extra arguments for the agent of this goal, separated by spaces |
 | `theme` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal. Absent if it has none |
 | `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |

@@ -686,3 +686,46 @@ fn a_worker_may_write_the_file_for_notes_that_its_request_names() {
         assert!(calls.contains(&rule), "no {rule} in\n{calls}");
     });
 }
+
+#[test]
+fn a_goal_can_name_the_pull_request_that_it_works_on() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let pr = "https://github.invalid/pull/12";
+        let refused = s.refused(&format!("add a A --pr {pr}"));
+        assert!(refused.contains("--pr needs --branch"), "{refused}");
+        let refused = s.refused("add a A --branch feature/x --pr ''");
+        assert!(refused.contains("--pr takes one address"), "{refused}");
+        let refused = s.refused(&format!("add a A --branch feature/x --pr {pr}"));
+        assert!(
+            refused.contains("the branch feature/x is not here. Fetch it first, for example: git fetch origin feature/x:feature/x"),
+            "{refused}"
+        );
+
+        s.git("branch feature/x");
+        s.git("remote add origin https://github.invalid/o/r.git");
+        s.git("commit -q --allow-empty -m newer");
+        s.git("update-ref refs/remotes/origin/feature/x HEAD");
+        s.git("branch -q -u origin/feature/x feature/x");
+        let refused = s.refused(&format!("add a A --branch feature/x --pr {pr}"));
+        assert!(
+            refused.contains("the branch feature/x is not where origin/feature/x is"),
+            "{refused}"
+        );
+        s.git("update-ref refs/remotes/origin/feature/x feature/x");
+        let refused = s.refused(&format!(
+            "add a A --branch feature/x --pr {pr} --pipeline full-pr"
+        ));
+        assert!(
+            refused.contains("a goal with pull_request works on that branch only, so step split cannot have any_branch"),
+            "{refused}"
+        );
+        let queue = fs::read_to_string(s.stage.queue()).unwrap();
+        assert!(!queue.contains("pull_request"), "{queue}");
+
+        s.run(&format!(
+            "add a A --branch feature/x --pr {pr} --pipeline quick-pr"
+        ));
+        assert_eq!(s.goal("a")["pull_request"], pr);
+    });
+}
