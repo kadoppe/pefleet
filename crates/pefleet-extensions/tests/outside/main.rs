@@ -7,6 +7,7 @@ mod conflicts;
 mod follow;
 mod form;
 mod gate;
+mod merge;
 mod pr;
 mod review;
 mod scene;
