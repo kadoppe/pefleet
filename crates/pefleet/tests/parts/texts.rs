@@ -11,14 +11,17 @@ use std::path::Path;
 use std::slice;
 use std::sync::atomic::AtomicBool;
 use std::thread;
+use std::time::Duration;
 
 use common::{Session, outcome, worker, write};
 use common::{
     Stage, executable, expect, git, now, plain, put, read, repository, root, run, run_git, script,
+    within,
 };
 use pefleet::history;
 use pefleet::request::{Layer, Part, Requests};
 use pefleet::settings::Settings;
+use pefleet::store::is_alive;
 use pefleet::{commands, extension};
 use pefleet_kernel::{Answer, Goal, Queue, What};
 use serde_json::{Value, json};
@@ -1724,7 +1727,12 @@ fn the_calls_of_the_first_rounds() {
     ] {
         let stage = Stage::new();
         repository(&stage.dir.join("repo"));
-        let commands: &[&[&str]] = &[&["init"], &["add", "a", "Do it"], &["tick"], &["tick"]];
+        let commands: &[&[&str]] = &[
+            &["init"],
+            &["add", "a", "Do it", "--agent-args", "--verbose"],
+            &["tick"],
+            &["tick"],
+        ];
         let mut text = session(&stage, backend, commands);
         for log in logs {
             text += &format!("\n=== {log}\n{}\n", stage.calls(log).join("\n"));
@@ -1771,7 +1779,7 @@ impl Scene {
             "steps": [
                 {"name": "design", "prompt": "Think\n", "done_when": {"artifacts": ["{{state}}/{{id}}.md", "docs/x.md"]}},
                 {"name": "impl", "prompt_file": "all.md", "push": true},
-                {"name": "split", "prompt_file": "", "prompt": "Split", "any_branch": true},
+                {"name": "split", "prompt_file": "", "prompt": "Split {{id}}", "any_branch": true},
                 {"name": "review", "type": "gate", "watch": ["w"]},
                 {"name": "late", "prompt_file": "base.md"}
             ]
@@ -2544,6 +2552,11 @@ fn what_an_extension_says_is_read_like_this() {
         assert_eq!(found, (answer, message), "{text}");
     }
     assert!(!stage.dir.join("ran").exists(), "it lacks what it needs");
+    // It has ended, and what it has started in the background ends with it.
+    let (end, _) = extend(&stage, &goal, "sleep 60 & echo $! > child", &[]);
+    assert_eq!(end, Answer::Fine);
+    let child: i32 = read(&stage.dir.join("child")).trim().parse().unwrap();
+    assert!(within(Duration::from_secs(20), || !is_alive(child)));
     let (_, missing) = extend(&stage, &goal, "no-such-tool", &[]);
     let start = "it is broken (exit code 127) [extensions/team/mine, output in extension-logs/a.team.mine.err]: ";
     assert!(missing.starts_with(start), "{missing}");
