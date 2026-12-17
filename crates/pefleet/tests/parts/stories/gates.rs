@@ -66,7 +66,10 @@ fn every_gate_notifies_even_right_after_an_approval() {
         ]);
         let shown = |note: &str| {
             let calls = read(&s.stage.stub.join("calls.log"));
-            calls.matches(note).count()
+            let calls = calls
+                .lines()
+                .filter(|call| call.starts_with("notification show "));
+            calls.filter(|call| call.contains(note)).count()
         };
         s.add("a", &steps, "");
         s.run("tick");
@@ -432,15 +435,10 @@ fn a_verdict_counts_once_and_not_after_a_person() {
             "two copies move it once"
         );
         assert_eq!((s.verdicts("applied"), s.verdicts("ignored")), (1, 1));
-        let ignored = fs::read_dir(s.home().join("verdicts/ignored")).unwrap();
-        let reasons = ignored.flatten().map(|entry| entry.path());
-        let reasons: Vec<_> = reasons
-            .filter(|path| path.to_string_lossy().ends_with(".reason"))
-            .collect();
         assert!(
-            read(&reasons[0]).contains("stopped at another gate"),
+            reasons(s).contains("stopped at another gate"),
             "{}",
-            read(&reasons[0])
+            reasons(s)
         );
         s.verdict("third", &verdict);
         s.run("tick");
@@ -513,7 +511,9 @@ fn broken_verdicts_change_nothing_and_other_files_are_left_alone() {
         assert_eq!((s.verdicts("ignored"), s.verdicts("applied")), (13, 0));
         let dir = fs::read_dir(s.home().join("verdicts")).unwrap();
         let left = dir.flatten().map(|entry| entry.file_name());
-        let left: Vec<_> = left.filter(|name| name != "ignored").collect();
+        let left: Vec<_> = left
+            .filter(|name| name != "ignored" && name != "applied")
+            .collect();
         assert_eq!(left, [""; 0], "nothing is left there");
         s.run("check");
 
@@ -528,18 +528,30 @@ fn broken_verdicts_change_nothing_and_other_files_are_left_alone() {
     });
 }
 
+/// Why the verdicts in `ignored` were ignored
+fn reasons(s: &Scene) -> String {
+    let dir = fs::read_dir(s.home().join("verdicts/ignored"));
+    let files = dir
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    let reasons = files.filter(|path| path.to_string_lossy().ends_with(".reason"));
+    reasons.map(|path| read(&path)).collect()
+}
+
 // --- A gate that only a finished review opens --------------------------------------
 
-/// Where the branch of a goal is
-fn tip(s: &Scene, id: &str) -> String {
+/// The commit of the branch of a goal, such as `HEAD` or `HEAD~1`
+fn tip(s: &Scene, id: &str, commit: &str) -> String {
     let worktree = s.goal(id)["worktree"].as_str().unwrap().to_string();
-    run_git(worktree.as_ref(), &["rev-parse", "HEAD"])
+    run_git(worktree.as_ref(), &["rev-parse", commit])
         .trim()
         .into()
 }
 
 /// The gates of the stories above, with the setting: a rejection does not need a review, but an approval does, and a
-/// verdict of another program is one if it names the commit.
+/// verdict of another program is one if it names the commit where the branch is.
 #[test]
 fn with_the_setting_for_reviews_only_a_verdict_of_this_commit_opens_the_gate() {
     story(|s| {
@@ -559,7 +571,17 @@ fn with_the_setting_for_reviews_only_a_verdict_of_this_commit_opens_the_gate() {
         s.run("tick");
         assert_eq!(s.status("a"), "gate", "{}", s.log());
         assert_eq!(s.verdicts("ignored"), 1, "{}", s.log());
-        let verdict = s.verdict_for("a", "approve", json!({"commit": tip(s, "a")}));
+        assert!(
+            reasons(s).contains("needs a finished review"),
+            "{}",
+            reasons(s)
+        );
+        let verdict = s.verdict_for("a", "approve", json!({"commit": tip(s, "a", "HEAD~1")}));
+        s.verdict("old", &verdict.to_string());
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        assert!(reasons(s).contains("has changed since"), "{}", reasons(s));
+        let verdict = s.verdict_for("a", "approve", json!({"commit": tip(s, "a", "HEAD")}));
         s.verdict("v2", &verdict.to_string());
         s.run("tick");
         assert_eq!(s.step("a"), 2, "{}", s.log());

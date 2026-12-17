@@ -45,6 +45,7 @@ sending  gate    2/2 review  ?      -           waiting for review for 3h12m; wo
 queued   gate    2/2 review  -      -           waiting for review for 3h12m; an errand waits for limit,res:r
 cleaned  done    2/2 review  -      -           -
 again    gate    2/2 review  -      -           waiting for review for 3h12m (without its resources): look again (c/land): it has changed; try it
+taken    gate    2/2 review  -      -           waiting for review for 3h12m (without its resources: another goal had them)
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
@@ -55,6 +56,7 @@ $ pefleet gates
 {"goal":"sending","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":false,"needs_review":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true,"next_move":null,"conditions":null,"ask_person":false,"look":null}
 {"goal":"queued","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"quick_decision":false,"needs_review":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
 {"goal":"again","from":null,"gate":"review","since":SINCE,"note":"try it","hold":true,"quick_decision":false,"needs_review":false,"branch":"pefleet/again","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":{"check":"c/land","text":"it has changed"}}
+{"goal":"taken","from":null,"gate":"review","since":SINCE,"note":null,"hold":true,"quick_decision":false,"needs_review":false,"branch":"pefleet/taken","worktree":null,"commit":null,"errand":false,"next_move":null,"conditions":null,"ask_person":false,"look":null}
 $ pefleet check
 OK: DIR/home
 

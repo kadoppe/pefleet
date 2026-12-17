@@ -123,7 +123,8 @@ impl Scene {
         ));
     }
 
-    /// Two rounds, after which a goal that was added with [`Scene::add_gated`] is at its gate
+    /// Two rounds, after which a goal whose first step is work and whose second is a gate is at that gate, such as one that
+    /// was added with [`Scene::add_gated`]
     #[track_caller]
     fn to_gate(&self, id: &str) {
         self.run("tick");
@@ -264,7 +265,7 @@ impl Scene {
         });
     }
 
-    /// Put a verdict into the directory for them, under another name first, as a program has to.
+    /// Put a verdict into the directory for verdicts, under another name first, as a program has to.
     fn verdict(&self, name: &str, text: &str) {
         let dir = self.home().join("verdicts");
         fs::create_dir_all(&dir).unwrap();

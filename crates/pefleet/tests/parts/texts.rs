@@ -128,7 +128,8 @@ fn gates() -> Value {
             "again",
             json!({"hold": true, "note": "try it"}),
             json!({"released": true, "look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}})
-        )
+        ),
+        gate("taken", json!({"hold": true}), json!({"released": true}))
     ])
 }
 
