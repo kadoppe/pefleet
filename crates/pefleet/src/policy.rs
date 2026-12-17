@@ -6,7 +6,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
-use serde_json::Value;
+use pefleet_kernel::Time;
+use serde_json::json;
 
 use crate::settings::Settings;
 
@@ -31,7 +32,12 @@ pub fn read(settings: &Settings) -> Result<Option<Policy>, String> {
             text: String::from_utf8_lossy(&bytes).into_owned(),
             path,
         })),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        // A link that leads nowhere is there all the same.
+        Err(error)
+            if error.kind() == ErrorKind::NotFound && fs::symlink_metadata(&path).is_err() =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(format!(
             "cannot read the policy for new goals at {}: {error}",
             path.display()
@@ -44,9 +50,19 @@ pub fn log(settings: &Settings) -> PathBuf {
     settings.home.join(LOG)
 }
 
-/// Add the line of a goal with one write, so that those of two processes do not mix. A line that an earlier write left
-/// unfinished does not spoil this one, because it begins on a line of its own then.
-pub fn keep(settings: &Settings, line: &Value) -> Result<(), String> {
+/// Keep the reason of a goal: add its line with one write, so that those of two processes do not mix. A line that an
+/// earlier write left unfinished does not spoil this one, because it begins on a line of its own then. `command` is
+/// `add` or `adopt`, and `policy` says whether one was in force.
+pub fn keep(
+    settings: &Settings,
+    goal: &str,
+    reason: &str,
+    policy: bool,
+    command: &str,
+    at: Time,
+) -> Result<(), String> {
+    let line =
+        json!({"at": at, "goal": goal, "command": command, "policy": policy, "fits": reason});
     let path = log(settings);
     let add = || {
         let mut options = OpenOptions::new();

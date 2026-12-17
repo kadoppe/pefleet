@@ -75,7 +75,7 @@ pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importe
 
 - **pefleet does not judge the reason.** It only makes whoever adds a goal read the policy and say why the goal fits it. Whether that is true stays with you.
 - **The reason is kept.** The goal has it in the key `fits`, which [`state`](REPORTS.md#the-whole-queue-for-other-programs) and [`gates`](GATES.md#the-keys-of-gates) show, and `fits.jsonl` in the same directory keeps a line for each goal, also after the goal has left the queue. A reason is kept without the file too.
-- **The file is the switch.** An empty file counts, and one that cannot be read stops every `add` until it can. `pefleet check` says when a policy is in force.
+- **The file is the switch.** An empty file counts, and so does a link that leads nowhere. One that cannot be read stops every `add` and `adopt` until it can. `pefleet check` says when a policy is in force, and when it cannot be read.
 - **Keep it short.** It is printed whole at each refusal. Decisions that only the agent needs, and traps, stay in `orchestrator.md`.
 - **A project cannot bring one,** and workers never get it. Put no secrets in it, because it is shown to agents that add goals.
 

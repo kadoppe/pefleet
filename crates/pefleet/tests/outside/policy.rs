@@ -120,3 +120,22 @@ fn work_that_is_taken_over_needs_a_reason_too() {
         assert_eq!(kept(s), [line]);
     });
 }
+
+#[test]
+fn a_policy_that_cannot_be_read_stops_every_goal() {
+    play_on_one_terminal(|s| {
+        // As if it led to a disk that is not there now
+        std::os::unix::fs::symlink(s.dir().join("gone/policy.md"), s.home().join("policy.md"))
+            .unwrap();
+        let said = s.refused("add a A --fits 'it fits'");
+        assert!(
+            said.contains("cannot read the policy for new goals at "),
+            "{said}"
+        );
+        let said = s.run("check");
+        assert!(
+            said.contains("add and adopt refuse every goal until it can be read"),
+            "{said}"
+        );
+    });
+}

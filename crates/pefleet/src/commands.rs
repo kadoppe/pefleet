@@ -735,13 +735,14 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),
     })?;
+    // As soon as the goal is in the queue
+    if let Some(fit) = fits {
+        keep_fit(&engine.settings, &id, &fit, "add");
+    }
     let followed = engine.follow(added);
     // The goal is in the queue now, whatever came after that. Programs read the other output.
     if let Some(remark) = remark {
         complain(&remark);
-    }
-    if let Some(fit) = fits {
-        keep_fit(&engine.settings, &id, &fit, "add");
     }
     finish(engine, followed).map(drop)
 }
@@ -803,11 +804,16 @@ fn check(engine: &Engine) -> Done {
             notes.display()
         ));
     }
-    if let Ok(Some(policy)) = policy::read(&engine.settings) {
-        say(&format!(
+    match policy::read(&engine.settings) {
+        Ok(Some(policy)) => say(&format!(
             "Policy for new goals: {}. add and adopt need --fits",
             policy.path.display()
-        ));
+        )),
+        Ok(None) => {}
+        // The queue is fine, but no goal can be added until this is repaired.
+        Err(why) => say(&format!(
+            "{why}. add and adopt refuse every goal until it can be read"
+        )),
     }
     for line in files::own_beside_project(&engine.settings) {
         say(&line);

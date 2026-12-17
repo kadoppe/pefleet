@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::problems::unknown_keys;
 use pefleet_kernel::{Event, Kind, Queue, Refusal};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::chain::{Chain, Halt};
 use crate::drivers::delivery::SHORTEN;
@@ -98,8 +98,7 @@ pub fn need_fit(
 
 /// Keep the reason of a goal that is in the queue now. If that fails, the goal still has it, so this only says so.
 pub fn keep_fit(settings: &Settings, id: &str, fit: &Fit, command: &str) {
-    let line = json!({"at": now(), "goal": id, "command": command, "policy": fit.policy, "fits": fit.reason});
-    if let Err(why) = policy::keep(settings, &line) {
+    if let Err(why) = policy::keep(settings, id, &fit.reason, fit.policy, command, now()) {
         complain(&why);
     }
 }
