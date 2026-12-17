@@ -78,7 +78,8 @@ impl Scene {
         let all: Vec<_> = usual.into_iter().chain(set).collect();
         let mut settings = self.stage.settings_for_rounds(&all);
         settings.terminals = plain;
-        // The shipped checks in Rust start the program beside it, which `cargo build` makes.
+        // The shipped checks in Rust start the program beside it, which `cargo build` makes. A request then names
+        // pefleet by this path wherever `PATH` has another one or none, as for an installed pefleet.
         settings.executable = executable();
         // Otherwise `accept` and `tick` would take over Ctrl-C from the program of the tests.
         settings.stop = Some(&NEVER);

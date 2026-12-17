@@ -76,7 +76,7 @@ fn merge_main(s: &Scene, id: &str) {
     run_git(&s.worktree(id), &["merge", "-q", "--no-edit", "main"]);
 }
 
-/// The repository has the files that the goals have added, and those of nobody else.
+/// The checkout of the trunk has the files that these goals have added.
 #[track_caller]
 fn has_landed(s: &Scene, ids: &[&str]) {
     for id in ids {
@@ -87,13 +87,14 @@ fn has_landed(s: &Scene, ids: &[&str]) {
 #[test]
 fn approved_goals_land_one_after_the_other_and_one_that_is_done_at_the_gate_lands_nothing() {
     story(|s| {
-        s.set("PEFLEET_TIDY", "0");
         at_trunk_gate(s, &["a", "b", "c"]);
         let before = s.tip("main");
         s.run("done c");
         s.run("tick");
         assert_eq!(s.status("c"), "done");
         assert_eq!(s.tip("main"), before, "c lands nothing");
+        // From here on the branches stay, to compare them with main.
+        s.set("PEFLEET_TIDY", "0");
 
         s.run("approve a");
         s.run("approve b");
@@ -149,7 +150,9 @@ fn only_a_landing_goes_beyond_the_limit() {
         s.add("more", &one, "--cwd repo");
         s.behave("more", "working");
         s.run("approve a");
+        assert_eq!(s.status("a"), "waiting");
         assert_eq!(waits(s, "a"), "", "ready");
+        assert_eq!(s.status("more"), "pending");
         assert_eq!(waits(s, "more"), "slot");
 
         s.run("tick");
