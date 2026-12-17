@@ -31,6 +31,11 @@ impl Work<'_> {
                 "{id} is not waiting at a gate, so it needs no card now"
             )));
         }
+        if goal.paused_since().is_some() && !again {
+            return Err(Refusal::no(format!(
+                "{id} is paused, so its card is asked for only by its ID"
+            )));
+        }
         if self.config.max_errands == 0 {
             return Err(Refusal::no(NO_ERRANDS));
         }

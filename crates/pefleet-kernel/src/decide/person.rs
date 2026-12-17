@@ -567,11 +567,18 @@ impl Work<'_> {
             )));
         }
         // Resting for days with resources that other goals need is the waste that a pause is for.
-        let releases = goal.keeps_at_gate();
-        let given_up = match releases {
+        // An earlier pause at this stop may have given them up already, and they stay so.
+        let released_before = goal.released_by_pause();
+        let releases = goal.keeps_at_gate() || released_before;
+        let given_up = match goal.keeps_at_gate() {
             true => goal.needs_after_work(),
             false => Vec::new(),
         };
+        // What was asked for before the pause is not sent during it. Whoever wants it asks again by its ID.
+        let dropped: Vec<Reading> = [Reading::Card, Reading::Question]
+            .into_iter()
+            .filter(|&reading| goal.wished(reading).is_some() && goal.reading() != Some(reading))
+            .collect();
         let errand = goal.has_errand();
         let gate_since = goal.get("gate_since").clone();
         self.update(id, |g| {
@@ -584,6 +591,10 @@ impl Work<'_> {
             // An errand that waits for a resource is not sent later.
             g.del(&["errand_wait"]);
         });
+        for &reading in &dropped {
+            let why = "the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway";
+            self.reading_failed(id, reading, why);
+        }
         self.log(format!("PAUSE {id}: paused by a person at {gate}"));
         let mut reply = format!(
             "{id} is paused at {gate}. No watcher runs and no errand is sent until: pause {id} --off. Approve, reject and rm work as before"
@@ -593,9 +604,21 @@ impl Work<'_> {
         }
         if !given_up.is_empty() {
             let names = given_up.join(", ");
+            let when = if errand {
+                " when its errand has ended"
+            } else {
+                ""
+            };
             reply += &format!(
-                ". It gives up its resources {names}, so that other goals can have them. They are not taken back when the pause ends"
+                ". It gives up its resources {names}{when}, so that other goals can have them. They are not taken back when the pause ends"
             );
+        }
+        for reading in dropped {
+            let what = match reading {
+                Reading::Card => "card",
+                Reading::Question => "question",
+            };
+            reply += &format!(". The {what} that was asked for is not sent now");
         }
         self.reply(reply);
         Ok(())

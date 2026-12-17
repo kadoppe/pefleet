@@ -93,15 +93,9 @@ pub fn pause(places: &Places, entry: &Value, on: bool) -> Result<String, String>
         }),
     };
     let engine = Engine::new(Settings::clone(settings));
-    let mut settled =
-        engine
-            .settle(&event, &mut |_| Ok(()))
-            .map_err(|refused| match Halt::from(refused) {
-                Halt::Refused(refusal) => format!("{}. Nothing was changed.", refusal.text),
-                Halt::NoQueue(fault) => format!("The queue cannot be used: {}", fault.why),
-                Halt::Overtaken(why) | Halt::Crash(why) => why,
-                Halt::Stopped => "pefleet has to end.".into(),
-            })?;
+    let mut settled = engine
+        .settle(&event, &mut |_| Ok(()))
+        .map_err(|refused| halt_in_words(Halt::from(refused)))?;
     // The view has the terminal, so the reply is for its note and not for the standard output.
     let mut said = Vec::new();
     settled.effects.retain(|effect| match effect {
@@ -111,8 +105,21 @@ pub fn pause(places: &Places, entry: &Value, on: bool) -> Result<String, String>
         }
         _ => true,
     });
-    engine.follow(settled).map_err(|halt| format!("{halt:?}"))?;
-    Ok(said.join(". ") + ".")
+    let said = said.join(". ") + ".";
+    // The queue has the change already, so only the log or a notification may be missing.
+    engine
+        .follow(settled)
+        .map_err(|halt| format!("{said} But: {}", halt_in_words(halt)))?;
+    Ok(said)
+}
+
+fn halt_in_words(halt: Halt) -> String {
+    match halt {
+        Halt::Refused(refusal) => format!("{}. Nothing was changed.", refusal.text),
+        Halt::NoQueue(fault) => format!("The queue cannot be used: {}", fault.why),
+        Halt::Overtaken(why) | Halt::Crash(why) => why,
+        Halt::Stopped => "pefleet has to end.".into(),
+    }
 }
 
 /// Send a goal back because the person has just finished a review with comments. If something is against that, nothing is

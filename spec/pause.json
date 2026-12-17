@@ -396,6 +396,281 @@
     ]
   },
   {
+    "name": "pausing again at a gate with hold keeps what the first pause gave up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ],
+              "hold": true
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "released": true,
+          "paused": {
+            "at": 100,
+            "gate_since": 1000,
+            "ended_at": 200,
+            "released": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000,
+            "released": true
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before"
+      }
+    ]
+  },
+  {
+    "name": "a card that was asked for before the pause is not sent, and the person hears so",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "card_wish": {
+            "at": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000
+          },
+          "card_failed": {
+            "at": 10000,
+            "why": "the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway"
+          }
+        },
+        "unset": [
+          "card_wish"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "ERRAND a: failed: no card: the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway"
+      },
+      {
+        "notify": {
+          "title": "pefleet: no card for a",
+          "body": "the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway"
+        }
+      },
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before. The card that was asked for is not sent now"
+      }
+    ]
+  },
+  {
+    "name": "asking for the cards of all goals leaves out a paused one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "ask_card",
+      "goal": "a",
+      "again": false
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a is paused, so its card is asked for only by its ID"
+    }
+  },
+  {
+    "name": "asking for its card by its ID works",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "ask_card",
+      "goal": "a",
+      "again": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "card_wish": {
+            "at": 10000,
+            "again": true
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: a card was asked for"
+      }
+    ]
+  },
+  {
     "name": "a record of an earlier stop at the same gate is no pause",
     "now": 10000,
     "queue": {
