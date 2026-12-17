@@ -410,6 +410,30 @@ fn split_check_notices_what_the_goal_has_taken_back() {
     agrees(&goal);
 }
 
+/// What the segment has had before it took the same back does not count.
+#[test]
+fn split_check_after_both_have_taken_something_back() {
+    let goal = goal_in_three_segments();
+    for what in ["echo no > no.txt", "git rm -q no.txt"] {
+        change(&goal, "pefleet/a", what);
+        change(&goal, "pefleet/a-3", what);
+    }
+    change(&goal, "pefleet/a-3", "echo fix > fix.txt");
+    agrees(&goal);
+}
+
+/// Then the base of the first segment can have gone on, and the goal has not lost what is new there.
+#[test]
+fn split_check_without_a_start_after_a_merge_of_the_trunk() {
+    let mut goal = goal_in_three_segments();
+    goal.set.push(("PEFLEET_GOAL_BASE", String::new()));
+    goal.commit("repo", "other.txt");
+    change(&goal, "pefleet/a-1", "git merge -q --no-edit main");
+    change(&goal, "pefleet/a-2", "git merge -q --no-edit pefleet/a-1");
+    change(&goal, "pefleet/a-3", "git merge -q --no-edit pefleet/a-2");
+    agrees(&goal);
+}
+
 #[test]
 fn split_check_after_a_fix_and_a_merge_of_the_trunk() {
     let goal = goal_in_three_segments();
@@ -536,6 +560,9 @@ fn split_parts() {
     let expected = format!(
         "{{\"name\":\"one\",\"branch\":\"pefleet/a-1\",\"from\":\"{main}\",\"to\":\"{one}\"}}\n{{\"name\":\"two\",\"branch\":\"pefleet/a-2\",\"from\":\"{one}\",\"to\":\"{two}\"}}\n"
     );
+    assert_eq!(goal.run(PARTS).answers(0, "").out, expected);
+    // What has come to the base since is no change of a part.
+    goal.commit("repo", "later.txt");
     assert_eq!(goal.run(PARTS).answers(0, "").out, expected);
 
     // The first one is merged, and later its branch is gone.
