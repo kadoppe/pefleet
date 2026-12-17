@@ -37,7 +37,7 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 - It can give a [theme](CONCEPTS.md#themes-and-the-focus) to the goals that it adds, by what they are about and not by how important they are. It sets or changes the focus, or the theme of somebody else's goal, only when you ask for it.
 - `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
 - It reads the answer of the command, and tells you which goals have been passed or wait longer.
-- It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again` only if you have said so. It does not set the label that accepts an issue.
+- It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again`, and `--after-plan` after a goal that [only planned](ISSUES.md#after-a-goal-that-only-planned), only if you have said so. It does not set the label that accepts an issue.
 - It gives no answer in [`pefleet inbox`](#answering), and writes nothing into the directory of the cards or of the [verdicts](GATES.md#gate-verdicts-from-other-tools) itself. An answer of yours is only what `pefleet card --take` prints.
 - Workers do not change the queue, unless their goal says so.
 

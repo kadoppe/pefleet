@@ -203,10 +203,10 @@ impl Queue {
         about.entry("at").or_insert(now.into());
     }
 
-    /// Note that a goal from this issue only planned the work, as it leaves the queue. Nothing takes that back. Nothing is
-    /// noted if the record cannot be read, because then no goal can be made from an issue anyway, or if it does not have
-    /// the issue.
-    pub(crate) fn note_plan(&mut self, item: &str, goal: &str) {
+    /// Note whether a goal from this issue only planned the work, as it leaves the queue. A goal with the same ID may
+    /// have left before. Nothing is noted if the record cannot be read, because then no goal can be made from an issue
+    /// anyway, or if it does not have the issue.
+    pub(crate) fn note_plan(&mut self, item: &str, goal: &str, planned: bool) {
         if self.taken_record().is_err() {
             return;
         }
@@ -214,13 +214,15 @@ impl Queue {
         let Some(about) = taken.and_then(|taken| taken.get_mut(item)?.as_object_mut()) else {
             return;
         };
-        match about.get_mut("plans") {
-            Some(Value::Array(plans)) if plans.iter().any(|known| known == goal) => {}
-            Some(Value::Array(plans)) => plans.push(goal.into()),
-            _ => {
-                about.insert("plans".into(), vec![goal].into());
-            }
+        let mut plans: Vec<Value> = items(about.get("plans").unwrap_or(&Value::Null)).to_vec();
+        plans.retain(|known| known != goal);
+        if planned {
+            plans.push(goal.into());
         }
+        match plans.is_empty() {
+            true => about.shift_remove("plans"),
+            false => about.insert("plans".into(), plans.into()),
+        };
     }
 
     /// Change a goal. If several have the id, this changes all of them.

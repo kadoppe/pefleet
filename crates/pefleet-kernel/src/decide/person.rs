@@ -151,7 +151,12 @@ impl Work<'_> {
             )));
         }
         let rejected = self.queue.rejected_base_note(goal);
+        let last = goal.step_idx() + 1 >= goal.step_count();
         let now = self.now;
+        // The goal ends here, and the commit that it ends with tells whether it has built something.
+        if last && !commit.is_empty() {
+            self.update(id, |g| g.mark_passed(&gate, commit, now));
+        }
         self.queue.approve(id, self.config, now, by, &pass.record());
         self.update(id, |g| {
             g.mark_reached(commit, now);

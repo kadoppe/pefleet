@@ -40,25 +40,26 @@ impl Earlier {
     /// Why no second goal is made after one that only planned. It names no pipeline, because they differ between
     /// repositories.
     fn only_planned(&self) -> String {
-        let mut said = Vec::new();
-        if !self.ended.is_empty() {
-            said.push(format!("{} ended at its last gate", self.ended.join(", ")));
-        }
-        if !self.waiting.is_empty() {
-            said.push(format!(
-                "{} waits at its last gate",
-                self.waiting.join(", ")
-            ));
-        }
-        let approve = match self.waiting.is_empty() {
-            true => String::new(),
-            false => format!(
-                " Approve {} first if the plan is right.",
-                self.waiting.join(", ")
-            ),
+        let group = |ids: &[String], did: &str, does: &str| match ids {
+            [] => None,
+            [one] => Some(format!("{one} {did} at its last gate")),
+            more => Some(format!("{} {does} at their last gates", more.join(", "))),
+        };
+        let said = [
+            group(&self.ended, "ended", "ended"),
+            group(&self.waiting, "waits", "wait"),
+        ];
+        let said: Vec<String> = said.into_iter().flatten().collect();
+        let who = match self.ended.len() + self.waiting.len() {
+            1 => "it",
+            _ => "they",
+        };
+        let approving = match self.waiting.is_empty() {
+            true => "",
+            false => " Approving does not change that.",
         };
         format!(
-            "this issue was taken before, by {}. {} without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own.{approve} To add this goal all the same: --again --after-plan",
+            "this issue was taken before, by {}. {} without a commit, so {who} only planned the work.{approving} One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own. To add this goal all the same: --again --after-plan",
             self.words,
             said.join(", and ")
         )
@@ -298,13 +299,17 @@ impl Work<'_> {
         });
         let opened = opened.collect();
         self.queue.keep_opened(opened);
-        // That a goal only planned has to outlast it, because the next goal from its issue is made after it has gone.
+        // That a goal only planned has to outlast it, because the next goal from its issue is made after it has gone. One
+        // that only waited at its gate was given up. A goal that leaves otherwise ends an older note for its ID.
         let gone = self.queue.goals().iter().filter(|g| g.id() == id);
-        let planned = gone.filter(|goal| goal.only_planned());
-        let items = planned.filter_map(|goal| get(goal.get("from"), "item").as_str());
-        let items: Vec<String> = items.map(String::from).collect();
-        for item in items {
-            self.queue.note_plan(&item, id);
+        let notes = gone.filter_map(|goal| {
+            let item = get(goal.get("from"), "item").as_str()?;
+            let done = matches!(goal.status(), Status::Done { .. });
+            Some((item.to_string(), done && goal.only_planned()))
+        });
+        let notes: Vec<(String, bool)> = notes.collect();
+        for (item, planned) in notes {
+            self.queue.note_plan(&item, id, planned);
         }
         self.queue.goals.retain(|g| g.id() != id);
     }

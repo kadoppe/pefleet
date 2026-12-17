@@ -92,14 +92,14 @@ The note is the key `taken` in [`queue.json`](REFERENCE.md#queuejson). If somebo
 
 ## After a goal that only planned
 
-One feature is one goal, also across the design and the code: a gate after the design, and the work after a yes there. Two goals, one that ends after the design and another one with `--again` that builds it, are a detour. The second worker does not know what the first one learned, and you approve the same thing twice. So `add --from` refuses another goal from an issue if an earlier goal from it **only planned the work**: it reached its last step, a gate, and its branch had no commit of its own there, and it is done, waits at that gate, or has left the queue since.
+One feature is one goal, also across the design and the code: a gate after the design, and the work after a yes there. Two goals, one that ends after the design and another one with `--again` that builds it, are a detour. The second worker does not know what the first one learned, and you approve the same thing twice. So `add --from` refuses another goal from an issue if an earlier goal from it **only planned the work**: its last step is a gate, and its branch had no commit of its own there, neither when it arrived nor when the gate was approved. That holds while it waits at that gate, after the gate was approved, and after it has left the queue once it was approved. A goal that was set to `done` or removed without that approval may have been given up, and does not count.
 
 ```console
 $ pefleet add umlauts-impl "..." --from https://github.com/owner/repository/issues/67 --again
 pefleet: this issue was taken before, by umlauts (no longer in the queue). umlauts ended at its last gate without a commit, so it only planned the work. One goal can do both: ... To add this goal all the same: --again --after-plan
 ```
 
-**`--again --after-plan`** adds it all the same. pefleet tells this from commits and not from the names of steps, so it does not notice a design that was committed into the repository, nor a goal that ended before its last gate. Whether a goal that has left the queue only planned is noted in `queue.json` as it leaves, from this version on. A goal from an issue that is split into several goals on purpose has an issue of its own, and is not concerned.
+**`--again --after-plan`** adds it all the same. pefleet tells this from commits and not from the names of steps, so it does not notice a design that was committed into the repository, nor a goal that ended before its last gate. Whether a goal that has left the queue only planned is noted in `queue.json` as it leaves, from this version on, unless the record of taken issues cannot be read then. A goal from an issue that is split into several goals on purpose has an issue of its own, and is not concerned.
 
 ## What `issues` shows
 

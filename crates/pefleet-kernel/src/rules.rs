@@ -79,25 +79,40 @@ impl Goal {
         self.cur_step().is_some_and(|s| s.is_gate())
     }
 
-    /// Did the goal only plan the work? It has reached its last step, a gate, and its branch had no commit of its own
-    /// there, and it is done or waits at that gate. One goal with a gate after the design could have built it too. A
-    /// design that was committed, or a worker that merged its base, is not noticed, and a goal that ended before its last
-    /// gate does not count.
+    /// Did the goal only plan the work? Its last step is a gate, and its branch had no commit of its own there: when it
+    /// arrived, after an errand there, and when the gate was approved. It waits at that gate now, or it is done because
+    /// the gate was approved. One goal with a gate after the design could have built it too. A design that was
+    /// committed, or a worker that merged its base, is not noticed. A goal that ended in another way, with `done` or
+    /// before its last gate, does not count: a person may have given it up.
     pub fn only_planned(&self) -> bool {
         let steps = items(self.get("steps"));
         let Some(last) = steps.last().filter(|step| get(step, "type") == "gate") else {
             return false;
         };
-        let reached = get(get(self.get("reached"), &text(get(last, "name"))), "commit");
+        let name = get(last, "name");
         let base = self.get("base_commit");
-        let unchanged =
-            reached.as_str().is_some_and(|commit| !commit.is_empty()) && reached == base;
-        let there = match self.status() {
-            Status::Done { .. } => true,
-            Status::Gate { .. } => self.step_idx() + 1 == steps.len(),
-            _ => false,
+        let at_base = |commit: &Value| {
+            commit
+                .as_str()
+                .is_none_or(|c| c.is_empty() || commit == base)
         };
-        unchanged && there
+        let reached = get(get(self.get("reached"), &text(name)), "commit");
+        let arrived = reached.as_str().is_some_and(|commit| !commit.is_empty()) && reached == base;
+        match self.status() {
+            Status::Gate { .. } => arrived && self.step_idx() + 1 == steps.len(),
+            Status::Done { .. } => {
+                let approval = items(self.get("approvals")).last();
+                let approval = approval.filter(|approval| get(approval, "gate") == name);
+                approval.is_some_and(|approval| {
+                    let commits = [
+                        get(approval, "commit"),
+                        get(get(approval, "reviewed"), "commit"),
+                    ];
+                    arrived && commits.into_iter().all(at_base)
+                })
+            }
+            _ => false,
+        }
     }
 
     /// Positions of the work steps before `i`. These are the steps a rejection can go back to.
