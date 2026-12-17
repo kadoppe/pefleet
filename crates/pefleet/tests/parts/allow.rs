@@ -528,6 +528,7 @@ fn a_version_that_would_do_something_else_is_refused() {
             "pipelines/keys.json",
             r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}]"#,
         ),
+        ("pipelines/based.json", r#"{"base": "quick-pr"}"#),
     ]);
     refused(&[
         "settings.conf, line 1: a project cannot set PEFLEET_AGENT_ARGS",
@@ -538,6 +539,7 @@ fn a_version_that_would_do_something_else_is_refused() {
         "pipelines/c.json: it cannot be read as JSON",
         "pipelines/D.JSON: the name of a pipeline",
         "pipelines/keys.json: step one: unknown key \"chekcs\". Such a key is misspelled, or needs a newer pefleet",
+        "pipelines/based.json: only a pipeline of your own can have a base",
     ]);
 
     s.project(&[("rules/all.md", "x"), ("setup/x", "x")]);

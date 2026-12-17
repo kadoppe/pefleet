@@ -43,7 +43,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
-**Any other key is refused** by `add`, `adopt` and `change`, and by [`allow`](TEAM.md#sharing-with-a-team) in the pipelines of a project, because a check under a misspelled key would never run. So these files have no room for comments or keys of your own. Such a key can also be a sign that the pipeline was written for a newer pefleet. If a goal that is in the queue already has one, the key is ignored and the goal goes on, and `pefleet check` gives a hint.
+**Any other key is refused** by `add`, `adopt` and `change`, and by [`allow`](TEAM.md#sharing-with-a-team) in the pipelines of a project, because a check under a misspelled key would never run. So these files have no room for comments or keys of your own. Such a key can also be a sign that the pipeline was written for a newer pefleet. If a goal that is in the queue already has one, the key is ignored and the goal goes on, and `pefleet check` gives a hint. The same goes for the keys of a pipeline [on top of a shipped one](#on-top-of-a-shipped-pipeline).
 
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
@@ -169,7 +169,7 @@ The step `split` in `full-pr` divides the work into several pull requests if it 
 
 The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time, unless you give it [several places](CONCEPTS.md#several-places). To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
 
-Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough. Goals that are in the queue already keep their steps until you use [`change --pipeline`](OPERATING.md#other-steps).
+To change a pipeline, write only what differs into `$PEFLEET_HOME/pipelines/`, [on top of the shipped one](#on-top-of-a-shipped-pipeline), or copy it whole. Copy a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough. Goals that are in the queue already keep their steps until you use [`change --pipeline`](OPERATING.md#other-steps).
 
 | Check | Sends the worker back when | Settings |
 |---|---|---|
@@ -184,6 +184,59 @@ Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/pro
 `github/pr` and `github/screenshots` ask again later when GitHub cannot be reached or gives no answer. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
 
 The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
+
+### On top of a shipped pipeline
+
+To add a check to a shipped pipeline, you need not copy it. A file in `$PEFLEET_HOME/pipelines/` can name one as its `base` and say only what differs. Everything else comes from the pefleet that is installed, so the next release brings its new steps, watchers and repairs to this pipeline too. A copy keeps what it had.
+
+```json
+{
+  "base": "quick-pr",
+  "change": {
+    "impl": { "add_checks": ["deny"], "timeout_min": 240 },
+    "await-review": { "add_watch": ["my-watcher"] }
+  },
+  "insert": [
+    { "after": "impl", "step": { "name": "suite", "prompt_file": "suite.md", "resources": ["suite"],
+        "done_when": { "artifacts": ["{{state}}/suite.md"] }, "checks": ["suite/ran"] } }
+  ]
+}
+```
+
+Save it as `quick-pr.json`, and `--pipeline quick-pr` takes yours in place of the shipped one, as with a copy. Under another name, both are there.
+
+| Key | Meaning |
+|---|---|
+| `base` | The name of a pipeline that comes with pefleet. Not one of yours, and not one of the project |
+| `change` | For each step of the base that changes, by its name: what changes in it |
+| `insert` | Steps of your own, each as `{ "after": STEP, "step": { ... } }` with the whole step. `after` names a step of the base or one inserted before. Several after the same step keep their order |
+
+A change of a step can have these keys:
+
+| Key | Meaning |
+|---|---|
+| `add_checks`, `add_watch`, `add_watch_checks`, `add_approve_if`, `add_resources`, `add_artifacts` | Add to `checks`, `watch`, `watch_checks`, `approve_if`, `resources` or `done_when.artifacts` of the step, at the end. One that the step has already is left out, and `preview` says so |
+| `checks_before` | The name of a check of the step: the added checks come right before it. Checks run in their order, and the last one can change something, such as `trunk/land`, which lands the work. A check after it would come too late |
+| `prompt`, `prompt_file` | The request. One of them takes the place of the other |
+| Any other key of a step that is not a list, such as `timeout_min`, `push` or `note` | Its new value |
+
+**Nothing can be taken away.** A change cannot set a list, `name`, `type` or `done_when`, nor a value `null`. For that, copy the whole pipeline.
+
+**When the base is read.** The steps are put together when they are read, by `add`, `adopt`, [`change --pipeline`](OPERATING.md#other-steps) and `preview --pipeline`. A goal keeps the steps that it got. So a new release reaches the goals that are added after it, and those in the queue with `change --pipeline`. While a daemon runs, these commands use the shipped files of that daemon, so after an update, restart it first.
+
+**If it no longer fits.** If the base has changed so much that a difference has nothing to apply to, for example because a step is gone, the commands above refuse the pipeline, say what is missing, and change nothing. No goal gets half a pipeline. `doctor` says so too, without stopping the goals in the queue, which have their own steps.
+
+**To see it put together,** use `pefleet preview --pipeline quick-pr`. Before the request, it shows each step with where it comes from, and `doctor` shows the same:
+
+```text
+quick-pr is pipelines/quick-pr.json, yours, on top of pipelines/quick-pr.json of pefleet:
+  impl          pefleet's, with yours: checks + deny, timeout_min 240
+  suite         yours, after impl
+  pr            pefleet's
+  await-review  pefleet's, with yours: watch + my-watcher
+```
+
+Only your own pipelines can have a base. One of a [project](TEAM.md#sharing-with-a-team) has to list all of its steps, because everybody runs what was allowed, and a base would change with the pefleet of each person. A `--steps-file` has no base either. A pefleet older than this one refuses such a file with "steps must be an array".
 
 ### Fixes after a split
 

@@ -180,7 +180,8 @@ It waits for a person at 2/3 await-review
 - **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
 - **A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) goes with the step that it was for,** if no worker has it yet. The answer says so. The text is still in `queue.json`, under `instructions`.
 - If another goal waits for a step that would go, the change is refused. The answer says what to change first.
-- The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- The first line says which file was read, and for a pipeline [on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline) also its base. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- **This is how a new release reaches a goal in the queue** whose pipeline is on top of a shipped one: it got the steps of the old version when it was added.
 - A changed request in `prompts/` needs no command. It is read when the step begins.
 
 ## The daemon

@@ -1228,6 +1228,25 @@ it is decided whether the goal is done (that was the last step), stops (the next
 continues (the resources of the next step are free) or waits (they are not). If the lock were
 released in between, another goal could take a resource that had just been found free.
 
+### A pipeline on top of a shipped one
+
+A copy of a shipped pipeline does not get what later releases change in the original, and nobody is told. So a pipeline of
+the person's own can name a shipped one as its base and say only what differs: checks and other entries added to a step,
+settings of a step changed, and steps inserted after others. It is one file with one name, as before, so nothing has to say
+which of two files wins.
+
+The base is read when the steps are read, by `add` and the other commands that take a pipeline. A goal still gets a copy of
+the steps, so the steps of a goal under way never change under it. A release reaches new goals, and those in the queue
+through `change --pipeline`, as any other edit of a pipeline does.
+
+Nothing can be taken away. A difference that removes something would keep a release from adding it back, unseen. And if the
+base changes so much that a difference has nothing to apply to, the pipeline is refused as a whole, with what is missing,
+because half of it could leave out the check that somebody relies on. Added checks can name the check that they go before,
+because checks run in order and the last one may land the work.
+
+Only the person's own pipelines can have a base. A project's pipeline is allowed as it is, and with a base, what everybody
+runs would change with each person's pefleet.
+
 ### Resources per step
 
 Resources can be declared on a goal and on a step. Those on the goal are held for as long as the

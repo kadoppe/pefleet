@@ -11,7 +11,7 @@
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](TEAM.md#what-wins) of something of the project |
 | `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
-| `preview <id> [--step STEP]`, `preview --pipeline NAME [--step STEP]` | Show [the request that a worker would get](PIPELINES.md#what-a-worker-reads), and whose words each part is, for a goal or for one that would be added here with this pipeline. Without `--step`, it is about the current step, and at a gate about the next one for a worker. `TOKEN` stands for the word that is new in each request. It is the request with which a step begins: to a worker that has the step already, `continue` sends [less](PIPELINES.md#what-a-worker-reads). Changes nothing. The exit code is `1` if there is no such request, or if it could not be built |
+| `preview <id> [--step STEP]`, `preview --pipeline NAME [--step STEP]` | Show [the request that a worker would get](PIPELINES.md#what-a-worker-reads), and whose words each part is, for a goal or for one that would be added here with this pipeline. For a pipeline [on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline), it first shows where each step comes from. Without `--step`, it is about the current step, and at a gate about the next one for a worker. `TOKEN` stands for the word that is new in each request. It is the request with which a step begins: to a worker that has the step already, `continue` sends [less](PIPELINES.md#what-a-worker-reads). Changes nothing. The exit code is `1` if there is no such request, or if it could not be built |
 | `next` | Print the goals that could start or resume now, in this order and without starting them. It does not matter whether a slot is free |
 | `start` | Start [the daemon](OPERATING.md#the-daemon) in the background. It runs rounds until every goal is done and merged. See [When a goal waits for a person](OPERATING.md#when-a-goal-waits-for-a-person) |
 | `run` | The same in the foreground |
@@ -66,7 +66,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
 | `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
-| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal until you use [`change --pipeline`](OPERATING.md#other-steps) |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`, or one of yours [on top of a shipped pipeline](PIPELINES.md#on-top-of-a-shipped-pipeline). The steps are copied, so later edits do not affect the goal until you use [`change --pipeline`](OPERATING.md#other-steps) |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
@@ -118,7 +118,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 `doctor` changes nothing and starts no agent and no server. It ends with 1 if something would stop a goal, and with 0 otherwise.
 
-- What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
+- What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. A pipeline there that is [on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline) is shown with where each step comes from, or with why it does not fit its base any more. One that nothing here needs is never mentioned.
 - It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
 - It asks Claude Code whether you are logged in, with `claude auth status`, in each directory that goals start from. An API key, a token, an `apiKeyHelper` and another provider such as Bedrock count as a login. Whether the key is valid, nobody asks. Claude Code may renew its login on this occasion, and create its own configuration file if there is none.
 - It cannot tell about the login, and says so, if Claude Code is older than 2.1.325 or gives another answer. The same goes if Claude Code knows of no login, but a key may come from where `claude auth status` does not look: the `env` of a project's `.claude/settings.json`, or `--settings` in the arguments of the agent.
