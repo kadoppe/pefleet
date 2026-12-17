@@ -37,8 +37,8 @@ fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
     });
 }
 
-/// Goals that are done, each with a commit of its own that is merged
-pub fn merged(s: &mut Scene, ids: &[&str]) {
+/// Goals that are done, each with a commit of its own
+pub fn finished(s: &mut Scene, ids: &[&str]) {
     s.repository();
     s.set("PEFLEET_WATCH_SECS", "0");
     // A round stops cleaning up after this time. Here it has to get to the end also on a busy computer.
@@ -51,8 +51,31 @@ pub fn merged(s: &mut Scene, ids: &[&str]) {
     s.run("tick");
     for id in ids {
         assert_eq!(s.status(id), "done");
+    }
+}
+
+/// Goals that are done, each with a commit of its own that is merged
+pub fn merged(s: &mut Scene, ids: &[&str]) {
+    finished(s, ids);
+    for id in ids {
         s.git(&format!("merge -q --no-edit pefleet/{id}"));
     }
+}
+
+/// What `list` says about a goal
+#[track_caller]
+fn row(s: &Scene, id: &str) -> String {
+    let list = s.run("list");
+    let row = list.lines().find(|row| row.starts_with(&format!("{id} ")));
+    row.unwrap_or_else(|| panic!("no {id}: {list}")).into()
+}
+
+/// The lines of `tidy` about goals, without the log
+fn about_goals(said: &str) -> Vec<&str> {
+    let lines = said.lines();
+    lines
+        .filter(|line| ["a: ", "b: "].iter().any(|id| line.starts_with(id)))
+        .collect()
 }
 
 #[track_caller]
@@ -291,6 +314,145 @@ fn a_goal_that_a_person_resets_while_its_place_closes_keeps_its_worktree() {
         assert!(s.worktree("a").join("a.txt").exists());
         assert_eq!(s.status("a"), "pending");
         assert!(!s.log().contains("KEEP"));
+    });
+}
+
+/// The rounds leave goals alone with `PEFLEET_TIDY=0`, and a person cleans up with `tidy`.
+#[test]
+fn tidy_says_why_goals_stay_and_fails_if_it_has_to_keep_something() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_TIDY", "0");
+        finished(s, &["a", "b"]);
+        s.git("merge -q --ff-only pefleet/a");
+        s.run("tick");
+        assert!(!s.run("list").contains("not in main"));
+        is_whole(s, "a");
+        let said = s.refused("tidy a");
+        assert!(
+            said.contains("usage: tidy (for a single goal, use clean)"),
+            "{said}"
+        );
+        let said = s.run("tidy");
+        assert_eq!(about_goals(&said), ["b: not in main yet"], "{said}");
+        has_gone(s, "a");
+        is_whole(s, "b");
+
+        s.git("merge -q --no-edit pefleet/b");
+        write(&s.worktree("b").join("draft"), "x");
+        let said = s.refused("tidy");
+        let kept = format!(
+            "b: kept: uncommitted or untracked files in {}",
+            s.worktree("b").display()
+        );
+        assert_eq!(about_goals(&said), [kept.as_str()], "{said}");
+        fs::remove_file(s.worktree("b").join("draft")).unwrap();
+        let said = s.run("tidy");
+        assert!(about_goals(&said).is_empty(), "{said}");
+        has_gone(s, "b");
+        let said = s.run("rm b");
+        assert!(
+            said.contains("Deleted the notes of b, which had left the queue"),
+            "{said}"
+        );
+        assert!(!s.goal_dir("b").exists());
+    });
+}
+
+/// After git has removed the worktree, and before the queue says so
+#[test]
+fn a_goal_that_a_person_resets_while_its_worktree_goes_starts_again() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        s.before_git("worktree remove", 1, "\"$PEFLEET\" reset a");
+        s.behave("a", "working");
+        s.run("tick");
+        let reset =
+            "INFO a: its worktree was removed, but a person has changed the goal in the meantime";
+        assert!(s.log().contains(reset), "{}", s.log());
+        assert_eq!(s.status("a"), "pending");
+        assert!(s.has_branch("pefleet/a"));
+        assert_eq!(s.closed(), 1);
+
+        // Unlike the stand-in, a real terminal ends the worker with its place.
+        s.worker_exits("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert!(s.worktree("a").join("a.txt").exists());
+        assert!(!s.log().contains("TIDY"), "{}", s.log());
+    });
+}
+
+/// While git says what is merged, and the worktrees have gone already
+#[test]
+fn a_goal_that_comes_while_git_is_asked_keeps_the_branch_that_it_needs() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "c"]);
+        s.set("PEFLEET_TIDY", "0");
+        s.run("clean a c");
+        s.behave("b", "working");
+        s.behave("d", "working");
+        let add = "\"$PEFLEET\" add b B --after a >/dev/null 2>&1; \"$PEFLEET\" add d D --base pefleet/c >/dev/null 2>&1";
+        s.before_git("--merged", 1, add);
+        s.run("tidy");
+        assert!(s.status("b") == "pending" && s.status("d") == "pending");
+        for id in ["a", "c"] {
+            assert_eq!(s.status(id), "done", "{}", s.log());
+            assert!(s.has_branch(&format!("pefleet/{id}")));
+            assert!(!s.goal_dir(id).join("goal.json").exists());
+        }
+        s.run("check");
+        s.set("PEFLEET_TIDY", "1");
+        let a = row(s, "a");
+        assert!(a.contains("in main, needed by b"), "{a}");
+        let c = row(s, "c");
+        assert!(c.contains("its branch is used by d"), "{c}");
+
+        s.set("PEFLEET_TIDY", "0");
+        s.run("rm b");
+        s.run("rm d");
+        s.run("tidy");
+        has_gone(s, "a");
+        has_gone(s, "c");
+    });
+}
+
+/// The worker of b was free when the pass began.
+#[test]
+fn a_worker_that_gets_busy_while_another_worktree_goes_keeps_its_own() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        let agent = s.stage.stub.join("agents/pf-b");
+        s.before_git(
+            "worktree remove",
+            1,
+            &format!("echo 'working 50' > '{}'", agent.display()),
+        );
+        s.run("tick");
+        has_gone(s, "a");
+        is_whole(s, "b");
+        let b = row(s, "b");
+        assert!(b.contains("in main, its worker is working"), "{b}");
+        s.stage.agent("pf-b", "blocked 51");
+        let b = row(s, "b");
+        assert!(b.contains("in main, its worker is at a dialog"), "{b}");
+    });
+}
+
+/// A round stops cleaning up after `PEFLEET_TICK_SECS`, once it has done something.
+#[test]
+fn cleaning_up_that_takes_long_goes_on_in_the_next_round() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        s.set("PEFLEET_TICK_SECS", "0.001");
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        is_whole(s, "b");
+        let b = row(s, "b");
+        assert!(b.contains("in main, cleaned up in the next round"), "{b}");
+        s.set("PEFLEET_TICK_SECS", "1");
+        s.run("run");
+        has_gone(s, "a");
+        has_gone(s, "b");
     });
 }
 

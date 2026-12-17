@@ -13,7 +13,9 @@ mod checks;
 mod errands;
 mod gates;
 mod goals;
+mod landing;
 mod setup;
+mod tidy;
 mod worktrees;
 
 use std::collections::BTreeMap;
@@ -31,7 +33,7 @@ use pefleet::settings::Settings;
 use serde_json::Value;
 
 use crate::common::{
-    Session, Stage, now, read, repository, run_git, script, utc, within, words, write,
+    Session, Stage, executable, now, read, repository, run_git, script, utc, within, words, write,
 };
 use crate::plain::plain;
 
@@ -77,6 +79,9 @@ impl Scene {
         let all: Vec<_> = usual.into_iter().chain(set).collect();
         let mut settings = self.stage.settings_for_rounds(&all);
         settings.terminals = plain;
+        // The shipped checks in Rust start the program beside it, which `cargo build` makes. A request then names
+        // pefleet by this path wherever `PATH` has another one or none, as for an installed pefleet.
+        settings.executable = executable();
         // Otherwise `accept` and `tick` would take over Ctrl-C from the program of the tests.
         settings.stop = Some(&NEVER);
         settings
