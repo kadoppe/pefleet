@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pefleet_kernel::card_times::Record;
 use pefleet_kernel::compare::compare;
-use pefleet_kernel::event::Spot;
+use pefleet_kernel::event::{Again, Spot};
 use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
 use pefleet_kernel::past::Past;
@@ -42,7 +42,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again [--after-plan]]]";
 const APPROVE_USAGE: &str =
     "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
@@ -529,7 +529,7 @@ struct NewGoal {
     place: Option<Spot>,
     /// The address of the issue that it is made from
     from: Option<String>,
-    again: bool,
+    again: Again,
 }
 
 fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
@@ -549,7 +549,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
-    let (mut from, mut again) = (None, false);
+    let (mut from, mut again) = (None, Again::default());
     let mut options = Options::of(options, ADD_USAGE);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -594,7 +594,11 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
                 continue;
             }
             "--again" => {
-                again = options.flag(option)?;
+                again.again = options.flag(option)?;
+                continue;
+            }
+            "--after-plan" => {
+                again.after_plan = options.flag(option)?;
                 continue;
             }
             "--setup" => {
@@ -622,8 +626,13 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
         };
         *simple = options.value_of(option)?;
     }
-    if again && from.is_none() {
+    if again.again && from.is_none() {
         return told("--again is for another goal from an issue, so it needs --from");
+    }
+    if again.after_plan && !again.again {
+        return told(
+            "--after-plan is for another goal after one that only planned the work, so it needs --again",
+        );
     }
     let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(ADD_USAGE));
@@ -711,7 +720,13 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         .iter()
         .map(text)
         .collect();
-    let added = engine.settle(&Event::Add { goal, place, again }, &mut files_exist);
+    let event = Event::Add {
+        goal,
+        place,
+        again: again.again,
+        after_plan: again.after_plan,
+    };
+    let added = engine.settle(&event, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),

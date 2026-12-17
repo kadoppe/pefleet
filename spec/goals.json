@@ -86,6 +86,85 @@
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
+    "name": "no second goal from an issue whose goal only planned the work: it reached its last step, a gate, without a commit of its own",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (done). a ended at its last gate without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own. To add this goal all the same: --again --after-plan"}
+  },
+  {
+    "name": "the same without again says so too, and does not send the caller to again first",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (done). a ended at its last gate without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own. To add this goal all the same: --again --after-plan"}
+  },
+  {
+    "name": "a person can add it all the same",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true, "after_plan": true},
+    "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "do": [{"reply": "Added b, from https://x.invalid/1"}]
+  },
+  {
+    "name": "after a goal that has committed something at its last gate, again is enough",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c1"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "do": [{"reply": "Added b, from https://x.invalid/1"}]
+  },
+  {
+    "name": "a goal that waits at its last gate without a commit stops a second goal too, and can be approved first",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 6, "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (gate). a waits at its last gate without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own. Approve a first if the plan is right. To add this goal all the same: --again --after-plan"}
+  },
+  {
+    "name": "a goal at a gate that work comes after has not only planned",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 6, "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "2"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "do": [{"reply": "Added b, from https://x.invalid/1"}]
+  },
+  {
+    "name": "that a goal only planned is noted when it leaves the queue, because the next goal from its issue comes after that",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "plans": ["a"], "at": 5}}},
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "nothing is noted for a goal that has committed something",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c1"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "a goal that only planned stops a second goal also after it has left the queue",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "plans": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (no longer in the queue). a ended at its last gate without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own. To add this goal all the same: --again --after-plan"}
+  },
+  {
+    "name": "the note still counts if another goal, not from the issue, has got the ID since",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "plans": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (no longer in the queue). a ended at its last gate without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own. To add this goal all the same: --again --after-plan"}
+  },
+  {
     "name": "the goal that has taken the issue was removed, and the new one gets its ID",
     "now": 10000,
     "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},

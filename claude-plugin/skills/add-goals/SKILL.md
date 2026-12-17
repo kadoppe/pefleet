@@ -61,6 +61,8 @@ A good issue has the problem with evidence at the top and, below headings of the
 
 One goal is one result that a person can look at and accept or refuse by itself. Split by result, not by layer or by file. If one half cannot be judged without the other, it is one goal.
 
+**One feature is one goal, also across the design and the code.** Do not make one goal that ends after the design and another one that builds it: the second worker does not know what the first one learned, and the person approves the same thing twice. A gate after the design within the goal lets the person decide before any code is written.
+
 | Between two goals | Use |
 |---|---|
 | Nothing | Nothing. They run at the same time |
@@ -87,7 +89,7 @@ Look in `STATE/pipelines` first. What the person has put there was made for this
 - **How does it begin?** With a design, if there are several good ways or a mistake is hard to take back. Otherwise with the implementation.
 - **Where does it end?** In a pull request or on the local branch. Take what this repository does.
 
-A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it, or write steps of your own. If `pefleet help` lists `--nothing-open`, the pipelines that begin with `full-` stop before the code only if the worker has a question, and nobody sees the design otherwise. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
+A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it within the same pipeline, or write steps of your own. **Take a pipeline that ends after the design only if the design is to be split into several goals,** each with an issue of its own. If `pefleet help` lists `--nothing-open`, the pipelines that begin with `full-` stop before the code only if the worker has a question, and nobody sees the design otherwise. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
 
 **For reviewing a pull request of somebody else,** there is a pipeline to copy, in "Reviewing a pull request of somebody else" in the documentation, if their version has that. It is only for people whom the person trusts.
 
@@ -152,7 +154,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
    pefleet add ID "$(cat FILE)" --pipeline NAME
    ```
 
-   If a goal is about an issue, and `pefleet help` knows `--from`, use `pefleet add ID --from URL` with the rest. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs `PEFLEET_TRACKER`: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `pefleet add --again`, and the label that accepts an issue, only if the person says so. `pefleet issues` shows what is accepted or taken.
+   If a goal is about an issue, and `pefleet help` knows `--from`, use `pefleet add ID --from URL` with the rest. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs `PEFLEET_TRACKER`: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `pefleet add --again`, and the label that accepts an issue, only if the person says so. If `pefleet help` lists `--after-plan`, pefleet refuses another goal from an issue whose earlier goal only planned the work. Then do not add a second goal: tell the person, and next time make one goal with a gate after the design. Use `--again --after-plan` only if the person says so after that. `pefleet issues` shows what is accepted or taken.
 
    `add` can also say that the issue lacks something. Then the goal is in the queue. If the brief does not say it either, find it out as above, and give the goal a better brief before it starts. `change` does that, if `pefleet help` says so. If a check of the project refuses the issue, tell the person what it says, and do not switch the check off.
 

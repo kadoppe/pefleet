@@ -2,8 +2,8 @@
 
 use super::{Done, Work, stale};
 use crate::effect::{Effect, Refusal};
-use crate::event::{AdoptedAgent, Asked, Spot};
-use crate::issues::Taken;
+use crate::event::{AdoptedAgent, Again, Asked, Spot};
+use crate::issues::TakenBy;
 use crate::json::{Map, get, text};
 use crate::problems::branch_clashes;
 use crate::queue::{Goal, Stamp};
@@ -26,6 +26,45 @@ pub(super) struct Adoption<'a> {
     pub uses_branch: Option<&'a str>,
 }
 
+/// Goals that were made from the issue of a new goal before
+struct Earlier {
+    /// All of them, for a person
+    words: String,
+    /// Those that only planned the work and are done or gone
+    ended: Vec<String>,
+    /// Those that only planned the work so far and wait at their last gate
+    waiting: Vec<String>,
+}
+
+impl Earlier {
+    /// Why no second goal is made after one that only planned. It names no pipeline, because they differ between
+    /// repositories.
+    fn only_planned(&self) -> String {
+        let mut said = Vec::new();
+        if !self.ended.is_empty() {
+            said.push(format!("{} ended at its last gate", self.ended.join(", ")));
+        }
+        if !self.waiting.is_empty() {
+            said.push(format!(
+                "{} waits at its last gate",
+                self.waiting.join(", ")
+            ));
+        }
+        let approve = match self.waiting.is_empty() {
+            true => String::new(),
+            false => format!(
+                " Approve {} first if the plan is right.",
+                self.waiting.join(", ")
+            ),
+        };
+        format!(
+            "this issue was taken before, by {}. {} without a commit, so it only planned the work. One goal can do both: a gate after the design, and the work after a yes there, as in a pipeline that goes on after that gate. Add that next time, and a pipeline that ends after the design only when the design is split into goals with issues of their own.{approve} To add this goal all the same: --again --after-plan",
+            self.words,
+            said.join(", and ")
+        )
+    }
+}
+
 impl Work<'_> {
     fn put_in(&mut self, goal: &Map) -> Result<String, Refusal> {
         let id = goal.get("id").and_then(Value::as_str);
@@ -34,7 +73,7 @@ impl Work<'_> {
         Ok(id.to_string())
     }
 
-    pub fn add(&mut self, goal: &Map, place: Option<&Spot>, again: bool) -> Done {
+    pub fn add(&mut self, goal: &Map, place: Option<&Spot>, again: Again) -> Done {
         // Before the goal is there, because an earlier one from the same issue can have had its ID
         let earlier = self.earlier_from(goal);
         let id = self.put_in(goal)?;
@@ -59,14 +98,23 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Which goals were made from the issue of this one before, for a person. `None` if there are none.
-    fn earlier_from(&self, goal: &Map) -> Result<Option<String>, String> {
+    /// Which goals were made from the issue of this one before. `None` if there are none.
+    fn earlier_from(&self, goal: &Map) -> Result<Option<Earlier>, String> {
         let Some(from) = goal.get("from").filter(|from| !from.is_null()) else {
             return Ok(None);
         };
         let taken = self.queue.taken()?;
         let mut taken = taken.iter().filter(|taken| get(from, "item") == taken.item);
-        Ok(taken.next().map(Taken::in_words))
+        Ok(taken.next().map(|taken| {
+            let planned = taken.goals.iter().filter(|by| by.planned);
+            let (waiting, ended) = planned.partition(|by| by.status.as_deref() == Some("gate"));
+            let ids = |list: Vec<&TakenBy>| list.iter().map(|by| by.goal.to_string()).collect();
+            Earlier {
+                words: taken.in_words(),
+                ended: ids(ended),
+                waiting: ids(waiting),
+            }
+        }))
     }
 
     /// The goal and the note that its issue was taken get into the queue together, so a crash leaves both or neither.
@@ -74,8 +122,8 @@ impl Work<'_> {
     fn take_issue(
         &mut self,
         id: &str,
-        earlier: Result<Option<String>, String>,
-        again: bool,
+        earlier: Result<Option<Earlier>, String>,
+        again: Again,
     ) -> Result<Option<String>, Refusal> {
         let from = self.goal(id).get("from");
         if from.is_null() {
@@ -85,10 +133,16 @@ impl Work<'_> {
         let (Some(item), Some(url)) = (of("item"), of("url")) else {
             return Err(Refusal::no(format!("{id}: from needs an item and a url")));
         };
-        if let Some(by) = earlier.map_err(Refusal::no)?.filter(|_| !again) {
-            return Err(Refusal::no(format!(
-                "this issue was taken before, by {by}. For another goal from it: --again"
-            )));
+        if let Some(earlier) = earlier.map_err(Refusal::no)? {
+            if !again.after_plan && !(earlier.ended.is_empty() && earlier.waiting.is_empty()) {
+                return Err(Refusal::no(earlier.only_planned()));
+            }
+            if !again.again {
+                let by = earlier.words;
+                return Err(Refusal::no(format!(
+                    "this issue was taken before, by {by}. For another goal from it: --again"
+                )));
+            }
         }
         let (item, url) = (item.to_string(), url.to_string());
         self.queue.take(&item, &url, id, self.now);
@@ -244,6 +298,14 @@ impl Work<'_> {
         });
         let opened = opened.collect();
         self.queue.keep_opened(opened);
+        // That a goal only planned has to outlast it, because the next goal from its issue is made after it has gone.
+        let gone = self.queue.goals().iter().filter(|g| g.id() == id);
+        let planned = gone.filter(|goal| goal.only_planned());
+        let items = planned.filter_map(|goal| get(goal.get("from"), "item").as_str());
+        let items: Vec<String> = items.map(String::from).collect();
+        for item in items {
+            self.queue.note_plan(&item, id);
+        }
         self.queue.goals.retain(|g| g.id() != id);
     }
 

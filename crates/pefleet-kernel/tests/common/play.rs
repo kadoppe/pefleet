@@ -1013,8 +1013,13 @@ impl Player {
         }
         let goal = goal.as_object().unwrap().clone();
         let place = self.rng.chance(50).then(|| self.spot()).flatten();
-        let again = self.rng.chance(50);
-        Event::Add { goal, place, again }
+        let (again, after_plan) = (self.rng.chance(50), self.rng.chance(25));
+        Event::Add {
+            goal,
+            place,
+            again,
+            after_plan,
+        }
     }
 
     /// A place in the queue, possibly a senseless one

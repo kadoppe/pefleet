@@ -2213,6 +2213,16 @@ goal is added, and `add` says that nobody has looked.
 **Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
 answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
 
+**One feature is one goal.** An agent that adds goals can end one goal after the design, and build it in a second one from
+the same issue. The second worker starts without what the first one learned, and the person approves the same thing
+twice, although a gate after the design does both in one goal. So `add` refuses that second goal, and says how it is
+done in one. Whether a goal only planned follows from its commits: it reached its last gate with the commit it started
+from. The names of steps would differ between projects, and a key in steps that says whether one may change the
+repository would be an extension point for a single case. The fact has to outlast the goal, because such a goal has
+nothing to merge and is cleaned up soon, before the next goal from its issue is added. So the kernel notes it in the
+record of taken issues when the goal leaves the queue, as it keeps the gates that opened unseen. A person can still add
+the second goal: a design may have turned out to be a plan for other work.
+
 ### Taking over work in progress
 
 Work that was started by hand, or with another orchestrator, can join the queue at a later step. The

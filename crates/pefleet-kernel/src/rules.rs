@@ -79,6 +79,27 @@ impl Goal {
         self.cur_step().is_some_and(|s| s.is_gate())
     }
 
+    /// Did the goal only plan the work? It has reached its last step, a gate, and its branch had no commit of its own
+    /// there, and it is done or waits at that gate. One goal with a gate after the design could have built it too. A
+    /// design that was committed, or a worker that merged its base, is not noticed, and a goal that ended before its last
+    /// gate does not count.
+    pub fn only_planned(&self) -> bool {
+        let steps = items(self.get("steps"));
+        let Some(last) = steps.last().filter(|step| get(step, "type") == "gate") else {
+            return false;
+        };
+        let reached = get(get(self.get("reached"), &text(get(last, "name"))), "commit");
+        let base = self.get("base_commit");
+        let unchanged =
+            reached.as_str().is_some_and(|commit| !commit.is_empty()) && reached == base;
+        let there = match self.status() {
+            Status::Done { .. } => true,
+            Status::Gate { .. } => self.step_idx() + 1 == steps.len(),
+            _ => false,
+        };
+        unchanged && there
+    }
+
     /// Positions of the work steps before `i`. These are the steps a rejection can go back to.
     pub fn agent_idxs_before(&self, i: usize) -> Vec<usize> {
         let work = |i: &usize| self.step(*i).is_none_or(|s| s.is_work());

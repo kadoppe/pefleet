@@ -21,6 +21,8 @@ Usage: pefleet <command> [arguments]
                                                  or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
                                                  Says what the issue lacks, see PEFLEET_ISSUE_CHECK
                              --again             another goal from an issue that was taken before
+                             --after-plan        with --again, also if an earlier goal from it only planned the work:
+                                                 it reached its last step, a gate, without a commit
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
