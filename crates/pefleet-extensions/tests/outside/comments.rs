@@ -1635,3 +1635,94 @@ fn comments_understands_what_the_scripts_have_kept() {
     talk.comments().answers(0, "");
     talk.changed("react");
 }
+
+/// github/answers prints what github/proposal says, as it printed what the script of the helper said.
+#[test]
+fn answers_says_what_keeps_it_from_asking() {
+    let mut talk = Talk::commented();
+    talk.threads(&[thread("T1", &[says_on("C1", "alice", "a")])]);
+    let key = talk.comments().key().to_string();
+    talk.errand(&key);
+    talk.entries("pr-proposals.json", &[proposal_for("T1", as_it_is)]);
+    let name = format!("pr12-{}", &talk.hash("a\nT1")[..8]);
+    fs::create_dir_all(talk.home("proposals")).unwrap();
+    let lock = talk.home(&format!("proposals/{name}.json.lock"));
+    std::os::unix::fs::symlink(std::process::id().to_string(), &lock).unwrap();
+    let said = talk.answers().answers(0, "");
+    assert_eq!(
+        said.out,
+        format!("somebody else is busy with the card {name}\n")
+    );
+}
+
+/// A file that nobody can read hides no other comment from the worker.
+#[test]
+fn comments_sends_errands_beside_a_broken_file() {
+    let talk = Talk::commented();
+    talk.threads(&[thread("T1", &[says_on("C1", "alice", "a")])]);
+    fs::create_dir_all(talk.home("proposals")).unwrap();
+    fs::write(talk.home("proposals/pr12-broken.json"), "{").unwrap();
+    let said = talk.comments();
+    assert_eq!(said.code, Some(10), "{}", said.out);
+    assert!(said.key().starts_with("comments-propose:"), "{}", said.out);
+    assert!(
+        said.err
+            .contains("pr12-broken.json is not what github/answers writes"),
+        "{}",
+        said.err
+    );
+}
+
+/// Somebody has resolved the thread and written in it while the person answered the card. Nothing comes of that answer.
+#[test]
+fn comments_closes_a_card_about_a_thread_that_was_dealt_with() {
+    let talk = Talk::proposed(as_it_is);
+    talk.answer("1", None, 0);
+    talk.talk(|talk| {
+        talk["threads"][0]["isResolved"] = json!(true);
+        let comments = talk["threads"][0]["comments"].as_array_mut().unwrap();
+        comments.push(says_on("C2", "alice", "Done myself."));
+    });
+    talk.comments();
+    talk.changed("");
+    let card = talk.on_card(None);
+    assert_eq!(card["closed"], true);
+    assert!(
+        card["say"]
+            .as_str()
+            .unwrap()
+            .contains("You or somebody else dealt with this on GitHub."),
+        "{card}"
+    );
+    assert_eq!(talk.kept(None)["done"]["how"], "settled");
+}
+
+/// pefleet would cut the end off a longer request without a word.
+#[test]
+fn comments_sends_no_request_that_pefleet_would_cut() {
+    let mut talk = Talk::commented();
+    talk.threads(&[thread("T1", &[says_on("C1", "alice", "a")])]);
+    let language = "x".repeat(3900);
+    talk.set("PEFLEET_CARD_LANGUAGE", Some(&language));
+    let said = talk.comments();
+    assert_eq!(said.code, Some(1), "{}", said.out);
+    assert!(said.err.contains("the request is too long"), "{}", said.err);
+}
+
+/// The file of a card that is over goes after 90 days. The script read it after that in the same look, and failed.
+#[test]
+fn comments_forgets_a_card_after_90_days() {
+    let talk = Talk::proposed(as_it_is);
+    talk.answer("3", None, 0);
+    talk.comments().answers(0, "");
+    let kept = talk.kept_file(None);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(91 * 86_400);
+    fs::File::options()
+        .write(true)
+        .open(&kept)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    talk.comments().answers(0, "");
+    assert!(!kept.exists(), "the file is still there");
+}

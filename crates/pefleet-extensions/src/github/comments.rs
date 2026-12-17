@@ -334,9 +334,12 @@ impl<'a> Look<'a> {
             };
             if about == "over" || about == "other" {
                 // The goal of an old file may be gone, so every goal cleans up.
-                if is_old(&file) && matches!(self.state(&name).as_deref(), Some("closed" | "none"))
+                if is_old(&file)
+                    && matches!(self.state(&name).as_deref(), Some("closed" | "none"))
+                    && fs::remove_file(&file).is_ok()
                 {
-                    let _ = fs::remove_file(&file);
+                    // What is gone tells nothing about the threads any more.
+                    continue;
                 }
                 if about == "over" {
                     self.files.push(file);
@@ -494,7 +497,7 @@ impl<'a> Look<'a> {
                 for kept in fs::read(file)
                     .ok()
                     .and_then(|read| documents(&read))
-                    .ok_or_else(|| End::Broken(String::new()))?
+                    .ok_or_else(|| cannot_read(file))?
                 {
                     cards.push(
                         decided_card(&kept).ok_or_else(|| {
@@ -536,20 +539,22 @@ impl<'a> Look<'a> {
                 fs::read(file)
                     .ok()
                     .and_then(|read| documents(&read))
-                    .ok_or_else(|| End::Broken(String::new()))?,
+                    .ok_or_else(|| cannot_read(file))?,
             );
         }
         let known = all
             .iter()
             .map(known_of)
             .collect::<Option<Vec<Value>>>()
-            .ok_or_else(|| End::Broken(String::new()))?;
+            .ok_or_else(|| End::Broken("a file in proposals/ has no thread".into()))?;
         let mut new = Vec::new();
         for pr in &self.live {
-            let number = jq::at(pr, "number").ok_or_else(|| End::Broken(String::new()))?;
-            for thread in
-                jq::each(get(pr, &["threads"])).ok_or_else(|| End::Broken(String::new()))?
-            {
+            let number = jq::at(pr, "number").ok_or_else(|| {
+                End::Broken("github/open-comments has said something that does not fit".into())
+            })?;
+            for thread in jq::each(get(pr, &["threads"])).ok_or_else(|| {
+                End::Broken("github/open-comments has said something that does not fit".into())
+            })? {
                 if !is_true(get(thread, &["open"])) {
                     continue;
                 }
@@ -560,7 +565,9 @@ impl<'a> Look<'a> {
                     None => true,
                     Some(last) => {
                         let newer = jq::without(get(thread, &["version"]), &last["version"])
-                            .ok_or_else(|| End::Broken(String::new()))?;
+                            .ok_or_else(|| {
+                                End::Broken("a file in proposals/ has no version".into())
+                            })?;
                         let how = &last["how"];
                         !newer.is_empty()
                             || jq::is_in(
@@ -588,7 +595,11 @@ impl<'a> Look<'a> {
                 };
                 let mut thread = thread
                     .as_object()
-                    .ok_or_else(|| End::Broken(String::new()))?
+                    .ok_or_else(|| {
+                        End::Broken(
+                            "github/open-comments has said something that does not fit".into(),
+                        )
+                    })?
                     .clone();
                 thread.insert("pr".into(), number.clone());
                 thread.insert("again".into(), again);
@@ -705,7 +716,8 @@ impl<'a> Look<'a> {
                     &self.world.card_language(),
                 );
                 // A heading or a quote in a comment must not look like one of this file.
-                let texts = texts(&new, &all).ok_or_else(|| End::Broken(String::new()))?;
+                let texts = texts(&new, &all)
+                    .ok_or_else(|| End::Broken("cannot write pr-comments.md".into()))?;
                 wanted.push(Wanted::Propose);
                 errand_propose = Some((key, text, ids, texts));
             }
@@ -877,6 +889,10 @@ fn documents(text: &[u8]) -> Option<Vec<Value>> {
     let text = String::from_utf8_lossy(text);
     let all = serde_json::Deserializer::from_str(&text).into_iter::<Value>();
     all.collect::<Result<Vec<_>, _>>().ok()
+}
+
+fn cannot_read(file: &Path) -> End {
+    End::Broken(format!("cannot read {}", file.display()))
 }
 
 /// Write a file for the worker, all of it or nothing
