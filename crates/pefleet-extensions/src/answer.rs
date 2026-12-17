@@ -9,6 +9,9 @@ pub enum Answer {
     Says(Vec<u8>),
     /// 10: the worker has something to fix, and this is the request
     Fix(String),
+    /// 0, and this is what it has found out about a part of what it was asked. The text says why the rest is left out, for
+    /// the standard error. A follower answers so.
+    Partly(Vec<u8>, String),
 }
 
 /// It ends before it knows. With `?`, this goes from wherever it happens up to `main.rs`.
@@ -18,6 +21,8 @@ pub enum End {
     Person(Vec<u8>),
     /// 30: ask again later
     Later(String),
+    /// 30 too, with nothing on the standard output, and the reason on the standard error. A follower ends so.
+    Unanswered(String),
     /// 1: the extension cannot work, and this is for whoever repairs it. It is never a yes.
     Broken(String),
 }

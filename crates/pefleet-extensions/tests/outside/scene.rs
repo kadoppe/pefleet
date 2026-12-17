@@ -272,6 +272,11 @@ impl Goal {
         self.git_in("a", &["reset", "-q", "--hard", "main"]);
     }
 
+    /// A file or directory of the test, which nobody else uses
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
     /// The main checkout, with `main`
     pub fn repo(&self) -> PathBuf {
         self.dir.join("repo")
@@ -357,8 +362,7 @@ impl Goal {
     /// Change what GitHub says about a pull request.
     pub fn change_pull(&self, number: u32, key: &str, value: Value) {
         let mut pulls = self.pulls();
-        let url = format!("https://github.invalid/pull/{number}");
-        let pull = pulls.iter_mut().find(|pull| pull["url"] == *url);
+        let pull = pulls.iter_mut().find(|pull| is_number(pull, number));
         pull.unwrap()[key] = value;
         self.set_pulls(&pulls);
     }
@@ -375,8 +379,10 @@ impl Goal {
 
     /// How a pull request is on GitHub now
     pub fn on_github(&self, number: u32) -> Value {
-        let url = format!("https://github.invalid/pull/{number}");
-        let pull = self.pulls().into_iter().find(|pull| pull["url"] == *url);
+        let pull = self
+            .pulls()
+            .into_iter()
+            .find(|pull| is_number(pull, number));
         pull.unwrap()
     }
 
@@ -397,7 +403,16 @@ impl Goal {
     /// The same, with something to read. If there is an example in shell that does the same, it has to give the same answer.
     #[track_caller]
     pub fn run_with(&self, extension: &str, input: &[u8]) -> Said {
-        let run = |dir: &str| Said::with_input(&mut self.command(dir, extension), input);
+        self.run_with_args(extension, &[], input)
+    }
+
+    /// The same, with arguments
+    #[track_caller]
+    pub fn run_with_args(&self, extension: &str, args: &[&str], input: &[u8]) -> Said {
+        let run = |dir: &str| {
+            let mut command = self.command(dir, extension);
+            Said::with_input(command.args(args), input)
+        };
         let said = run("extensions");
         let example = "examples/extensions";
         if root().join(example).join(extension).exists() {
@@ -413,8 +428,13 @@ impl Goal {
 
     fn command(&self, dir: &str, extension: &str) -> Command {
         let mut command = command(root().join(dir).join(extension));
+        // Unless a test has removed the worktree
+        let mut here = self.worktree();
+        if !here.exists() {
+            here = self.repo();
+        }
         command
-            .current_dir(self.worktree())
+            .current_dir(here)
             .env("STUB", self.dir.join("stub"))
             .env("PEFLEET_GH", root().join("tests/fake-gh"))
             .env("PEFLEET_GITHUB_RETRY_SECS", "0")
@@ -428,11 +448,19 @@ impl Goal {
             .env("PEFLEET_GOAL_BASE", &self.base)
             .env("PEFLEET_GOAL_TARGET", "main")
             .env("PEFLEET_GOAL_TRANSCRIPT", "")
-            .env("PEFLEET_STEP_COMMIT", self.tip("pefleet/a"))
+            .env("PEFLEET_STEP_COMMIT", self.step_commit())
             .env("PEFLEET_STEP_STARTED_AT", "0")
             .env("PEFLEET_ERRAND_KEY", "")
             .envs(self.set.iter().cloned());
         command
+    }
+
+    /// The commit of the branch of the goal, or nothing if a test has taken that away
+    fn step_commit(&self) -> String {
+        let mut git = command("git");
+        git.args(["rev-parse", "-q", "--verify", "pefleet/a"])
+            .current_dir(self.repo());
+        Said::of(&mut git).out.trim_end().into()
     }
 
     /// Run the extension with answers of gh that make no sense, and without any answer. These `answers` are added to
@@ -475,4 +503,10 @@ impl Goal {
         }
         fs::remove_file(error).unwrap();
     }
+}
+
+/// Is this the pull request with this number, whichever repository it is in?
+fn is_number(pull: &Value, number: u32) -> bool {
+    let url = pull["url"].as_str().unwrap_or_default();
+    url.ends_with(&format!("/{number}"))
 }

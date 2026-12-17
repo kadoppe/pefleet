@@ -1,5 +1,6 @@
 //! Asking GitHub through its CLI. Whatever goes wrong here can be over in a minute, so each failure ends with "later".
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::ops::Deref;
 
@@ -99,6 +100,53 @@ pub fn call(world: &World, args: &[&str]) -> Result<Vec<u8>, End> {
     Ok(output.out)
 }
 
+/// What gh says to these arguments with this input, also if it has failed. With an account, which is a directory with the
+/// settings of gh, it asks with that login. A token in the environment would win over that, so it gets none.
+pub fn output(
+    world: &World,
+    args: &[&str],
+    account: &OsStr,
+    input: &[u8],
+) -> Result<run::Output, End> {
+    const TOKENS: &[&str] = &[
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ];
+    let (unset, set) = match account.is_empty() {
+        true => (&[][..], vec![]),
+        false => (TOKENS, vec![("GH_CONFIG_DIR", account.to_owned())]),
+    };
+    let output = run::output_without(&world.gh(), args, unset, &set, input);
+    output.map_err(|error| no_answer(&format!("gh cannot be started: {error}")))
+}
+
+/// What gh has printed for a call that ran beside others
+pub struct Printed {
+    pub out: Vec<u8>,
+    /// Why there is no answer, if what it has printed is none
+    pub reason: String,
+}
+
+/// Calls that run at the same time. What each has printed decides, and not its exit code: gh also fails if only a part of an
+/// answer is missing. One that has not ended after about 14 seconds is ended, so that a host that does not answer cannot
+/// take the others with it. Followers have 20.
+pub fn all_at_once(world: &World, calls: &[Vec<String>]) -> Vec<Printed> {
+    let said = run::all_within(&world.gh(), calls, OsStr::new("0.1"), 140);
+    let printed = |said: std::io::Result<run::Output>| match said {
+        Ok(said) => Printed {
+            reason: reason(&said.err).into(),
+            out: said.out,
+        },
+        Err(error) => Printed {
+            out: vec![],
+            reason: format!("gh cannot be started: {error}"),
+        },
+    };
+    said.into_iter().map(printed).collect()
+}
+
 /// Exactly one document, which is an object of this type
 pub fn one<T: DeserializeOwned>(out: &[u8], about: &str) -> Result<T, End> {
     let read = serde_json::from_slice::<Object<T>>(out);
@@ -126,7 +174,7 @@ fn host(url: &str) -> &str {
 }
 
 /// The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
-fn reason(err: &str) -> &str {
+pub fn reason(err: &str) -> &str {
     let lines = err.lines().take_while(|line| !line.starts_with("hint: "));
     let last = lines.filter(|line| !line.is_empty()).last();
     last.unwrap_or("no answer")
