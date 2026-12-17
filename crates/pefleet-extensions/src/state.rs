@@ -45,11 +45,24 @@ pub fn pull_requests(world: &World) -> Result<Option<Vec<Object<PullRequest>>>, 
     if !path.exists() {
         return Ok(None);
     }
-    let found = fs::read(&path)
+    let found: Option<Vec<Object<PullRequest>>> = fs::read(&path)
         .ok()
         .and_then(|text| serde_json::from_slice(&text).ok());
     let wrong = || End::Broken(format!("{} is not what github/pr writes", path.display()));
-    found.map(Some).ok_or_else(wrong)
+    let mut found = found.ok_or_else(wrong)?;
+    // What a worker has added to the file does not count for a goal whose pull request a person has named.
+    if let Some(named) = world.pull_request() {
+        found.retain(|one| one.url == named);
+    }
+    Ok(Some(found))
+}
+
+/// Leave out of `prs.json`, as it was read, what a worker has added beside the pull request that a person has named. Without
+/// one, everything stays.
+pub fn only_named(world: &World, prs: &mut Value) {
+    if let (Some(named), Some(list)) = (world.pull_request(), prs.as_array_mut()) {
+        list.retain(|one| one.get("url").and_then(Value::as_str) == Some(&*named));
+    }
 }
 
 /// The pull requests that `github/pr` has found the last time. It is about to write the file again, so an empty one is none.

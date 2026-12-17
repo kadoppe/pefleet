@@ -185,7 +185,10 @@ fn named(world: &World, url: &str) -> Result<Answer, End> {
             "The pull requests are not complete:\n- The branch {branch} here and its pull request {url} are at different commits. Push your commits, without force."
         )));
     }
-    state::write_pull_requests(world, &[pull.listed(&branch, head)])?;
+    // As the person has written it, so that everything that compares it with the goal finds it
+    let mut listed = pull.listed(&branch, head);
+    listed.url = url.into();
+    state::write_pull_requests(world, &[listed])?;
     Ok(Answer::Fine)
 }
 

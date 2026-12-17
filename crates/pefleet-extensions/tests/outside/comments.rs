@@ -383,6 +383,24 @@ fn comments_asks_the_worker_for_proposals() {
     assert_ne!(talk.comments().answers(10, "").key(), first);
 }
 
+/// A pull request that the worker has written into `prs.json` beside the one that a person has named gets no comments of
+/// pefleet.
+#[test]
+fn comments_reads_only_the_named_pull_request() {
+    let mut talk = Talk::commented();
+    talk.threads(&[thread("T1", &[says_on("C1", "alice", "a wish")])]);
+    talk.set(
+        "PEFLEET_GOAL_PULL_REQUEST",
+        Some("https://github.invalid/pull/99"),
+    );
+    talk.comments().answers(0, "");
+    talk.set(
+        "PEFLEET_GOAL_PULL_REQUEST",
+        Some("https://github.invalid/pull/12"),
+    );
+    talk.comments().answers(10, "");
+}
+
 #[test]
 fn comments_waits_until_nobody_writes_any_more() {
     let talk = Talk::commented();
