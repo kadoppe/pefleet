@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- `tracker/github` asks again later if an answer of GitHub lacks a field or makes no sense. Until then, it could take a missing time of the last edit for none, or stop at a broken page of accepted issues and leave out the rest.
+- `tracker/github` asks again later if an answer of GitHub lacks a field or makes no sense. Until now, it could take a missing time of the last edit for none, or stop at a broken page of accepted issues and leave out the rest.
