@@ -555,8 +555,7 @@ impl<'a> Look<'a> {
                 }
                 let last = known
                     .iter()
-                    .filter(|one| same(&one["thread"], get(thread, &["id"])))
-                    .last();
+                    .rfind(|one| same(&one["thread"], get(thread, &["id"])));
                 let is_new = match last {
                     None => true,
                     Some(last) => {

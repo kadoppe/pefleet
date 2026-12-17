@@ -537,7 +537,7 @@ impl<'a> Answers<'a> {
                             heads => jq::each(heads)
                                 .unwrap_or_default()
                                 .into_iter()
-                                .map(|head| text_or_nothing(head))
+                                .map(text_or_nothing)
                                 .collect(),
                         };
                         let heads = heads.join(" ");
@@ -715,11 +715,10 @@ impl<'a> Answers<'a> {
                 self.asks(&name);
             } else if same(get(&kept, &["carried"]), &key)
                 && jq::path(&kept, &["done", "how"]).is_some_and(Value::is_null)
+                && let Some(pr) = self.open_pr(get(&kept, &["pr", "number"])).cloned()
             {
-                if let Some(pr) = self.open_pr(get(&kept, &["pr", "number"])).cloned() {
-                    let settled = proposal::step(self.world, &name, Step::Settle(Some(pr)));
-                    self.heard(settled);
-                }
+                let settled = proposal::step(self.world, &name, Step::Settle(Some(pr)));
+                self.heard(settled);
             }
         }
         Ok(None)

@@ -131,12 +131,13 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `main.rs` | The table of all extensions, with what their small files say. From the result to the output and the exit code | Everything |
 | `answer.rs` | How an extension ends: with an answer, or early, for a person, until later or as broken. Where the name of a file can be in what it says, that is bytes and no text | Nothing |
 | `json.rs` | What `serde` does not do by itself with a JSON document, such as one with half of an emoji | Nothing |
+| `jq.rs` | What jq does otherwise than `serde_json` and Rust: what is missing is `null`, the order of values, numbers in texts, lengths in characters, and the classes of characters of its regular expressions. For files that old scripts write and read too | `json` |
 | `time.rs` | Times as other programs write them | Nothing |
 | `world.rs` | The variables and the settings of an extension. Nothing else reads the environment | `answer` |
-| `run.rs` | Other programs, also several at once with a time limit. Nothing else starts one | Nothing |
+| `run.rs` | Other programs, also several at once with a time limit, and whether a process still runs. Nothing else starts one | Nothing |
 | `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
-| `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form | `answer`, `json`, `world` |
+| `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form. Also the files in `proposals/` and their lock, which stay values of JSON, because copies of the old scripts change them as well | `answer`, `json`, `run`, `world` |
 | `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
 | `gate.rs` | The conditions for gates: `gate/*` | The same, and `changes` |
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
@@ -150,6 +151,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
 | `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed. They ask the follower as a function, and no longer as a program | All above but `main` |
 | `github/ask_again.rs` | Asking reviewers again after a push, once the person has said yes in a card. It asks `github/ci`, `github/open_comments.rs` and `github/covers.rs` as functions, and keeps `ask-again.json` through `state.rs` | All above but `main` |
+| `github/proposal.rs`, `github/answers.rs`, `github/comments.rs` | Comments on pull requests: the errands that propose and carry out, the cards, and the replies on GitHub. Only `proposal.rs` posts. The keys of errands and the files for the worker are made of the bytes that jq made them of, and the files in `proposals/` are read and changed as jq did, so that old and new can take turns | All above but `main` |
 | `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
