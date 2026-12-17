@@ -1,0 +1,62 @@
+//! Which lines fit an extended regular expression? Settings have such expressions, and `grep -E` is what they are written
+//! for, so this asks `grep` and no library with another language.
+
+use std::ffi::{OsStr, OsString};
+
+use crate::answer::End;
+use crate::run;
+
+/// Which lines to give back
+#[derive(Clone, Copy)]
+pub enum Want {
+    /// Those that fit one of the expressions. Upper and lower case are the same, as far as ASCII has them.
+    FittingInAnyCase,
+    /// Those that fit none of them
+    Others,
+}
+
+/// The lines that are wanted, each with its end, or nothing if there are none. Lines are bytes and need not be a text.
+///
+/// An expression that `grep` does not understand is an error, and never "nothing fits".
+pub fn lines(want: Want, expressions: &[&OsStr], input: &[u8]) -> Result<Vec<u8>, End> {
+    let option = match want {
+        Want::FittingInAnyCase => "-i",
+        Want::Others => "-v",
+    };
+    let mut args = vec![OsStr::new("-a"), OsStr::new("-E"), OsStr::new(option)];
+    for expression in expressions {
+        args.extend([OsStr::new("-e"), expression]);
+    }
+    let set = [("LC_ALL", OsString::from("C"))];
+    let said = run::output_of(OsStr::new("grep"), &args, &set, input);
+    let said = said.map_err(|error| End::Broken(format!("cannot ask grep: {error}")))?;
+    match said.code {
+        // It has found some, or none.
+        Some(0 | 1) => Ok(said.out),
+        _ => Err(End::Broken(format!("grep has failed: {}", said.err.trim()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(want: Want, expression: &str, input: &[u8]) -> Result<Vec<u8>, End> {
+        lines(want, &[OsStr::new(expression)], input)
+    }
+
+    #[test]
+    fn there_are_three_answers() {
+        for want in [Want::FittingInAnyCase, Want::Others] {
+            let none = match want {
+                Want::FittingInAnyCase => "c",
+                Want::Others => "a|b",
+            };
+            assert_eq!(ask(want, none, b"a\nb\n"), Ok(vec![]));
+            assert!(matches!(ask(want, "(", b"a\nb\n"), Err(End::Broken(_))));
+        }
+        let found = ask(Want::FittingInAnyCase, "A$", b"a\nb\n");
+        assert_eq!(found, Ok(b"a\n".into()));
+        assert_eq!(ask(Want::Others, "a", b"a\nA\n"), Ok(b"A\n".into()));
+    }
+}

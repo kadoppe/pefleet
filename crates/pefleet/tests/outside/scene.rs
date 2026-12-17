@@ -850,12 +850,33 @@ exec git \"$@\"",
     /// this. GitHub is `tests/fake-gh`, with the pull requests from [`Scene::pull`]. The extension is the one that came with
     /// the pefleet of this scene, so that the release tests those in its archive. One that is written in Rust needs `cargo
     /// build` before, because `cargo test -p pefleet` does not build its program.
+    ///
+    /// If `examples/extensions/` has the same in shell, that one has to give the same answer.
     #[track_caller]
     pub fn answers(&self, extension: &str, code: i32, text: &str) {
-        let goal = self.goal("a");
         fs::create_dir_all(self.goal_dir("a")).unwrap();
-        let shipped = files::shipped(&self.program);
-        let mut command = self.command(shipped.join("extensions").join(extension));
+        let shipped = files::shipped(&self.program).join("extensions");
+        let (found, said) = self.said(self.for_goal_a(shipped.join(extension)));
+        assert_eq!(found, Some(code), "{extension}: {said}");
+        assert!(said.contains(text), "{extension}: no {text:?} in: {said}");
+
+        let example = root().join("examples/extensions").join(extension);
+        if example.exists() {
+            let (found, shown) = self.said(self.for_goal_a(example));
+            let is_answer = |code| matches!(code, Some(0 | 10 | 20 | 30));
+            if is_answer(Some(code)) {
+                let example = (found, shown);
+                assert_eq!(example, (Some(code), said), "the example {extension}");
+            } else {
+                assert!(!is_answer(found), "the example {extension}: {shown}");
+            }
+        }
+    }
+
+    /// A program that gets the variables of an extension for the goal `a`
+    fn for_goal_a(&self, program: PathBuf) -> Command {
+        let goal = self.goal("a");
+        let mut command = self.command(program);
         let worktree = self.worktree("a");
         command.current_dir(&worktree).env("PWD", &worktree);
         command
@@ -870,14 +891,12 @@ exec git \"$@\"",
                 "PEFLEET_STEP_COMMIT",
                 self.tip(goal["branch"].as_str().unwrap()).trim(),
             )
-            .env("PEFLEET_DIR", &shipped)
+            .env("PEFLEET_DIR", files::shipped(&self.program))
             .env("PEFLEET_PROGRAM", &self.program)
             .env("PEFLEET_GOAL_TRANSCRIPT", "")
             .env("PEFLEET_STEP_STARTED_AT", "0")
             .env("PEFLEET_ERRAND_KEY", "");
-        let (found, said) = self.said(command);
-        assert_eq!(found, Some(code), "{extension}: {said}");
-        assert!(said.contains(text), "{extension}: no {text:?} in: {said}");
+        command
     }
 
     /// A pull request from a branch to main, with the commits that the branch has now. The state is `OPEN`, `MERGED`

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Check: the branch of the goal contains the branch it is meant for, the trunk. That one can move at any time. This
+# check is apart from trunk/land so that merging it once more does not use up the fix for other problems.
+# An example. pefleet has the same in Rust, and both have to pass the same tests.
+set -uo pipefail
+person() { printf '%s\n' "$*"; exit 20; }
+target="${PEFLEET_GOAL_TARGET:-}"; branch="${PEFLEET_GOAL_BRANCH:-}"
+[ -n "${PEFLEET_GOAL_WORKTREE:-}" ] && [ -n "$branch" ] || person "Only a goal with a worktree can land."
+[ -n "$target" ] || person "The goal has no branch to land on. Stop the daemon, set \"target\" of the goal in queue.json, start the daemon, and use continue."
+work=$(git rev-parse -q --verify "refs/heads/$branch^{commit}") || { echo "cannot read $branch" >&2; exit 1; }
+trunk=$(git rev-parse -q --verify "refs/heads/$target^{commit}") || person "There is no local branch $target to land on. Create it, then use accept."
+
+# Either it is still to land, or it has landed and this is asked once more.
+git merge-base --is-ancestor "$trunk" "$work"; code=$?
+if [ "$code" -eq 1 ]; then git merge-base --is-ancestor "$work" "$trunk"; code=$?; fi
+case $code in 0) exit 0 ;; 1) ;; *) exit 1 ;; esac
+echo "Your branch does not contain the latest commits of $target. It may have moved while you worked. Merge refs/heads/$target into your branch, and follow the request for this step from there: if that changes any file, run all tests again and record the commit."
+exit 10

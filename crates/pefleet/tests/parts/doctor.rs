@@ -1046,13 +1046,28 @@ fn a_focus_that_cannot_be_read_stops_nothing() {
 
 #[test]
 fn the_shipped_extensions_say_what_they_are_and_need() {
+    say_what_they_are_and_need("extensions");
+}
+
+/// Whoever copies one gets this too.
+#[test]
+fn the_examples_of_extensions_say_what_they_are_and_need() {
+    say_what_they_are_and_need("examples/extensions");
+}
+
+#[track_caller]
+fn say_what_they_are_and_need(dir: &str) {
     let mut seen = 0;
-    let kinds = fs::read_dir(root().join("extensions")).unwrap().flatten();
+    let kinds = fs::read_dir(root().join(dir)).unwrap().flatten();
     // Beside them is a list of settings, and perhaps the .DS_Store of Finder.
     for kind in kinds.filter(|kind| kind.path().is_dir()) {
         for file in fs::read_dir(kind.path()).unwrap().flatten() {
             let about = file.metadata().unwrap();
             if !about.is_file() || about.permissions().mode() & 0o111 == 0 {
+                // An example is there to be used, and nothing else is beside them but the .DS_Store of Finder.
+                let is_hidden = file.file_name().as_encoded_bytes().starts_with(b".");
+                let path = file.path();
+                assert!(dir == "extensions" || is_hidden, "{}", path.display());
                 continue;
             }
             seen += 1;
@@ -1095,7 +1110,7 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
             assert_eq!(needs, used, "{}", file.path().display());
         }
     }
-    assert!(seen > 0, "there are no extensions");
+    assert!(seen > 0, "there is nothing in {dir}");
 }
 
 #[test]

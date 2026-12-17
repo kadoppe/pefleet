@@ -1,29 +1,10 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # A condition for a gate: it agrees if the goal changes few lines, and no file that is protected.
 #   PEFLEET_GATE_PROTECTED   extended regular expression for the paths that a person has to see. Required, because
 #                            nobody else knows where a project keeps its login, its migrations or its dependencies.
 #                            changes/protected says what always counts as protected
-#   PEFLEET_GATE_LINES       how many lines may be added and deleted, taken together
-# Small is not harmless: one line can switch off a login. Every end but the last one leaves the gate to a person.
-set -uo pipefail
-export LC_ALL=C
-: "${PEFLEET_GATE_LINES:=50}"
-longest=500   # characters in an added line. A longer one is small only for those who count lines
-helpers="$PEFLEET_DIR/extensions/changes"
-person() { printf '%s\n' "$*"; exit 20; }
-broken() { printf '%s\n' "$*" >&2; exit 1; }
-
-[ -n "${PEFLEET_GATE_PROTECTED:-}" ] || broken "PEFLEET_GATE_PROTECTED has to name the paths that a person has to see"
-[[ "$PEFLEET_GATE_LINES" =~ ^[0-9]{1,9}$ ]] || broken "PEFLEET_GATE_LINES is not a number: $PEFLEET_GATE_LINES"
-list=$("$helpers/list"); code=$?
-[ "$code" -eq 0 ] || { printf '%s\n' "$list"; exit "$code"; }
-[ -n "$list" ] || person "there is no change"
-
-protected=$(cut -f5- <<<"$list" | "$helpers/protected") || exit 1
-[ -z "$protected" ] || person "$(head -1 <<<"$protected") is protected"
-long=$(awk -F '\t' -v longest="$longest" '$4 > longest { print $5 }' <<<"$list") || exit 1
-[ -z "$long" ] || person "$(head -1 <<<"$long") has a new line of more than $longest characters"
-size=$(awk -F '\t' '{ lines += $2 + $3 }
-  END { printf "%d line%s in %d file%s\n", lines, (lines == 1 ? "" : "s"), NR, (NR == 1 ? "" : "s") }' <<<"$list") || exit 1
-[ "${size%% *}" -le "$PEFLEET_GATE_LINES" ] || person "$size, and $PEFLEET_GATE_LINES are allowed"
-echo "$size"
+#   PEFLEET_GATE_LINES       how many lines may be added and deleted, taken together (default: 50)
+# An added line may have 500 characters, because a longer one is small only for those who count lines.
+# Small is not harmless: one line can switch off a login. Every answer but a yes leaves the gate to a person.
+# It is written in Rust: crates/pefleet-extensions/src/gate.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" gate/small "$@"

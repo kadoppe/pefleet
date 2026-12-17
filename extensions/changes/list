@@ -1,82 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Print the files that a goal changes, compared with the branch it is meant for, one per line and separated by tabs:
 #   mode   lines added   lines deleted   characters in the longest added line   path
 # This is no condition for a gate and no check, but a helper for them: $PEFLEET_DIR/extensions/changes/list
 # It looks at the commit with which the goal has reached its step, and only at what git has stored, because the
 # worker can change everything in the worktree. It ends with 20 and a reason if nobody can tell what has changed, or
 # if lines do not show it, as with a link, a submodule, a binary file, one in Git LFS or a changed mode.
-set -uo pipefail
-# What the repository says about its own history does not count: the worker can write that too. There is no such file
-# with grafts. git would have something to say about an empty one.
-export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none
-# Nor is there such an index. With that of the worktree, git can read a file from there instead of its own copy.
-export GIT_INDEX_FILE="$PEFLEET_DIR/no-index"
-person() { printf '%s\n' "$*"; exit 20; }
-commit() { git rev-parse -q --verify "$1^{commit}"; }
-
-target="${PEFLEET_GOAL_TARGET:-}"
-[ -n "$target" ] || person "the goal has no branch that it is meant for"
-work=$(commit "${PEFLEET_STEP_COMMIT:-}") || person "nobody knows at which commit the goal is"
-start=$(commit "${PEFLEET_GOAL_BASE:-}") || person "nobody knows where the goal started"
-
-# The target here and where it comes from. The local one is often old, so the one that leaves the fewest commits
-# counts. Other remotes do not: a fork can have work under the same name that nobody here has taken over.
-trunk=""; fewest=""; started_there=""
-refs=("refs/heads/$target")
-upstream=$(git for-each-ref --format='%(upstream)' "refs/heads/$target") || exit 1
-case "$upstream" in refs/remotes/*"/$target") ;; *) upstream="refs/remotes/origin/$target" ;; esac
-refs+=("$upstream")
-# The person has chosen this one as the place where goals start.
-case "${PEFLEET_BASE:-}" in *"/$target") refs+=("refs/remotes/$PEFLEET_BASE") ;; esac
-for ref in "${refs[@]}"; do
-  tip=$(commit "$ref") || continue
-  count=$(git rev-list --count "$work" --not "$tip") || exit 1
-  if [ -z "$fewest" ] || [ "$count" -lt "$fewest" ]; then trunk="$tip"; fewest="$count"; fi
-  git merge-base --is-ancestor "$start" "$tip"
-  case $? in 0) started_there=1 ;; 1) ;; *) exit 1 ;; esac
-done
-[ -n "$trunk" ] || person "there is no branch $target to compare with"
-[ -n "$started_there" ] || person "the goal started from work that is not on $target"
-fork=$(git merge-base --all "$trunk" "$work") || person "the goal has no history in common with $target"
-[ "${fork//$'\n'/}" = "$fork" ] || person "the history does not show one place where the goal has left $target"
-
-# Settings and files of the repository must not decide what this shows: .gitmodules alone can hide a submodule. And
-# without renames, code that has become a document still shows up as deleted code.
-# First come lines such as ":100644 100644 1a2b3c 4d5e6f M<tab>path", then "added<tab>deleted<tab>path", then the
-# lines themselves. There, a line of a file always has one of "+-" in front of it. awk may stop at a NUL.
-git -c core.quotePath=false diff-tree -r --raw --numstat -p -U0 --text --no-color --no-renames \
-  --ignore-submodules=none --no-ext-diff --no-textconv "$fork" "$work" -- | tr '\000' '?' | awk -F '\t' '
-  function person(why) { print why; unclear = 1; exit 20 }
-  function plain(mode) { return mode == "100644" || mode == "100755" }
-  shown && /^diff --git / { shown++; inside = 0; next }
-  shown && /^@@ / { inside = 1; next }
-  # All that git has of a file in Git LFS. This line changes with each version.
-  shown && inside && /^[-+]oid sha256:[0-9a-f]+$/ && length($0) == 76 { person(path[shown - 1] " is in Git LFS") }
-  shown && inside && /^\+/ {
-    size = length($0) - 1
-    # These bytes only go on with a character.
-    if (size > longest[shown - 1]) { gsub(/[\200-\277]/, ""); size = length($0) - 1 }
-    if (size > longest[shown - 1]) longest[shown - 1] = size
-  }
-  shown { next }
-  /^:/ {
-    if ($2 ~ /^"/) person("the name " $2 " has unusual characters")
-    split(substr($1, 2), words, " ")
-    before = words[1]; after = words[2]
-    if (before == "000000") before = after
-    if (after == "000000") after = before
-    if (!plain(before) || !plain(after)) person($2 " is a link or a submodule")
-    if (before != after) person("the mode of " $2 " has changed")
-    path[++files] = $2; mode[files] = after
-    next
-  }
-  $0 == "" { shown = 1; next }
-  { counted++
-    if ($3 != path[counted]) exit 1
-    if ($1 == "-") person("git does not show the lines of " $3)
-    added[counted] = $1; deleted[counted] = $2 }
-  END {
-    if (unclear) exit 20
-    if (counted != files || (files && shown - 1 != files)) exit 1
-    for (n = 1; n <= files; n++) print mode[n] "\t" added[n] "\t" deleted[n] "\t" longest[n] + 0 "\t" path[n]
-  }'
+# It is written in Rust: crates/pefleet-extensions/src/changes.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" changes/list "$@"

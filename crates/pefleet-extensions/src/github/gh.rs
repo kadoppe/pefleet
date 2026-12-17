@@ -69,7 +69,7 @@ pub fn ask<T: DeserializeOwned>(world: &World, url: &str, query: &str) -> Result
     ];
     let output = run::output(&world.gh(), &args);
     let output = output.map_err(|error| no_answer(&format!("gh cannot be started: {error}")))?;
-    if !output.succeeded {
+    if !output.succeeded() {
         return Err(no_answer(reason(&output.err)));
     }
     // This wants exactly one document.

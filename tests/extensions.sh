@@ -1358,7 +1358,7 @@ in_a() { ( cd "$WT/a" && eval "$1" ); }
 tested() { tip pefleet/a > "$S/tested"; }
 trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
     PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
-    PEFLEET_GOAL_REJECTED_BASES="${REJECTED:-}" PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
+    PEFLEET_GOAL_REJECTED_BASES="${REJECTED:-}" PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/trunk/land" 2>&1); RC=$?; }
 landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
 # The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
 stays() {
@@ -1400,12 +1400,10 @@ test_land_moves_a_trunk_that_is_checked_out_nowhere() {
 }
 
 test_land_needs_a_trunk_that_is_merged_and_tested() {
-  work_to_land; TARGET=""; stays 20 "no branch to land on"; trunk trunk/merged; answers 20 "no branch to land on"
-  TARGET=none; stays 20 "no local branch none"; trunk trunk/merged; answers 20 "no local branch none"; TARGET=main
-  trunk trunk/merged; answers 0; echo more > more.txt; git add more.txt; git commit -qm more
-  stays 10 "main has moved"; trunk trunk/merged; answers 10 "does not contain the latest commits of main"
-  in_a 'git merge -q --no-edit main'; trunk trunk/merged; answers 0; stays 10 "no record"
-  tested; trunk; answers 0; landed; trunk trunk/merged; answers 0
+  work_to_land; TARGET=""; stays 20 "no branch to land on"
+  TARGET=none; stays 20 "no local branch none"; TARGET=main
+  echo more > more.txt; git add more.txt; git commit -qm more; stays 10 "main has moved"
+  in_a 'git merge -q --no-edit main'; stays 10 "no record"; tested; trunk; answers 0; landed
 }
 
 # Whatever the script asks git for, the test does first: $1 runs before each call whose arguments contain $2
@@ -1436,13 +1434,6 @@ test_land_stops_at_another_name_for_the_trunk() {
 test_land_notices_a_submodule_that_git_is_told_to_ignore() {
   work_to_land; git config diff.ignoreSubmodules all
   in_a 'git update-index --add --cacheinfo "160000,$APPROVED,lib"; git commit -qm bump'; tested; stays 20 "more than the conflicts: lib."
-}
-
-test_suite_ran_compares_the_files() {
-  work_to_land; trunk suite/ran; answers 0
-  in_a 'git commit -q --allow-empty -m empty'; trunk suite/ran; answers 0
-  in_a 'echo x > x.txt; git add x.txt; git commit -qm x'; trunk suite/ran; answers 10 "no record"
-  echo nonsense > "$S/tested"; trunk suite/ran; answers 10; mv "$S/tested" "$T/aside"; trunk suite/ran; answers 10
 }
 
 # main and the goal both change the end of both.txt, and the worker puts them together
