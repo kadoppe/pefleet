@@ -1,7 +1,8 @@
 //! Check: the worker has started another agent during this step, to review its work.
 //!
 //! The transcript of the worker shows that. Its records are read as they come and not into types, because only a few of their
-//! fields matter, and the form of the others can change at any time.
+//! fields matter, and the form of the others can change at any time. A transcript of Codex CLI begins with its
+//! `session_meta`, and one of Claude Code never does.
 
 use std::fs;
 
@@ -29,15 +30,24 @@ pub fn ran(world: &World) -> Result<Answer, End> {
         let path = transcript.display();
         End::Broken(format!("cannot read {path}: {error}"))
     })?;
-    if has_review(&text, &agent, since) {
+    let codex = is_codex(&text);
+    let reviewed = match codex {
+        true => has_codex_review(&text, &agent, since),
+        false => has_review(&text, &agent, since),
+    };
+    if reviewed {
         return Ok(Answer::Fine);
     }
     let (kind, start) = match &*agent {
         "" => (String::new(), "a fresh agent"),
         agent => (format!("{agent} "), agent),
     };
+    let tool = match codex {
+        true => "spawn_agent",
+        false => "the Agent tool",
+    };
     Ok(Answer::Fix(format!(
-        "No {kind}agent has reviewed your changes in this step. Start {start} with the Agent tool to review them, address its findings, and commit."
+        "No {kind}agent has reviewed your changes in this step. Start {start} with {tool} to review them, address its findings, and commit."
     )))
 }
 
@@ -64,6 +74,48 @@ fn has_review(transcript: &[u8], agent: &str, since: i64) -> bool {
         (call["name"] == "Agent" || call["name"] == "Task")
             && (agent.is_empty() || call["input"]["subagent_type"] == *agent)
             && !failed.contains(&&call["id"])
+    })
+}
+
+fn is_codex(transcript: &[u8]) -> bool {
+    let first = transcript
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    json::read(first).is_some_and(|line| line["type"] == "session_meta")
+}
+
+/// The same in a transcript of Codex CLI: a call of `spawn_agent` whose result names the agent that it has started.
+/// Codex does not record whether a call failed, and a failure names no agent.
+fn has_codex_review(transcript: &[u8], agent: &str, since: i64) -> bool {
+    let lines = transcript.split(|byte| *byte == b'\n');
+    let matters = |line: &&[u8]| {
+        let text = String::from_utf8_lossy(line);
+        text.contains("function_call")
+    };
+    let items: Vec<(i64, Value)> = lines
+        .filter(matters)
+        .filter_map(json::read)
+        .filter(|line| line["type"] == "response_item")
+        .map(|line| {
+            let at = line["timestamp"].as_str().and_then(time::seconds);
+            (at.unwrap_or(0), line["payload"].clone())
+        })
+        .collect();
+    let started: Vec<&Value> = items
+        .iter()
+        .filter(|(_, item)| item["type"] == "function_call_output")
+        .filter(|(_, item)| item["output"].to_string().contains("agent_id"))
+        .map(|(_, item)| &item["call_id"])
+        .collect();
+    let mut calls = items.iter().filter(|(at, item)| {
+        *at >= since && item["type"] == "function_call" && item["name"] == "spawn_agent"
+    });
+    calls.any(|(_, call)| {
+        let arguments = call["arguments"].as_str().unwrap_or_default();
+        let arguments: Value = serde_json::from_str(arguments).unwrap_or_default();
+        (agent.is_empty() || arguments["agent_type"] == *agent)
+            && started.contains(&&call["call_id"])
     })
 }
 

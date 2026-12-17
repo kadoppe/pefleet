@@ -167,3 +167,60 @@ fn reads_a_record_with(half: &str) {
     fs::write(goal.state("session.jsonl"), text).unwrap();
     none(&goal);
 }
+
+/// A line of a transcript of Codex CLI
+fn codex(kind: &str, payload: Value) -> Value {
+    json!({"timestamp": AT, "type": kind, "payload": payload})
+}
+
+/// The calls with which a worker of Codex starts a subagent, and the result of that
+fn spawned(agent: Option<&str>, output: &str) -> [Value; 2] {
+    let arguments = match agent {
+        Some(agent) => json!({"message": "look", "agent_type": agent}),
+        None => json!({"message": "look"}),
+    };
+    let call = json!({"type": "function_call", "name": "spawn_agent", "call_id": "c1", "arguments": arguments.to_string()});
+    let result = json!({"type": "function_call_output", "call_id": "c1", "output": output});
+    [codex("response_item", call), codex("response_item", result)]
+}
+
+#[test]
+fn review_ran_reads_the_transcript_of_codex() {
+    let meta = codex("session_meta", json!({"id": "t", "cwd": "/w"}));
+    let [call, started] = spawned(None, r#"{"agent_id":"a1","nickname":"Ada"}"#);
+    let mut goal = goal(&[meta.clone(), call.clone(), started]);
+    one(&goal);
+    goal.set
+        .push(("PEFLEET_STEP_STARTED_AT", (SECONDS + 1).to_string()));
+    let said = goal.run(RAN).answers(10, "");
+    assert_eq!(
+        said.out,
+        "No agent has reviewed your changes in this step. Start a fresh agent with spawn_agent to review them, address its findings, and commit.\n"
+    );
+    goal.set.pop();
+    // It could not be started.
+    let [_, failed] = spawned(None, "collab spawn failed: agent limit reached");
+    write(&goal, &[meta.clone(), call.clone(), failed]);
+    none_of_codex(&goal);
+    write(&goal, &[meta.clone(), call]);
+    none_of_codex(&goal);
+    // Of the kind that the settings want
+    let typed = spawned(Some("reviewer"), r#"{"agent_id":"a2"}"#);
+    write(&goal, &[vec![meta], typed.to_vec()].concat());
+    goal.set.push(("PEFLEET_REVIEW_AGENT", "reviewer".into()));
+    one(&goal);
+    goal.set.push(("PEFLEET_REVIEW_AGENT", "other".into()));
+    assert_eq!(
+        goal.run(RAN)
+            .answers(10, "")
+            .out
+            .contains("Start other with spawn_agent"),
+        true
+    );
+}
+
+#[track_caller]
+fn none_of_codex(goal: &Goal) {
+    let said = goal.run(RAN).answers(10, "");
+    assert!(said.out.contains("with spawn_agent"), "{}", said.out);
+}
