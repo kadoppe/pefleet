@@ -1,10 +1,15 @@
 //! A goal on its way through its steps: done, parked, at a gate, sent back by a check
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::symlink;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
+use crate::common::{read, root, script, write};
+use crate::scene::{Scene, play, play_on_one_terminal, play_only_on, under_test};
 
 #[test]
 fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
@@ -684,5 +689,368 @@ fn a_worker_may_write_the_file_for_notes_that_its_request_names() {
         };
         let calls = fs::read_to_string(s.stage.stub.join(log)).unwrap();
         assert!(calls.contains(&rule), "no {rule} in\n{calls}");
+    });
+}
+
+/// The request on the screen has the words of a declaration in it, and each terminal reads the screen in its own way.
+#[test]
+fn a_worker_that_says_nothing_is_nudged_once_and_then_parked() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "silent");
+        s.run("tick");
+        s.run("tick");
+        assert!(s.screen("a").contains("PEFLEET_DONE"), "{}", s.screen("a"));
+        assert_eq!(s.status("a"), "running", "the request is no declaration");
+
+        sleep(Duration::from_secs(1));
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.prompts("a"), 2, "one nudge");
+        s.run("tick");
+        sleep(Duration::from_secs(1));
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.prompts("a"), 2, "only one nudge");
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("stalled"), "{reason}");
+    });
+}
+
+/// A goal whose next step cannot begin is parked on purpose. Only the log would show that the round took this for a crash.
+#[track_caller]
+fn parked_at_the_next_step(s: &Scene, id: &str, why: &str) {
+    assert_eq!(s.status(id), "park");
+    assert_eq!(s.step(id), "2/2 impl");
+    let reason = s.goal(id)["park_reason"].to_string();
+    assert!(reason.contains(why), "{reason}");
+    let log = s.log();
+    assert!(log.contains(&format!("PARK {id}: {why}")), "{log}");
+    assert!(!log.contains("ERROR") && !log.contains("crash"), "{log}");
+}
+
+/// Under tmux and in Orca, a request that did not seem to arrive may have been typed all the same, so it is sent once.
+#[test]
+fn a_request_that_does_not_arrive_is_sent_again_only_where_it_cannot_have_been_typed() {
+    play(|s| {
+        let again = matches!(s.terminal, "herdr" | "rex");
+        s.run("add a A");
+        s.behave("a", "nodeliver");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.prompts("a"), if again { 2 } else { 1 }, "{}", s.log());
+
+        // The request for the next step
+        let prompts = s.home().join("prompts");
+        fs::create_dir_all(&prompts).unwrap();
+        fs::write(prompts.join("later.md"), "do it\n").unwrap();
+        s.steps(&json!([
+            {"name": "plan", "prompt": "P"},
+            {"name": "impl", "prompt_file": "later.md"},
+        ]));
+        s.behave("b", "working");
+        s.run("add b B --steps-file steps.json");
+        s.run("tick");
+        assert_eq!(s.status("b"), "running");
+        s.finish("b");
+        s.behave("b", "nodeliver");
+        s.run("tick");
+        let why = match again {
+            true => "cannot confirm that the prompt arrived (sent twice)",
+            false => "cannot confirm that the prompt arrived (not sent again",
+        };
+        parked_at_the_next_step(s, "b", why);
+        assert_eq!(s.prompts("b"), if again { 3 } else { 2 });
+    });
+}
+
+#[test]
+fn an_agent_that_stops_at_a_dialog_as_it_starts_is_not_started_again() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "start-blocked");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!((s.starts("a"), s.prompts("a")), (1, 0), "{}", s.log());
+
+        // The second worker of a goal: the first one ends while the round decides about its step.
+        let agent = s.stage.stub.join("agents/pf-b");
+        s.extension("leave", &format!("rm '{}'", agent.display()));
+        s.steps(&json!([
+            {"name": "plan", "prompt": "P", "checks": ["leave"]},
+            {"name": "impl", "prompt": "I"},
+        ]));
+        s.run("add b B --steps-file steps.json");
+        s.run("tick");
+        assert_eq!(s.status("b"), "running");
+        s.behave("b", "start-blocked");
+        s.run("tick");
+        let why = "the agent stopped at a dialog right after it started";
+        parked_at_the_next_step(s, "b", why);
+        assert_eq!((s.starts("b"), s.prompts("b")), (2, 1), "{}", s.log());
+    });
+}
+
+/// The tokens that the worker of a goal has got
+fn tokens(s: &Scene, id: &str) -> BTreeSet<String> {
+    let screen = s.screen(id);
+    let before = format!("`{id}` and `");
+    let after = screen.split(&before).skip(1);
+    let token = |rest: &str| rest.chars().take_while(char::is_ascii_hexdigit).collect();
+    after.map(token).collect()
+}
+
+#[test]
+fn the_steps_of_a_goal_go_to_one_worker_one_after_the_other() {
+    play(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "write a design note"},
+            {"name": "impl", "prompt": "implement it"},
+            {"name": "docs", "prompt": "write the usage guide"},
+        ]));
+        s.run("add a 'build the search feature' --steps-file steps.json");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.step("a"), "1/3 design");
+        let request = s.last_request("a");
+        for part in [
+            "build the search feature",
+            "write a design note",
+            "1/3 design",
+        ] {
+            assert!(request.contains(part), "no {part:?} in {request}");
+        }
+
+        s.run("tick");
+        assert_eq!(
+            s.status("a"),
+            "running",
+            "the next step begins in the same round"
+        );
+        assert_eq!(s.step("a"), "2/3 impl");
+        assert!(s.run("list").contains("2/3 impl"));
+        s.run("tick");
+        assert_eq!(s.step("a"), "3/3 docs");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        assert_eq!(
+            (s.prompts("a"), s.starts("a")),
+            (3, 1),
+            "one worker for all"
+        );
+        assert_eq!(tokens(s, "a").len(), 3, "a new token for every step");
+    });
+}
+
+/// How often the log warns that a worker is busy although its resources are free
+fn busy_warnings(s: &Scene) -> usize {
+    let log = s.log();
+    let warnings = log.lines().filter(|line| line.contains(" WARN "));
+    warnings
+        .filter(|line| line.contains("resources are free now"))
+        .count()
+}
+
+/// Each driver has a time limit of its own for the question whether the worker is busy.
+#[test]
+fn a_terminal_that_does_not_answer_keeps_nobody_from_marking_a_goal_done() {
+    play(|s| {
+        s.run("add a A --resources db");
+        s.behave("a", "working");
+        s.run("tick");
+        let (terminal, asked) = (s.stage.dir.join("terminal"), s.stage.dir.join("asked"));
+        let hangs = format!("touch '{}'; exec sleep 20", asked.display());
+        let variables = [
+            "PEFLEET_HERDR",
+            "PEFLEET_REX",
+            "PEFLEET_TMUX",
+            "PEFLEET_ORCA",
+        ];
+        for how in ["exit 1", &hangs] {
+            script(&terminal, &format!("#!/usr/bin/env bash\n{how}\n"));
+            s.edit("a", "status", json!("running"));
+            for variable in variables {
+                s.set(variable, terminal.to_str().unwrap());
+            }
+            let began = Instant::now();
+            let said = s.run("done a");
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "it waits for the terminal"
+            );
+            for variable in variables {
+                s.forget(variable);
+            }
+            assert_eq!(s.status("a"), "done");
+            assert_eq!(busy_warnings(s), 0, "{}", s.log());
+            let more = said.lines().filter(|line| !line.contains("MARK a"));
+            assert_eq!(
+                more.collect::<Vec<_>>(),
+                [] as [&str; 0],
+                "nothing else is said"
+            );
+        }
+        assert!(asked.exists(), "the terminal was asked");
+        s.edit("a", "status", json!("running"));
+        s.run("done a");
+        assert_eq!(busy_warnings(s), 1, "with an answer there is a warning");
+    });
+}
+
+/// The processes of a place come from each terminal in another way.
+#[test]
+fn a_worker_that_waits_for_a_command_is_not_stalled_until_the_command_has_ended() {
+    play(|s| {
+        s.set("PEFLEET_STALL_SECS", "600");
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.began_long_ago("a");
+        s.waits_for_tool("a", "Bash", 700);
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        s.stage.processes(&pane, Some("S"));
+        s.run("tick");
+        s.run("tick");
+        let goal = s.goal("a");
+        assert_eq!(goal["status"], "running");
+        assert_eq!(s.prompts("a"), 1, "no nudge while it waits for a command");
+        assert_eq!(goal["nudges"].as_u64().unwrap_or(0), 0);
+        assert_eq!(goal["command_wait"], "Bash", "the queue says which tool");
+        let list = s.run("list");
+        let row = list.lines().find(|line| line.starts_with("a ")).unwrap();
+        assert!(row.contains("waiting for a command (Bash)"), "{list}");
+        let waits = s
+            .log()
+            .matches("the worker is waiting for a command")
+            .count();
+        assert_eq!(waits, 1, "logged once");
+
+        // The only process of the command has ended.
+        s.stage.processes(&pane, Some("Z"));
+        s.run("tick");
+        assert_eq!(s.prompts("a"), 2, "{}", s.log());
+    });
+}
+
+/// Herdr has to say also who would read the nudge, so it sends nothing then. The others do.
+#[test]
+fn without_what_runs_in_its_place_a_worker_is_nudged_as_usual() {
+    play(|s| {
+        s.set("PEFLEET_STALL_SECS", "600");
+        s.set("PEFLEET_MAX_PARALLEL", "3");
+        for id in ["a", "b", "c"] {
+            s.run(&format!("add {id} {}", id.to_uppercase()));
+            s.behave(id, "working");
+        }
+        s.run("tick");
+        for id in ["a", "b", "c"] {
+            s.began_long_ago(id);
+            s.waits_for_tool(id, "Bash", 700);
+        }
+        let pane = |id| s.goal(id)["pane"].as_str().unwrap().to_string();
+        // a: the terminal knows nothing of its place.
+        s.stage.processes(&pane("b"), Some("S"));
+        if s.terminal == "herdr" {
+            write(&s.stage.stub.join("procinfo").join(pane("a")), "none\n");
+        }
+        s.run("tick");
+        if s.terminal == "herdr" {
+            assert_eq!(s.prompts("a"), 1);
+            let reason = s.goal("a")["park_reason"].to_string();
+            assert!(reason.contains("the terminal does not answer"), "{reason}");
+        } else {
+            assert_eq!(s.prompts("a"), 2, "{}", s.log());
+        }
+        assert_eq!(s.prompts("b"), 1, "the others are still told apart");
+
+        // c: there is no list of processes.
+        write(&s.stage.stub.join("procinfo").join(pane("c")), "100\n");
+        s.set("PEFLEET_PS", "/nonexistent/ps");
+        if let Some(at) = s.goal("a")["nudged_at"].as_i64() {
+            s.edit("a", "nudged_at", json!(at - 100_000));
+        }
+        s.run("tick");
+        assert_eq!(s.prompts("c"), 2, "{}", s.log());
+    });
+}
+
+/// The home goes into what each terminal is told to start.
+#[test]
+fn a_home_with_a_blank_and_an_ampersand_in_its_path_works() {
+    play(|s| {
+        s.repository();
+        let home = s.stage.dir.join("a & b").join("state");
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        s.run("init");
+        s.steps(&json!([
+            {"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        write(&home.join("goals/a/a.md"), "");
+        s.run("tick");
+        let queue: Value = serde_json::from_str(&read(&home.join("queue.json"))).unwrap();
+        assert_eq!(queue["goals"][0]["status"], "done", "{queue}");
+    });
+}
+
+#[test]
+fn goals_on_two_terminals_run_side_by_side() {
+    play_only_on("herdr", |s| {
+        s.run("add a A");
+        s.run("add b B --backend rex");
+        s.run("tick");
+        assert_eq!(s.stage.count("calls.log", "workspace create"), 1);
+        assert_eq!(s.stage.count("rex-calls.log", "new pefleet:b"), 1);
+        let b = s.goal("b");
+        assert_eq!(
+            (&b["workspace"], &b["pane"]),
+            (&json!("session:2"), &json!("block:2"))
+        );
+        s.run("tick");
+        assert_eq!((&*s.status("a"), &*s.status("b")), ("done", "done"));
+    });
+}
+
+/// What the worker says itself counts, and its directory goes away with the goal. The hooks call pefleet by the name that
+/// it was called by, which an update replaces, and may remove what is behind it.
+#[test]
+fn a_worker_in_tmux_reports_by_itself() {
+    play_only_on("tmux", |s| {
+        let link = s.stage.dir.join("link");
+        symlink(under_test(), &link).unwrap();
+        s.call_by(&link);
+        s.run("add a A");
+        s.run("tick");
+        let place = s.goal("a")["workspace"].as_str().unwrap().to_string();
+        let (server, rest) = place.split_once(':').unwrap();
+        let (name, launch) = rest.split_once(':').unwrap();
+        let hex = server.strip_prefix("pefleet-").unwrap();
+        assert!(
+            hex.len() == 8 && hex.chars().all(|c| c.is_ascii_hexdigit()),
+            "{place}"
+        );
+        assert_eq!(name, "pf-a");
+        let (left, right) = launch.split_once('-').unwrap();
+        let digits = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+        assert!(digits(left) && digits(right), "{place}");
+        let tmux = root().join("tests/fake-tmux");
+        let look = format!(
+            "INFO a: to look at the worker: {} -L {server} -f /dev/null attach -t '=pf-a'",
+            tmux.display()
+        );
+        assert!(s.log().contains(&look), "{}", s.log());
+
+        // The screen has lost the declaration.
+        write(&s.stage.stub.join("out/pf-a"), "nothing\n");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        let worker = s.home().join("workers/a").join(launch);
+        assert!(!read(&worker.join("events.jsonl")).is_empty());
+        let settings: Value = serde_json::from_str(&read(&worker.join("settings.json"))).unwrap();
+        let command = &settings["hooks"]["Stop"][0]["hooks"][0]["command"];
+        assert_eq!(*command, json!(link.to_str().unwrap()));
+        s.run("rm a");
+        assert!(!s.home().join("workers/a").exists());
     });
 }

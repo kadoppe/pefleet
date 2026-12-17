@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
 use crate::common::{
-    Stage, executable, read, repository, root, run_git, script, spawn_with_usual_signals, within,
-    words, write,
+    Stage, executable, now, read, repository, root, run_git, script, spawn_with_usual_signals, utc,
+    within, words, write,
 };
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
@@ -180,6 +180,16 @@ impl Scene {
     /// A setting for the commands that follow
     pub fn set(&mut self, name: &str, value: &str) {
         self.settings.push((name.into(), value.into()));
+    }
+
+    /// Leave out a setting of the test from now on, so that the one of the stage counts again.
+    pub fn forget(&mut self, name: &str) {
+        self.settings.retain(|(set, _)| set != name);
+    }
+
+    /// From now on, commands call pefleet by this path, such as a link to it.
+    pub fn call_by(&mut self, path: &Path) {
+        self.program = path.to_path_buf();
     }
 
     /// From now on, commands run the pefleet under test. What already runs goes on as it is, and the
@@ -651,6 +661,13 @@ exec git \"$@\"",
     pub fn finish(&self, id: &str) {
         let token = read(&self.stage.stub.join(format!("token.pf-{id}")));
         assert!(!token.is_empty(), "the worker of {id} has no request");
+        self.declares(id, &token, "idle 99");
+    }
+
+    /// The worker of a goal declares a step done with this token, which need not be that of its last request, and is in
+    /// this state then, such as `idle 99`. The terminal sees the state as new only if its second word has changed.
+    #[track_caller]
+    pub fn declares(&self, id: &str, token: &str, state: &str) {
         let screen = OpenOptions::new().append(true).open(self.screen_file(id));
         let line = format!("PEFLEET_DONE: {id} {token}");
         writeln!(screen.unwrap(), "⏺ {line}").unwrap();
@@ -658,7 +675,64 @@ exec git \"$@\"",
             id,
             &json!({"hook_event_name": "Stop", "last_assistant_message": line}),
         );
-        self.stage.agent(&format!("pf-{id}"), "idle 99");
+        self.stage.agent(&format!("pf-{id}"), state);
+    }
+
+    /// The token of the last request that the worker of a goal has got
+    pub fn token(&self, id: &str) -> String {
+        read(&self.stage.stub.join(format!("token.pf-{id}")))
+    }
+
+    /// Every trace of what was sent to the worker of a goal goes: its screen, and what its hooks have reported.
+    #[track_caller]
+    pub fn forget_requests(&self, id: &str) {
+        write(&self.screen_file(id), "");
+        let Ok(launches) = fs::read_dir(self.home().join("workers").join(id)) else {
+            return;
+        };
+        for launch in launches {
+            let events = launch.unwrap().path().join("events.jsonl");
+            if events.exists() {
+                let kept = read(&events);
+                let kept = kept
+                    .lines()
+                    .filter(|line| !line.contains("UserPromptSubmit"));
+                write(
+                    &events,
+                    &kept.map(|line| format!("{line}\n")).collect::<String>(),
+                );
+            }
+        }
+    }
+
+    /// The worker of a goal has called a tool so many seconds ago, and waits for it since: the last record of its transcript
+    /// is the call. Its step began long before, see [`Scene::began_long_ago`].
+    #[track_caller]
+    pub fn waits_for_tool(&self, id: &str, tool: &str, secs: i64) {
+        let token = self.goal(id)["token"].as_str().unwrap().to_string();
+        let ago = |more: i64| utc(now() - secs - more);
+        let request = format!("request `{id}` and `{token}`");
+        let done = json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]);
+        let call = |n: u32, name: &str, input: Value| json!([{"type": "tool_use", "id": format!("toolu_{n}"), "name": name, "input": input}]);
+        let records = [
+            json!({"type": "user", "timestamp": ago(30), "message": {"role": "user", "content": request}}),
+            json!({"type": "assistant", "timestamp": ago(20),
+                "message": {"role": "assistant", "content": call(1, "Read", json!({}))}}),
+            json!({"type": "user", "timestamp": ago(19), "message": {"role": "user", "content": done}}),
+            json!({"type": "assistant", "timestamp": ago(0),
+                "message": {"role": "assistant", "content": call(2, tool, json!({"command": "make slow-check"}))}}),
+            json!({"type": "mode", "sessionId": "fixture"}),
+        ];
+        let text: String = records.iter().map(|record| format!("{record}\n")).collect();
+        write(&self.transcript_file(id), &text);
+    }
+
+    /// The step of a goal began 50 minutes ago, so that its transcript decides and not the time since the request. This is
+    /// less than the default limit of 60 minutes.
+    #[track_caller]
+    pub fn began_long_ago(&self, id: &str) {
+        let at = self.goal(id)["started_at"].as_i64().unwrap();
+        self.edit(id, "started_at", json!(at - 3000));
     }
 
     /// Under tmux and in Orca, what counts is what the hooks of the worker report. Elsewhere there are none.
@@ -685,7 +759,8 @@ exec git \"$@\"",
         self.stage.stub.join("out").join(format!("pf-{id}"))
     }
 
-    fn screen(&self, id: &str) -> String {
+    /// What the terminal shows of the worker of a goal
+    pub fn screen(&self, id: &str) -> String {
         read(&self.screen_file(id))
     }
 
@@ -912,6 +987,12 @@ exec git \"$@\"",
     /// How many notifications a person got
     pub fn notices(&self) -> usize {
         self.stage.calls("notify.log").len()
+    }
+
+    /// How many of them have this text in them
+    pub fn notices_about(&self, text: &str) -> usize {
+        let calls = self.stage.calls("notify.log");
+        calls.iter().filter(|call| call.contains(text)).count()
     }
 
     /// Wait for something that another process does.

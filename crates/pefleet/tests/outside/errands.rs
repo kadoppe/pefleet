@@ -274,3 +274,116 @@ fn a_new_worker_repairs_the_conflict_of_a_pull_request() {
         assert_eq!(s.status("a"), "gate");
     });
 }
+
+/// Bring the goal `a` to a gate where `ci` watches it and has found nothing so far. Its worker is idle.
+fn at_its_gate(s: &mut Scene) {
+    s.set("PEFLEET_WATCH_SECS", "0");
+    s.extension("ci", "exit 0\n");
+    s.steps(&json!([
+        {"name": "impl", "prompt": "IMPL"},
+        {"name": "review", "type": "gate", "watch": ["ci"]}
+    ]));
+    s.run("add a 'goal a' --steps-file steps.json");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate", "{}", s.log());
+}
+
+/// The same, and `ci` has found something that the worker is busy with
+fn on_an_errand(s: &mut Scene) {
+    at_its_gate(s);
+    finds(s, "ci:1");
+    s.behave("a", "working");
+    s.run("tick");
+    assert_eq!(s.goal("a")["errand"]["key"], "ci:1", "{}", s.log());
+}
+
+/// The old token is still on the screen of each terminal.
+#[test]
+fn a_rejection_cancels_the_errand_and_its_token() {
+    play(|s| {
+        on_an_errand(s);
+        let old = s.token("a");
+        s.run("reject a 'use another index'");
+        let goal = s.goal("a");
+        assert_eq!(goal["status"], "waiting");
+        assert!(goal["errand"].is_null());
+        assert_eq!(goal["errands"][0]["result"], "cancelled");
+
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.goal("a")["step"], 0);
+        let request = s.last_request("a");
+        assert!(request.contains("use another index"), "{request}");
+        assert!(request.contains("It no longer counts"), "{request}");
+
+        s.declares("a", &old, "idle 200");
+        s.run("tick");
+        assert_eq!(s.goal("a")["step"], 0, "the old token completes nothing");
+    });
+}
+
+/// The errand of `a` was being sent by this process
+fn being_sent_by(s: &Scene, pid: u32) {
+    let mut errand = s.goal("a")["errand"].clone();
+    errand["sent_at"] = Value::Null;
+    errand["sender"] = pid.into();
+    s.edit("a", "errand", errand);
+}
+
+/// Whether it has arrived is looked up on each terminal.
+#[test]
+fn an_errand_that_was_being_sent_when_its_sender_stopped_is_not_sent_again() {
+    play(|s| {
+        on_an_errand(s);
+        s.extension("ci", "exit 0\n");
+        being_sent_by(s, std::process::id());
+        s.run("tick");
+        let errand = |s: &Scene| s.goal("a")["errand"].clone();
+        assert!(
+            errand(s)["sent_at"].is_null(),
+            "another process is still sending it"
+        );
+        let mut long_ago = errand(s);
+        long_ago["at"] = (long_ago["at"].as_i64().unwrap() - 100_000).into();
+        s.edit("a", "errand", long_ago);
+        s.run("tick");
+        assert!(errand(s)["sent_at"].is_number(), "{}", s.log());
+
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        gone.wait().unwrap();
+        being_sent_by(s, gone.id());
+        let mut daemon = s.daemon_with_usual_signals();
+        s.wait_until("it is sent", || errand(s)["sent_at"].is_number());
+        daemon.signal(libc::SIGTERM);
+        daemon.ends();
+        being_sent_by(s, gone.id());
+        s.forget_requests("a");
+        s.run("run");
+        let goal = s.goal("a");
+        assert_eq!(goal["errands"][0]["result"], "failed", "{}", s.log());
+        assert_eq!(goal["status"], "gate");
+        assert_eq!(s.prompts("a"), 2);
+        assert_eq!(s.notices_about("errand of a failed"), 1);
+    });
+}
+
+#[test]
+fn an_errand_that_does_not_arrive_fails_and_leaves_the_goal_at_its_gate() {
+    play_on_one_terminal(|s| {
+        at_its_gate(s);
+        finds(s, "ci:1");
+        s.behave("a", "nodeliver");
+        s.run("tick");
+        s.run("tick");
+        let goal = s.goal("a");
+        assert_eq!(goal["errands"][0]["result"], "failed", "{}", s.log());
+        assert_eq!(goal["status"], "gate");
+        assert!(goal["park_reason"].is_null());
+        assert_eq!(s.notices_about("errand of a failed"), 1);
+        assert!(s.run("list").contains("its errand failed"));
+        s.stage.agent("pf-a", "idle 80");
+        s.run("approve a");
+    });
+}
