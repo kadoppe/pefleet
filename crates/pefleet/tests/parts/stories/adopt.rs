@@ -309,6 +309,8 @@ fn adopt_refuses_what_another_goal_uses_or_will_use() {
         refused(s, "would hold from now on: db", &adopt("review", &there));
 
         usual_steps(s);
+        // So that only the resource keeps it waiting
+        s.set("PEFLEET_MAX_PARALLEL", "9");
         s.run(&adopt(
             "impl",
             &format!("{there} --resources db --resources api"),

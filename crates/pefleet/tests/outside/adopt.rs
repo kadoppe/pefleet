@@ -248,6 +248,8 @@ fn adopt_finds_out_whether_a_rename_without_an_answer_has_happened() {
 #[test]
 fn adopt_looks_at_subdirectories_and_finds_the_queue_from_inside_the_worktree() {
     play_outside_of_a_sandbox(|s| {
+        // Only Herdr hands over an agent. Outside of a sandbox, the test plays on the first terminal.
+        assert_eq!(s.terminal, "herdr");
         let place = with_agent(s);
         let side = s.stage.dir.join("side");
         s.git("branch side");
@@ -295,12 +297,9 @@ fn adopt_looks_at_subdirectories_and_finds_the_queue_from_inside_the_worktree() 
         script(&home.join("extensions/ci"), "#!/usr/bin/env bash\nexit 0\n");
         let below = place.join("below");
         fs::create_dir(&below).unwrap();
-        let steps = s.dir().join("steps.json");
-        let line = format!(
-            "adopt x X --steps-file {} --branch feature/x --at impl --worktree ..",
-            steps.display()
-        );
-        let said = s.run_in(&below, &line);
+        // Relative paths start where the person is.
+        let line = "adopt x X --steps-file ../../../repo/steps.json --branch feature/x --at impl --worktree ..";
+        let said = s.run_in(&below, line);
         let shown = format!("worktree  {}", place.display());
         for part in [shown.as_str(), "To go back: pefleet rm x"] {
             assert!(said.contains(part), "no {part:?} in: {said}");
