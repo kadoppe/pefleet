@@ -80,6 +80,12 @@ impl Work<'_> {
                 g.set("pane", pane.as_str());
                 g.set("workspace", workspace.clone());
             }
+            // Somebody else may have opened another one meanwhile.
+            Fact::Closed { workspace } => {
+                if g.get("workspace").as_str() == Some(workspace.as_str()) {
+                    g.del(&["pane", "workspace"]);
+                }
+            }
         });
         Ok(())
     }

@@ -125,6 +125,10 @@ impl Goal {
         if !matches!(self.status(), Status::Gate { .. }) || self.asks_conditions() {
             return false;
         }
+        // A person has paused it: nothing tells news about it, and its gate does not open after a merge.
+        if self.paused_since().is_some() {
+            return false;
+        }
         if self.cur_step().is_some_and(|gate| gate.is_only_if_asked()) {
             return false;
         }

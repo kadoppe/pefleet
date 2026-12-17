@@ -155,7 +155,9 @@ impl Work<'_> {
             id, index, name, ..
         } = turn;
         let goal = self.goal(id);
-        if goal.has_errand() || goal.watchers().get(index).is_none_or(|w| w != name) {
+        // A person may have paused it while the watcher ran. The answer then sends nothing and uses up no key.
+        let is_paused = goal.paused_since().is_some();
+        if is_paused || goal.has_errand() || goal.watchers().get(index).is_none_or(|w| w != name) {
             return Err(stale(id));
         }
         // The directory may have gone while the watcher ran.

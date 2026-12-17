@@ -2447,5 +2447,22 @@
     "watch_order": [],
     "bottleneck": null,
     "outlook": {"busy": 2, "waiting_for_a_person": 1, "summary": "gate=1 pending=4 running=1 waiting=1"}
+  },
+  {
+    "name": "a paused goal still needs a person, and says since when. No watcher is due for it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "paused", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100, "watched_at": 5, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "paused": {"at": 9500, "gate_since": 9100}},
+        {"id": "ended", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100, "watched_at": 5, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "paused": {"at": 9200, "gate_since": 9100, "ended_at": 9300}},
+        {"id": "older", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100, "watched_at": 5, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}], "paused": {"at": 100, "gate_since": 50}}
+      ]
+    },
+    "for_person": {
+      "paused": {"why": "gate", "since": 9100, "gate": {"name": "look", "since": 9100, "quick": false, "paused": 9500}, "errand": null},
+      "ended": {"why": "gate", "since": 9100, "gate": {"name": "look", "since": 9100, "quick": false}, "errand": null},
+      "older": {"why": "gate", "since": 9100, "gate": {"name": "look", "since": 9100, "quick": false}, "errand": null}
+    },
+    "watch_order": ["ended", "older"]
   }
 ]

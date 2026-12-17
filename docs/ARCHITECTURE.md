@@ -77,7 +77,7 @@ This is what keeps it free of input and output:
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
 | `issue_check.rs` | Asking the program that says what an issue lacks, and what its exit code means. Which headings count is in the program. What `add` makes of the answer is in the command `issues.rs`, because nothing in the queue depends on it |
 | `card_check.rs` | Asking the person's own program about the text of a card, and what its end means for the card. It knows no language and no style. `extension.rs` runs it, as it runs a tracker |
-| `reviews.rs` | What a person reviews in a tool of their own: the record of each review, what is known about them at a gate that needs one, starting the tool only once, waiting for it, and ending it. It knows no tool, and the scripts in `extensions/review/` know no goals. Which gates need a look, and whether a review opens one, is in `review.rs` of the kernel. The command `review.rs` opens one, `answer.rs` sends the comments back, and `inbox.rs` shows it |
+| `reviews.rs` | What a person reviews in a tool of their own, at a gate or while a goal is parked: the record of each review, what is known about them at a gate that needs one, starting the tool only once, waiting for it, and ending it. It knows no tool, and the scripts in `extensions/review/` know no goals. Which gates need a look, what a parked goal shows, where comments send it back, and whether a review opens a gate, is in `review.rs` of the kernel. The command `review.rs` opens one, `answer.rs` sends the comments back, and `inbox.rs` shows it. A parked goal goes back, or is accepted, at once, because no verdict names it: `answer.rs` calls `pefleet review --send-back` or `pefleet accept` for it, as a person would |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `follow.rs` | Asking the follower who has the next move at the gates, and whether the workers of those goals are gone. When it is due, and what its answer means, is in `follow.rs` and `decide/follow.rs` of the kernel. `extension.rs` runs it, as it runs a tracker |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
@@ -86,6 +86,7 @@ This is what keeps it free of input and output:
 | `conf.rs` | A hint for a line of `pefleet.conf` without quotes, which runs a command and sets nothing. It looks at single lines, and never runs the file |
 | `cards.rs` | The cards of a user, with what a person has to decide: their files, who may change them, and where a name is looked up. Also the statement of a worker that nothing is open, which takes the place of a card, and what the worker of a goal at a gate was asked and has answered. The kernel's `talks.rs` says to which stop that belongs, and `decide/reading.rs` what happens in the queue for both errands that only read. The kernel's `cards.rs` says what belongs in one, whether it is still about its goal or has ended with it, and which answers fit it. `answer.rs`, a command, puts an answer into one, and `card.rs` reads it. A yes or no at a gate is none of these: `answer.rs` makes a verdict of it |
 | `sandbox.rs` | The directory in `PEFLEET_SANDBOX`, what is where in there, and the refusal of a path that leads out. A new file that queues share goes below `queues::dir_of_user`, and a new setting with a path for writing into `Settings::stay_in` |
+| `pipelines.rs` | A pipeline file as it is put together: one of the person's own can name a shipped pipeline as its base and say only what differs. It finds the base among the shipped files and nowhere else, and says where each step comes from. Putting the two together is pure, in `pipelines.rs` of the kernel. `options.rs` reads pipelines through it, and `sent.rs` and `doctor.rs` show what it says |
 | `queues.rs` | The notes about the queues of a user, and the settings of each of them |
 | `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
@@ -131,12 +132,13 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `main.rs` | The table of all extensions, with what their small files say. From the result to the output and the exit code | Everything |
 | `answer.rs` | How an extension ends: with an answer, or early, for a person, until later or as broken. Where the name of a file can be in what it says, that is bytes and no text | Nothing |
 | `json.rs` | What `serde` does not do by itself with a JSON document, such as one with half of an emoji | Nothing |
+| `jq.rs` | What jq does otherwise than `serde_json` and Rust: what is missing is `null`, the order of values, numbers in texts, lengths in characters, and the classes of characters of its regular expressions. For files that old scripts write and read too | `json` |
 | `time.rs` | Times as other programs write them | Nothing |
 | `world.rs` | The variables and the settings of an extension. Nothing else reads the environment | `answer` |
-| `run.rs` | Other programs, also several at once with a time limit. Nothing else starts one | Nothing |
+| `run.rs` | Other programs, also several at once with a time limit, and whether a process still runs. Nothing else starts one | Nothing |
 | `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
-| `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form | `answer`, `json`, `world` |
+| `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form. Also the files in `proposals/` and their lock, which stay values of JSON, because copies of the old scripts change them as well | `answer`, `json`, `run`, `world` |
 | `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
 | `gate.rs` | The conditions for gates: `gate/*` | The same, and `changes` |
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
@@ -150,6 +152,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
 | `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed. They ask the follower as a function, and no longer as a program | All above but `main` |
 | `github/ask_again.rs` | Asking reviewers again after a push, once the person has said yes in a card. It asks `github/ci`, `github/open_comments.rs` and `github/covers.rs` as functions, and keeps `ask-again.json` through `state.rs` | All above but `main` |
+| `github/proposal.rs`, `github/answers.rs`, `github/comments.rs` | Comments on pull requests: the errands that propose and carry out, the cards, and the replies on GitHub. Only `proposal.rs` posts. The keys of errands and the files for the worker are made of the bytes that jq made them of, and the files in `proposals/` are read and changed as jq did, so that old and new can take turns | All above but `main` |
 | `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped

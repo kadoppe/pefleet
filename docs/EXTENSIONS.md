@@ -201,7 +201,7 @@ For a condition of a gate, read [`gate/docs`](../examples/extensions/gate/docs),
 
 ## Shipped extensions in Rust
 
-The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/ask-again`, `github/ci`, `github/conflicts`, the helpers `github/covers` and `github/open-comments`, `github/merge`, `github/mergeable`, `github/pr`, `github/screenshots`, `issue/form`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/answers`, `github/ask-again`, `github/ci`, `github/comments`, `github/conflicts`, the helpers `github/covers`, `github/open-comments` and `github/proposal`, `github/merge`, `github/mergeable`, `github/pr`, `github/screenshots`, `issue/form`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
 
 That file is still there for one in Rust, such as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
 
@@ -334,6 +334,8 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 ```
 
 A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up) or its worktree is gone, with the last gate the goal passed. Some watchers [come with pefleet](#shipped-watchers), and you can write your own.
+
+To stop the watchers of one goal for a while, a person [pauses](OPERATING.md#pausing-a-goal-at-its-gate) it with `pefleet pause ID`. A watcher that runs at that moment sends nothing.
 
 The [table above](#exit-codes) says what its exit codes mean.
 

@@ -21,7 +21,7 @@ use crate::settings::{Given, Settings};
 
 const STATE: &str = ".pefleet";
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     pub home: PathBuf,
     /// Where pefleet works: the main checkout, or else the current directory

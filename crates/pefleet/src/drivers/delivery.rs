@@ -33,6 +33,20 @@ pub struct Checkout<'a> {
     pub worktree: &'a Path,
 }
 
+/// A start that has failed
+#[derive(Debug)]
+pub struct NotStarted {
+    pub error: StartError,
+    /// The place in which the agent did not start. `None` if no place was opened or found for it.
+    pub place: Option<Place>,
+}
+
+impl From<StartError> for NotStarted {
+    fn from(error: StartError) -> Self {
+        NotStarted { error, place: None }
+    }
+}
+
 /// Open a place and start the agent in it. Call this only if the terminal says that the worker is gone.
 pub fn launch(
     terminal: &dyn Terminal,
@@ -40,7 +54,7 @@ pub fn launch(
     checkout: Option<&Checkout>,
     pace: &Pace,
     tell: Tell,
-) -> Result<Place, StartError> {
+) -> Result<Place, NotStarted> {
     let place = terminal.open(opening)?;
     start_in(terminal, opening, place, checkout, (3, pace), tell)
 }
@@ -54,18 +68,24 @@ pub fn launch_again(
     checkout: Option<&Checkout>,
     pace: &Pace,
     tell: Tell,
-) -> Result<Place, StartError> {
+) -> Result<Place, NotStarted> {
     let old = opening.old.place;
     match terminal.state(&opening.old) {
         Presence::NoAnswer => {
             return Err(StartError::Passing {
                 why: "cannot start the agent again: the terminal does not answer".into(),
                 may_run: true,
-            });
+            }
+            .into());
         }
         Presence::Alive { .. } => {
-            terminal.wait_for_input(&opening.old)?;
-            return Ok(old.clone());
+            return match terminal.wait_for_input(&opening.old) {
+                Ok(()) => Ok(old.clone()),
+                Err(error) => Err(NotStarted {
+                    error,
+                    place: Some(old.clone()),
+                }),
+            };
         }
         Presence::Gone => {}
     }
@@ -81,7 +101,7 @@ fn start_in(
     checkout: Option<&Checkout>,
     (attempts, pace): (u32, &Pace),
     tell: Tell,
-) -> Result<Place, StartError> {
+) -> Result<Place, NotStarted> {
     // After a failed attempt, it can be the old one.
     let is_new = place != *opening.old.place;
     if is_new {
@@ -106,7 +126,10 @@ fn start_in(
             {
                 attempt += 1;
             }
-            Err(why) => return Err(why),
+            Err(error) => {
+                let place = Some(place);
+                return Err(NotStarted { error, place });
+            }
         }
         sleep(pace.before_retry);
     }
