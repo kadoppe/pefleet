@@ -4,7 +4,9 @@
 mod changes;
 mod conflicts;
 mod gate;
+mod review;
 mod scene;
+mod split;
 mod start;
 mod suite;
 mod trunk;

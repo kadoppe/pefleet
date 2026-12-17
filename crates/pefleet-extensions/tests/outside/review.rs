@@ -1,0 +1,163 @@
+//! `review/ran`
+
+use std::fs;
+
+use serde_json::{Value, json};
+
+use crate::scene::Goal;
+
+const RAN: &str = "review/ran";
+/// The time of the reviews here, in both forms
+const AT: &str = "2026-03-01T12:30:15.250Z";
+const SECONDS: i64 = 1_772_368_215;
+
+/// The record in which a worker starts an agent
+fn started(id: &str, agent: &str) -> Value {
+    let input = json!({"subagent_type": agent, "prompt": "look"});
+    let call = json!({"type": "tool_use", "id": id, "name": "Agent", "input": input});
+    json!({"type": "assistant", "timestamp": AT, "message": {"role": "assistant", "content": [call]}})
+}
+
+/// The record with the answer to that
+fn answered(id: &str, is_error: bool) -> Value {
+    let answer = json!({"type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": "launched"});
+    json!({"type": "user", "timestamp": AT, "message": {"role": "user", "content": [answer]}})
+}
+
+fn goal(transcript: &[Value]) -> Goal {
+    let mut goal = Goal::new();
+    write(&goal, transcript);
+    let file = goal.state("session.jsonl").display().to_string();
+    goal.set = vec![("PEFLEET_GOAL_TRANSCRIPT", file)];
+    goal
+}
+
+fn write(goal: &Goal, transcript: &[Value]) {
+    let lines: String = transcript.iter().map(|one| format!("{one}\n")).collect();
+    fs::write(goal.state("session.jsonl"), lines).unwrap();
+}
+
+#[track_caller]
+fn none(goal: &Goal) {
+    let said = goal.run(RAN).answers(10, "");
+    assert_eq!(
+        said.out,
+        "No agent has reviewed your changes in this step. Start a fresh agent with the Agent tool to review them, address its findings, and commit.\n"
+    );
+}
+
+#[track_caller]
+fn one(goal: &Goal) {
+    assert_eq!(goal.run(RAN).answers(0, "").out, "");
+}
+
+#[test]
+fn review_ran_check() {
+    let request =
+        json!({"type": "user", "timestamp": AT, "message": {"role": "user", "content": "request"}});
+    let review = [request, started("1", "reviewer"), answered("1", false)];
+    let mut goal = goal(&review);
+    one(&goal);
+    for (since, counts) in [(SECONDS - 1, true), (SECONDS, true), (SECONDS + 1, false)] {
+        goal.set
+            .push(("PEFLEET_STEP_STARTED_AT", since.to_string()));
+        match counts {
+            true => one(&goal),
+            false => none(&goal),
+        }
+    }
+    goal.set.push(("PEFLEET_STEP_STARTED_AT", "soon".into()));
+    assert_eq!(goal.run(RAN).code, Some(1));
+    // At a gate without a step before it, nobody knows since when.
+    goal.set.push(("PEFLEET_STEP_STARTED_AT", String::new()));
+    one(&goal);
+
+    goal.set.push(("PEFLEET_REVIEW_AGENT", "reviewer".into()));
+    one(&goal);
+    goal.set.push(("PEFLEET_REVIEW_AGENT", "other".into()));
+    let said = goal.run(RAN).answers(10, "");
+    assert_eq!(
+        said.out,
+        "No other agent has reviewed your changes in this step. Start other with the Agent tool to review them, address its findings, and commit.\n"
+    );
+    goal.set.push(("PEFLEET_REVIEW_AGENT", String::new()));
+
+    // It could not be started. Another one could.
+    let [request, start, _] = review;
+    let failed = answered("1", true);
+    write(&goal, &[request.clone(), start.clone(), failed.clone()]);
+    none(&goal);
+    let again = started("2", "reviewer");
+    write(&goal, &[request, start, failed, again]);
+    one(&goal);
+
+    for nowhere in ["", "/nowhere", goal.worktree().to_str().unwrap()] {
+        let mut goal = Goal::new();
+        goal.set = vec![("PEFLEET_GOAL_TRANSCRIPT", nowhere.into())];
+        let said = goal.run(RAN).answers(20, "");
+        let expected = "cannot tell whether a review ran, because there is no transcript\n";
+        assert_eq!(said.out, expected);
+    }
+}
+
+#[test]
+fn review_ran_counts_only_agents_that_the_worker_has_started() {
+    let goal = goal(&[]);
+    none(&goal);
+    let of = |content: Value| json!({"type": "assistant", "timestamp": AT, "message": {"role": "assistant", "content": content}});
+    write(&goal, &[of(json!("working on it, \"tool_use\""))]);
+    none(&goal);
+    let call = |name: &str| json!({"type": "tool_use", "id": "1", "name": name, "input": {}});
+    write(&goal, &[of(json!(["a", call("Bash")]))]);
+    none(&goal);
+    write(&goal, &[of(json!(["a", call("Bash"), call("Task")]))]);
+    one(&goal);
+    let mut text = call("Agent");
+    text["type"] = json!("text");
+    write(&goal, &[of(json!([text, {"type": "tool_use"}]))]);
+    none(&goal);
+    let mut of_somebody_else = started("1", "reviewer");
+    of_somebody_else["type"] = json!("user");
+    write(&goal, &[of_somebody_else]);
+    none(&goal);
+}
+
+/// A line that nobody can read is no reason to miss the others. The last one can still be on its way.
+#[test]
+fn review_ran_reads_past_what_is_no_record() {
+    let goal = goal(&[]);
+    let review = started("1", "reviewer").to_string();
+    let text = format!("\"tool_use\"\n[\"tool_use\"]\n{review}\n{}", &review[..80]);
+    fs::write(goal.state("session.jsonl"), text).unwrap();
+    one(&goal);
+    fs::write(goal.state("session.jsonl"), &review[..80]).unwrap();
+    none(&goal);
+    let bytes = review.replace("look", "lo\u{1}k").into_bytes();
+    let bytes: Vec<u8> = bytes
+        .into_iter()
+        .map(|byte| if byte == 1 { 0xff } else { byte })
+        .collect();
+    fs::write(goal.state("session.jsonl"), bytes).unwrap();
+    one(&goal);
+}
+
+/// Text that was cut in the middle of an emoji begins with its second half.
+#[test]
+fn review_ran_reads_a_record_with_the_second_half_of_an_emoji() {
+    reads_a_record_with(r"\ude00 look");
+}
+
+#[track_caller]
+fn reads_a_record_with(half: &str) {
+    let goal = goal(&[]);
+    let with_half = |record: Value| record.to_string().replace("look", half);
+    let review = with_half(started("1", "reviewer"));
+    assert!(review.contains(half));
+    fs::write(goal.state("session.jsonl"), &review).unwrap();
+    one(&goal);
+    // Nor does it hide that the agent has failed.
+    let failed = answered("1", true).to_string().replace("launched", half);
+    let text = format!("{review}\n{failed}\n");
+    fs::write(goal.state("session.jsonl"), text).unwrap();
+    none(&goal);
+}
