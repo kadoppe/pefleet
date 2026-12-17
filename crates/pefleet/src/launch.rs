@@ -272,6 +272,9 @@ impl Engine {
     /// Close the place in which the agent of a goal did not start, before the goal is parked. Nothing runs there, and
     /// `continue` would open another one beside it. The goal is still launching, so nobody else acts on it. A place that
     /// the queue does not name stays, as does one in which somebody else is at work. Tells whether it is gone.
+    ///
+    /// The other attempt can have used the place of the first one, or of the worker before, whose agent has ended. That
+    /// one is pefleet's too, and nothing runs in it any more.
     fn close_unused(
         &self,
         queue: &mut Queue,
@@ -302,7 +305,8 @@ impl Engine {
                 return Ok(false);
             }
         }
-        *queue = self.learn(id, seen, Fact::Closed)?;
+        let workspace = workspace.into();
+        *queue = self.learn(id, seen, Fact::Closed { workspace })?;
         Ok(true)
     }
 

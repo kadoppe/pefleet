@@ -58,8 +58,16 @@
     "name": "the place in which the agent did not start is closed, so the goal has none",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "pane": "w1:p1", "workspace": "w1"}]},
-    "event": {"type": "learned", "goal": "a", "fact": "closed"},
+    "event": {"type": "learned", "goal": "a", "fact": {"closed": {"workspace": "w1"}}},
     "change": {"a": {"unset": ["pane", "workspace"]}},
+    "do": []
+  },
+  {
+    "name": "another place that was opened meanwhile stays in the queue",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "pane": "w2:p1", "workspace": "w2"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"closed": {"workspace": "w1"}}},
+    "change": {},
     "do": []
   },
   {

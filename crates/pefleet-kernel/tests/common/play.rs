@@ -365,7 +365,9 @@ impl Player {
                             pane: "p".into(),
                             workspace: "w".into(),
                         },
-                        _ => Fact::Closed,
+                        _ => Fact::Closed {
+                            workspace: "w".into(),
+                        },
                     };
                     return Some(Event::Learned { goal, fact });
                 }
