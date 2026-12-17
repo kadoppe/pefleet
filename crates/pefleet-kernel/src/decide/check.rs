@@ -66,7 +66,8 @@ impl Work<'_> {
     }
 
     /// Write the record of a check whose program is about to run, and have it run.
-    fn run_check(&mut self, id: &str, run: &str, index: usize, name: &str) {
+    fn run_check(&mut self, id: &str, run: &str, index: usize, check: Check) {
+        let name = check.name;
         let now = self.now;
         self.update(id, |g| {
             let holds = match g.has_errand() {
@@ -86,6 +87,11 @@ impl Work<'_> {
             ] {
                 record.insert(key.into(), value);
             }
+            // So that a change of the steps cannot change it while the program runs
+            match check.exclusive {
+                Some(exclusive) => record.insert("exclusive".into(), exclusive.into()),
+                None => record.shift_remove("exclusive"),
+            };
         });
         self.effects.push(Effect::RunCheck {
             goal: id.into(),
@@ -123,6 +129,7 @@ impl Work<'_> {
             lost: 0,
             stuck: false,
             nothing_open,
+            exclusive: None,
         };
         self.put_check(id, Phase::Queued, &record);
         Ok(())
@@ -133,8 +140,16 @@ impl Work<'_> {
         let goal = self.queue.goal(id).ok_or_else(|| stale(id))?.clone();
         let queued = goal.check_run().filter(|c| c.phase == Phase::Queued);
         let record = queued.ok_or_else(|| stale(id))?;
-        if named(&goal.duty(), &record).is_none() {
+        let duty = goal.duty();
+        let Some(check) = named(&duty, &record) else {
             self.forget_changed(id);
+            return Ok(());
+        };
+        // Another process has begun one with this name in the meantime. It stays due.
+        if check
+            .exclusive
+            .is_some_and(|name| self.queue.uses_exclusive(name).is_some())
+        {
             return Ok(());
         }
         let look = Look {
@@ -154,7 +169,7 @@ impl Work<'_> {
             self.work_changed(id, &record);
             return Ok(());
         }
-        self.run_check(id, run, record.index, &record.name);
+        self.run_check(id, run, record.index, check);
         Ok(())
     }
 
@@ -166,12 +181,23 @@ impl Work<'_> {
         let duty = goal.duty();
         let check = duty.check(index);
         let check = check.ok_or_else(|| Refusal::no(format!("{id} has no check {index}")))?;
+        let user = check
+            .exclusive
+            .and_then(|name| Some((name, self.queue.uses_exclusive(name)?)));
+        if let Some((name, user)) = user {
+            let other = user.running_check().map(|c| c.name).unwrap_or_default();
+            return Err(Refusal::no(format!(
+                "the check {other} of {} uses {name}, which the check {} needs alone. Try again when it has ended",
+                user.id(),
+                check.name
+            )));
+        }
         let now = self.now;
         self.update(id, |g| {
             g.set("check_run", json!({"since": now}));
             g.is_looked_at(now);
         });
-        self.run_check(id, run, index, check.name);
+        self.run_check(id, run, index, check);
         Ok(())
     }
 
@@ -206,7 +232,7 @@ impl Work<'_> {
             sleeps: self.queue.sleeps(),
             now: self.now,
         };
-        // The rounds wait while the check runs, so this may be the first look at the worker since.
+        // The worker may have asked between the last round and the answer.
         if let Some(asked) = look.human_decision()? {
             self.give_up(id, &asked, false);
             return Ok(());

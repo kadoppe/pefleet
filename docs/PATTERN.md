@@ -292,8 +292,18 @@ is already done. What it prints goes to the log, because nothing else would show
 This also holds if a person has finished the goal in the meantime: the decision stands, but the check
 has done its work.
 
-Checks run inside the round. This keeps the order of events simple, at the price that a slow check
-delays all goals, which is why there is a time limit.
+The program of a check runs in a thread of the daemon, beside the rounds, so that a slow check, such as
+a test suite, does not delay the other goals. The thread only runs the program. Beginning the check,
+writing its answer and following what comes of it stay with the rounds, so the daemon still does one
+thing at a time with the queue and the terminal. The recovery of an errand relies on that: it takes a
+sender with the daemon's own number for one that has gone. `pefleet tick` and `accept` still wait for
+the checks that they run.
+
+Checks of different goals can therefore run at the same time. A check that must not, because it uses a
+port, a database or all the cores, gets an exclusive name, and of all checks with that name only one
+runs. The names are a set of their own, apart from resources, so that a check never waits for a
+resource that a goal holds while its worker works. A resource of the step would keep the whole step
+apart, and not only its check.
 
 A check is a program that works in the worktree of the goal, and it can outlive the decision that made
 it necessary. A person finishes or resets the goal, or the orchestrator dies. If only the status said

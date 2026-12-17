@@ -407,7 +407,11 @@ pub fn unknown_keys(steps: &Value) -> Vec<String> {
         look(get(step, "done_when"), &["artifacts"], " in done_when");
         for key in ["checks", "watch_checks"] {
             for check in items(get(step, key)) {
-                look(check, &["run", "on_fail"], &format!(" in {key}"));
+                look(
+                    check,
+                    &["run", "on_fail", "exclusive"],
+                    &format!(" in {key}"),
+                );
             }
         }
     }
@@ -526,7 +530,11 @@ fn bad_checks(checks: &Value) -> Result<Vec<String>, String> {
             get(check, "run")
         };
         let on_fail = get(check, "on_fail");
-        !is_extension(name) || !(!truthy(on_fail) || on_fail == "park" || on_fail == "warn")
+        let exclusive = get(check, "exclusive");
+        let exclusive_ok = exclusive.is_null() || exclusive.as_str().is_some_and(|s| !s.is_empty());
+        !is_extension(name)
+            || !(!truthy(on_fail) || on_fail == "park" || on_fail == "warn")
+            || !exclusive_ok
     };
     Ok(each(checks)?
         .into_iter()

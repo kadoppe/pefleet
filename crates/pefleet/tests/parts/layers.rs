@@ -46,7 +46,7 @@ const LAYERS: &[&[&str]] = &[
         "cards", "conf", "files", "place", "project", "queues", "sandbox", "settings",
     ],
     // Facts: find out what the kernel asks for, without judging it
-    &["checks", "extension", "facts", "request", "space"],
+    &["beside", "checks", "extension", "facts", "request", "space"],
     // Orchestrator: carries out the decisions of the kernel
     &[
         "card_check",

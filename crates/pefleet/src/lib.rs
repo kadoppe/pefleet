@@ -9,6 +9,7 @@ mod answer;
 mod ask;
 mod asleep;
 mod author;
+mod beside;
 mod card;
 mod card_check;
 pub mod cards;

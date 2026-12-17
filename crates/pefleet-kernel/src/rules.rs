@@ -974,13 +974,30 @@ impl Queue {
         self.goals().iter().filter(|g| g.is_active()).count()
     }
 
-    /// The goal whose check begins next: the one that has waited longest
+    /// The goal whose check begins next: the one that has waited longest, unless the exclusive name of its check is
+    /// in use
     pub fn next_check(&self) -> Option<&Goal> {
         let queued = self.goals().iter().filter_map(|g| {
             let check = g.check_run().filter(|c| c.phase == Phase::Queued)?;
+            let duty = g.duty();
+            let named = duty.check(check.index).filter(|c| c.name == check.name);
+            let exclusive = named.and_then(|c| c.exclusive);
+            if exclusive.is_some_and(|name| self.uses_exclusive(name).is_some()) {
+                return None;
+            }
             Some((check.since, g))
         });
         queued.min_by_key(|(since, _)| *since).map(|(_, g)| g)
+    }
+
+    /// The goal whose check with this exclusive name runs. A cancelled check counts too, because its program may still
+    /// run.
+    pub fn uses_exclusive(&self, name: &str) -> Option<&Goal> {
+        let uses = |g: &&Goal| {
+            let check = g.running_check();
+            check.is_some_and(|c| c.exclusive.as_deref() == Some(name))
+        };
+        self.goals().iter().find(uses)
     }
 
     /// What keeps a goal from going on, apart from the limit

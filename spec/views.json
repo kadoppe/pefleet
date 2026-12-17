@@ -508,6 +508,40 @@
     "outlook": {"busy": 5, "waiting_for_a_person": 0, "summary": "running=5"}
   },
   {
+    "name": "a check waits while another one with its exclusive name runs, also a cancelled one, but not for another name",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r1", "token": "t0", "exclusive": "suite"}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": [{"run": "c/b", "exclusive": "suite"}]}],
+          "check_run": {"phase": "queued", "index": 0, "name": "c/b", "since": 2, "token": "t1"}
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "running",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": [{"run": "c/c", "exclusive": "port"}]}],
+          "check_run": {"phase": "queued", "index": 0, "name": "c/c", "since": 3, "token": "t1"}
+        }
+      ]
+    },
+    "next_check": "c"
+  },
+  {
     "name": "the times of a goal: what the record says, and what has passed since",
     "now": 10000,
     "queue": {

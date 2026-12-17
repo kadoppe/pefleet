@@ -4613,5 +4613,96 @@
         }
       }
     ]
+  },
+  {
+    "name": "a check with an exclusive name keeps it in its record while its program runs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": [{"run": "c/suite", "exclusive": "suite"}]}],
+          "check_run": {"phase": "queued", "index": 0, "name": "c/suite", "since": 9950, "commit": "abc", "head": "abc", "token": "t1"}
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/suite",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 10000,
+            "holds": [],
+            "exclusive": "suite"
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/suite"}}]
+  },
+  {
+    "name": "a check whose exclusive name another process has begun to use in the meantime stays due",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": [{"run": "c/suite", "exclusive": "suite"}]}],
+          "check_run": {"phase": "queued", "index": 0, "name": "c/suite", "since": 9950, "commit": "abc", "head": "abc", "token": "t1"}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/other", "since": 9960, "run": "r0", "token": "t1", "exclusive": "suite"}
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "do": []
+  },
+  {
+    "name": "accept refuses a check whose exclusive name another goal uses",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": [{"run": "c/suite", "exclusive": "suite"}]}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "done",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/other", "since": 9960, "run": "r0", "token": "t0", "exclusive": "suite"}
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "accept": 0},
+    "refuse": {"kind": "no", "text": "the check c/other of b uses suite, which the check c/suite needs alone. Try again when it has ended"}
   }
 ]

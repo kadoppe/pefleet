@@ -97,6 +97,8 @@ pub struct CheckRun {
     pub stuck: bool,
     /// The gate after the step, if the worker had said when the checks began that nothing is open there
     pub nothing_open: Option<String>,
+    /// The exclusive name of the check, as it was when its program began. Only for a program that runs
+    pub exclusive: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

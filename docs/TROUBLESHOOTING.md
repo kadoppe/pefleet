@@ -170,7 +170,7 @@ Workers stand still while the machine is asleep. So that time does not count for
 - If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
 - That a goal has no branch to land on comes up only after the approval.
 - If `trunk/land` is cut off while git updates your checkout, for example by `PEFLEET_EXTENSION_TIMEOUT_SECS` in a very large repository, some files can be new while the branch is not. They look like changes of yours. `git status` shows them. Restore them, remove `.git/index.lock` if it was left behind, and use `accept`.
-- All rounds stop while a setup command, a check, a condition or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
+- All rounds stop while a setup command, a condition or a watcher runs. If a check has ended meanwhile, its answer waits for them. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
 - Nobody is told when the watchers for GitHub cannot ask it for a long time, or when a check never finishes. See [Shipped watchers](EXTENSIONS.md#shipped-watchers).
 - There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.

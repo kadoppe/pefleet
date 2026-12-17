@@ -313,7 +313,14 @@ The command says how the program ended, what it wrote, and what pefleet would do
 
 ### While a check runs
 
-All rounds wait while a check runs, so keep checks short.
+A check runs beside the rounds: while it runs, the daemon goes on with the other goals. Checks of different goals can run at the same time. Give a check that must not run beside another one, such as a test suite that uses a fixed port, an exclusive name:
+
+```json
+{ "name": "impl", "prompt": "Implement the design.",
+  "checks": [{ "run": "tests", "exclusive": "suite" }] }
+```
+
+Of the checks with the same exclusive name, only one runs at a time, whichever goal it belongs to. The others wait until it has ended. The name is a word of your own, apart from the names of resources. It works the same in `watch_checks`. `pefleet tick` and `accept` wait for the checks that they run, and `accept` refuses a check whose exclusive name the check of another goal uses.
 
 **The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If git does not name these commits any more, that counts as `30`. Without worktrees there is nothing to compare. If a check leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
 
@@ -321,7 +328,7 @@ Meanwhile:
 
 - `done` and `reset` take effect at once, and the answer does not count any more. The check itself goes on until it ends or reaches its time limit. Until then, the goal keeps its resources and does not start again.
 - The same goes for `reject` during the checks of an errand.
-- The worker may still notice a problem and ask for a human decision. pefleet sees that when the check has ended, and parks the goal whatever the answer is. An errand ends.
+- The worker may still notice a problem and ask for a human decision. pefleet parks the goal as soon as it sees that, whatever the answer is. An errand ends. The check goes on as after `done`.
 - `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
 - `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
 

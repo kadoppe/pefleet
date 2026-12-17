@@ -452,7 +452,7 @@ impl Work<'_> {
         let now = self.now;
         let duty = goal.duty();
         for i in 0..json::items(&duty.checks).len() {
-            let Check { name, warns } = duty.check(i).ok_or(Refusal::no("not a check"))?;
+            let Check { name, warns, .. } = duty.check(i).ok_or(Refusal::no("not a check"))?;
             // What the answers stand for, from before the first one
             let (commit, head) = (look.commit()?, look.head()?);
             let answer = checks.get(i).filter(|c| c.name == name);

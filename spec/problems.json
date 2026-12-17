@@ -239,7 +239,7 @@
             {
               "name": "two",
               "prompt": "x",
-              "checks": ["Upper", "a//b", "../x", 5, {"on_fail": "warn"}, {"run": "c", "on_fail": "stop"}]
+              "checks": ["Upper", "a//b", "../x", 5, {"on_fail": "warn"}, {"run": "c", "on_fail": "stop"}, {"run": "c", "exclusive": ""}, {"run": "c", "exclusive": ["suite"]}]
             },
             {"name": "look", "type": "gate", "checks": ["tests"]}
           ]
@@ -270,6 +270,8 @@
       "checks: step two has an invalid check: 5",
       "checks: step two has an invalid check: {\"on_fail\":\"warn\"}",
       "checks: step two has an invalid check: {\"run\":\"c\",\"on_fail\":\"stop\"}",
+      "checks: step two has an invalid check: {\"run\":\"c\",\"exclusive\":\"\"}",
+      "checks: step two has an invalid check: {\"run\":\"c\",\"exclusive\":[\"suite\"]}",
       "checks: look is a gate and cannot have checks",
       "watch: one is not a gate and cannot have watch or watch_checks",
       "watch: two is not a gate and cannot have watch or watch_checks",
@@ -545,8 +547,8 @@
         {
           "id": "a",
           "steps": [
-            {"name": "one", "type": "agent", "prompt": "x", "done_when": {"artifacts": ["x"]}, "checks": ["c", {"run": "c", "on_fail": "warn"}], "timeout_min": 5, "push": true, "any_branch": true},
-            {"name": "look", "type": "gate", "hold": true, "note": "x", "approve_if": ["gate/x"], "watch": ["w"], "watch_checks": ["c"]},
+            {"name": "one", "type": "agent", "prompt": "x", "done_when": {"artifacts": ["x"]}, "checks": ["c", {"run": "c", "on_fail": "warn"}, {"run": "c", "exclusive": "suite"}], "timeout_min": 5, "push": true, "any_branch": true},
+            {"name": "look", "type": "gate", "hold": true, "note": "x", "approve_if": ["gate/x"], "watch": ["w"], "watch_checks": ["c", {"run": "c", "exclusive": "suite"}]},
             {"name": "land", "prompt_file": "x.md", "resources": ["land"], "past_limit": true, "gate_again_min": 10}
           ]
         }

@@ -743,6 +743,7 @@ impl Goal {
             lost: int(get(record, "lost")),
             stuck: *get(record, "stuck") == true,
             nothing_open: get(record, "nothing_open").as_str().map(String::from),
+            exclusive: get(record, "exclusive").as_str().map(String::from),
         })
     }
     /// The record of a check whose program may be alive. As long as there is one, the goal does not start or
@@ -1013,10 +1014,15 @@ impl Duty {
     pub fn check(&self, i: usize) -> Option<Check<'_>> {
         let check = items(&self.checks).get(i)?;
         Some(match check {
-            Value::String(name) => Check { name, warns: false },
+            Value::String(name) => Check {
+                name,
+                warns: false,
+                exclusive: None,
+            },
             _ => Check {
                 name: get(check, "run").as_str()?,
                 warns: get(check, "on_fail") == "warn",
+                exclusive: get(check, "exclusive").as_str(),
             },
         })
     }
@@ -1028,6 +1034,8 @@ pub struct Check<'a> {
     pub name: &'a str,
     /// Does the goal go on if it fails?
     pub warns: bool,
+    /// No other check with this name runs at the same time, of any goal.
+    pub exclusive: Option<&'a str>,
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use pefleet_kernel::{Decision, Effect, Event, Kind, Queue, Refusal, Time, decide
 use serde_json::{Value, json};
 
 use crate::asleep::Sleeper;
+use crate::beside::Beside;
 use crate::drivers::{self, Harness, program::Program};
 use crate::history;
 use crate::settings::Settings;
@@ -144,6 +145,8 @@ pub struct Engine {
     anchor: (PathBuf, Option<(u64, u64)>),
     /// Only in the daemon: two processes would write down the same sleep twice
     sleeper: Option<Sleeper>,
+    /// Only in the daemon: the checks whose programs run beside the rounds
+    pub(crate) beside: Beside,
 }
 
 /// The queue cannot be used, and the log says so.
@@ -169,6 +172,7 @@ impl Engine {
             told_outage: Mutex::new(None),
             anchor: (home, number),
             sleeper: None,
+            beside: Beside::default(),
         }
     }
 
@@ -524,13 +528,18 @@ impl Engine {
 
     /// Wait so long. False if this process is told to end.
     pub fn pause(&self, time: Duration) -> bool {
+        self.pause_unless(time, || false)
+    }
+
+    /// Wait so long, or until `enough` says so. False if this process is told to end.
+    pub fn pause_unless(&self, time: Duration, enough: impl Fn() -> bool) -> bool {
         let start = Instant::now();
         loop {
             if self.settings.stopped() {
                 return false;
             }
             let left = time.saturating_sub(start.elapsed());
-            if left.is_zero() {
+            if left.is_zero() || enough() {
                 return true;
             }
             sleep(left.min(Duration::from_millis(100)));
