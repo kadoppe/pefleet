@@ -143,6 +143,38 @@ impl Said {
     }
 }
 
+/// A check that has ended like this, or still runs if the conclusion is `null`
+pub fn check_run(name: &str, conclusion: Option<&str>) -> Value {
+    let status = conclusion.map_or("IN_PROGRESS", |_| "COMPLETED");
+    json!({
+        "__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
+        "startedAt": "2026-01-01T00:00:00Z", "detailsUrl": format!("https://ci.invalid/{name}"),
+        "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "w"}}},
+    })
+}
+
+/// The older kind of check, which only has a state
+pub fn check_status(name: &str, state: &str) -> Value {
+    json!({
+        "__typename": "StatusContext", "context": name, "state": state,
+        "targetUrl": format!("https://status.invalid/{name}"), "createdAt": "2026-01-01T00:00:00Z",
+    })
+}
+
+/// This value with another one at a place, which is written as in `/a/b`
+pub fn with(mut value: Value, place: &str, other: Value) -> Value {
+    *value.pointer_mut(place).unwrap() = other;
+    value
+}
+
+/// This value without one of its keys, at a place that is written as in `/a/b`
+pub fn without(mut value: Value, place: &str) -> Value {
+    let (parent, key) = place.rsplit_once('/').unwrap();
+    let parent = value.pointer_mut(parent).unwrap();
+    parent.as_object_mut().unwrap().remove(key).unwrap();
+    value
+}
+
 pub struct Goal {
     dir: Temp,
     base: String,
@@ -287,6 +319,13 @@ impl Goal {
         fs::write(self.state("prs.json"), json!(pulls).to_string()).unwrap();
     }
 
+    /// What `prs.json` says now
+    #[track_caller]
+    pub fn prs(&self) -> Vec<Value> {
+        let text = fs::read(self.state("prs.json")).unwrap();
+        serde_json::from_slice(&text).unwrap()
+    }
+
     // --- GitHub ---
 
     /// A file of the stand-in for GitHub. `tests/fake-gh` says which there are.
@@ -322,6 +361,23 @@ impl Goal {
         let pull = pulls.iter_mut().find(|pull| pull["url"] == *url);
         pull.unwrap()[key] = value;
         self.set_pulls(&pulls);
+    }
+
+    /// Give a pull request checks, which come in pages of two.
+    pub fn checks(&self, number: u32, checks: &[Value]) {
+        self.change_pull(number, "checks", json!(checks));
+    }
+
+    /// GitHub knows no pull request any more.
+    pub fn forget_pulls(&self) {
+        self.set_pulls(&[]);
+    }
+
+    /// How a pull request is on GitHub now
+    pub fn on_github(&self, number: u32) -> Value {
+        let url = format!("https://github.invalid/pull/{number}");
+        let pull = self.pulls().into_iter().find(|pull| pull["url"] == *url);
+        pull.unwrap()
     }
 
     /// How many calls of gh had this text in them
@@ -410,7 +466,7 @@ impl Goal {
 
     /// gh prints a hint behind the error, and that is not the reason.
     #[track_caller]
-    fn refused_by_github(&self, extension: &str) {
+    pub fn refused_by_github(&self, extension: &str) {
         let error = self.stub("gh-error");
         for (text, reason) in [("Not today\n", "gh: Not today"), ("", "no answer")] {
             fs::write(&error, text).unwrap();

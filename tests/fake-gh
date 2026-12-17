@@ -338,7 +338,7 @@ case "$1 ${2:-}" in
     case "${*:3}" in ""|--active) ;; *) echo "unknown flag: $3" >&2; exit 1 ;; esac
     [ ! -e "$STUB/gh-logged-out" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; } ;;
   # An empty name is no filter for the real one either.
-  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select($b == "" or .branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks, .talk))' "$prs" ;;
+  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select($b == "" or .branch == $b) | {isCrossRepository: false, headRepositoryOwner: {login: "o"}} + . | del(.body, .branch, .mergeable, .baseTip, .checks, .talk))' "$prs" ;;
   "pr view")
     if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
     else jq --arg u "$3" '.[] | select(.url == $u)' "$prs"; fi ;;

@@ -12,7 +12,7 @@ use crate::run;
 use crate::world::World;
 
 /// A text that is not empty
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "String")]
 pub struct Word(String);
 
@@ -41,6 +41,15 @@ impl fmt::Display for Word {
     }
 }
 
+/// The state of a pull request. There are no others.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum State {
+    Open,
+    Closed,
+    Merged,
+}
+
 #[derive(Deserialize)]
 #[serde(bound = "T: DeserializeOwned")]
 struct Document<T> {
@@ -56,29 +65,58 @@ struct Data<T> {
 /// Ask a GraphQL query about what is at this URL, which the query finds with `resource(url: $url)`. An answer that does not
 /// fit the type is no answer.
 pub fn ask<T: DeserializeOwned>(world: &World, url: &str, query: &str) -> Result<T, End> {
+    let answer: Document<T> = one(&graphql(world, url, query, &[])?, url)?;
+    Ok(answer.data.0.resource.0)
+}
+
+/// The same for a query that has a list with `$endCursor` and `pageInfo`. This gives every page, and there is at least one.
+pub fn pages<T: DeserializeOwned>(world: &World, url: &str, query: &str) -> Result<Vec<T>, End> {
+    let out = graphql(world, url, query, &["--paginate"])?;
+    // gh prints one document behind the other.
+    let pages = serde_json::Deserializer::from_slice(&out).into_iter::<Object<Document<T>>>();
+    let pages = pages.map(|page| Ok(page?.0.data.0.resource.0));
+    let pages: serde_json::Result<Vec<T>> = pages.collect();
+    let pages = pages.ok().filter(|pages| !pages.is_empty());
+    pages.ok_or_else(|| unexpected(url))
+}
+
+fn graphql(world: &World, url: &str, query: &str, options: &[&str]) -> Result<Vec<u8>, End> {
     let (query, at) = (format!("query={query}"), format!("url={url}"));
-    let args = [
-        "api",
-        "graphql",
-        "--hostname",
-        host(url),
-        "-f",
-        &query,
-        "-f",
-        &at,
-    ];
-    let output = run::output(&world.gh(), &args);
+    let host = ["api", "graphql", "--hostname", host(url)];
+    call(
+        world,
+        &[&host, options, &["-f", &query, "-f", &at]].concat(),
+    )
+}
+
+/// What gh prints if it has done what it should. With anything else, this is over until later.
+pub fn call(world: &World, args: &[&str]) -> Result<Vec<u8>, End> {
+    let output = run::output(&world.gh(), args);
     let output = output.map_err(|error| no_answer(&format!("gh cannot be started: {error}")))?;
     if !output.succeeded() {
         return Err(no_answer(reason(&output.err)));
     }
-    // This wants exactly one document.
-    let answer = serde_json::from_slice::<Object<Document<T>>>(&output.out);
-    let answer = answer.map_err(|_| no_answer(&format!("unexpected answer about {url}")))?;
-    Ok(answer.0.data.0.resource.0)
+    Ok(output.out)
 }
 
-fn no_answer(why: &str) -> End {
+/// Exactly one document, which is an object of this type
+pub fn one<T: DeserializeOwned>(out: &[u8], about: &str) -> Result<T, End> {
+    let read = serde_json::from_slice::<Object<T>>(out);
+    read.map(|one| one.0).map_err(|_| unexpected(about))
+}
+
+/// Exactly one document, which is a list of such objects
+pub fn list<T: DeserializeOwned>(out: &[u8], about: &str) -> Result<Vec<T>, End> {
+    let read = serde_json::from_slice::<Vec<Object<T>>>(out);
+    let read = read.map(|all| all.into_iter().map(|one| one.0).collect());
+    read.map_err(|_| unexpected(about))
+}
+
+pub fn unexpected(about: &str) -> End {
+    no_answer(&format!("unexpected answer about {about}"))
+}
+
+pub fn no_answer(why: &str) -> End {
     End::Later(format!("cannot ask GitHub: {why}"))
 }
 

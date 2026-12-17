@@ -12,6 +12,8 @@ pub type Setting = (&'static str, &'static str);
 /// What one extension may ask for. Its file in `extensions/` says the same to pefleet and to people.
 pub struct World {
     pub needs: &'static [&'static str],
+    /// What it changes outside of the goal, if it does that. pefleet asks before it runs such a one by hand.
+    pub changes: Option<&'static str>,
     pub settings: &'static [Setting],
 }
 
@@ -62,6 +64,11 @@ impl World {
         seconds.ok_or_else(|| End::Broken(format!("{name} is no number of seconds")))
     }
 
+    /// Does the worker have an errand, so that this check runs because of it, and not at the end of a step?
+    pub fn is_errand(&self) -> bool {
+        set("PEFLEET_ERRAND_KEY").is_some()
+    }
+
     /// The transcript of the worker, if it has one
     pub fn transcript(&self) -> Option<PathBuf> {
         set("PEFLEET_GOAL_TRANSCRIPT").map(PathBuf::from)
@@ -93,6 +100,12 @@ impl World {
             .find(|(known, _)| *known == name)
             .expect("an extension lists its settings in main.rs");
         set(name).unwrap_or_else(|| default.into())
+    }
+
+    /// Whoever changes something outside of the goal calls this before.
+    pub fn may_change(&self) {
+        let is_listed = self.changes.is_some();
+        assert!(is_listed, "an extension says in main.rs what it changes");
     }
 
     /// The GitHub CLI

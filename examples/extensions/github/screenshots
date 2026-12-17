@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Check: a pull request of the goal shows a picture if the goal changes certain files. Needs the prs.json of
+# github/pr, so list that check first.
+# An example. pefleet has the same in Rust, and both have to pass the same tests.
+# pefleet-needs: jq gh
+#   PEFLEET_SCREENSHOT_PATHS    extended regular expression for the paths that need one. Empty: never
+#   PEFLEET_SCREENSHOT_IGNORE   extended regular expression for paths among them that do not
+set -uo pipefail
+: "${PEFLEET_GH:=gh}" "${PEFLEET_SCREENSHOT_PATHS:=}" "${PEFLEET_SCREENSHOT_IGNORE:=}"
+[ -n "$PEFLEET_SCREENSHOT_PATHS" ] || exit 0
+[ -n "$PEFLEET_GOAL_BASE" ] || { echo "the goal has no base commit" >&2; exit 1; }
+prs="$PEFLEET_GOAL_STATE/prs.json"
+[ -s "$prs" ] || { echo "there is no $prs (run github/pr first)" >&2; exit 1; }
+# A blank file is a good one for jq -e before 1.7, but not with -s.
+jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.url | type) == "string"))' "$prs" >/dev/null \
+  || { echo "$prs is not what github/pr writes" >&2; exit 1; }
+
+# Without this setting, git puts names with other than ASCII letters in quotes.
+files=$(git -c core.quotePath=false diff --name-only "$PEFLEET_GOAL_BASE...refs/heads/$PEFLEET_GOAL_BRANCH" --) || exit 1
+# grep fails with 1 if nothing matches, and with more if the expression is wrong.
+files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exit 1
+[ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files"); [ $? -le 1 ] || exit 1
+[ -n "$files" ] || exit 0
+
+urls=$(jq -r '.[].url' "$prs") || exit 1
+err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
+# The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
+reason() { sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "no answer"; }
+later() { echo "cannot ask GitHub: ${1:-$(reason)}"; exit 30; }
+for url in $urls; do
+  # A description can be empty. The text before it tells that apart from no answer.
+  body=$("$PEFLEET_GH" pr view "$url" --json body --jq '"body: " + .body' 2>"$err") || later
+  [ -n "$body" ] || later "unexpected answer about $url"
+  # This is where GitHub puts pictures that are uploaded into a description.
+  ! grep -q 'github\.com/user-attachments/assets/' <<<"$body" || exit 0
+done
+echo "These files change what people see, but no pull request of this goal has a screenshot in its description:"
+head -10 <<<"$files"
+echo "Take screenshots of the running application and upload them into the description."
+exit 10

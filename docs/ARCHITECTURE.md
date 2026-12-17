@@ -143,9 +143,10 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
 | `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
-| `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
+| `github/request.rs` | What the errands of several watchers say in the same way | Nothing |
+| The others in `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
 
-Three of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
+Four of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
 one in a test also runs the example, and wants the same answer. So if one of these gets another rule, its example does too.
 
 To change an extension, change its file there, and for another setting or program that it needs, also the table in `main.rs` and
