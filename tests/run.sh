@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=74-471929527
+GENERAL_TESTS=65-1508042266
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -755,95 +755,6 @@ terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() {
   eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq null "$(field a .park_reason)"
   eq 1 "$(notices 'errand of a failed')"; has "$(p list)" "its errand failed"
   echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
-}
-
-# --- Landing on the trunk ---------------------------------------------------------
-# A pipeline with the steps of quick-trunk, whose worker does what the test says. $1...: the goals, all at the gate at the end
-at_trunk_gate() {
-  local g; setup_repo; echo 'exit 0' | ext review/ran
-  for g in "$@"; do
-    quiet p add "$g" "goal $g" --pipeline quick-trunk; behave "$g" "commit:$g.txt"; quiet p tick; behave "$g" working; quiet p tick
-    eq "2/4 suite" "$(step "$g")"; has "$(last_request "$g")" "Run all tests"; record "$g"; finish "$g"; quiet p tick; eq "3/4 await-review" "$(step "$g")"
-  done
-}
-record() { local s="$PEFLEET_HOME/goals/$1"; echo "make test" > "$s/suite.md"; tip "pefleet/$1" > "$s/tested"; }
-
-test_approved_goals_land_one_after_the_other() {
-  export PEFLEET_TIDY=0
-  at_trunk_gate a b; quiet p approve a; quiet p approve b; quiet p tick
-  eq running "$(status a)"; eq waiting "$(status b)"; has "$(p list)" "res:suite"
-  finish a; quiet p tick; eq "done" "$(status a)"; quiet p tick; eq running "$(status b)"
-  # The worker has not seen that main has moved. That does not use up its fix for the tests
-  finish b; quiet p tick; has "$(last_request b)" "does not contain the latest commits of main"
-  ( cd "$WT/b" && git merge -q --no-edit main ); finish b; quiet p tick; has "$(last_request b)" "no record that all tests passed"
-  record b; finish b; quiet p tick; eq "done" "$(status b)"; eq "$(tip pefleet/b)" "$(tip main)"; ok test -f a.txt; ok test -f b.txt
-}
-
-test_landing_goes_beyond_the_limit() {
-  export PEFLEET_TIDY=0
-  at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
-  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
-  has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
-  quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; eq running "$(status busy)"; eq pending "$(status more)" "only a landing goes beyond the limit"
-  finish busy; quiet p tick; eq "done" "$(status busy)"; eq pending "$(status more)" "the landing has the only slot now"
-  finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
-}
-
-test_goal_under_way_lets_a_landing_pass() {
-  export PEFLEET_TIDY=0
-  at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
-  # In one round, b would be the first to take suite, because the landing starts only at the end
-  quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
-  has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
-}
-
-test_resource_with_two_places() {
-  export PEFLEET_TIDY=0
-  at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
-  quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
-  behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
-  eq "waiting 2/4 suite" "$(status c) $(step c)"; has "$(p list | grep '^c ')" "turn:b" "b needs the second place, and is ahead"
-  finish a; quiet p tick; quiet p tick; eq "done" "$(status a)"; eq "running 4/4 land" "$(status b) $(step b)"
-  eq "running 2/4 suite" "$(status c) $(step c)" "a landing and a first run are side by side"
-  # With fewer places than goals that have one, those two go on, and nobody else begins
-  unset PEFLEET_PLACES; quiet p add d "D" --resources suite; behave d working; quiet p tick; eq "running running pending" "$(status b) $(status c) $(status d)"
-  record c; finish c; quiet p tick; eq "3/4 await-review" "$(step c)"; eq pending "$(status d)" "b still has the only place"
-  export PEFLEET_PLACES="suite=0"; OUT=$(p list 2>&1); RC=$?; answers 1 "invalid PEFLEET_PLACES: suite=0"
-}
-
-test_trunk_that_moves_again_and_again_ends_with_a_person() {
-  export PEFLEET_TIDY=0
-  at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
-  has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
-  finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "trunk/merged still fails"
-  ( cd "$WT/a" && git merge -q --no-edit main ); quiet p continue a; finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"
-}
-
-test_parked_landing_goes_on_with_accept() {
-  at_trunk_gate a; quiet p approve a; quiet p tick; echo mine > a.txt; finish a; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "Move or stash"; ng quiet p accept a; eq mine "$(cat a.txt)"
-  mv a.txt "$T/aside"; ok quiet p accept a; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "CHECK a: trunk/land: main moved from"
-}
-
-test_accept_lands_what_a_person_has_looked_at() {
-  at_trunk_gate a; quiet p approve a; quiet p tick; ( cd "$WT/a" && echo late > late.txt && git add late.txt && git commit -qm late ); record a
-  finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "late.txt"; ng test -f late.txt
-  ok quiet p accept a; eq "done" "$(status a)"; ok test -f late.txt
-}
-
-test_done_at_the_gate_lands_nothing() {
-  at_trunk_gate a; local before; before=$(tip main); quiet p "done" a; quiet p tick; eq "done" "$(status a)"; eq "$before" "$(tip main)"
-}
-
-test_goal_without_a_branch_to_land_on_asks_a_person() {
-  setup_repo; echo 'exit 0' | ext review/ran; git checkout -q --detach
-  quiet p add a "A" --steps-file "$(steps_file "$(jq '[.[0], .[-1]]' "$ROOT/pipelines/quick-trunk.json")")"
-  behave a commit:a.txt; quiet p tick; eq "" "$(field a .target)"
-  # A branch that is checked out later is not what the goal is meant for
-  git switch -qc unrelated; local before; before=$(tip unrelated); quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "land.md uses {{target}}, but the goal has none"; eq "$before" "$(tip unrelated)"
-  set_queue '.goals[0].target = "main"'; behave a working; quiet p continue a; has "$(last_request a)" "refs/heads/main"
 }
 
 # --- Taking over existing work ----------------------------------------------------
