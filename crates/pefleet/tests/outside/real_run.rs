@@ -358,11 +358,12 @@ fn a_gate_without_a_card_is_a_no_with_the_reason() {
         works(s, &[SHELL_OF_AGENT, WORKS, WRITES_CARD, later]);
         no_for("it is about the commit ");
 
-        // The agent calls the one that it finds by the name.
+        // The agent calls the one that it finds by the name. The path has to be in a variable: written out, bash 3.2 ends
+        // the pattern at its first slash, also between quotes, and replaces nothing.
         let by_name = WRITES_CARD.replace(
             "bash -c \"$",
             &format!(
-                "card=${{card//\"{}\"/pefleet}}; bash -c \"$",
+                "tested='{}'; card=${{card//\"$tested\"/pefleet}}; bash -c \"$",
                 under_test().display()
             ),
         );
@@ -459,7 +460,11 @@ fn a_run_that_is_cut_off_at_its_very_beginning_leaves_no_daemon() {
         s.run("add mine 'Not for the script'");
         prepared(s);
         only(s, "working");
-        let mut running = start_with_usual_signals(s.real_run(&[]).stdout(Stdio::piped()));
+        let complaints = s.stage.dir.join("complaints.txt");
+        let mut command = s.real_run(&[]);
+        command.stdout(Stdio::piped());
+        command.stderr(fs::File::create(&complaints).unwrap());
+        let mut running = start_with_usual_signals(&mut command);
         // The output of the daemon goes there, so it has just begun.
         let begun = place(s).join("repo/.pefleet/run.txt");
         s.wait_until("the daemon begins", || begun.exists());
@@ -468,6 +473,10 @@ fn a_run_that_is_cut_off_at_its_very_beginning_leaves_no_daemon() {
         unsafe { libc::kill(running.id().cast_signed(), libc::SIGINT) };
         s.wait_until("it ends", || running.try_wait().unwrap().is_some());
         assert_eq!(running.wait().unwrap().code(), Some(2));
+        // What nobody could read must not get into the answers that the script works with, as it can in bash 3.2.
+        // The shell would complain about a line of the script. That sed finds no reader is right.
+        let complaints = read(&complaints);
+        assert!(!complaints.contains("real-run.sh: line"), "{complaints}");
         nothing_else_is_left(s);
     });
 }

@@ -25,7 +25,9 @@
 # If the server of Rex does not run, it starts for this, and brings back the old sessions of the person. They stay.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-say() { printf '%s\n' "$@" 2>/dev/null; }   # each argument is a line. Nobody may be there to read it
+# Each argument is a line. Nobody may be there to read it. bash 3.2 then keeps the text, and the next $(...) would have it
+# in its result. So another line takes it to where it disturbs nobody
+say() { printf '%s\n' "$@" 2>/dev/null || printf '\n' >/dev/null; }
 usage() { say "usage: tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep] [--unless <row>]" >&2; exit 2; }
 # Nothing was started, so this says nothing about pefleet
 not_ready() { say "NOT RUN: $*" >&2; exit 2; }
