@@ -176,6 +176,12 @@ impl StartError {
     pub fn may_run(&self) -> bool {
         matches!(self, StartError::Passing { may_run: true, .. })
     }
+
+    /// Is nothing of the agent left in its place, so that nobody needs the place for it? After a dialog, the agent may
+    /// still be there, and after a time limit it may still be coming.
+    pub fn left_nothing(&self) -> bool {
+        matches!(self, StartError::Retry(_) | StartError::Ended { .. })
+    }
 }
 
 /// Most of what keeps a place from being opened does not pass by itself.

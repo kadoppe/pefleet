@@ -48,6 +48,8 @@ Some reasons pass by themselves, so pefleet tries once more before it parks the 
 
 Anything else parks the goal at once, such as a missing program, a wrong argument, a dialog, or an agent that runs and does not accept input in time. So does a terminal that does not answer when pefleet looks for a worker that the goal had before, or that was too slow to open the place of the worker, because nobody knows where the agent would be then. Remove the reason, then use `continue`.
 
+When the goal is parked because its agent has ended or could not even be started, pefleet closes the place that it has opened for it, so that `continue` does not open a second one beside it. The log says `closed the place`, and the reason why the agent ended is in the reason of the goal. A place in which the agent may still be stays open: one where it stopped at a dialog or does not accept input, or where it may still be coming.
+
 pefleet looks at the program that it finds in its own `PATH`. If your terminal starts another one, or if it is only a small script that starts the real one, as with some version managers, an update can go unnoticed.
 
 ## An agent that belongs to another goal

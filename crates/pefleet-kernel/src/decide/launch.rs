@@ -80,6 +80,7 @@ impl Work<'_> {
                 g.set("pane", pane.as_str());
                 g.set("workspace", workspace.clone());
             }
+            Fact::Closed => g.del(&["pane", "workspace"]),
         });
         Ok(())
     }
