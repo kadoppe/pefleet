@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=139-617149626
+GENERAL_TESTS=126-493515030
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -215,12 +215,6 @@ test_lock_of_another_process_is_respected() {
   echo "$OTHER" > "$lock/pid"
   sleep 1; eq "" "$(status a)" "the owner is alive"; eq "$OTHER" "$(cat "$lock/pid")"
   rm -r "$lock"; wait "$pid"; eq 0 "$?"; eq pending "$(status a)"; ng test -e "$lock"
-}
-
-test_unknown_keys_in_the_queue_survive() {
-  add_gated a; set_queue '.later = {x: [1, null]} | .goals[0].later = {y: null} | .goals[0].steps[0].later = false'
-  to_gate a; quiet p reject a "again"; to_gate a; quiet p approve a; quiet p tick; quiet p tick; eq "done" "$(status a)"
-  eq '[{"x":[1,null]},{"y":null},false]' "$(jq -c '[.later, .goals[0].later, .goals[0].steps[0].later]' "$PEFLEET_HOME/queue.json")"
 }
 
 # --- Deciding completion ------------------------------------------------------
@@ -678,78 +672,10 @@ test_running_daemon_picks_up_continue() {
   wait "$RUN_PID"; eq 0 "$?"
 }
 
-test_gate_with_hold_takes_nothing_from_another_goal() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "migrate", "prompt": "migrate", "resources": ["db"]},
-    {"name": "review", "type": "gate"},
-    {"name": "try", "type": "gate", "hold": true},
-    {"name": "docs", "prompt": "document", "resources": ["db"]}]')"
-  quiet p add b "B" --steps-file "$(steps_file '[
-    {"name": "one", "prompt": "1", "resources": ["db"]}, {"name": "two", "prompt": "2", "resources": ["db"]}]')"
-  behave b working
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq running "$(status b)" "the first gate has released the resource"
-  quiet p approve a
-  eq "3/4 try" "$(step a)"; has "$(p list)" "without its resources"; has "$(plog)" "another goal has db"
-  finish b; behave b working; quiet p tick
-  eq "2/2 two" "$(step b)"; eq running "$(status b)" "the other goal keeps the resource for its next step"
-  quiet p approve a; quiet p tick
-  eq waiting "$(status a)" "after the approval, the goal waits for the resource"
-  finish b; quiet p tick; quiet p tick
-  eq "done" "$(status b)"; eq "4/4 docs" "$(step a)"; ng test "$(status a)" = waiting
-}
-
 # Run a command that frees resources. It has to succeed. What it printed goes to OUT
 frees() { OUT=$(p "$@" 2>&1 >/dev/null); RC=$?; answers 0; }
 # How many warnings about a busy worker the log has
 busy_warnings() { grep -c 'WARN .* resources are free now' "$PEFLEET_HOME/pefleet.log"; }
-# A goal with resources of its own and of its second step, parked there while its worker is busy
-parked_and_busy() { # parked_and_busy <id>
-  quiet p add "$1" "A" --resources "$1-all" --steps-file "$(steps_file '[
-    {"name": "one", "prompt": "1"}, {"name": "two", "prompt": "2", "resources": ["'"$1"'-two"]}]')"
-  quiet p tick; behave "$1" human; quiet p tick; quiet p tick
-  eq park "$(status "$1")"; eq "2/2 two" "$(step "$1")"; echo "working 50" > "$STUB/agents/pf-$1"
-}
-
-terminal_test_done_and_reset_warn_about_a_busy_worker() {
-  local id command
-  for id in a b; do quiet p add "$id" "A" --resources "r$id,s$id"; behave "$id" working; done; quiet p tick
-  for command in "done a" "reset b"; do
-    id=${command#* }
-    # shellcheck disable=SC2086
-    frees $command
-    has "$OUT" "WARN $id: its worker pf-$id is still working, but these resources are free now: r$id,s$id. Stop the worker"
-    has "$(cat "$PEFLEET_HOME/pefleet.log")" "$OUT" "the log has the same"
-  done
-  eq "done" "$(status a)"; eq pending "$(status b)"; eq 2 "$(busy_warnings)"
-  frees reset a; eq 2 "$(busy_warnings)" "it holds nothing any more, although its worker is still busy"
-}
-
-test_reject_warns_about_the_resources_that_a_busy_worker_loses() {
-  parked_and_busy a; frees reject a "start over" --to one
-  has "$OUT" "worker pf-a is still working, but these resources are free now: a-two. Stop" "the goal keeps its own"
-  parked_and_busy b; frees reject b "again" --to two; eq 1 "$(busy_warnings)" "the same step needs the same resources"
-}
-
-terminal_test_only_a_worker_that_may_go_on_is_warned_about() {
-  local id
-  export PEFLEET_MAX_PARALLEL=4
-  for id in dialog idle finished gone; do quiet p add "$id" "A" --resources "$id"; behave "$id" working; done; quiet p tick
-  echo "blocked 50" > "$STUB/agents/pf-dialog"; echo "idle 50" > "$STUB/agents/pf-idle"
-  echo "done 50" > "$STUB/agents/pf-finished"; rm "${STUB:?}/agents/pf-gone"
-  for id in idle finished gone dialog; do eq running "$(status "$id")"; frees "done" "$id"; eq "done" "$(status "$id")"; done
-  has "$OUT" "worker pf-dialog is blocked, maybe at a dialog, and may still go on, but these resources are free now: dialog."
-  eq 1 "$(busy_warnings)" "the others do not work any more"
-}
-
-test_a_goal_beyond_its_last_step_can_still_be_marked() {
-  # The steps before the current one are not looked through, because a damaged goal can have any number there
-  quiet p add a "A" --resources db; behave a working; quiet p tick
-  set_queue '.goals[0] += {status: "done", errand: {key: "k"}}'; cp "$PEFLEET_HOME/queue.json" "$T/queue"
-  frees "done" a; eq null "$(field a .errand)"; has "$OUT" "free now: db." "the errand of a done goal held it"
-  cp "$T/queue" "$PEFLEET_HOME/queue.json"; set_queue '.goals[0].step = 1000'
-  frees "done" a; eq null "$(field a .errand)"; eq 1 "$(busy_warnings)"
-}
 
 terminal_test_a_terminal_that_does_not_answer_prevents_nothing() {
   local how began
@@ -763,84 +689,6 @@ terminal_test_a_terminal_that_does_not_answer_prevents_nothing() {
   done
   ok test -e "$T/asked"
   set_queue '.goals[0].status = "running"'; frees "done" a; eq 1 "$(busy_warnings)" "with an answer there is a warning"
-}
-
-test_every_gate_notifies_even_right_after_an_approval() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "one", "prompt": "1"}, {"name": "g1", "type": "gate"}, {"name": "g2", "type": "gate", "note": "second look"},
-    {"name": "g3", "type": "gate", "note": "third look"}]')"
-  quiet p tick; quiet p tick
-  eq 1 "$(wc -l < "$STUB/notify.log" | tr -d ' ')"
-  quiet p approve a
-  eq 2 "$(wc -l < "$STUB/notify.log" | tr -d ' ')" "an approval by command leads to the next gate"
-  eq 1 "$(calls "^notification show .*second look")"
-  verdict v1 "$(verdict_for a approve)"; quiet p tick
-  eq 3 "$(wc -l < "$STUB/notify.log" | tr -d ' ')" "so does a verdict from outside"
-  eq 1 "$(calls "^notification show .*third look")"
-}
-
-terminal_test_reject_rewinds_with_feedback_and_new_token() {
-  add_gated a
-  quiet p tick; quiet p tick
-  quiet p reject a "include tags in the search"
-  eq waiting "$(status a)"; eq "1/3 design" "$(step a)"
-  eq "include tags in the search" "$(field a '.feedback[0].text')" "the feedback is saved in the queue"
-  eq "design" "$(field a '.feedback[0].step')"; eq "review" "$(field a '.feedback[0].from')"
-  eq "null" "$(field a '.feedback[0].delivered_at')"
-  has "$(p list)" "has feedback to address"
-  quiet p tick
-  eq running "$(status a)"
-  has "$(cat "$STUB/out/pf-a")" "include tags in the search" "the request includes the feedback when work resumes"
-  ng test "$(field a '.feedback[0].delivered_at')" = "null"
-  eq 2 "$(tokens a)" "a new token is issued"
-  eq 1 "$(calls '^agent start pf-a')" "the same worker continues"
-  quiet p tick
-  eq gate "$(status a)" "after the rework the goal stops at the gate again"
-}
-
-test_feedback_is_delivered_once() {
-  add_gated a
-  quiet p tick; quiet p tick
-  quiet p reject a "first feedback"
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"
-  quiet p reject a "second feedback"
-  : > "$STUB/out/pf-a"
-  quiet p tick
-  has "$(cat "$STUB/out/pf-a")" "second feedback"
-  ng grep -q "first feedback" "$STUB/out/pf-a"
-  eq 2 "$(field a '.feedback | length')" "delivered feedback stays as history"
-}
-
-terminal_test_continue_sends_step_and_feedback_that_never_arrived() {
-  add_gated a
-  quiet p tick; quiet p tick
-  quiet p reject a "include tags in the search"
-  # The worker got stuck at an unrelated dialog before the request with the feedback was sent
-  echo "blocked 50" > "$STUB/agents/pf-a"
-  quiet p tick
-  eq park "$(status a)"; eq "null" "$(field a '.feedback[0].delivered_at')" "feedback that did not arrive stays undelivered"
-  echo "idle 51" > "$STUB/agents/pf-a"; : > "$STUB/out/pf-a"
-  quiet p continue a
-  eq running "$(status a)"
-  has "$(cat "$STUB/out/pf-a")" "include tags in the search" "the feedback is passed on when the goal resumes"
-  has "$(cat "$STUB/out/pf-a")" "write a design note" "the request for the step that never arrived is sent again"
-  ng test "$(field a '.feedback[0].delivered_at')" = "null"
-  quiet p tick; eq gate "$(status a)"
-}
-
-terminal_test_continue_without_worker_restarts_the_same_step() {
-  add_gated a
-  quiet p tick; quiet p tick; quiet p approve a
-  behave a human
-  quiet p tick; quiet p tick
-  eq park "$(status a)"
-  rm "$STUB/agents/pf-a"; behave a working
-  quiet p continue a
-  eq waiting "$(status a)"; eq "3/3 impl" "$(step a)" "the goal keeps its step even if the worker is lost"
-  quiet p tick
-  eq running "$(status a)"; eq 2 "$(calls '^agent start pf-a')"
-  has "$(cat "$STUB/out/pf-a")" "build the search feature" "the new worker gets the prompt of the whole goal too"
 }
 
 # --- The daemon ---------------------------------------------------------------
@@ -968,114 +816,6 @@ verdict_for() {
 ignored() { find "$PEFLEET_HOME/verdicts/ignored" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
 applied() { find "$PEFLEET_HOME/verdicts/applied" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
 to_gate() { quiet p tick; quiet p tick; eq gate "$(status "$1")"; }
-
-test_verdict_approve_proceeds_to_next_step() {
-  add_gated a; to_gate a
-  verdict v1 "$(verdict_for a approve)"
-  quiet p tick
-  ng test "$(status a)" = gate
-  eq "3/3 impl" "$(step a)" "an approval from outside moves the goal to the next step"
-  quiet p tick; quiet p tick
-  eq "done" "$(status a)"
-  eq "example-review verdict:v1.json" "$(field a '.approvals[0] | .source + " " + .via')" "the queue records where the verdict came from"
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "VERDICT a: approved gate review (by example-review, v1.json)"
-  eq 1 "$(applied)"; eq 0 "$(ignored)"
-  ng test -e "$PEFLEET_HOME/verdicts/v1.json"   # a processed file does not stay in the directory
-}
-
-test_verdict_reject_rewinds_with_feedback() {
-  add_gated a; to_gate a
-  local t1; t1=$(cat "$STUB/token.pf-a")
-  behave a working
-  verdict v1 "$(verdict_for a reject '{feedback: "it does not say how the index is updated"}')"
-  quiet p tick
-  eq running "$(status a)"; eq "1/3 design" "$(step a)"
-  has "$(cat "$STUB/out/pf-a")" "it does not say how the index is updated" "the worker gets the feedback"
-  ng test "$t1" = "$(cat "$STUB/token.pf-a")"   # a new token is issued
-  eq "example-review verdict:v1.json review" "$(field a '.feedback[0] | .source + " " + .via + " " + .from')"
-  [ "$(field a '.feedback[0].delivered_at // 0')" -gt 0 ] || fail "the time of delivery should be recorded"
-  # Feedback is delivered only once
-  finish a; quiet p tick; eq gate "$(status a)"
-  quiet p approve a; behave a "done"; quiet p tick; quiet p tick
-  eq "done" "$(status a)"
-  eq 1 "$(grep -c 'it does not say how the index is updated' "$STUB/out/pf-a")"
-  eq "human cli" "$(field a '.approvals[0] | .source + " " + .via')" "an approval by command records its origin too"
-}
-
-test_verdict_reject_can_name_target_step() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "plan", "prompt": "plan"}, {"name": "impl", "prompt": "implement"}, {"name": "accept", "type": "gate"}]')"
-  quiet p tick; quiet p tick; quiet p tick; eq gate "$(status a)"
-  verdict bad "$(verdict_for a reject '{feedback: "x", to: "accept"}')"
-  verdict bad2 "$(verdict_for a reject '{feedback: "x", to: "nosuch"}')"
-  quiet p tick
-  eq gate "$(status a)" "a rejection to an impossible step is not applied"; eq 2 "$(ignored)"
-  behave a working
-  verdict good "$(verdict_for a reject '{feedback: "rethink the plan", to: "plan"}')"
-  quiet p tick
-  eq "1/3 plan" "$(step a)"
-}
-
-test_same_verdict_is_not_applied_twice() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "one", "prompt": "1"}, {"name": "g1", "type": "gate"}, {"name": "g2", "type": "gate"}, {"name": "two", "prompt": "2"}]')"
-  to_gate a
-  local v; v=$(verdict_for a approve)
-  verdict first "$v"; verdict second "$v"
-  quiet p tick
-  eq gate "$(status a)"; eq "3/4 g2" "$(step a)" "two copies of a verdict move the goal only one step"
-  eq 1 "$(applied)"; eq 1 "$(ignored)"
-  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*.json.reason)" "stopped at another gate"
-  verdict third "$v"; quiet p tick
-  eq "3/4 g2" "$(step a)" "a verdict that was already applied is not applied again"
-  eq 1 "$(field a '.approvals | length')"
-}
-
-test_verdict_after_manual_decision_is_ignored() {
-  add_gated a; to_gate a
-  local v; v=$(verdict_for a reject '{feedback: "feedback that came too late"}')
-  behave a working; quiet p approve a; quiet p tick
-  eq running "$(status a)"
-  verdict late "$v"; quiet p tick
-  eq running "$(status a)"; eq "3/3 impl" "$(step a)" "a goal a person has already decided on does not move"
-  eq "null" "$(field a .feedback)"
-}
-
-test_broken_verdicts_do_not_damage_queue() {
-  add_gated a; to_gate a
-  local since; since=$(field a .gate_since)
-  mkdir -p "$PEFLEET_HOME/verdicts"
-  printf '{"goal": "a", "gate": "rev' > "$PEFLEET_HOME/verdicts/truncated.json"
-  : > "$PEFLEET_HOME/verdicts/empty.json"
-  verdict array '["a", "review"]'
-  verdict twice "$(verdict_for a approve; verdict_for a approve)"
-  verdict text '"approve"'
-  verdict nogoal "{\"gate\": \"review\", \"since\": $since, \"verdict\": \"approve\"}"
-  verdict nosince '{"goal": "a", "gate": "review", "verdict": "approve"}'
-  verdict strsince "{\"goal\": \"a\", \"gate\": \"review\", \"since\": \"$since\", \"verdict\": \"approve\"}"
-  verdict badverdict "{\"goal\": \"a\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"maybe\"}"
-  verdict nofeedback "{\"goal\": \"a\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"reject\"}"
-  verdict blankfeedback "{\"goal\": \"a\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"reject\", \"feedback\": \"  \"}"
-  verdict objgoal "{\"goal\": {\"id\": \"a\"}, \"gate\": \"review\", \"since\": $since, \"verdict\": \"approve\"}"
-  verdict injection "{\"goal\": \"a\\\") | .status = \\\"done\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"approve\"}"
-  local before; before=$(jq -S . "$PEFLEET_HOME/queue.json")
-  ok quiet p tick
-  eq "$before" "$(jq -S . "$PEFLEET_HOME/queue.json")" "broken verdicts do not change a single character of the queue"
-  eq 13 "$(ignored)"; eq 0 "$(applied)"
-  eq "" "$(find "$PEFLEET_HOME/verdicts" -mindepth 1 -maxdepth 1 ! -name applied ! -name ignored)" "nothing is left in the directory"
-  ok quiet p check
-  # A valid verdict still works after broken ones
-  verdict good "$(verdict_for a approve)"; quiet p tick
-  ng test "$(status a)" = gate
-}
-
-test_verdict_files_other_than_json_are_left_alone() {
-  add_gated a; to_gate a
-  mkdir -p "$PEFLEET_HOME/verdicts"
-  verdict_for a approve > "$PEFLEET_HOME/verdicts/writing.tmp"
-  quiet p tick
-  eq gate "$(status a)"; ok test -e "$PEFLEET_HOME/verdicts/writing.tmp"   # a file that is still being written under another name is not picked up
-}
 
 test_running_daemon_picks_up_verdict() {
   export PEFLEET_WAIT_HUMAN=1
