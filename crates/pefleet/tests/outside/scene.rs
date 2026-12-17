@@ -576,12 +576,32 @@ exec git \"$@\"",
         self.stage.agent(&format!("pf-{id}"), "idle 99");
     }
 
+    /// The text of the record in the transcript of the worker of a goal was cut in the middle of emojis, as Claude Code
+    /// does with long text: a first half of a surrogate pair without its second half stands in its middle and at its end.
+    #[track_caller]
+    pub fn cuts_emojis(&self, id: &str) {
+        let file = self.transcript_file(id);
+        let half = r"\ud83d";
+        let cut = read(&file)
+            .replacen("I got ", &format!("I got {half} "), 1)
+            .replacen("`\"", &format!("`{half}\""), 1);
+        assert_eq!(cut.matches(half).count(), 2, "{cut}");
+        write(&file, &cut);
+    }
+
+    /// Where the transcript of the worker of a goal is
+    fn transcript_file(&self, id: &str) -> PathBuf {
+        let dir = self.goal(id)["workdir"].as_str().unwrap().to_string();
+        let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let projects = self.stage.dir.join("projects");
+        projects.join(name).join(format!("{id}.jsonl"))
+    }
+
     /// Write a transcript for the worker of a goal, with one record of its agent from now that has `more` in it.
     #[track_caller]
     fn records(&self, id: &str, more: &str) {
         let goal = self.goal(id);
-        let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
-        let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let token = &goal["token"];
         let record = r#"{type: "assistant", timestamp: ([now | floor, $after + 1] | max | todate),
             message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
         let record = format!("{record} + {more}");
@@ -592,8 +612,7 @@ exec git \"$@\"",
         jq.args([token.as_str().unwrap(), &record]);
         let (code, said) = self.said(jq);
         assert_eq!(code, Some(0), "jq: {said}");
-        let projects = self.stage.dir.join("projects");
-        write(&projects.join(name).join(format!("{id}.jsonl")), &said);
+        write(&self.transcript_file(id), &said);
     }
 
     /// Has the worker of a goal got its first request, and done with it what it does by itself? Then a test can go on
