@@ -148,7 +148,9 @@ fn tracker_github_asks_only_the_host_of_the_settings() {
         1,
         "PEFLEET_GITHUB_ISSUES has to be owner/repository",
     );
-    for wrong in ["o", "o/r/x/y", "o/r?", "h/o/r!", "/o/r"] {
+    for wrong in [
+        "o", "o/r/x/y", "o/r?", "h/o/r!", "h!/o/r", "h/o.x/r", "/o/r",
+    ] {
         goal.set = vec![(ISSUES, wrong.into())];
         refuses(
             find(&goal, 1),
@@ -258,7 +260,10 @@ fn tracker_github_says_who_has_accepted_an_issue() {
         one["timelineItems"] = labeled.clone();
     });
     let expected = json!({"by": {"id": "github:1", "name": "ada"}, "at": at("03:00:00")});
-    assert_eq!(answer(find(&goal, 1))["accepted"], expected);
+    let found = answer(find(&goal, 1));
+    assert_eq!(found["accepted"], expected);
+    // A label is no edit.
+    assert_eq!(found["edits"], json!([]));
     // The label was taken away again, or nobody knows who has set it.
     issue(&goal, 2, |one| {
         one["labels"] = json!(["bug"]);
@@ -267,6 +272,12 @@ fn tracker_github_says_who_has_accepted_an_issue() {
     assert_eq!(answer(find(&goal, 2))["accepted"], Value::Null);
     issue(&goal, 3, |one| one["labels"] = json!(["accepted"]));
     assert_eq!(answer(find(&goal, 3))["accepted"], Value::Null);
+    issue(&goal, 4, |one| {
+        one["labels"] = json!(["accepted"]);
+        let event = json!({"__typename": "LabeledEvent", "createdAt": "2026-01-01T01:00:00Z", "label": null, "actor": null});
+        one["timelineItems"] = json!([event]);
+    });
+    refuses(find(&goal, 4), 30, "unexpected answer");
 }
 
 /// Of two that set the label at the same second, the later in the history counts. Only ASCII letters are the same in upper
@@ -344,13 +355,15 @@ fn tracker_github_looks_at_all_accepted_issues_and_at_those_of_goals() {
     issue(&goal, 9, |one| {
         one["repository"]["nameWithOwner"] = json!("other/place")
     });
+    issue(&goal, 10, |one| one["__typename"] = json!("PullRequest"));
     let items = json!([
         "github:I_6",
         "github:I_2",
         "github:I_9",
         "github:I_99",
         "linear:I_8",
-        8
+        8,
+        "github:I_10"
     ]);
     let answer = answer(look(&goal, items, true));
     assert_eq!(answer["me"], json!({"id": "github:1", "name": "ada"}));
@@ -519,7 +532,7 @@ fn tracker_github_only_asks() {
 
 #[test]
 fn tracker_github_without_a_proper_answer() {
-    let goal = goal();
+    let mut goal = goal();
     issue(&goal, 1, |_| {});
     let file = goal.stub("gh-answer");
     for text in [
@@ -531,16 +544,28 @@ fn tracker_github_without_a_proper_answer() {
         r#"{"data":{"repository":{"nameWithOwner":"o/r"}},"errors":[{"type":"RATE_LIMITED"}]}"#,
     ] {
         fs::write(&file, format!("{text}\n")).unwrap();
-        for said in [find(&goal, 1), look(&goal, json!(["github:I_1"]), true)] {
-            assert_ne!(said.code, Some(0), "accepted: {text}");
-            assert_eq!(said.out, "");
-        }
+        // GitHub has answered, but with no issue.
+        let found = match text.contains("RATE_LIMITED") {
+            true => (1, "there is no issue"),
+            false => (30, "unexpected answer"),
+        };
+        refuses(find(&goal, 1), found.0, found.1);
+        refuses(
+            look(&goal, json!(["github:I_1"]), true),
+            30,
+            "unexpected answer",
+        );
     }
     // Half a history would hide a change of the text.
     fs::remove_file(&file).unwrap();
     find(&goal, 1).answers(0, "");
     let whole = answer_of_github(&goal, json!({"owner": "o", "name": "r", "number": 1}));
-    let breaks: [fn(&mut Value); 4] = [
+    let breaks: [fn(&mut Value); 7] = [
+        |one| {
+            one.as_object_mut().unwrap().remove("lastEditedAt");
+        },
+        |one| one["author"]["login"] = Value::Null,
+        |one| one["labels"]["nodes"] = json!([{"name": null}]),
         |one| one["timelineItems"]["nodes"] = json!([null]),
         |one| one["userContentEdits"]["nodes"] = json!([null]),
         |one| {
@@ -558,6 +583,17 @@ fn tracker_github_without_a_proper_answer() {
         refuses(find(&goal, 1), 30, "unexpected answer");
     }
     fs::remove_file(&file).unwrap();
+    // gh has failed, and only an issue that is gone is no reason for that.
+    let gh = goal.stub("gh");
+    let script = format!(
+        "#!/bin/sh\n{} \"$@\"\necho 'gh: too many' >&2\nexit 1\n",
+        root().join("tests/fake-gh").display()
+    );
+    fs::write(&gh, script).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    goal.set.push(("PEFLEET_GH", gh.to_str().unwrap().into()));
+    refuses(find(&goal, 1), 30, "cannot ask GitHub: gh: too many");
+    goal.set.pop();
     fs::write(goal.stub("gh-down"), "").unwrap();
     refuses(find(&goal, 1), 30, "error connecting");
     refuses(look(&goal, json!([]), true), 30, "error connecting");

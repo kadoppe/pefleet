@@ -103,6 +103,8 @@ fn issue_form_finds_the_end_of_code() {
         "````\n```\n````",
         "```text\n```sh\n```",
         "~~~ a`b\n~~~~",
+        // No comment begins in code.
+        "```\n<!--\n```",
     ] {
         let said = form(&goal, &format!("{code}\nBroken\n{PARTS}"));
         assert_eq!(said.code, Some(0), "{code}: {}{}", said.out, said.err);
