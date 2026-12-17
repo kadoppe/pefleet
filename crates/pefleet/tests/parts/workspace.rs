@@ -502,8 +502,17 @@ fn base_of_a_goal() {
             commit: one.clone(),
         }),
     };
-    spec.after = vec![after("pefleet/none"), reached];
+    spec.after = vec![after("pefleet/none"), reached.clone()];
     assert_eq!(start(&f, "a", spec), (one, "pefleet/one@design".into()));
+
+    // The same if it is merged with the result of another one
+    let mut spec = f.spec("m");
+    spec.after = vec![reached, after("pefleet/two")];
+    let (_, label) = start(&f, "m", spec);
+    assert_eq!(label, "pefleet/one@design + pefleet/two");
+    let wt = f.root.join("m");
+    assert!(wt.join("one.txt").exists() && wt.join("two.txt").exists());
+    assert!(!wt.join("later.txt").exists());
 
     // The base of the goal wins
     let mut spec = f.spec("b");

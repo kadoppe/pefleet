@@ -215,6 +215,8 @@ fn files_of_a_setup_that_had_to_run_twice_do_not_keep_a_worktree() {
         fs::write(fixed, "").unwrap();
         s.run("continue a");
         s.run("tick");
+        // A setup that has failed runs again, and the worker starts only after that.
+        assert_eq!(s.goal("a")["setup_run"]["ok"], true);
         gets_done_with_only_its_own_file(s, "a");
         assert!(s.worktree("a").join("skill.md").exists());
         s.run("clean a");
