@@ -151,6 +151,8 @@ fn question(settings: &Settings, queue: &Queue, asked: &[Asked]) -> Value {
                 "gate": goal.step_name(),
                 "since": goal.get("gate_since"),
                 "branch": goal.get("branch"),
+                // The only pull request to follow, if a person has named one
+                "pull_request": goal.get("pull_request"),
                 // The branch that the pull requests go into, without the name of a remote, as the requests have it
                 "target": requests.target(goal),
                 "repo": alt(alt(goal.get("repo"), goal.get("cwd")), &here),

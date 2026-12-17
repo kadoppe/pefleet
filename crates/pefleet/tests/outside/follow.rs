@@ -68,6 +68,7 @@ fn a_goal_whose_worker_is_gone_gets_its_answer_and_wait_tells_the_move_of_a_pers
         assert_eq!(asked["goal"], "a");
         assert_eq!(asked["target"], "develop", "{asked}");
         assert_eq!(asked["branch"], "pefleet/a");
+        assert!(asked["pull_request"].is_null(), "{asked}");
         assert_eq!(asked["gate"], "review");
         let next = &gates(s)["next_move"];
         assert_eq!(next["next"], "others", "{next}");
@@ -362,4 +363,18 @@ fn a_rejection_after_the_merge_is_not_overruled_by_it() {
             assert!(worktree.exists());
         });
     }
+}
+
+#[test]
+fn the_follower_hears_of_the_pull_request_that_a_person_has_named() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        let pr = "https://h.invalid/o/r/pull/12";
+        s.edit("a", "pull_request", json!(pr));
+        s.run("tick");
+        let asked = read(&s.home().join("asked"));
+        let asked: Value = serde_json::from_str(asked.lines().last().unwrap()).unwrap();
+        assert_eq!(asked["goals"][0]["pull_request"], pr, "{asked}");
+    });
 }

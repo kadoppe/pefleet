@@ -1881,6 +1881,14 @@ fn what_a_worker_is_sent() {
         ),
         ("any branch", scene.goal(json!({"step": 2})), What::Step, ""),
         (
+            "a goal that works on a pull request",
+            scene.goal(
+                json!({"pull_request": "https://h.invalid/o/r/pull/12", "branch": "feature/x"}),
+            ),
+            What::Step,
+            "",
+        ),
+        (
             "a gate with a note comes next, and nothing after it",
             before_gate,
             What::Step,
@@ -2659,6 +2667,7 @@ fn what_an_extension_learns_about_its_goal() {
         "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
         "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
         "target": "main", "reached": {"one": {"at": 5, "commit": "def"}},
+        "pull_request": "https://h.invalid/o/r/pull/12",
         "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77,
         "rejected_bases": [{"goal": "c", "commit": "fed", "at": 70}]});
     let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,
