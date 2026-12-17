@@ -534,7 +534,7 @@ fn a_goal_that_is_sent_back_goes_on_with_its_commits() {
     });
 }
 
-/// `Scene::unmet` in `facts.rs` is about the end of such a step, and this about a new worker for it.
+/// When such a step is complete is in `facts.rs`. This is about a new worker in the middle of it.
 #[test]
 fn a_new_worker_goes_on_on_another_branch_if_the_step_allows_any() {
     story(|s| {
