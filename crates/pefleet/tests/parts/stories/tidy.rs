@@ -372,8 +372,8 @@ fn commits_of_others_and_from_before_a_reset_are_not_the_work() {
         assert_eq!(s.status("a"), "done");
         merged(s, "a");
 
+        // A commit in the second of the reset does not count.
         s.run("reset a");
-        s.age("a", "reset_at", 1);
         s.behave("a", "done");
         s.run("tick");
         s.run("tick");
