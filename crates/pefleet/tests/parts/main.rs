@@ -115,4 +115,11 @@ fn each_file_of_tests_is_in_one_program() {
             "The tests in parts/{name}.rs do not run. Add \"mod {name};\" to parts/main.rs"
         );
     }
+    let stories = common::read(&tests.join("parts/stories/mod.rs"));
+    for name in files(tests.join("parts/stories")) {
+        assert!(
+            name == "mod" || stories.lines().any(|line| line == format!("mod {name};")),
+            "The tests in parts/stories/{name}.rs do not run. Add \"mod {name};\" to parts/stories/mod.rs"
+        );
+    }
 }

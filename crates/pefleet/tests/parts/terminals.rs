@@ -557,7 +557,7 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
     answers
 }
 
-/// If the terminal of `stories.rs` were better behaved than the others, stories would pass and users fail. This is about
+/// If the terminal of `stories/` were better behaved than the others, stories would pass and users fail. This is about
 /// what it can do. It never fails by itself, and what drivers do then is tested above.
 #[test]
 fn the_plain_terminal_answers_like_the_stand_in_for_herdr() {
