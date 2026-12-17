@@ -23,6 +23,8 @@ const NO_ADDRESS: i64 = 15;
 const LOCKED: &str = "This terminal was opened by an agent, so nothing can be answered here. Open the inbox in one of your own.";
 /// Why there is no yes to a goal at a gate for the moment
 pub const CHANGED: &str = "The work has changed while you were reading, so look at it again. y works after d for the diff, or after j, k, g or G.";
+/// The rank of what was answered. All before it needs the person.
+pub const ANSWERED: i64 = 3;
 /// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
 pub const FOR_OTHERS: i64 = 5;
 pub const FOR_WORKER: i64 = 6;
@@ -80,6 +82,11 @@ impl Entry<'_> {
         let has_card = self.value["card"].is_object() && self.value["fit"] != "changed";
         let is_asked = errand.is_object() && !has_card;
         is_asked.then(|| (errand["state"] == "failed", errand))
+    }
+
+    /// Does it still wait for the person, and is neither answered nor with somebody else?
+    pub fn needs_person(&self) -> bool {
+        self.rank < ANSWERED
     }
 
     pub fn waits_elsewhere(&self) -> bool {
@@ -240,11 +247,15 @@ pub struct Entries<'a> {
     pub hidden: Vec<Entry<'a>>,
 }
 
-impl Entries<'_> {
+impl<'a> Entries<'a> {
+    /// All of them, whether or not they are shown
+    pub fn each(&self) -> impl Iterator<Item = &Entry<'a>> {
+        self.shown.iter().chain(&self.hidden)
+    }
+
     /// How many wait for others, and how many for their worker, whether or not they are shown
     pub fn elsewhere(&self) -> (usize, usize) {
-        let all = || self.shown.iter().chain(&self.hidden);
-        let of_rank = |rank| all().filter(|entry| entry.rank == rank).count();
+        let of_rank = |rank| self.each().filter(|entry| entry.rank == rank).count();
         (of_rank(FOR_OTHERS), of_rank(FOR_WORKER))
     }
 }
