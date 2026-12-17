@@ -477,7 +477,14 @@ impl Engine {
         let config = &self.settings.kernel;
         let (limit, places) = (config.max_parallel, &config.places);
         let version = env!("CARGO_PKG_VERSION");
-        self.remember(&[history::run(now(), pid, version, limit, places)]);
+        self.remember(&[history::run(
+            now(),
+            pid,
+            version,
+            limit,
+            places,
+            config.follows,
+        )]);
         if let Err(why) = queues::note(&self.settings) {
             self.log(&format!(
                 "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Who has the next move
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Next {
     /// Whoever runs the queue, for something other than the last step
@@ -37,7 +37,7 @@ impl Next {
         }
     }
 
-    fn of(word: &str) -> Option<Next> {
+    pub(crate) fn of(word: &str) -> Option<Next> {
         [
             Next::You,
             Next::Merge,

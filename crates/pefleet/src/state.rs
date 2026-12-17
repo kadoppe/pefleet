@@ -272,7 +272,7 @@ pub fn object(
         "quiet_from": (config.stall_secs > 0).then_some(config.stall_secs / 2),
         "history_since": past.since,
         "span": ask.span,
-        "trace": trace(queue, past, now, ask.span),
+        "trace": trace(queue, past, &config, now, ask.span),
         "done": done(queue, past, now - ask.span.max(DAY)),
         "wire": wire(all, &work, past, now),
     })
@@ -407,6 +407,7 @@ fn about(
         },
         "needs_person": needs_person(settings, queue, goal),
         "next_move": next_move(goal, config),
+        "waits_elsewhere": goal.waits_elsewhere(config, now),
         "waits_for": null,
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
@@ -599,11 +600,11 @@ fn resources(queue: &Queue, config: &Config) -> Vec<Value> {
 
 /// Where goals were in this time. The queue is right about the present: if it says something else than the history, an
 /// older pefleet or a person has moved the goal, and nobody knows when. Then the time in between is missing.
-fn trace(queue: &Queue, past: &Past, now: Time, span: i64) -> Vec<Value> {
+fn trace(queue: &Queue, past: &Past, config: &Config, now: Time, span: i64) -> Vec<Value> {
     let here: Vec<Stay> = queue
         .goals()
         .iter()
-        .filter_map(|goal| Stay::of(present(goal, now)?))
+        .filter_map(|goal| Stay::of(present(goal, config, now)?))
         .collect();
     let ended = past.stays.iter().filter(|stay| stay.to.is_some());
     let mut stays: Vec<&Stay> = ended.chain(&here).collect();

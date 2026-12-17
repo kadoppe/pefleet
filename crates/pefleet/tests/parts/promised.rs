@@ -487,7 +487,7 @@ fn state_keeps_its_keys() {
             "step": "look", "index": 1, "of": 2, "gate": true, "resources": [], "state": state})
     };
     let lines = [
-        history::run(DAY + 8000, 42, "1.2.3", 2, &BTreeMap::new()),
+        history::run(DAY + 8000, 42, "1.2.3", 2, &BTreeMap::new(), false),
         moved(9000, "arrive", Some("impl/working"), Some("gate")),
         moved(9100, "done", Some("look/gate"), None),
     ];

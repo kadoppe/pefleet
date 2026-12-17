@@ -650,6 +650,7 @@ fn what_insights_says() {
             "0.7.0",
             limit,
             &BTreeMap::new(),
+            false,
         ));
     }
     write(
@@ -792,9 +793,9 @@ fn what_insights_says_about_two_periods() {
     let before = read(&stage.queue());
     let noon = at("2026-12-12 12:00:00");
     let three = at("2026-12-12 15:00:00");
-    let mut lines = vec![history::run(noon, 1, "0.12.0", 2, &BTreeMap::new())];
+    let mut lines = vec![history::run(noon, 1, "0.12.0", 2, &BTreeMap::new(), false)];
     lines.extend(steady_hours(noon, "a", 12, 180, None));
-    lines.push(history::run(three, 2, "0.13.0", 4, &BTreeMap::new()));
+    lines.push(history::run(three, 2, "0.13.0", 4, &BTreeMap::new(), false));
     lines.extend(steady_hours(three, "b", 10, 70, Some(1)));
     history::append(&stage.home(), &lines).unwrap();
 
@@ -894,7 +895,7 @@ fn what_insights_says_about_few_goals() {
     };
     let starting = Some("starting");
     let lines = [
-        history::run(begin, 1, "0.10.0", 1, &BTreeMap::new()),
+        history::run(begin, 1, "0.10.0", 1, &BTreeMap::new(), false),
         line(0, "launch", "a", None, (0, starting)),
         line(
             60,
