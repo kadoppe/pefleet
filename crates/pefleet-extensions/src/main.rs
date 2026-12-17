@@ -121,6 +121,10 @@ mod tests {
             let settings: Vec<_> = settings.map(|name| format!("PEFLEET_{name}")).collect();
             let expected = extension.settings.iter().map(|(name, _)| *name);
             assert_eq!(settings, expected.collect::<Vec<_>>(), "{name}");
+            for (setting, default) in extension.settings {
+                let said = format!("(default: {default})");
+                assert!(text.contains(&said), "{name}: {setting} {said}");
+            }
             let code = lines.iter().filter(|line| !line.starts_with('#'));
             let start = format!(
                 "exec \"${{PEFLEET_DIR:-$(dirname \"$0\")/../..}}/extensions/start\" {name} \"$@\""
