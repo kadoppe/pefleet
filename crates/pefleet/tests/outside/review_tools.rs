@@ -983,9 +983,9 @@ fn a_parked_goal_without_commits_of_its_own_offers_no_review() {
             said.contains("a has committed nothing of its own that git can show"),
             "{said}"
         );
-        let inbox = s.run("inbox");
-        assert!(inbox.contains("parked"), "{inbox}");
-        assert!(!inbox.contains("r review"), "{inbox}");
+        let (mut view, _inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("please choose an approach");
+        assert!(!screen.contains("r review"), "{screen}");
         assert!(shown(s).is_empty());
     });
 }
@@ -1005,9 +1005,32 @@ fn after_a_review_of_a_parked_goal_its_card_still_takes_a_text() {
         view.wait_until_it_shows("To the agent, about");
         press(&mut view, "Later");
         press(&mut view, "\r");
-        view.wait_until_it_shows("Not read yet.");
+        let screen = view.wait_until_it_shows("Not read yet.");
+        assert!(!screen.contains("Sent back"), "{screen}");
         let inbox = s.run("inbox");
         assert!(inbox.contains("Later"), "{inbox}");
         assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn n_in_inbox_sends_a_reviewed_parked_goal_back_with_the_text() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Accept it? y");
+        press(&mut view, "n");
+        view.wait_until_it_shows("Send a back to design");
+        press(&mut view, "Name it better");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("the next round resumes it");
+        s.behave("a", "working");
+        s.run("tick");
+        s.wait_until("the worker hears it", || {
+            s.step("a") == "1/2 design" && s.last_request("a").contains("Name it better")
+        });
     });
 }

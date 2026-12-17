@@ -675,13 +675,9 @@ impl Reader {
                     }
                 }
             }
-            // pefleet has taken it already, so nothing waits and nothing can be taken back.
-            Ok(given)
-                if self
-                    .mode
-                    .held()
-                    .is_some_and(|held| held.entry().is_parked()) =>
-            {
+            // pefleet has taken it already, which happens only for a parked goal. So nothing waits and nothing can be taken
+            // back. What went to its card goes on below.
+            Ok(given) if given["said"].is_string() => {
                 let said = text_of(&given, "said").lines().next().unwrap_or_default();
                 let text = match text_of(&given, "answer") {
                     _ if !said.is_empty() => said.to_string(),
