@@ -552,6 +552,9 @@ pub enum Fact {
     Place {
         workdir: String,
         backend: String,
+        /// The kind of agent that is started. Empty in events from before it was known
+        #[serde(default)]
+        agent_kind: String,
     },
     Opened {
         pane: String,

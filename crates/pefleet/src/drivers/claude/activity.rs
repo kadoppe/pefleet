@@ -36,7 +36,7 @@ pub fn since(session: &Path, mut mark: Mark, texts: bool) -> (Vec<Act>, Mark) {
 
 /// The lines after a place in a file, and where they end. The last line may still be written, so it has to wait for its
 /// end.
-fn whole_lines(path: &Path, from: u64) -> io::Result<(Vec<u8>, u64)> {
+pub(in crate::drivers) fn whole_lines(path: &Path, from: u64) -> io::Result<(Vec<u8>, u64)> {
     let mut file = File::open(path)?;
     // A file that has become shorter is another one.
     let from = if from > file.metadata()?.len() {

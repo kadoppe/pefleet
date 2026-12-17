@@ -5,6 +5,7 @@
 //! values, for a terminal through [`terminals::Needs`]. What follows from a fact is decided elsewhere.
 
 pub mod claude;
+pub mod codex;
 pub mod delivery;
 pub mod desktop;
 pub mod disk;
@@ -21,6 +22,7 @@ pub mod reports;
 pub mod rex;
 pub mod terminals;
 pub mod tmux;
+pub mod unknown;
 pub mod worktree;
 
 use std::collections::BTreeMap;
@@ -67,6 +69,9 @@ pub struct LaunchSpec {
     /// What the agent gets with `--settings`, a JSON object. It takes this option only once, so a terminal that has
     /// settings of its own for the agent puts these into them. `None` if there must be none.
     pub settings: Option<serde_json::Value>,
+    /// Can the agent report its state to pefleet itself, with hooks and a list of its sessions? Terminals that do not
+    /// know the state of an agent need that. Only Claude Code can.
+    pub reports: bool,
 }
 
 impl LaunchSpec {
@@ -717,7 +722,8 @@ pub enum Level {
 
 pub type Tell<'a> = &'a mut dyn FnMut(Fact);
 
-/// The start of the agent's kind of a session. See [`claude::ClaudeCode`].
+/// What differs between agents: how to start one, and how to read its records. See [`claude::ClaudeCode`],
+/// [`codex::Codex`] and, for an agent about which nothing is known, [`unknown::UnknownAgent`].
 pub trait Harness: Send + Sync {
     /// Is the agent there? Starts no session.
     fn look(&self, probe: &Probe) -> Look;
@@ -775,12 +781,6 @@ pub trait Harness: Send + Sync {
         vec![Found::Unknown; requests.len()]
     }
 
-    /// The sessions that run now, wherever on this machine.
-    fn running(&self) -> Result<Vec<Running>, String>;
-
-    /// The latest session with this name that was started in this directory and is none of the running ones.
-    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
-
     /// The variable by which an agent of this kind tells its commands in which session they run. The programs that a
     /// command of pefleet starts in turn do not get it: they may act for somebody else, and long after it.
     fn session_variable(&self) -> Option<&'static str> {
@@ -797,15 +797,6 @@ pub trait Harness: Send + Sync {
     fn asker_of(&self, _session: &Path) -> Option<String> {
         None
     }
-
-    /// What to do so that a running session gets the newest skills of pefleet, as the end of a sentence such as "after a
-    /// yes, ...". `None` if there are no skills for this agent.
-    fn skills_update(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
-    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
 
 /// What the model of an agent has said last. The times are in seconds since 1970.

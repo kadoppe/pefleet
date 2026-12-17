@@ -24,7 +24,7 @@ use crate::scratch;
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt>|--prompt-file FILE --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
+const USAGE: &str = "usage: adopt <id> <prompt>|--prompt-file FILE --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-kind KIND] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
@@ -44,6 +44,7 @@ struct Wish<'a> {
     resources: Vec<&'a str>,
     timeout: Option<&'a str>,
     cwd: &'a str,
+    agent_kind: &'a str,
     agent_args: &'a str,
     copy: Vec<&'a str>,
     setup: Option<&'a str>,
@@ -103,6 +104,10 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             "--resources" => wish.resources.extend(separated(value)),
             "--timeout-min" => wish.timeout = Some(value),
             "--cwd" => wish.cwd = value,
+            "--agent-kind" if value.trim().is_empty() => {
+                return told("--agent-kind needs the name of an agent, such as claude or codex");
+            }
+            "--agent-kind" => wish.agent_kind = value,
             "--agent-args" => wish.agent_args = value,
             "--copy" => wish.copy.push(value),
             "--setup" => wish.setup = Some(value),
@@ -423,6 +428,7 @@ fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
     for (key, value) in [
         ("base", wish.base),
         ("backend", wish.backend),
+        ("agent_kind", wish.agent_kind),
         ("agent_args", wish.agent_args),
     ] {
         if !value.is_empty() {

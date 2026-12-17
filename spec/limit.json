@@ -889,6 +889,31 @@
     "do": [{"launch": {"goal": "b"}}]
   },
   {
+    "name": "a goal for another kind of agent starts",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_kind": "claude", "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending", "agent_kind": "codex"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 100000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal without a kind of its own gets that of the settings, and waits for its reset",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_kind": "claude", "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
     "name": "a goal starts with an agent that the settings have now",
     "now": 100000,
     "queue": {

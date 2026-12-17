@@ -42,7 +42,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-kind KIND] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
 const APPROVE_USAGE: &str =
     "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
@@ -546,6 +546,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
     let (mut branch, mut agent_args, mut theme) = ("", "", "");
+    let mut agent_kind = None;
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
@@ -564,6 +565,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
             "--theme" => &mut theme,
+            "--agent-kind" => {
+                agent_kind = Some(options.value_of(option)?);
+                continue;
+            }
             "--after" => {
                 after.extend(separated(options.value_of(option)?));
                 continue;
@@ -625,6 +630,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     if again && from.is_none() {
         return told("--again is for another goal from an issue, so it needs --from");
     }
+    if agent_kind.is_some_and(|kind: &str| kind.trim().is_empty()) {
+        return told("--agent-kind needs the name of an agent, such as claude or codex");
+    }
     let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(ADD_USAGE));
     };
@@ -649,6 +657,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
         ("base", base),
         ("backend", backend),
         ("branch", branch),
+        ("agent_kind", agent_kind.unwrap_or_default()),
         ("agent_args", agent_args),
         ("theme", theme),
     ] {
@@ -899,7 +908,7 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
         Err(id) => return told(format!("no such goal: {id}")),
     };
     let goals = one.map_or(queue.goals(), std::slice::from_ref);
-    let usage = with_tokens.then(|| tokens::of_goals(&engine.settings.harness(), goals));
+    let usage = with_tokens.then(|| tokens::of_goals(&engine.settings, goals));
     // Looking takes a moment, and the numbers of both kinds should be from the same one.
     let now = now();
     if json {

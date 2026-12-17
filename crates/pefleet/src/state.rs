@@ -289,10 +289,11 @@ pub fn is_alive(object: &Value) -> bool {
 /// The records of a worker that is at work. Of any other one, only those of the last hour, if there are any. `before` is
 /// what was known about this goal.
 fn work_of(settings: &Settings, goal: &Goal, now: Time, texts: bool, mut before: Work) -> Work {
-    let harness = settings.harness();
+    let harness = settings.harness_for(goal);
+    let harness = &*harness;
     let current = matches!(goal.status(), Status::Running { .. }) || goal.has_errand();
     let session = if current {
-        session_of(&harness, goal, now, &mut before)
+        session_of(harness, goal, now, &mut before)
     } else {
         // Where the daemon has found it. To look for it would take long, and for nearly all of them nothing is new.
         let known = goal.text("transcript").map(PathBuf::from);

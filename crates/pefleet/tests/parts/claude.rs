@@ -9,6 +9,7 @@ use std::time::Duration;
 use common::{DAY, Session, Temp, script, time, usage, write};
 use pefleet::drivers::claude::ClaudeCode;
 use pefleet::drivers::program::Program;
+use pefleet::drivers::unknown::UnknownAgent;
 use pefleet::drivers::{
     Act, Background, Call, Found, Harness, LaunchSpec, Mark, Permit, Request, Said, Tokens,
 };
@@ -51,6 +52,7 @@ fn arguments_of_the_goal_come_last() {
         kind,
         args,
         settings,
+        reports: true,
     };
     assert_eq!(spec, expected);
 }
@@ -67,14 +69,11 @@ fn claude_code_proposes_no_request_to_a_worker() {
     }
     agent.args = "--settings mine.json".into();
     assert_eq!(agent.launch(None, &[]).settings, None);
-    agent.args = String::new();
-    agent.kind = "other".into();
-    assert_eq!(agent.launch(None, &[]).settings, None);
 }
 
 #[test]
 fn a_worker_may_run_the_commands_of_pefleet_and_only_claude_code_is_told_so() {
-    let mut agent = claude(Path::new("/"));
+    let agent = claude(Path::new("/"));
     let allowed = [
         Permit::Command("pefleet card".into()),
         Permit::File("/a/notes.md".into()),
@@ -88,8 +87,15 @@ fn a_worker_may_run_the_commands_of_pefleet_and_only_claude_code_is_told_so() {
         "--allowedTools=Edit(//a/notes.md)",
     ];
     assert_eq!(spec.args, args);
-    agent.kind = "other".into();
-    assert_eq!(agent.launch(None, &allowed).args, ["--verbose"]);
+    let unknown = UnknownAgent {
+        kind: "other".into(),
+        args: "--verbose".into(),
+    };
+    let spec = unknown.launch(None, &allowed);
+    assert_eq!(
+        (spec.args, spec.settings, spec.reports),
+        (vec!["--verbose".to_string()], None, false)
+    );
 }
 
 /// The path in a rule is a pattern, and the rules are a list. A path that would mean more than its file is left out.

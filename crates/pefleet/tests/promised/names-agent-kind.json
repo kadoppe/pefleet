@@ -1,0 +1,6 @@
+{
+  "commands": {
+    "add": ["--agent-kind"]
+  },
+  "settings": ["PEFLEET_CODEX_HOME"]
+}

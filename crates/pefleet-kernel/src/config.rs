@@ -9,6 +9,8 @@ pub struct Config {
     /// Stands for the program of the agents and its arguments. Two agents with the same one share their usage limit. The
     /// kernel only compares it.
     pub agent: String,
+    /// The kind of agent of a goal that has none of its own
+    pub agent_kind: String,
     pub max_parallel: usize,
     /// How many goals can hold a resource at the same time, by its name. One, if it is not here.
     pub places: BTreeMap<String, NonZeroUsize>,
@@ -49,6 +51,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             agent: String::new(),
+            agent_kind: "claude".into(),
             max_parallel: 2,
             places: BTreeMap::new(),
             park_holds: true,

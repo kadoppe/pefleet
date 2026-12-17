@@ -9,7 +9,7 @@
 //!
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
-mod activity;
+pub(super) mod activity;
 mod conversation;
 mod login;
 mod usage;
@@ -50,11 +50,45 @@ pub struct ClaudeCode {
 const COMMAND: &str = "claude";
 
 impl ClaudeCode {
-    /// The kind can stand for another agent, about which nothing is known here.
-    fn is_claude(&self) -> bool {
-        Path::new(&self.kind)
+    /// Does this kind of agent stand for Claude Code? Herdr's kind and Rex's command name it.
+    pub fn is_kind(kind: &str) -> bool {
+        Path::new(kind)
             .file_name()
             .is_some_and(|name| name == COMMAND)
+    }
+
+    /// The sessions that run now, wherever on this machine.
+    pub fn running(&self) -> Result<Vec<Running>, String> {
+        conversation::running(&self.program, self.list_limit, &self.scratch)
+    }
+
+    /// The latest session with this name that was started in this directory and is none of the running ones. One
+    /// without a message may have left a title and nothing to go on with, so it does not count. And if a running session
+    /// does not say which one it is, it could be any of them.
+    pub fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String> {
+        if running.iter().any(|session| session.id.is_empty()) {
+            return None;
+        }
+        let files = sessions_of(self.projects.as_ref()?, dir).into_iter();
+        let files = files.filter(|file| title(file).as_deref() == Some(name));
+        let ids = files.filter_map(|file| {
+            let id = file.file_stem()?.to_str()?.to_string();
+            let runs = running.iter().any(|session| session.id == id);
+            (!runs).then_some((self.last_record(&file)?, id))
+        });
+        ids.max().map(|(_, id)| id)
+    }
+
+    /// What to do so that a running session gets the newest skills of pefleet, as the end of a sentence such as "after a
+    /// yes, ...". Only what is in its documentation, because older versions of pefleet go on saying it. No page says that
+    /// the second command refreshes the marketplace, or that an agent can reload plugins by itself.
+    pub fn skills_update(&self) -> &'static str {
+        "run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and ask the person to type /reload-plugins in this session or to start it again"
+    }
+
+    /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
+    pub fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>) {
+        (self.program.clone(), conversation::arguments(conversation))
     }
 }
 
@@ -95,21 +129,9 @@ fn asker(id: &str) -> Option<String> {
 }
 
 impl Harness for ClaudeCode {
-    /// Another agent is never run, because nobody knows what it would do. And for Herdr, its kind need not be
-    /// the name of a program.
     fn look(&self, probe: &Probe) -> Look {
         let (kind, program) = (&self.kind, Program::new(&self.kind));
-        let found = program.find();
-        if !self.is_claude() {
-            let place = match found {
-                Some(path) => format!("it is at {}", path.display()),
-                None => not_found(kind),
-            };
-            return Look::Unclear(format!(
-                "the agent {kind}: pefleet knows only Claude Code ({place}). See whether your terminal can start it"
-            ));
-        }
-        let Some(path) = found else {
+        let Some(path) = program.find() else {
             let repair = "install Claude Code (https://claude.com/claude-code), so that `claude --version` works in this terminal. If it works only in a new one, its directory is missing in the PATH of this one";
             return Look::obstacle(format!("the agent: {}", not_found(kind)), repair);
         };
@@ -132,9 +154,6 @@ impl Harness for ClaudeCode {
     }
 
     fn login(&self, dir: &Path, main: Option<&Path>, own_args: &str, probe: &Probe) -> Login {
-        if !self.is_claude() {
-            return Login::Unknown;
-        }
         let args = self.launch(Some(own_args), &[]).args;
         login::login(&Program::new(&self.kind), &args, dir, main, probe)
     }
@@ -143,11 +162,6 @@ impl Harness for ClaudeCode {
     /// part of them proves nothing.
     fn to_look_at(&self, dir: &Path, login: &Login) -> String {
         let (kind, dir) = (&self.kind, dir.display());
-        if !self.is_claude() {
-            return format!(
-                "login, trust and permissions of the agent: start {kind} once by hand in {dir}, and see whether it asks anything"
-            );
-        }
         let what = match login {
             Login::Unknown | Login::NoAnswer => "login, trust and permissions",
             Login::Done | Login::Missing(_) => "trust and permissions",
@@ -181,14 +195,14 @@ impl Harness for ClaudeCode {
         let own = own_args.unwrap_or_default().split_whitespace();
         let words = self.args.split_whitespace().chain(own);
         let words: Vec<String> = words.map(String::from).collect();
-        let settings = self.is_claude() && !reports::has_settings(&words);
-        let allowed = allowed.iter().filter(|_| self.is_claude());
-        let allowed = allowed.filter_map(rule);
+        let settings = !reports::has_settings(&words);
+        let allowed = allowed.iter().filter_map(rule);
         let allowed = allowed.map(|rule| format!("--allowedTools={rule}"));
         LaunchSpec {
             kind: self.kind.clone(),
             args: words.into_iter().chain(allowed).collect(),
             settings: settings.then(no_suggestions),
+            reports: true,
         }
     }
 
@@ -204,10 +218,7 @@ impl Harness for ClaudeCode {
         if now.as_ref() != before {
             return true;
         }
-        // Another agent is never run, see `look`.
-        now.is_some()
-            && self.is_claude()
-            && Program::new(&self.kind).finish(&["--version"], probe) != End::Exited(0)
+        now.is_some() && Program::new(&self.kind).finish(&["--version"], probe) != End::Exited(0)
     }
 
     /// Other sessions may have files in the same directory, so only one that contains the token
@@ -381,38 +392,6 @@ impl Harness for ClaudeCode {
             None => vec![Found::Unknown; requests.len()],
         }
     }
-
-    fn running(&self) -> Result<Vec<Running>, String> {
-        conversation::running(&self.program, self.list_limit, &self.scratch)
-    }
-
-    /// One without a message may have left a title and nothing to go on with, so it does not count. And if a
-    /// running session does not say which one it is, it could be any of them.
-    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String> {
-        if running.iter().any(|session| session.id.is_empty()) {
-            return None;
-        }
-        let files = sessions_of(self.projects.as_ref()?, dir).into_iter();
-        let files = files.filter(|file| title(file).as_deref() == Some(name));
-        let ids = files.filter_map(|file| {
-            let id = file.file_stem()?.to_str()?.to_string();
-            let runs = running.iter().any(|session| session.id == id);
-            (!runs).then_some((self.last_record(&file)?, id))
-        });
-        ids.max().map(|(_, id)| id)
-    }
-
-    /// Only what is in its documentation, because older versions of pefleet go on saying it. No page says that the second
-    /// command refreshes the marketplace, or that an agent can reload plugins by itself.
-    fn skills_update(&self) -> Option<&'static str> {
-        Some(
-            "run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and ask the person to type /reload-plugins in this session or to start it again",
-        )
-    }
-
-    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>) {
-        (self.program.clone(), conversation::arguments(conversation))
-    }
 }
 
 /// The name that a person has given to a session. It is recorded again and again, and the last one counts.
@@ -473,17 +452,17 @@ fn sessions_in(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn find(line: &[u8], needle: &str) -> bool {
+pub(super) fn find(line: &[u8], needle: &str) -> bool {
     String::from_utf8_lossy(line).contains(needle)
 }
 
-fn contains(file: &Path, needle: &str) -> bool {
+pub(super) fn contains(file: &Path, needle: &str) -> bool {
     all_lines(file).any(|line| find(&line, needle))
 }
 
 /// The lines of a file, read one after the other. They are bytes, so that a character that was cut
 /// off harms only its own line.
-fn all_lines(file: &Path) -> impl Iterator<Item = Vec<u8>> {
+pub(super) fn all_lines(file: &Path) -> impl Iterator<Item = Vec<u8>> {
     let lines = File::open(file).map(|file| BufReader::new(file).split(b'\n'));
     lines
         .into_iter()
@@ -491,7 +470,7 @@ fn all_lines(file: &Path) -> impl Iterator<Item = Vec<u8>> {
 }
 
 /// The last lines of a file, without reading what comes before them.
-fn last_lines(path: &Path, count: usize) -> io::Result<Vec<Vec<u8>>> {
+pub(super) fn last_lines(path: &Path, count: usize) -> io::Result<Vec<Vec<u8>>> {
     const BLOCK: u64 = 64 * 1024;
     let mut file = File::open(path)?;
     let mut start = file.seek(SeekFrom::End(0))?;
@@ -515,7 +494,7 @@ fn last_lines(path: &Path, count: usize) -> io::Result<Vec<Vec<u8>>> {
     Ok(last.iter().map(|line| line.to_vec()).collect())
 }
 
-fn record(line: &[u8]) -> Option<Value> {
+pub(super) fn record(line: &[u8]) -> Option<Value> {
     let line = String::from_utf8_lossy(line);
     let value = serde_json::from_str(&line).or_else(|_| serde_json::from_str(&mended(&line)));
     value.ok().filter(Value::is_object)
@@ -581,7 +560,7 @@ fn newest_time(lines: impl Iterator<Item = Vec<u8>>) -> Option<i64> {
 
 /// `2026-01-31T10:20:30.123Z` in seconds since 1970. The fraction may be missing. Any other form is
 /// not a time.
-fn seconds(text: &str) -> Option<i64> {
+pub(super) fn seconds(text: &str) -> Option<i64> {
     let text = text.strip_suffix('Z')?;
     let (text, fraction) = text.split_once('.').unwrap_or((text, "0"));
     let shape = text.bytes().enumerate().all(|(i, byte)| match i {

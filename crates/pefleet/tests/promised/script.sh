@@ -63,7 +63,7 @@ echo "my notes" > notes.txt
 did add one "Write a parser" --pipeline mine
 did add two --prompt-file "$home/prompt.md" --steps-file "$home/steps.json" --after one --base main \
   --branch work/two --copy notes.txt --setup 'echo ready > prepared.txt' --timeout-min 45 --cwd . \
-  --agent-args '--model opus' --backend "${PEFLEET_BACKEND:-herdr}"
+  --agent-kind claude --agent-args '--model opus' --backend "${PEFLEET_BACKEND:-herdr}"
 did add three "Write result.txt" --resources db,line --artifact result.txt
 refused add one "The same again"
 refused add four "Something" --pipeline there-is-none

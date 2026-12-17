@@ -63,6 +63,10 @@ fn found(queue: &Value) -> Result<Vec<String>, String> {
         if has(goal, "agent_args") && !get(goal, "agent_args").is_string() {
             out.push(format!("{id}: agent_args must be a string"));
         }
+        let kind = get(goal, "agent_kind");
+        if has(goal, "agent_kind") && kind.as_str().is_none_or(|kind| kind.trim().is_empty()) {
+            out.push(format!("{id}: agent_kind must be the name of an agent"));
+        }
         Ok(())
     })?);
     out.extend(all(&|goal, id, out| {

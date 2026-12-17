@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::card_check::{self, Checked};
 use crate::cards::{Cards, Locked, Place, id, reads_itself};
-use crate::drivers::{self, Harness, Presence};
+use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, complain, now, say};
 use crate::facts::{self, FoundCard};
 use crate::options::{Done, Options, change, need_queue, read_text, told};
@@ -702,9 +702,9 @@ fn fit(engine: &Engine, place: &Place, card: &Card) -> Result<Option<Fit>, Failu
 /// The goal whose worker has this session. What a worker asks is no question of whoever looks after the queue.
 pub fn worker(engine: &Engine, me: &str) -> Option<String> {
     let queue = queue(engine)?;
-    let harness = engine.settings.harness();
     let is_me = |goal: &&Goal| {
-        let session = facts::session(&harness, goal);
+        let harness = engine.settings.harness_for(goal);
+        let session = facts::session(&*harness, goal);
         let session = session.and_then(|session| harness.asker_of(&session));
         session.as_deref() == Some(me)
     };

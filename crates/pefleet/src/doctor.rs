@@ -202,9 +202,20 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         look_at_disk(engine, queue, &mut report);
     }
     look_at_terminals(engine, probe, &unfinished, &mut report);
-    let agent = settings.harness().look(probe);
-    let answers = matches!(agent, Look::Fine(_));
-    report.look(Scope::Every, agent);
+    // The agent of the setting, and every other one that a goal has
+    let mut kinds = vec![settings.agent_kind()];
+    for goal in &unfinished {
+        let kind = settings.agent_kind_of(goal);
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    let mut answers = Vec::new();
+    for kind in &kinds {
+        let agent = settings.harness_of(kind).look(probe);
+        answers.push(matches!(agent, Look::Fine(_)));
+        report.look(Scope::Every, agent);
+    }
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
     look_at_tracker(engine, probe, &mut report);
@@ -220,7 +231,22 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         let why = format!("{why}. Nobody would be told when a goal waits for a person");
         report.add(Scope::Later, Obstacle { why, repair });
     }
-    look_at_logins(engine, probe, &unfinished, dirs, answers, &mut report);
+    for (kind, answers) in kinds.iter().zip(answers) {
+        let of_kind = unfinished
+            .iter()
+            .filter(|goal| settings.agent_kind_of(goal) == *kind);
+        let of_kind: Vec<&Goal> = of_kind.copied().collect();
+        let harness = settings.harness_of(kind);
+        look_at_logins(
+            engine,
+            &*harness,
+            probe,
+            &of_kind,
+            dirs.clone(),
+            answers,
+            &mut report,
+        );
+    }
     report
         .about
         .push(format!("State: {}", settings.home.display()));
@@ -513,13 +539,13 @@ fn look_at_places(
 /// bring a login of its own. An agent that does not answer is not asked again.
 fn look_at_logins(
     engine: &Engine,
+    harness: &dyn Harness,
     probe: &Probe,
     goals: &[&Goal],
     dirs: BTreeSet<PathBuf>,
     mut answers: bool,
     report: &mut Report,
 ) {
-    let harness = engine.settings.harness();
     let own: Vec<&str> = goals.iter().filter_map(|g| g.text("agent_args")).collect();
     let own = own.join(" ");
     let mut found = Vec::new();

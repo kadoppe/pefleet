@@ -365,7 +365,7 @@ fn environment(
     let rejected: Vec<String> = rejected
         .map(|(id, commit)| format!("{id} {commit}"))
         .collect();
-    let session = facts::session(&settings.harness(), goal);
+    let session = facts::session(&*settings.harness_for(goal), goal);
     let about = [
         ("ID", goal.id().into()),
         ("STATE", state.into()),

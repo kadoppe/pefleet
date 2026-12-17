@@ -16,15 +16,17 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use pefleet_kernel::Config;
+use pefleet_kernel::{Config, Goal};
 
 use crate::drivers::claude::ClaudeCode;
+use crate::drivers::codex::Codex;
 use crate::drivers::disk::FileSystems;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
 use crate::drivers::program::{Program, before_fork, quoted};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
+use crate::drivers::unknown::UnknownAgent;
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
 use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
@@ -113,7 +115,7 @@ exec 3>&1 1>&2
 PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 . "$PEFLEET_HOME/pefleet.conf" 3>&-
 {
-  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR CODEX_HOME; do
     [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
   done
   compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
@@ -263,6 +265,12 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     {
         set.insert(TRANSCRIPTS.into(), sandbox.transcripts().into());
     }
+    const CODEX: &str = "PEFLEET_CODEX_HOME";
+    if let Some(sandbox) = &sandbox
+        && set.get(CODEX).is_none_or(|dir| dir.is_empty())
+    {
+        set.insert(CODEX.into(), sandbox.dir().join("codex").into());
+    }
     let mut environment = match env {
         Some(env) => differences(&given.environment, &env),
         // Like the shell: what was exported stays so, with the new value.
@@ -297,9 +305,15 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     settings.executable = lasting(&given.executable, &given.dir);
     // A daemon lives on, and so may what it starts. A person who answers a notification is not the agent that has
     // started the daemon. The settings keep what was given, for this command itself.
-    let session = settings.harness().session_variable();
-    let session = session.filter(|name| given.environment.contains_key(OsStr::new(name)));
-    environment.extend(session.map(|name| (name.into(), None)));
+    let sessions = settings
+        .harnesses()
+        .iter()
+        .filter_map(|harness| harness.session_variable())
+        .collect::<Vec<_>>();
+    let sessions = sessions
+        .into_iter()
+        .filter(|name| given.environment.contains_key(OsStr::new(name)));
+    environment.extend(sessions.map(|name| (name.into(), None)));
     let other = place.other(&settings.home);
     let brought = other.as_ref().map(|it| place.tracked(it));
     let brought = brought.transpose().map_err(Stop::Failure)?.flatten();
@@ -588,6 +602,8 @@ pub struct Settings {
     pub disk: &'static dyn Disk,
     merge_after: bool,
     transcripts: Option<PathBuf>,
+    /// Where Codex CLI keeps its sessions, `None` if they must not be read
+    codex_sessions: Option<PathBuf>,
     transcript_tail: usize,
     values: BTreeMap<String, OsString>,
 }
@@ -616,6 +632,9 @@ impl Settings {
         let claude = given("CLAUDE_CONFIG_DIR").map(PathBuf::from);
         let claude = claude
             .unwrap_or_else(|| PathBuf::from(given("HOME").unwrap_or_default()).join(".claude"));
+        let codex = given("CODEX_HOME").map(PathBuf::from);
+        let codex = codex
+            .unwrap_or_else(|| PathBuf::from(given("HOME").unwrap_or_default()).join(".codex"));
 
         // An extension gets all of them, so the defaults are part of it.
         let mut values: BTreeMap<String, OsString> = set
@@ -637,6 +656,7 @@ impl Settings {
         default("PEFLEET_LOG", home.join("pefleet.log").into());
         default("PEFLEET_VERDICT_DIR", home.join("verdicts").into());
         default("PEFLEET_TRANSCRIPT_ROOT", claude.join("projects").into());
+        default("PEFLEET_CODEX_HOME", codex.into());
 
         let read = Values(&values);
         let backend = read.text("PEFLEET_BACKEND");
@@ -674,6 +694,7 @@ impl Settings {
                     &read.text("PEFLEET_AGENT_KIND"),
                     &read.text("PEFLEET_AGENT_ARGS"),
                 ),
+                agent_kind: read.text("PEFLEET_AGENT_KIND"),
                 max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
                 places: read.places("PEFLEET_PLACES")?,
                 park_holds: read.on("PEFLEET_PARK_HOLDS"),
@@ -720,6 +741,9 @@ impl Settings {
             transcripts: read
                 .on("PEFLEET_TRANSCRIPT")
                 .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
+            codex_sessions: read
+                .on("PEFLEET_TRANSCRIPT")
+                .then(|| read.path("PEFLEET_CODEX_HOME").join("sessions")),
             transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
             home,
             values,
@@ -837,6 +861,7 @@ impl Settings {
         self.verdicts = self.cwd.join(&self.verdicts);
         self.kernel.goal_state = files::goal_state_pattern(&self.home);
         self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));
+        self.codex_sessions = self.codex_sessions.take().map(|dir| self.cwd.join(dir));
     }
 
     /// What a person calls the project of this queue
@@ -1106,7 +1131,8 @@ impl Settings {
         Limits::new(self.home.clone())
     }
 
-    pub fn harness(&self) -> ClaudeCode {
+    /// Claude Code, for the sessions in which a person talks to it. Workers get [`Settings::harness_for`].
+    pub fn claude(&self) -> ClaudeCode {
         let text = |name| Values(&self.values).text(name);
         ClaudeCode {
             program: self.program("PEFLEET_CLAUDE"),
@@ -1117,6 +1143,62 @@ impl Settings {
             projects: self.transcripts.clone(),
             tail: self.transcript_tail,
         }
+    }
+
+    /// The kind of agent that a goal without its own gets
+    pub fn agent_kind(&self) -> String {
+        Values(&self.values).text("PEFLEET_AGENT_KIND")
+    }
+
+    /// The agent of this kind. This is the only place that knows agents by their names. The arguments of the setting go
+    /// only to agents of the kind of the setting, because another agent would not understand them.
+    pub fn harness_of(&self, kind: &str) -> Box<dyn Harness> {
+        let args = match kind == self.agent_kind() {
+            true => Values(&self.values).text("PEFLEET_AGENT_ARGS"),
+            false => String::new(),
+        };
+        if ClaudeCode::is_kind(kind) {
+            return Box::new(ClaudeCode {
+                kind: kind.into(),
+                args,
+                ..self.claude()
+            });
+        }
+        if Codex::is_kind(kind) {
+            return Box::new(Codex {
+                kind: kind.into(),
+                args,
+                sessions: self.codex_sessions.clone(),
+                tail: self.transcript_tail,
+            });
+        }
+        Box::new(UnknownAgent {
+            kind: kind.into(),
+            args,
+        })
+    }
+
+    /// The agent of a goal: its own kind, or that of the setting
+    pub fn harness_for(&self, goal: &Goal) -> Box<dyn Harness> {
+        self.harness_of(&self.agent_kind_of(goal))
+    }
+
+    /// The kind of agent of a goal: its own, or that of the setting
+    pub fn agent_kind_of(&self, goal: &Goal) -> String {
+        match goal.text("agent_kind") {
+            Some(kind) if !kind.is_empty() => kind.into(),
+            _ => self.agent_kind(),
+        }
+    }
+
+    /// The agent that a goal without a kind of its own gets
+    pub fn harness(&self) -> Box<dyn Harness> {
+        self.harness_of(&self.agent_kind())
+    }
+
+    /// Every agent that pefleet knows, for what does not depend on a goal
+    pub fn harnesses(&self) -> Vec<Box<dyn Harness>> {
+        vec![self.harness_of("claude"), self.harness_of("codex")]
     }
 
     /// Which ignored files the project wants in each worktree, as far as the person has allowed it

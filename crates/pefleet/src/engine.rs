@@ -20,7 +20,7 @@ use pefleet_kernel::{Decision, Effect, Event, Kind, Queue, Refusal, Time, decide
 use serde_json::{Value, json};
 
 use crate::asleep::Sleeper;
-use crate::drivers::{self, Harness, program::Program};
+use crate::drivers::{self, program::Program};
 use crate::history;
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
@@ -582,7 +582,10 @@ impl Engine {
     fn session_around(&self) -> Option<String> {
         let given = &self.settings.given.as_ref()?.environment;
         let variable = |name: &str| given.get(OsStr::new(name))?.to_str().map(String::from);
-        self.settings.harness().asker(&variable)
+        let harnesses = self.settings.harnesses();
+        harnesses
+            .iter()
+            .find_map(|harness| harness.asker(&variable))
     }
 
     pub fn notify(&self, title: &str, body: &str) {

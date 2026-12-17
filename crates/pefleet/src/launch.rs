@@ -194,11 +194,19 @@ impl Engine {
             return Ok((queue, Some(Failed::for_good(&why))));
         };
         let workdir = shown(&prepared.dir);
-        queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
+        // Kept, so that another setting later does not change the agent of a worker that exists
+        let agent_kind = settings.agent_kind_of(goal_in(&queue, id)?);
+        let fact = Fact::Place {
+            workdir,
+            backend,
+            agent_kind,
+        };
+        queue = self.learn(id, seen, fact)?;
 
         // The setup can take long, and the arguments of the agent are in the queue.
         self.need_own_home_to_launch(id)?;
-        let build = settings.harness().build();
+        let harness = settings.harness_for(goal_in(&queue, id)?);
+        let build = harness.build();
         let label = format!("pefleet:{id}");
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
@@ -210,7 +218,7 @@ impl Engine {
         };
         let launch = |allowed: &[Permit]| {
             let own_args = goal.text("agent_args");
-            settings.harness().launch(own_args, allowed)
+            harness.launch(own_args, allowed)
         };
         // Without a permission, a goal may stop at a dialog. With one that the terminal cannot pass on, it would not start.
         let commands = requests.card_commands().into_iter();
@@ -243,7 +251,7 @@ impl Engine {
         let (failure, unused) = match launched {
             Ok(_) => (None, None),
             Err(NotStarted { error, place }) => {
-                let may_pass = is_first && self.may_pass(&error, build.as_ref());
+                let may_pass = is_first && self.may_pass(&*harness, &error, build.as_ref());
                 // Without another attempt, the goal is parked, and the next launch would open another place.
                 let unused = place.filter(|_| !may_pass && error.left_nothing());
                 let may_run = error.may_run();
@@ -311,7 +319,7 @@ impl Engine {
     }
 
     /// Can the same start work in a moment? `build` is the program of the agent from before.
-    fn may_pass(&self, error: &StartError, build: Option<&Build>) -> bool {
+    fn may_pass(&self, harness: &dyn Harness, error: &StartError, build: Option<&Build>) -> bool {
         match error {
             StartError::Passing { .. } => true,
             StartError::Ended { .. } => {
@@ -320,7 +328,7 @@ impl Engine {
                     limit: Duration::from_secs(10),
                     stop: self.settings.stop,
                 };
-                self.settings.harness().is_in_flux(build, &probe)
+                harness.is_in_flux(build, &probe)
             }
             StartError::Retry(_) | StartError::Final(_) => false,
         }
@@ -388,7 +396,9 @@ impl Failed {
 /// Why the agent of a goal cannot run in its terminal, if that is known before the launch
 pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
     let terminal = settings.terminal(facts::backend(settings, goal))?;
-    let launch = settings.harness().launch(goal.text("agent_args"), &[]);
+    let launch = settings
+        .harness_for(goal)
+        .launch(goal.text("agent_args"), &[]);
     let why = terminal.refuses(&launch)?;
     Some(format!("{}: {why}", goal.id()))
 }

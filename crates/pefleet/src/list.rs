@@ -120,7 +120,7 @@ fn quiet(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Quiet {
             long: false,
         };
     }
-    let Some(secs) = facts::silence(&settings.harness(), queue, goal, now) else {
+    let Some(secs) = facts::silence(&*settings.harness_for(goal), queue, goal, now) else {
         return Quiet {
             text: "?".into(),
             long: false,

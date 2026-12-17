@@ -360,6 +360,7 @@ impl Player {
                         1 => Fact::Place {
                             workdir: format!("/w/{goal}"),
                             backend: "herdr".into(),
+                            agent_kind: "claude".into(),
                         },
                         2 => Fact::Opened {
                             pane: "p".into(),

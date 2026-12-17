@@ -15,7 +15,7 @@ fn a_test_without_its_stand_in_does_not_reach_the_real_terminal() {
         let installed = stage.dir.join("installed");
         let marker = stage.dir.join("the-real-one-was-called");
         fs::create_dir(&installed).unwrap();
-        for name in ["herdr", "rex", "tmux", "orca", "claude"] {
+        for name in ["herdr", "rex", "tmux", "orca", "claude", "codex"] {
             let text = format!("#!/bin/bash\necho \"{name} $*\" >> '{}'", marker.display());
             script(&installed.join(name), &text);
         }
