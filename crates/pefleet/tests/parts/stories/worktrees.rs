@@ -553,6 +553,7 @@ fn a_goal_on_a_pull_request_starts_at_its_tip_and_keeps_its_branch() {
         s.run("tick");
         assert_eq!(s.goal("a")["base_commit"], *tip, "{}", s.log());
         assert!(s.goal("a")["base_ref"].is_null());
+        assert_eq!(s.goal("a")["target"], "main");
         let why = s.reason("b");
         assert!(
             why.contains("the branch gone of this goal does not exist here"),

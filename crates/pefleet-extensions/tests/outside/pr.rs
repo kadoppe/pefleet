@@ -573,6 +573,19 @@ fn github_pr_stops_at_a_named_pull_request_that_does_not_fit() {
         20,
         "The pull request https://github.invalid/o/r/pull/99 that the goal names does not exist",
     );
+    // GitHub's spelling is the one that the others compare with.
+    let typed = format!("{NAMED}/files");
+    set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", &typed)]);
+    let answer = goal.stub("gh-answer");
+    let canonical = json!({"data": {"resource": {"url": NAMED, "state": "OPEN", "isDraft": false,
+        "headRefOid": goal.tip("pefleet/a"), "headRefName": "pefleet/a", "baseRefName": "main",
+        "isCrossRepository": false, "headRepositoryOwner": {"login": "o"}}}});
+    fs::write(&answer, canonical.to_string()).unwrap();
+    goal.run(PR).answers(
+        20,
+        &format!("The pull request {typed} is at {NAMED}. Add the goal again with --pr {NAMED}."),
+    );
+    fs::remove_file(answer).unwrap();
     set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", NAMED)]);
 
     goal.change_pull(12, "branch", json!("theirs"));

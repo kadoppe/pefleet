@@ -140,6 +140,13 @@ fn named(world: &World, url: &str) -> Result<Answer, End> {
             "The pull request {url} that the goal names does not exist, or this login may not read it."
         ));
     };
+    // Everything that compares the address with the goal compares it as it is, so it has to be GitHub's own.
+    if *pull.url != *url {
+        let own = &pull.url;
+        return person(format!(
+            "The pull request {url} is at {own}. Add the goal again with --pr {own}."
+        ));
+    }
     let is_here = repository_of(url).is_some_and(|place| remotes.contains(&place));
     if !is_here || !pull.is_from(&owners) {
         return person(format!(
@@ -185,10 +192,7 @@ fn named(world: &World, url: &str) -> Result<Answer, End> {
             "The pull requests are not complete:\n- The branch {branch} here and its pull request {url} are at different commits. Push your commits, without force."
         )));
     }
-    // As the person has written it, so that everything that compares it with the goal finds it
-    let mut listed = pull.listed(&branch, head);
-    listed.url = url.into();
-    state::write_pull_requests(world, &[listed])?;
+    state::write_pull_requests(world, &[pull.listed(&branch, head)])?;
     Ok(Answer::Fine)
 }
 
