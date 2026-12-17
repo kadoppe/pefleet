@@ -44,10 +44,16 @@ if [ "$(uname -s)" = Darwin ]; then
   PATH="$out/bash-3.2:$PATH"
 fi
 
+# Git knows nobody here, as on the machines of CI. Otherwise it takes the name of the person or makes one up, and a test
+# that gives git no name fails only there.
+printf '[user]\n\tuseConfigOnly = true\n' > "$out/gitconfig" || exit 1
+nobody=(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$out/gitconfig")
+
 # The programs are a process group of their own, so that none is left over if this script is told to end. What the
 # unfinished ones have said then shows which test gave no answer.
 set -m
-xargs -0 -n 3 -P 8 "$BASH" "$PWD/tests/cargo.sh" --one "$out" < "$out/arguments" &
+"${nobody[@]}" xargs -0 -n 3 -P 8 "$BASH" "$PWD/tests/cargo.sh" --one "$out" < "$out/arguments" &
 programs=$!
 set +m
 # shellcheck disable=SC2329  # the traps call it

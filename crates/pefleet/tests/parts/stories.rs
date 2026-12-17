@@ -118,6 +118,17 @@ impl Scene {
         self.stage.dir.join("repo")
     }
 
+    /// Make the repository there. pefleet runs inside of the test, so its own git does not get
+    /// [`git_env`](crate::common::git_env), and a machine can have no name for whoever commits. The repository says it.
+    #[track_caller]
+    fn repository(&self) -> PathBuf {
+        let repo = self.repo();
+        repository(&repo);
+        run_git(&repo, &["config", "user.name", "pefleet-test"]);
+        run_git(&repo, &["config", "user.email", "test@example.invalid"]);
+        repo
+    }
+
     #[track_caller]
     fn goal(&self, id: &str) -> Value {
         let queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
@@ -472,8 +483,7 @@ fn done_during_a_check_warns_about_a_busy_worker() {
 #[test]
 fn a_worktree_is_made_from_what_the_queue_says() {
     story(|s| {
-        let repo = s.repo();
-        repository(&repo);
+        let repo = s.repository();
         run_git(&repo, &["switch", "-q", "-c", "pefleet/x"]);
         let design = commit(&repo, "design.txt");
         commit(&repo, "impl.txt");
