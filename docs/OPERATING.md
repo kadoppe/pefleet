@@ -313,6 +313,7 @@ What you answer goes into the card, and the agent that looks after the queue get
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
 | `?` | Ask the worker of a goal at a gate [something](GATES.md#asking-the-worker-something). It answers and changes nothing, and the goal stays at its gate |
+| `p` | [Pause](#pausing-a-goal-at-its-gate) the goal at its gate, or end the pause. This takes effect at once, also without a daemon |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question. If the chosen entry still waits for you, it is your [last answer](#answering) |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
@@ -519,6 +520,24 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 - **An answer is for one use.** Another session is refused after that. `--again` is for taking over from one that is gone: find out first what it has done.
 - **Then close the card** with `--say` and what came of it, in at most 500 characters.
 - These keys [can still change](STABILITY.md#not-yet).
+
+### Pausing a goal at its gate
+
+Sometimes work at a gate should rest for a while: the reviewer is away for a week, or a decision elsewhere comes first. Its [watchers](EXTENSIONS.md#watching-goals-that-wait) would go on looking at it in every round and sending its worker on errands for work that nobody looks at now. Pause it instead of sending it back or removing it:
+
+```bash
+pefleet pause search          # also several goals at once
+pefleet pause search --off    # the next round looks after it again
+```
+
+`p` in [`inbox`](#everything-that-needs-you-in-one-place) does the same for the chosen gate. Only you decide this: an agent pauses a goal only when you ask it to, and no watcher or worker can.
+
+- **What stops:** no watcher runs for it, no errand is sent, the [follower](#who-has-the-next-move) is not asked about it, so its gate does not [open after the merge](#gates-that-open-after-the-merge) either, and a program cannot ask its worker something. `card --ask --all` leaves it out.
+- **What goes on:** `approve`, `reject`, `done` and `rm` work as before, and so do `y`, `n`, `?` and `r` in `inbox`. Its card stays. You can still ask its worker something yourself, or ask for its card by its ID. An errand that runs when you pause it ends as usual, and no other one follows.
+- **It is about this stop.** Once the goal leaves the gate, in any way, the pause is over. If it comes back after a rejection, it is watched again.
+- **Resources:** at a gate with [`hold`](PIPELINES.md#steps-and-gates), the pause gives up what the goal kept, so that other goals can have it, and does not take it back when it ends. After a rejection, the goal then waits for its resources like any other.
+- **Where you see it:** `list` says "paused for" in front of the note, `inbox` counts paused gates in its top line and shows them with `h`, the first call of `wait` reports them as `paused` instead of `gate`, and `state` and `gates` have `paused_since`. A paused goal still waits for you, so the daemon keeps running for it. The time counts as time at the gate in `times` and `insights`.
+- **Pausing is no reminder.** Nothing ends a pause by itself. Look at the paused gates in `inbox` from time to time.
 
 ### Who has the next move
 
@@ -778,6 +797,8 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `next` | A [follower](#who-has-the-next-move) says that the next move at a gate is yours. The text begins with `you`, `merge` or `over` |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person, because it has found something or is broken. Or the directory of a goal at a gate is gone |
 | `errand_failed` | An errand has failed |
+| `paused` | A person has [paused](#pausing-a-goal-at-its-gate) the goal at its gate. The first call reports paused goals with this instead of `gate`, with `at` the time of the pause |
+| `unpaused` | A person has ended the pause, so the goal waits at its gate for them again |
 | `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |

@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::super::field::{Field, Typed};
 use super::super::object::{number, text as text_of};
-use super::entries::{CHANGED, Entries, Entry, FOR_WORKER, Reading};
+use super::entries::{CHANGED, Entries, Entry, FOR_WORKER, PAUSED, Reading};
 use super::{Give, Opened, Say};
 use crate::screen::Key;
 
@@ -162,6 +162,8 @@ pub enum Act {
     Edit,
     /// Send what was asked or written. With `true`, take back the last answer instead.
     Give(bool),
+    /// Pause the chosen goal at its gate, or with `false` end that.
+    Pause(bool),
 }
 
 /// What the person has chosen, what they have seen, and what they are about to answer
@@ -293,11 +295,13 @@ impl Reader {
             None => {
                 let is_chosen = |entry: &&Entry| self.chosen.as_ref() == Some(&entry.key);
                 if let Some(entry) = all.hidden.iter().find(is_chosen) {
-                    let whom = match entry.rank {
-                        FOR_WORKER => "its worker",
-                        _ => "others",
+                    let text = match entry.rank {
+                        PAUSED => format!("{} is paused now. h shows it.", entry.name),
+                        FOR_WORKER => {
+                            format!("{} waits for its worker now. h shows it.", entry.name)
+                        }
+                        _ => format!("{} waits for others now. h shows it.", entry.name),
                     };
-                    let text = format!("{} waits for {whom} now. h shows it.", entry.name);
                     self.note.get_or_insert(text);
                 }
                 self.at = self.at.min(entries.len().saturating_sub(1));
@@ -454,7 +458,7 @@ impl Reader {
             Key::Char('\u{15}') => self.top = self.top.saturating_sub(half),
             Key::Enter | Key::NewLine => self.open = !entries.is_empty(),
             Key::Escape => self.open = false,
-            Key::Char('h') if all.elsewhere() != (0, 0) => {
+            Key::Char('h') if all.elsewhere() != (0, 0, 0) => {
                 self.shows_all = !self.shows_all;
                 self.kept = None;
                 // The person hides it, so nobody has to say that it is gone.
@@ -465,6 +469,16 @@ impl Reader {
                 return Act::Again;
             }
             Key::Char('u') if self.can_answer && self.reads => return self.take_back(all),
+            Key::Char('p') if self.can_answer && self.reads => {
+                let chosen = entries.get(self.at).filter(|entry| entry.can_pause());
+                return match chosen {
+                    Some(entry) => {
+                        self.open = true;
+                        Act::Pause(!entry.is_paused())
+                    }
+                    None => Act::Nothing,
+                };
+            }
             Key::Char(ch) if ch.is_ascii() => {
                 let chosen = entries.get(self.at);
                 let chosen = chosen.filter(|_| self.can_answer && self.reads);

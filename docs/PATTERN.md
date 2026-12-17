@@ -2014,6 +2014,28 @@ points above hold for a question as well, with these differences:
 Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
 it is that and no errand of its own. An errand would save one run of that step, but leave a commit at the gate that fewer checks have seen.
 
+### Letting a goal rest at its gate
+
+Goals that wait for the review of somebody else can wait for a week, and their watchers go on sending errands for work
+that nobody looks at. Sending the goal back loses its place at the gate, and removing it loses more. So a person can
+pause a goal at its gate.
+
+- **A key, and no status.** The goal stays at its gate. Every rule about gates (approving, rejecting, verdicts, reviews,
+  cards, the line) would otherwise need a second case, and the status is promised to programs.
+- **For one stop.** The record names the stop, as the answer of the follower does. A goal that leaves the gate in any
+  way, and comes back after a rejection, is watched again, without anybody having to remember to delete something.
+- **Everything that acts by itself stops:** watchers, the follower, which could open the gate after a merge, and
+  questions of programs. A person who pauses a goal does not expect it to move on. What a person asks for still
+  happens.
+- **An errand under way ends as usual.** Cancelling it could leave half a repair, and refusing the pause would make the
+  person wait for what they want to stop. A watcher that runs at the moment of the pause sends nothing: its answer is
+  dropped, and no key is used up. The stamp of the goal does not change for this, because answers carry it, and every
+  answer under way would count for nothing.
+- **Resources are given up** at a gate that keeps them, because resting for days with what other goals need is the waste
+  that a pause is for.
+- **Only a person.** The command and `inbox` change the queue at once. A pause is no verdict file, because other
+  programs write those.
+
 ### Who has the next move
 
 At a gate that waits for days, the move is often not that of the person: a reviewer has to look, CI runs, or only

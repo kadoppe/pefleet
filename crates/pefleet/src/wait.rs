@@ -508,7 +508,7 @@ fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config)
     };
     match event.event {
         // Either it is among what waits now, or it is over.
-        "gate" | "opened" | "dialog" | "ready" | "done" => false,
+        "gate" | "opened" | "dialog" | "ready" | "done" | "paused" | "unpaused" => false,
         // So is this, unless the goal was parked for a check that does not end, and has gone on without it.
         "park" => goal.has_stuck_check() && !matches!(goal.status(), Status::Park { .. }),
         "watch" => goal.watchers_with_word().any(|name| is_from(name, text)),
@@ -686,6 +686,9 @@ impl Event {
             "DONE" => "done",
             // Who has the next move at a gate, if it is that of a person. Not yet promised
             "NEXT" => "next",
+            // A person has paused a goal at its gate, or ended that. Not yet promised
+            "PAUSE" if text.starts_with("no longer paused") => "unpaused",
+            "PAUSE" => "paused",
             // A person has taken it over in this state.
             "ADOPT" if adopted(" (gate)") || adopted(ADOPTED_QUICK) => "gate",
             "ADOPT" if adopted(" (park)") => "park",
@@ -769,6 +772,27 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
                 ("dialog", text)
             }
             ForWhat::Dialog => ("dialog", AT_DIALOG.into()),
+            // The person has decided to leave it for now, so it is no gate that waits for them.
+            ForWhat::Gate
+                if needs
+                    .gate
+                    .as_ref()
+                    .is_some_and(|gate| gate.paused.is_some()) =>
+            {
+                let paused = needs.gate.as_ref().and_then(|gate| gate.paused);
+                let what = goal.gate_waits_for();
+                let at = local_time(paused.unwrap_or(now));
+                let text = format!(
+                    "paused at {} since {at} (waiting for {what})",
+                    goal.step_label()
+                );
+                return Some(Event::new(
+                    "paused",
+                    Some(goal.id()),
+                    paused.unwrap_or(now),
+                    text,
+                ));
+            }
             // Also during an errand, for the same reason
             ForWhat::Gate => {
                 let what = goal.gate_waits_for();

@@ -762,11 +762,16 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
             "this is the session of the worker of {own}, and only whoever looks after the queue asks for cards"
         ));
     }
-    let (mut asked, mut under_way, mut failed) = (0, 0, 0);
+    let (mut asked, mut under_way, mut failed, mut paused) = (0, 0, 0, 0);
     let mut old = Vec::new();
     for goal in goals {
         if engine.settings.stopped() {
             return Err(Failure::Exit(stop::exit_code()));
+        }
+        // A person has decided to leave it for now. Asking one goal by its ID is deciding otherwise.
+        if id.is_none() && goal.paused_since().is_some() {
+            paused += 1;
+            continue;
         }
         let is_enough = id.is_none() || goal.wants_new_card();
         if goal.writes_card() || (goal.card_wished().is_some() && is_enough) {
@@ -830,6 +835,14 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
     }
     if under_way > 0 {
         say(&format!("{} asked for before", cards(under_way)));
+    }
+    if paused > 0 {
+        let goals = if paused == 1 {
+            "1 goal"
+        } else {
+            &format!("{paused} goals")
+        };
+        say(&format!("left out {goals} that a person has paused"));
     }
     if !old.is_empty() {
         let ask = engine.settings.command("card --ask ID");
