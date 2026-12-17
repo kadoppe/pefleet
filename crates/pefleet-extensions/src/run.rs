@@ -148,17 +148,14 @@ impl Running {
     }
 
     /// What it has said, after it has been ended if it still runs. Something that it has left behind can keep its output
-    /// open, so then only its last words count.
+    /// open, so only its last words count, also when it has ended by itself. What it printed before is in them.
     fn finish(mut self) -> io::Result<Output> {
         let has_ended = self.has_ended();
         if !has_ended {
             let _ = self.child.kill();
         }
         let status = self.child.wait()?;
-        let out = match has_ended {
-            true => self.out.iter().flatten().collect(),
-            false => last_words(&self.out),
-        };
+        let out = last_words(&self.out);
         Ok(Output {
             code: status.code().filter(|_| has_ended),
             out,
@@ -244,6 +241,10 @@ mod tests {
             vec!["-c".into(), "head -c 300000 /dev/zero; echo err >&2".into()],
             vec!["-c".into(), "echo before; exec sleep 30".into()],
             vec!["-c".into(), "exit 3".into()],
+            vec![
+                "-c".into(),
+                "sleep 30 </dev/null 2>&1 & echo left; exit 0".into(),
+            ],
         ];
         let begin = Instant::now();
         let said = all_within(OsStr::new("sh"), &calls, OsStr::new("0.01"), 50);
@@ -253,6 +254,7 @@ mod tests {
         assert_eq!(said[0].err, "err\n");
         assert_eq!((said[1].code, &*said[1].out), (None, &b"before\n"[..]));
         assert_eq!(said[2].code, Some(3));
+        assert_eq!((said[3].code, &*said[3].out), (Some(0), &b"left\n"[..]));
         let none = all_within(
             OsStr::new("/no/such/program"),
             &calls[..1],
