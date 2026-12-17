@@ -822,3 +822,122 @@ fn github_merge_believes_what_github_says_after_a_refusal() {
     let said = m.merge(&allowed).answers(0, "");
     assert_eq!(said.out, "#12 is merged into main as abc\n");
 }
+
+/// The answer of GitHub about pull request 12 as the stand-in gives it, for a change that it cannot make itself
+fn answer_of(head: &str) -> Value {
+    json!({"data": {"resource": {"id": "PR_12", "number": 12, "state": "OPEN", "isDraft": false, "headRefName": "pefleet/a",
+        "headRefOid": head, "baseRefName": "main", "reviewDecision": "APPROVED", "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN", "viewerDidAuthor": true, "isMergeQueueEnabled": false,
+        "baseRepository": {"mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": false},
+        "reviewRequests": {"totalCount": 0, "nodes": []}, "latestOpinionatedReviews": {"totalCount": 1, "nodes": [
+            {"state": "APPROVED", "submittedAt": "2026-01-01T00:00:00Z", "author": {"__typename": "User", "login": "alice"},
+                "commit": {"oid": head}}]},
+        "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "SUCCESS"}}}]}}}})
+}
+
+/// What GitHub leaves out or says only half is no yes: it is asked again
+#[test]
+fn github_mergeable_takes_nothing_missing_for_a_yes() {
+    let mut m = Merging::new();
+    let head = m.head.clone();
+    let unchecked = [("PEFLEET_GITHUB_MERGE_UNCHECKED", "1")];
+    let answer = answer_of(&head);
+    m.stub("gh-answer-mergeable", &answer.to_string());
+    m.run(MERGEABLE, &unchecked, &[]).answers(0, "may-merge");
+    let why = format!("cannot ask GitHub: unexpected answer about {}", url(12));
+    let mut changes: Vec<Box<dyn Fn(&mut Value)>> = vec![
+        Box::new(|pull| drop(pull.as_object_mut().unwrap().remove("reviewDecision"))),
+        Box::new(|pull| {
+            let commit = &mut pull["commits"]["nodes"][0]["commit"];
+            commit.as_object_mut().unwrap().remove("statusCheckRollup");
+        }),
+        Box::new(|pull| pull["headRefOid"] = json!("not a commit")),
+        Box::new(|pull| {
+            pull["headRefOid"] = json!(pull["headRefOid"].as_str().unwrap().to_uppercase())
+        }),
+    ];
+    let node = json!({"commit": {"oid": head, "statusCheckRollup": {"state": "SUCCESS"}}});
+    let both = json!([node, node]);
+    changes.push(Box::new(move |pull| {
+        pull["commits"]["nodes"] = both.clone()
+    }));
+    for change in changes {
+        let mut answer = answer.clone();
+        change(&mut answer["data"]["resource"]);
+        m.stub("gh-answer-mergeable", &answer.to_string());
+        let said = m.run(MERGEABLE, &unchecked, &[]).answers(30, "");
+        assert_eq!(said.out, format!("{why}\n"));
+    }
+}
+
+#[test]
+fn github_mergeable_waits_for_either_half_of_the_computation() {
+    let mut m = Merging::new();
+    let head = m.head.clone();
+    for (key, value) in [("mergeable", "UNKNOWN"), ("mergeStateStatus", "UNKNOWN")] {
+        let mut answer = answer_of(&head);
+        answer["data"]["resource"][key] = json!(value);
+        m.stub("gh-answer-mergeable", &answer.to_string());
+        m.mergeable().answers(30, "GitHub is still computing");
+    }
+}
+
+/// The last commit that GitHub names is not the head that it names: somebody pushes just now
+#[test]
+fn github_mergeable_sees_a_pull_request_that_changes_while_it_looks() {
+    let mut m = Merging::new();
+    let old = m.goal.tip("pefleet/a~1");
+    let mut answer = answer_of(&m.head);
+    answer["data"]["resource"]["commits"]["nodes"][0]["commit"]["oid"] = json!(old);
+    m.stub("gh-answer-mergeable", &answer.to_string());
+    m.mergeable()
+        .answers(30, "#12 is changing at this moment. Ask again");
+}
+
+#[test]
+fn github_mergeable_wants_the_branch_here() {
+    let mut m = Merging::stack();
+    m.goal.git(&["branch", "-D", "pefleet/a-1"]);
+    m.mergeable().answers(
+        20,
+        "pefleet/a-1 is not here any more, so nobody can tell whether #11 has all of it",
+    );
+}
+
+/// An approval without a commit tells nothing about what came after it
+#[test]
+fn github_mergeable_counts_nothing_after_an_approval_without_a_commit() {
+    let mut m = Merging::new();
+    let mut alice = opinion("alice", "User", "APPROVED", 1, "x");
+    alice["commit"] = Value::Null;
+    m.ready(
+        reviews(&[alice]),
+        0,
+        "An unknown number of commits came after the approval of alice.",
+    );
+}
+
+/// JSON escapes DEL as jq does, which agents and the old scripts have seen until now
+#[test]
+fn github_mergeable_writes_json_as_jq_did() {
+    let mut m = Merging::new();
+    let head = m.head.clone();
+    let alice = opinion("al\u{7f}ice", "User", "APPROVED", 1, &head);
+    m.goal.change_pull(12, "ready", reviews(&[alice]));
+    let said = m.run(MERGEABLE, &[], &["--json"]).answers(0, "");
+    assert!(
+        said.out.contains("Approved by al\\u007fice."),
+        "{}",
+        said.out
+    );
+}
+
+/// A merge that GitHub refuses is not looked at again and again
+#[test]
+fn github_merge_looks_once_after_a_refusal() {
+    let mut m = Merging::new();
+    let allowed = m.allowed();
+    m.stub("gh-merge", "refuse");
+    m.merge(&allowed).answers(20, "#12 is still open");
+    assert_eq!(m.goal.gh_calls("query merged("), 1);
+}
