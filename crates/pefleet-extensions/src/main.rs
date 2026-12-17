@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
 mod answer;
+mod card;
 mod changes;
 mod follow;
 mod gate;
@@ -11,6 +12,7 @@ mod git;
 mod github;
 mod grep;
 mod issue;
+mod jq;
 mod json;
 mod review;
 mod run;
@@ -26,7 +28,10 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use answer::{Answer, End};
-use github::{ci, conflicts, merge, mergeable, pr, screenshots};
+use github::{
+    answers, ask_again, ci, comments, conflicts, covers, merge, mergeable, open_comments, pr,
+    proposal, screenshots,
+};
 use world::{Setting, World};
 
 /// One extension, with what its small file says about it too
@@ -77,6 +82,20 @@ const EXTENSIONS: &[Extension] = &[
         run: gate::small,
     },
     Extension {
+        name: "github/answers",
+        needs: &["gh", "pefleet>=0.14"],
+        changes: Some(answers::CHANGES),
+        settings: &[],
+        run: answers::run,
+    },
+    Extension {
+        name: "github/ask-again",
+        needs: &["gh"],
+        changes: Some(ask_again::CHANGES),
+        settings: ask_again::SETTINGS,
+        run: ask_again::run,
+    },
+    Extension {
         name: "github/ci",
         needs: &["gh"],
         changes: None,
@@ -84,11 +103,25 @@ const EXTENSIONS: &[Extension] = &[
         run: ci::run,
     },
     Extension {
+        name: "github/comments",
+        needs: &["gh", "pefleet>=0.14"],
+        changes: Some(comments::CHANGES),
+        settings: comments::SETTINGS,
+        run: comments::run,
+    },
+    Extension {
         name: "github/conflicts",
         needs: &["gh"],
         changes: None,
         settings: conflicts::SETTINGS,
         run: conflicts::run,
+    },
+    Extension {
+        name: "github/covers",
+        needs: &[],
+        changes: None,
+        settings: &[],
+        run: covers::run,
     },
     Extension {
         name: "github/merge",
@@ -105,11 +138,25 @@ const EXTENSIONS: &[Extension] = &[
         run: mergeable::run,
     },
     Extension {
+        name: "github/open-comments",
+        needs: &["gh"],
+        changes: None,
+        settings: open_comments::SETTINGS,
+        run: open_comments::run,
+    },
+    Extension {
         name: "github/pr",
         needs: &["gh"],
         changes: Some(pr::CHANGES),
         settings: pr::SETTINGS,
         run: pr::run,
+    },
+    Extension {
+        name: "github/proposal",
+        needs: &["gh", "pefleet>=0.14"],
+        changes: Some(proposal::CHANGES),
+        settings: &[],
+        run: proposal::run,
     },
     Extension {
         name: "github/screenshots",
@@ -190,6 +237,7 @@ fn main() -> ExitCode {
             note(&why);
             ExitCode::from(30)
         }
+        Err(End::No) => ExitCode::FAILURE,
         Err(End::Broken(why)) => {
             // If nobody can hear it, the exit code still says it.
             let _ = writeln!(io::stderr(), "{why}");

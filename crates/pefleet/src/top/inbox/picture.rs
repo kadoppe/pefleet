@@ -9,7 +9,7 @@ use super::super::signs::Signs;
 use super::super::{small, too_small};
 use super::Say;
 use super::entries::{
-    Entries, Entry, FOR_OTHERS, FOR_WORKER, entries, how_many, pages, problems, queue_names,
+    Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, entries, how_many, pages, problems, queue_names,
 };
 use super::reader::{Mode, Reader, Writes};
 use crate::screen::{Grid, Style, columns};
@@ -152,6 +152,7 @@ fn to_approve(entry: &Entry) -> String {
         lost += " A review of it is still open.";
     }
     match entry.value["card"].is_object() {
+        _ if entry.is_parked() => format!("Accept {name}{commit}, as accept does? {next}{lost}"),
         true if entry.asks() => {
             format!("Take all recommendations for {name}{commit}? {next}{lost}")
         }
@@ -347,13 +348,21 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
                 .then_some((2, ("u", "take back"))),
         );
         help.extend(entry.can_be_reviewed().then_some((3, ("r", "review"))));
+        if entry.can_pause() {
+            let what = if entry.is_paused() {
+                "unpause"
+            } else {
+                "pause"
+            };
+            help.push((5, ("p", what)));
+        }
     }
     help.extend(is_cut.then_some((4, ("space", "more"))));
     help.extend((reader.top > 0 && !is_list).then_some((6, ("b", "up"))));
     let has_diff = chosen.is_some_and(|entry| diff(entry.value).is_some());
     help.extend(has_diff.then_some((5, small::DIFF)));
     let what = if reader.shows_all { "hide" } else { "hidden" };
-    let has_hidden = entries.elsewhere() != (0, 0);
+    let has_hidden = entries.elsewhere() != (0, 0, 0);
     help.extend(has_hidden.then_some((1, ("h", what))));
     help.push((0, ("q", "quit")));
     help
@@ -395,6 +404,7 @@ pub fn title(rank: i64) -> &'static str {
         4 => "CLOSED WITH A REPORT",
         FOR_OTHERS => "WAIT FOR OTHERS",
         FOR_WORKER => "WAIT FOR THEIR WORKER",
+        PAUSED => "PAUSED",
         _ => "NEEDS YOU",
     }
 }

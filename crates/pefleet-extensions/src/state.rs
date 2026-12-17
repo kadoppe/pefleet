@@ -1,13 +1,15 @@
 //! The files in the state directory of a goal, as requests and extensions know them.
 
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::answer::End;
 use crate::json::{self, Object};
+use crate::run;
 use crate::world::World;
 
 /// An entry of `prs.json`, as far as anybody here reads it: a pull request of the goal when `github/pr` has looked. They are
@@ -208,4 +210,170 @@ fn word<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D:
         Value::String(text) if !text.is_empty() => Some(text),
         _ => None,
     })
+}
+
+/// What `github/ask-again` keeps in `ask-again.json` about one pull request. Copies of the old script read and write it
+/// too, so it has the same fields with the same types.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Asked {
+    /// The number of the pull request
+    pub number: u64,
+    /// The name of its card
+    pub name: String,
+    /// Its commit at the last look
+    pub head: String,
+    /// The IDs of those who were asked, or for whom the person has said no, at this commit
+    pub handled: Vec<String>,
+    /// The logins of those who were asked after the last answer
+    pub sent: Vec<String>,
+    /// The logins of those whom GitHub refused then
+    pub denied: Vec<String>,
+    /// Those whom GitHub has refused, and of whom the person has not heard yet
+    pub refused: Vec<String>,
+    /// Is the next look the one to say so?
+    pub ready: bool,
+    /// The commit that the last answer was about, if it was too late
+    pub unused: String,
+    /// What was asked, if anything
+    #[serde(default)]
+    pub card: Option<AskedCard>,
+}
+
+/// The question to the person about a pull request
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AskedCard {
+    /// Is the card there? It is written only after this note.
+    pub asked: bool,
+    /// The commit that it is about
+    pub head: String,
+    pub people: Vec<Object<Reviewer>>,
+    /// The text of the card, as it was written
+    pub text: serde_json::Map<String, Value>,
+}
+
+/// Somebody on GitHub
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Reviewer {
+    pub id: String,
+    pub login: String,
+}
+
+/// What `github/ask-again` keeps, by the address of each pull request, in the order in which they came
+pub type AskedAbout = Vec<(String, Asked)>;
+
+fn asked_again(world: &World) -> Result<PathBuf, End> {
+    Ok(world.state()?.join("ask-again.json"))
+}
+
+/// What `github/ask-again` has kept. A file that is not as it writes it counts as none, as with the old script.
+pub fn asked(world: &World) -> Result<AskedAbout, End> {
+    let path = asked_again(world)?;
+    let Ok(text) = fs::read(&path) else {
+        return Ok(vec![]);
+    };
+    let read = || -> Option<AskedAbout> {
+        let Value::Object(all) = json::lossy(&text)? else {
+            return None;
+        };
+        let one = |(url, entry): (String, Value)| {
+            let entry = serde_json::from_value::<Object<Asked>>(entry).ok()?;
+            Some((url, entry.0))
+        };
+        all.into_iter().map(one).collect()
+    };
+    Ok(read().unwrap_or_default())
+}
+
+/// Write what `github/ask-again` keeps, as a whole, since a copy of it can read it at any time.
+pub fn write_asked(world: &World, about: &AskedAbout) -> Result<(), End> {
+    let path = asked_again(world)?;
+    let all: serde_json::Map<String, Value> = about
+        .iter()
+        .map(|(url, entry)| {
+            (
+                url.clone(),
+                serde_json::to_value(entry).expect("our own type"),
+            )
+        })
+        .collect();
+    let mut text = json::as_jq_writes(&all);
+    text.push(b'\n');
+    let mut new = path.clone().into_os_string();
+    new.push(format!(".{}", std::process::id()));
+    let write = || {
+        fs::write(&new, &text)?;
+        fs::rename(&new, &path)
+    };
+    write().map_err(|_| {
+        let _ = fs::remove_file(&new);
+        End::Broken(format!("cannot write {}", path.display()))
+    })
+}
+
+/// The directory in which `github/answers`, `github/comments` and `github/proposal` keep a file about each card, and in
+/// `goals/` one about each goal
+pub fn proposals(world: &World) -> Result<PathBuf, End> {
+    let home = world
+        .home()
+        .ok_or_else(|| End::Broken("PEFLEET_HOME is not set".into()))?;
+    Ok(PathBuf::from(home).join("proposals"))
+}
+
+/// The one document in such a file, as jq reads it. `None` if the file is not there, or has no such document.
+///
+/// Copies of the old scripts read and write these files too, and they take them as jq does, with whatever is in them. So
+/// here they stay values of JSON, and what reads them takes a missing field as `null`, as jq does.
+pub fn document(path: &Path) -> Option<Value> {
+    json::lossy(&fs::read(path).ok()?)
+}
+
+/// Write such a file as a whole, as jq writes it, beside it first. Whoever reads it gets the old or the new one.
+pub fn write_document(path: &Path, value: &Value) -> Result<(), End> {
+    let mut text = json::as_jq_writes_pretty(value);
+    text.push(b'\n');
+    let mut new = path.as_os_str().to_owned();
+    new.push(".tmp");
+    let write = || {
+        fs::write(&new, &text)?;
+        fs::rename(&new, path)
+    };
+    write().map_err(|_| End::Broken(format!("cannot write {}", path.display())))
+}
+
+/// A person can run a watcher by hand beside the daemon, and only one of the two may post about a card. The lock is a link
+/// beside the file of the card that names the process, so that the lock of a process that was ended does not hold.
+pub struct Lock {
+    path: PathBuf,
+    me: String,
+}
+
+impl Lock {
+    /// The lock of this file, or `None` if another process that runs has it
+    pub fn of(file: &Path) -> Option<Lock> {
+        let mut path = file.as_os_str().to_owned();
+        path.push(".lock");
+        let lock = Lock {
+            path: path.into(),
+            me: run::me().to_string(),
+        };
+        if symlink(&lock.me, &lock.path).is_ok() {
+            return Some(lock);
+        }
+        let owner = fs::read_link(&lock.path).unwrap_or_default();
+        let owner = owner.to_string_lossy();
+        if owner.is_empty() || run::runs(&owner) {
+            return None;
+        }
+        let _ = fs::remove_file(&lock.path);
+        symlink(&lock.me, &lock.path).ok().map(|()| lock)
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let owner = fs::read_link(&self.path).unwrap_or_default();
+        if owner.as_os_str() == self.me.as_str() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }

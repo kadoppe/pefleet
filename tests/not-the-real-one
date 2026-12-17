@@ -1,0 +1,9 @@
+#!/bin/bash
+# Comes in the PATH of the tests before everything else, under the names of the real terminals and agent in
+# tests/not-real. Only tests/real-run.sh may call those. A test that reaches one of these names has lost the setting
+# of its stand-in, so this ends at once, touches nothing, and says so. With STUB, it also writes the call to
+# real-calls there, so that the test fails even if pefleet goes on without the answer.
+name=${0##*/}
+echo "a test called the real $name, with: $*. Name its stand-in in tests/ instead" >&2
+[ -z "${STUB:-}" ] || printf '%s %s\n' "$name" "$*" >> "$STUB/real-calls"
+exit 127

@@ -40,9 +40,9 @@ fn pefleet(stage: &Stage, command: &str, backend: &str, more: &[(&str, &str)]) -
     let word = command;
     let mut command = stage.command(executable(), backend);
     let repo = stage.dir.join("repo");
-    let path = std::env::var("PATH").unwrap();
-    let (bin, agents) = (stage.dir.join("bin"), stage.agents());
-    let path = format!("{}:{}:{path}", bin.display(), agents.display());
+    let mut path = stage.dir.join("bin").into_os_string();
+    path.push(":");
+    path.push(stage.path());
     command
         .env("PATH", path)
         .current_dir(&repo)

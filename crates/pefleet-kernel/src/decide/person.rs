@@ -11,6 +11,7 @@ use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
 use crate::waits::{Wait, in_words};
+use serde_json::json;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
 
@@ -61,6 +62,25 @@ impl Work<'_> {
             return Err(Refusal::no(why));
         }
         Ok(())
+    }
+
+    /// Is the goal still at this gate, or parked in this step, since the same time? Only for what a person says, because a
+    /// verdict of another program names a gate.
+    fn still_stopped(&self, id: &str, stop: &Stop) -> Done {
+        let goal = self.queue.goal(id);
+        let since = goal.and_then(|goal| match goal.status() {
+            Status::Gate { since, .. } => since,
+            Status::Park { .. } => goal.time("parked_at"),
+            _ => None,
+        });
+        let is_there = goal.is_some_and(|goal| goal.step_name() == stop.gate)
+            && since.is_some_and(|since| json::same(&since.into(), &stop.since));
+        match is_there {
+            true => Ok(()),
+            false => Err(Refusal::no(format!(
+                "{id} has moved since, so nothing was done"
+            ))),
+        }
     }
 
     /// Is the branch still at the commit that was looked at, if the answer names one? If nobody knows where the branch
@@ -237,6 +257,8 @@ impl Work<'_> {
         commit: &str,
     ) -> Done {
         match by.kind() {
+            // A person who names the stop has seen the goal there, for example parked, and means that one.
+            By::Person if let Some(stop) = stop => self.still_stopped(id, stop)?,
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
             By::Conditions | By::Follower => return Err(Refusal::no(NOT_SO)),
@@ -520,6 +542,109 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// Pause a goal at its gate, or end the pause. Only a person does this. Approving, rejecting and removing work as
+    /// before, and the pause ends with the stop.
+    pub fn pause(&mut self, id: &str, on: bool, stop: Option<&Stop>) -> Done {
+        if self.queue.goal(id).is_none() {
+            return Err(Refusal::no(format!("no such goal: {id}")));
+        }
+        if stop.is_some() {
+            self.at_stop(id, stop)?;
+        }
+        let goal = self.goal(id);
+        let gate = goal.step_name();
+        let since = goal.paused_since();
+        let now = self.now;
+        if !on {
+            let Some(since) = since else {
+                self.reply(format!("{id} is not paused"));
+                return Ok(());
+            };
+            let took = text::fmt_secs((now - since).max(0));
+            self.update(id, |g| {
+                g.object("paused").insert("ended_at".into(), now.into());
+            });
+            self.log(format!(
+                "PAUSE {id}: no longer paused at {gate} (after {took})"
+            ));
+            self.reply(format!(
+                "{id} is no longer paused at {gate} (it was for {took}). The next round looks after it again"
+            ));
+            return Ok(());
+        }
+        if !matches!(goal.status(), Status::Gate { .. }) {
+            return Err(Refusal::no(format!(
+                "{id} is not at a gate. Only a goal at a gate can be paused"
+            )));
+        }
+        if let Some(since) = since {
+            let took = text::fmt_secs((now - since).max(0));
+            self.reply(format!("{id} is paused already, for {took}"));
+            return Ok(());
+        }
+        if goal.asks_conditions() {
+            return Err(Refusal::no(format!(
+                "{id}: the conditions of its gate are being asked. Try again in a moment"
+            )));
+        }
+        // Resting for days with resources that other goals need is the waste that a pause is for.
+        // An earlier pause at this stop may have given them up already, and they stay so.
+        let released_before = goal.released_by_pause();
+        let releases = goal.keeps_at_gate() || released_before;
+        let given_up = match goal.keeps_at_gate() {
+            true => goal.needs_after_work(),
+            false => Vec::new(),
+        };
+        // What was asked for before the pause is not sent during it. Whoever wants it asks again by its ID.
+        let dropped: Vec<Reading> = [Reading::Card, Reading::Question]
+            .into_iter()
+            .filter(|&reading| goal.wished(reading).is_some() && goal.reading() != Some(reading))
+            .collect();
+        let errand = goal.has_errand();
+        let gate_since = goal.get("gate_since").clone();
+        self.update(id, |g| {
+            let mut record = json!({"at": now, "gate_since": gate_since});
+            if releases {
+                record["released"] = true.into();
+                g.set("released", true);
+            }
+            g.set("paused", record);
+            // An errand that waits for a resource is not sent later.
+            g.del(&["errand_wait"]);
+        });
+        for &reading in &dropped {
+            let why = "the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway";
+            self.reading_failed(id, reading, why);
+        }
+        self.log(format!("PAUSE {id}: paused by a person at {gate}"));
+        let mut reply = format!(
+            "{id} is paused at {gate}. No watcher runs and no errand is sent until: pause {id} --off. Approve, reject and rm work as before"
+        );
+        if errand {
+            reply += ". Its worker finishes the errand that it is on, and gets no other";
+        }
+        if !given_up.is_empty() {
+            let names = given_up.join(", ");
+            let when = if errand {
+                " when its errand has ended"
+            } else {
+                ""
+            };
+            reply += &format!(
+                ". It gives up its resources {names}{when}, so that other goals can have them. They are not taken back when the pause ends"
+            );
+        }
+        for reading in dropped {
+            let what = match reading {
+                Reading::Card => "card",
+                Reading::Question => "question",
+            };
+            reply += &format!(". The {what} that was asked for is not sent now");
+        }
+        self.reply(reply);
+        Ok(())
+    }
+
     /// When an urgent goal goes on, for the person who has put it first
     fn prospects(&self, goal: &Goal) -> String {
         match goal.status() {
@@ -635,6 +760,7 @@ impl Work<'_> {
                 "park_reason",
                 "done_ready_at",
                 "released",
+                "paused",
                 "kept",
                 "conditions",
                 "look",

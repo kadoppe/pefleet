@@ -34,6 +34,7 @@ pefleet reject search - < review.txt
 - If the work was [split into several branches](PIPELINES.md#a-split-goal-that-goes-back), it goes on on the branch of the goal, and the others stay.
 - The goal goes through all steps after that point again, including the gates.
 - `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
+- To let a goal rest at its gate without its watchers, for example while the reviewer is away, [pause](OPERATING.md#pausing-a-goal-at-its-gate) it with `pefleet pause ID`. It keeps its place, and both commands work on it as before.
 
 ### Having something small changed
 
@@ -252,6 +253,21 @@ Without `inbox`, use `pefleet review search`. It prints the address of the revie
 
 `pefleet review ID` opens a review at every gate.
 
+### A parked goal
+
+A goal can be parked with its work finished, for example because a check did not find its pull request. Then `r` in
+`inbox` and `pefleet review ID` open it too, and show what its branch has that its target does not have. A parked goal
+that has committed nothing of its own offers no review, and never shows files.
+
+- **When you finish with comments, the goal goes back at once,** to the work step before the one in which it is parked,
+  as `pefleet reject` without `--to` sends it. A goal parked in its first work step goes back to that one. This needs no
+  daemon, so `u` cannot take it back. If the work has changed during the review, or another review of it is open, the
+  comments wait, and `n` in `inbox` sends them.
+- **When you finish without comments, nothing is accepted.** Once you have finished a review of the goal, `y` in `inbox`
+  accepts it as [`pefleet accept`](TROUBLESHOOTING.md#dealing-with-a-parked-goal) does, with its conditions and checks, and
+  `n` sends it back. Before that, `y` and `n` answer its card, if it has one. Its other keys stay those of the card.
+  `inbox` waits for `accept` meanwhile, also for its checks. `pefleet accept` says if comments are left that nobody gets.
+
 ### Gates that need a review
 
 `y` and `pefleet approve` also open a gate if you have not looked at the change at all. If you want that only a finished review opens it, say so in one place or in both:
@@ -379,7 +395,7 @@ A review tool can approve or reject a gate by writing a file. This is for tools 
    ```
 
    ```json
-   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"needs_review":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
+   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"paused_since":null,"needs_review":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
    [What these keys mean](#the-keys-of-gates) is below.
@@ -425,6 +441,7 @@ For a tool that you work in yourself, such as one that shows a change on your ow
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
 | `quick_decision` | `true` if the gate needs only a [quick decision](PIPELINES.md#quick-decisions). As with any gate, `errand`, `conditions` and `next_move` say whether it is up to you at the moment |
+| `paused_since` | Since when a person has [paused](OPERATING.md#pausing-a-goal-at-its-gate) the goal at its gate, or `null` |
 | `needs_review` | `true` if only a [finished review](#gates-that-need-a-review) opens the gate. If the goal has changed nothing, it opens without one all the same |
 | `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
 | `branch`, `worktree` | Where the work is. `worktree` is `null` if the goal has none, and `branch` if none is known |

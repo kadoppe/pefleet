@@ -1,20 +1,7 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Helper: does what somebody has said about the commit A still hold for the later commit H, whose base is now at T? Yes
 # with 0, if H has nothing but the base on top, and differs from a plain merge only in files with conflicts. Otherwise,
 # and whenever git cannot tell, 1. So somebody may be asked once too often, and never too seldom.
 # Usage: covers A H T, with whole commits, in the repository
-set -uo pipefail
-[ $# -eq 3 ] || { echo "usage: covers A H T" >&2; exit 1; }
-for commit in "$@"; do [[ "$commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || exit 1; done
-[ "$1" != "$2" ] || exit 0
-export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
-git merge-base --is-ancestor "$1" "$2" 2>/dev/null || exit 1
-base=$(git merge-base "$2" "$3" 2>/dev/null) || exit 1
-# The tree comes first, and then the files with conflicts, if there are some.
-merged=$(git merge-tree --write-tree --name-only --no-messages "$1" "$base" 2>/dev/null); [ $? -le 1 ] || exit 1
-tree=${merged%%$'\n'*}; [[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] || exit 1
-differ=$(git diff --name-only --no-renames --ignore-submodules=none "$tree" "$2" -- 2>/dev/null) || exit 1
-[ -n "$differ" ] || exit 0
-# A file is in the list of git only once, and its name is written in the same way in both.
-conflicts=$(tail -n +2 <<<"$merged"); [ -n "$conflicts" ] || exit 1
-! grep -qvxF -e "$conflicts" <<<"$differ"
+# It is written in Rust: crates/pefleet-extensions/src/github/covers.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/covers "$@"

@@ -299,7 +299,7 @@ fn a_check_that_does_not_end_needs_a_person() {
     )]);
     let found = object(&settings, &goals, &Past::default(), &Ask::default());
     let text = "the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock";
-    let expected = json!({"why": "check", "since": null, "text": text, "gate": null, "commit": null, "quick_decision": false, "broken": false});
+    let expected = json!({"why": "check", "since": null, "text": text, "gate": null, "commit": null, "quick_decision": false, "paused_since": null, "broken": false});
     assert_eq!(find(&found, "a")["needs_person"], expected);
     assert_eq!(find(&found, "a")["holds"], json!(["suite"]));
 }
@@ -342,7 +342,7 @@ fn a_worker_at_a_dialog_needs_a_person_also_on_an_errand() {
     let settings = stage.settings(&[]);
     let errand = json!({"key": "k", "watcher": "w/x", "text": "fix", "at": DAY, "sent_at": DAY});
     let dialog = json!({"why": "dialog", "since": DAY + 9, "gate": null, "commit": null,
-        "quick_decision": false, "broken": false, "text": "the agent is waiting for an approval or an answer"});
+        "quick_decision": false, "paused_since": null, "broken": false, "text": "the agent is waiting for an approval or an answer"});
     for (status, step, more) in [
         ("running", 0, json!({})),
         ("gate", 2, json!({"gate_since": DAY, "errand": errand})),

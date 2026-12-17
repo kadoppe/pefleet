@@ -42,6 +42,7 @@ impl Desk {
             command.env_remove(name);
         }
         command.env("HOME", self.dir.join("home")).env("TZ", "UTC");
+        command.env("PATH", common::path());
         command.envs(variables.iter().copied());
         let output = command.output().unwrap();
         let text = |bytes| String::from_utf8(bytes).unwrap();
@@ -462,6 +463,7 @@ fn private_things_in_a_draft_are_found() {
         let mut command = Command::new(scripts.join("private.sh"));
         command
             .args([&state, &desk.dir.join("body.md")])
+            .env("PATH", common::path())
             .current_dir(from);
         command.output().unwrap().status.code()
     };

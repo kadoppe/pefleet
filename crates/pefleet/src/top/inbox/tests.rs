@@ -722,6 +722,44 @@ fn what_waits_for_somebody_else_is_counted_and_one_key_shows_it() {
 }
 
 #[test]
+fn a_paused_gate_is_counted_and_shown_after_h_and_p_pauses_or_ends_that() {
+    let mut view = View::new((140, 40));
+    let mut paused = view.entries(0)[1].clone();
+    paused["name"] = "tags".into();
+    paused["goal"] = "tags".into();
+    paused["rank"] = 7.into();
+    paused["needs_person"]["paused_since"] = (NOW - 7200).into();
+    view.entries(0).push(paused);
+    let text = view.text();
+    assert!(
+        text.contains("4 need you, 2 first · hidden: 1 paused "),
+        "{text}"
+    );
+    assert!(!text.contains("web/tags"), "{text}");
+    // On a gate that is not paused, p pauses it.
+    assert_eq!(view.act(Key::Char('p')), Act::Pause(true));
+
+    assert_eq!(view.act(Key::Char('h')), Act::Again);
+    view.say("G", None);
+    let text = view.text();
+    assert!(text.contains(" PAUSED "), "{text}");
+    let row = text
+        .lines()
+        .find(|line| line.trim_start_matches(['▌', ' ']).starts_with("web/tags"));
+    assert!(row.unwrap().contains(" paused "), "{text}");
+    assert!(
+        text.contains("Paused for 2h00. No watcher runs for it"),
+        "{text}"
+    );
+    assert!(text.contains("p unpause"), "{text}");
+    assert_eq!(view.act(Key::Char('p')), Act::Pause(false));
+
+    // Nobody pauses anything in a terminal of an agent.
+    view.reader.can_answer = false;
+    assert_eq!(view.act(Key::Char('p')), Act::Nothing);
+}
+
+#[test]
 fn the_count_of_what_is_hidden_fits_into_the_top_line() {
     for (width, expected) in [
         (

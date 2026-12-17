@@ -7,7 +7,7 @@
 pub mod pty;
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::ops::{Deref, DerefMut};
@@ -39,6 +39,21 @@ pub fn root() -> PathBuf {
 /// The executable of pefleet
 pub fn executable() -> PathBuf {
     env!("CARGO_BIN_EXE_pefleet").into()
+}
+
+/// The `PATH` for whatever a test starts. The real terminals and agent come first in it, as stand-ins that fail at
+/// once, so that a test which has lost the setting of a stand-in cannot reach the real one. See tests/not-the-real-one.
+/// Only this file reads the `PATH` of the tests.
+pub fn path() -> OsString {
+    path_over(&std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// The same with another `PATH` behind
+pub fn path_over(inherited: &OsStr) -> OsString {
+    let mut path = root().join("tests/not-real").into_os_string();
+    path.push(":");
+    path.push(inherited);
+    path
 }
 
 /// A temporary directory that goes away with the test.
@@ -282,10 +297,9 @@ impl Stage {
     /// through the terminal. What the queues share is in the directory of the stage all the same. A stage is of one kind
     /// for good, because pefleet refuses a sandbox around a directory that queues outside of it share.
     pub fn outside() -> Self {
-        Stage {
-            is_sandbox: false,
-            ..Stage::new()
-        }
+        let mut stage = Stage::new();
+        stage.is_sandbox = false;
+        stage
     }
 
     /// The stand-in for a program: herdr, rex, ps, stty or notify
@@ -520,11 +534,8 @@ impl Stage {
                 None => command.env_remove(name),
             };
         }
-        let mut path = self.agents().into_os_string();
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
         command
-            .env("PATH", path)
+            .env("PATH", self.path())
             .env("STUB", &self.stub)
             // Where daemons leave notes about their queues, outside of a sandbox
             .env("XDG_STATE_HOME", self.dir.join("state-home"))
@@ -536,10 +547,23 @@ impl Stage {
         command
     }
 
+    /// The `PATH` of a command on this stage
+    pub fn path(&self) -> OsString {
+        self.path_over(&std::env::var_os("PATH").unwrap_or_default())
+    }
+
+    /// The same with `inherited` behind the stand-in for Claude Code and [`path_over`]
+    pub fn path_over(&self, inherited: &OsStr) -> OsString {
+        let mut path = self.agents().into_os_string();
+        path.push(":");
+        path.push(path_over(inherited));
+        path
+    }
+
     /// The `PATH` of these tests without any pefleet, because the machine can have one installed. A directory with one is
     /// replaced by links to everything else in it.
     pub fn path_without_pefleet(&self) -> String {
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = path();
         let dirs = std::env::split_paths(&path).enumerate().map(|(n, dir)| {
             if !dir.join("pefleet").exists() {
                 return dir;
@@ -578,6 +602,15 @@ impl Stage {
         let others = " 50   1  50 Ss\n100  50 100 S+\n110 100 100 S+\n900   1 900 S\n";
         let table = format!("  1   0   1 Ss\n{others}{}", command.unwrap_or_default());
         write(&self.stub.join("ps"), &table);
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let calls = read(&self.stub.join("real-calls"));
+        if !calls.is_empty() && !std::thread::panicking() {
+            panic!("the test called real programs in place of their stand-ins:\n{calls}");
+        }
     }
 }
 
@@ -669,9 +702,8 @@ pub struct Start {
 impl Start {
     pub fn new(environment: &[(&str, &str)]) -> Self {
         let dir = Temp::new();
-        let path = std::env::var_os("PATH").unwrap();
         let mut given = Given {
-            environment: [("PATH".into(), path), ("HOME".into(), "/somebody".into())].into(),
+            environment: [("PATH".into(), path()), ("HOME".into(), "/somebody".into())].into(),
             // Any file that has the shipped ones next to it
             executable: root().join("Cargo.toml"),
             arguments: vec!["list".into()],

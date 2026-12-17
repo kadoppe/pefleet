@@ -204,6 +204,20 @@ fn last_words(parts: &Receiver<Vec<u8>>) -> Vec<u8> {
     words
 }
 
+/// The ID of this process
+pub fn me() -> u32 {
+    std::process::id()
+}
+
+/// Does the process with this ID run? As `kill -0` says, one of another user does not, nor does something that is no ID.
+pub fn runs(pid: &str) -> bool {
+    let Ok(pid) = pid.parse::<i32>() else {
+        return false;
+    };
+    // SAFETY: kill touches no memory, and with 0 it sends nothing.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
 /// Wait as long as a setting says, in any form that the program `sleep` knows, such as `0.5` or `1m`. If it knows this one
 /// not, it says so to the standard error, and nobody waits.
 pub fn sleep(time: &OsStr) {
@@ -216,6 +230,15 @@ mod tests {
 
     fn sh(text: &str) -> Output {
         output(OsStr::new("sh"), &["-c", text]).unwrap()
+    }
+
+    #[test]
+    fn a_process_that_has_ended_does_not_run() {
+        assert!(runs(&me().to_string()));
+        let mut ended = Command::new("true").spawn().unwrap();
+        let pid = ended.id().to_string();
+        ended.wait().unwrap();
+        assert!(!runs(&pid) && !runs("") && !runs("x"));
     }
 
     #[test]

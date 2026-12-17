@@ -17,14 +17,20 @@ pub(crate) const NEEDS_REVIEW: &str = "needs_review";
 pub enum Look {
     /// The files that the last work step had to write, such as a design
     Files,
+    /// What the branch has, or else the files
     Change,
+    /// Only what the branch has. A parked step owes no files.
+    Commits,
 }
 
 impl Goal {
-    /// `None` if the goal is at no gate, or at one that needs no look at the work
+    /// `None` if the goal is neither at a gate nor parked, or at a gate that needs no look at the work. A parked goal may have
+    /// finished its work, and whoever accepts it can look at that first.
     pub fn wants_look(&self) -> Option<Look> {
-        if !matches!(self.status(), Status::Gate { .. }) {
-            return None;
+        match self.status() {
+            Status::Gate { .. } => {}
+            Status::Park { .. } => return self.cur_step().map(|_| Look::Commits),
+            _ => return None,
         }
         if self.cur_step()?.flag(NEEDS_REVIEW) {
             return Some(Look::Change);
@@ -53,10 +59,22 @@ impl Goal {
         let Some(gate) = self.cur_step().filter(Step::is_gate) else {
             return false;
         };
+        if !matches!(self.status(), Status::Gate { .. }) {
+            return false;
+        }
         match gate.get(NEEDS_REVIEW) {
-            Value::Bool(needs) => *needs && matches!(self.status(), Status::Gate { .. }),
+            Value::Bool(needs) => *needs,
             _ => config.needs_review && self.wants_look() == Some(Look::Change),
         }
+    }
+
+    /// The work step to which a no sends the goal back: the last one before where it is, as `reject` without `--to` does. A
+    /// goal that is parked in its first work step has only that one, which has made what was reviewed.
+    pub fn sent_back_to(&self) -> Option<usize> {
+        let before = self.agent_idxs_before(self.step_idx()).pop();
+        let is_parked = matches!(self.status(), Status::Park { .. });
+        let own = self.cur_step().filter(|step| is_parked && step.is_work());
+        before.or(own.map(|_| self.step_idx()))
     }
 
     /// Why the reviews do not open the gate yet, if it needs one. `tip` is where the branch is.
@@ -354,6 +372,21 @@ mod tests {
         let queue = json!({"goals": [{"id": "a", "status": "gate", "step": steps.len() - 1, "steps": steps}]});
         let queue = Queue::from_json(queue).unwrap();
         queue.goal("a").unwrap().wants_look()
+    }
+
+    #[test]
+    fn a_parked_goal_offers_its_commits_and_goes_back_to_the_step_before() {
+        let parked = |step: usize| {
+            let steps = json!([{"name": "design", "prompt": "D"}, {"name": "impl", "prompt": "I"}]);
+            let queue = json!({"goals": [{"id": "a", "status": "park", "parked_at": 5, "step": step, "steps": steps}]});
+            Queue::from_json(queue).unwrap()
+        };
+        let queue = parked(1);
+        let goal = queue.goal("a").unwrap();
+        assert_eq!(goal.wants_look(), Some(Look::Commits));
+        assert_eq!(goal.sent_back_to(), Some(0));
+        // Nothing comes before the first step but itself.
+        assert_eq!(parked(0).goal("a").unwrap().sent_back_to(), Some(0));
     }
 
     #[test]

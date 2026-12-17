@@ -53,6 +53,7 @@ const INSIGHTS_USAGE: &str = "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
+const PAUSE_USAGE: &str = "usage: pause <id>... [--off]";
 const WAIT_USAGE: &str =
     "usage: wait [--json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
 
@@ -194,6 +195,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
+        "pause" => pause(engine, rest),
         "focus" => focus::run(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
@@ -408,10 +410,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 review::Opened::NeedsTerminal => top::inbox::Opened::NeedsTerminal,
             })
         };
+        let pause = |entry: &Value, on: bool| answer::pause(&places, entry, on);
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
             give: &give,
             open: &open,
             edit: &edit,
+            pause: &pause,
         });
         let _open = answering.and_then(|_| places.cards.hold_open());
         return ended(top::inbox::run(
@@ -824,6 +828,7 @@ fn gates(engine: &Engine) -> Done {
             },
             "hold": *of_step("hold") == true,
             "quick_decision": goal.needs_quick_decision(),
+            "paused_since": goal.paused_since(),
             "needs_review": goal.needs_review(&engine.settings.kernel),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
@@ -1222,7 +1227,7 @@ fn comments_left(engine: &Engine, id: &str) -> Option<String> {
     let queue = engine.store.read().ok()?;
     let goal = queue.goal(id)?;
     let mut all = reviews::of_goal(&engine.settings, id);
-    all.retain(|review| facts::is_at(goal, review.record.at()));
+    all.retain(|review| facts::is_stopped_at(goal, review.record.at()));
     let wait = reviews::with_comments(&all);
     let files = wait.iter().map(|it| it.said().display().to_string());
     let files = files.collect::<Vec<_>>().join(" and ");
@@ -1317,6 +1322,42 @@ fn urgent(engine: &Engine, words: &[&str]) -> Done {
     }
     let goal = id.to_string();
     change(engine, &Event::Urgent { goal, on })
+}
+
+/// Pause goals at their gates, or end that. Nothing but this command and `inbox` leads to the event: it is up to a person.
+fn pause(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let on = !words.contains(&"--off");
+    let ids: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|word| *word != "--off")
+        .collect();
+    if ids.is_empty() || ids.iter().any(|id| id.is_empty() || id.starts_with('-')) {
+        return told(PAUSE_USAGE);
+    }
+    // One goal that is gone or not at a gate does not keep the others from resting.
+    let mut failed = false;
+    for id in ids {
+        let event = Event::Pause {
+            goal: id.into(),
+            on,
+            stop: None,
+        };
+        match change_and_warn(engine, id, &event) {
+            Ok(()) => {}
+            Err(Failure::Told(why) | Failure::Lines(why)) => {
+                complain(&why);
+                failed = true;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    if failed {
+        Err(Failure::Exit(1))
+    } else {
+        Ok(())
+    }
 }
 
 /// From now on, no gate of these goals opens by itself.
@@ -1590,6 +1631,7 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = only_id(engine, "accept", words, "usage: accept <id>")?;
     recover_check(engine, &id);
+    let left = comments_left(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
     let asked = engine.ask(Some(&id), &|known| Event::Accept {
         goal: id.clone(),
@@ -1597,10 +1639,14 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
         facts: known.facts.clone(),
         checks: known.checks.clone(),
     });
-    match asked.map_err(failure)? {
+    let done = match asked.map_err(failure)? {
         Some(settled) => finish(engine, engine.follow(settled)).map(drop),
         None => Ok(()),
+    };
+    if done.is_ok() {
+        say_left(left);
     }
+    done
 }
 
 /// Remove the worktrees of finished goals. Branches stay, and so do the results on them. Cleaning up takes these goals

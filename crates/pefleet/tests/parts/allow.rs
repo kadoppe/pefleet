@@ -295,8 +295,10 @@ fn git_is_asked_once_whether_the_project_brings_something() {
     let bin = s.stage.dir.join("counts");
     let (_, file) = git_that_counts(&bin);
     let list = |stage: &Stage, mut command: Command| {
-        let path = std::env::var("PATH").unwrap();
-        command.env("PATH", format!("{}:{path}", bin.display()));
+        let mut path = bin.clone().into_os_string();
+        path.push(":");
+        path.push(common::path());
+        command.env("PATH", path);
         assert_eq!(outcome(stage, command, "").code, Some(0));
         let mut questions = asked(&file);
         // Where the queue is, and whether it is the person's own

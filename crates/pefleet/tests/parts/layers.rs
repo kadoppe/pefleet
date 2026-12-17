@@ -157,6 +157,7 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/pefleet/src/drivers/terminals.rs", 4), // one line for each terminal
     ("crates/pefleet/src/settings.rs", 11),
     ("crates/pefleet-extensions/src/changes.rs", 1), // a file in which agents look for instructions
+    ("crates/pefleet-extensions/src/github/ask_again.rs", 2), // `authorCanPushToRepository` of GitHub
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so

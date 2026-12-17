@@ -726,7 +726,7 @@ fn as_a_person(stage: &Stage, program: &str, words: &[&str]) -> Command {
         symlink(executable(), bin.join("pefleet")).unwrap();
         symlink("/bin/bash", bin.join("bash")).unwrap();
     }
-    let path = std::env::var_os("PATH").unwrap();
+    let path = common::path();
     let path = std::env::join_paths(
         [bin.clone()]
             .into_iter()

@@ -146,7 +146,8 @@ esac"#;
     fn run(&self, name: &str, tag: &str) -> (bool, String) {
         let script = self.dir.join("step.sh");
         common::write(&script, &step(name));
-        let path = std::env::var("PATH").unwrap();
+        let path = common::path();
+        let path = path.to_str().unwrap();
         let mut command = Command::new("bash");
         let words = ["--noprofile", "--norc", "-eo", "pipefail"];
         command.args(words).arg(script).current_dir(&*self.dir);

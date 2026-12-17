@@ -28,6 +28,8 @@ pub const ANSWERED: i64 = 3;
 /// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
 pub const FOR_OTHERS: i64 = 5;
 pub const FOR_WORKER: i64 = 6;
+/// The rank of the gates at which a person has paused the goal. Nothing goes on there until they end the pause.
+pub const PAUSED: i64 = 7;
 
 /// Something that needs the person, or did until a moment ago
 #[derive(Clone)]
@@ -61,6 +63,7 @@ impl Entry<'_> {
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
+            (PAUSED, _) => "paused",
             (_, "gate") if self.is_asked() => "asked…",
             (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
             (_, "park") => "parked",
@@ -98,6 +101,16 @@ impl Entry<'_> {
         self.rank >= FOR_OTHERS
     }
 
+    /// Has a person paused its goal at the gate?
+    pub fn is_paused(&self) -> bool {
+        self.value["needs_person"]["paused_since"].is_number()
+    }
+
+    /// Can `p` pause its goal there, or end that? Only at a gate, and only one of a queue here.
+    pub fn can_pause(&self) -> bool {
+        self.why() == "gate" && self.value["verdict"].is_object()
+    }
+
     pub fn title(&self) -> &str {
         text_of(&self.value["card"], "title").trim()
     }
@@ -110,6 +123,11 @@ impl Entry<'_> {
     /// Does a yes or no go to pefleet, and not to an agent?
     pub fn is_for_pefleet(&self) -> bool {
         self.value["verdict"].is_object()
+    }
+
+    /// Is it a parked goal that the person has reviewed, so that a yes accepts it and a no sends it back at once?
+    pub fn is_parked(&self) -> bool {
+        self.value["verdict"]["parked"] == true
     }
 
     /// Can the person open it in their review tool?
@@ -263,10 +281,10 @@ impl<'a> Entries<'a> {
         self.shown.iter().chain(&self.hidden)
     }
 
-    /// How many wait for others, and how many for their worker, whether or not they are shown
-    pub fn elsewhere(&self) -> (usize, usize) {
+    /// How many wait for others, how many for their worker, and how many are paused, whether or not they are shown
+    pub fn elsewhere(&self) -> (usize, usize, usize) {
         let of_rank = |rank| self.each().filter(|entry| entry.rank == rank).count();
-        (of_rank(FOR_OTHERS), of_rank(FOR_WORKER))
+        (of_rank(FOR_OTHERS), of_rank(FOR_WORKER), of_rank(PAUSED))
     }
 }
 
@@ -371,6 +389,14 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     if value["moved_on"] == true {
         pages.rows.push(Vec::new());
         pages.warn(0, "The goal has moved on.");
+    }
+    if let Some(at) = number(&value["needs_person"], "paused_since") {
+        let text = format!(
+            "Paused for {}. No watcher runs for it, and no errand is sent. p ends the pause.",
+            ago(now - at)
+        );
+        pages.rows.push(Vec::new());
+        pages.warn(0, &text);
     }
     if value["with_is_over"] == true {
         let goal = entry.other(text_of(card, "with"));
@@ -545,6 +571,7 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                 let can_approve = part.is_empty() && is_now && entry.offers("yes");
                 let ask = match (&reading, can_approve) {
                     (Reading::Open(..), true) if entry.asks() => " Take the recommendations? y",
+                    (Reading::Open(..), true) if entry.is_parked() => " Accept it? y",
                     (Reading::Open(..), true) => " Approve it? y",
                     _ => "",
                 };
@@ -929,14 +956,15 @@ pub fn how_many(
     room: usize,
 ) -> String {
     let need = how_many_need(&entries.shown, problems);
-    let (others, workers) = entries.elsewhere();
-    let all = others + workers;
+    let (others, workers, paused) = entries.elsewhere();
+    let all = others + workers + paused;
     if all == 0 {
         return need;
     }
     let wait = |count| if count == 1 { "waits" } else { "wait" };
     let worker = if workers == 1 { "a worker" } else { "workers" };
-    let why = match (others, workers) {
+    let mut why = match (others, workers) {
+        (0, 0) => String::new(),
         (_, 0) => format!("{others} {} for others", wait(others)),
         (0, _) => format!("{workers} {} for {worker}", wait(workers)),
         _ => format!(
@@ -944,6 +972,10 @@ pub fn how_many(
             wait(others)
         ),
     };
+    if paused > 0 {
+        let sep = if why.is_empty() { "" } else { ", " };
+        why += &format!("{sep}{paused} paused");
+    }
     let word = if shows_all { "not yours" } else { "hidden" };
     let short = need.split(',').next().unwrap_or_default();
     let forms = [

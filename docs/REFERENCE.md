@@ -22,7 +22,7 @@
 | `inbox` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted |
 | `card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
 | `card --goal ID --nothing-open` | Say that no person has to decide anything, so that the goal goes past the [gate for questions](GATES.md#gates-for-questions) after its step. For the worker of that step, or for you if the goal was parked because its worker has not said it |
-| `review ID [--part NAME] [--base REF] [--again] [--wait]`, `review ID --end [--part NAME]` | [Open a goal at a gate](GATES.md#reviewing-in-a-tool-of-your-own) in your review tool and print its address, or end its reviews. Refused for a worker, and without `PEFLEET_REVIEW_TOOL` |
+| `review ID [--part NAME] [--base REF] [--again] [--wait]`, `review ID --end [--part NAME]` | [Open a goal at a gate](GATES.md#reviewing-in-a-tool-of-your-own), or [the change of a parked one](GATES.md#a-parked-goal), in your review tool and print its address, or end its reviews. Refused for a worker, and without `PEFLEET_REVIEW_TOOL` |
 | `card --ask ID`, `card --ask --all` | Have the worker of a goal at a gate [write the card](OPERATING.md#asking-the-worker-for-a-card) that is missing there, or those of all such goals |
 | `card --goal ID --answer FILE` | For the worker that was [asked something](GATES.md#asking-the-worker-something): hand in the answer. `-` reads it from standard input |
 | `card --take NAME [--again]`, `card --take --goal ID [--again]` | Print [the answer of the person](OPERATING.md#reading-an-answer) as JSON, once |
@@ -40,6 +40,7 @@
 | `ask <id> <question>`, `ask <id>` | [Ask the worker](GATES.md#asking-the-worker-something) of a goal at a gate something. It answers and changes nothing, and the goal stays at its gate. The question can [come from a file](#a-text-from-a-file). Without a question, show what was asked and answered at this gate |
 | `continue <id> [text]` | Resume a parked goal, or let one that waits for the end of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) try again now. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
+| `pause <id>... [--off]` | Pause goals at their gates, or end the pause: no watcher runs for them and no errand is sent meanwhile. Approving, rejecting and `rm` work as before. Only for a person to decide. See [Pausing a goal at its gate](OPERATING.md#pausing-a-goal-at-its-gate) |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
 | `focus [THEME,THEME... \| --off]` | Let the goals of these themes go first, in this order, or of none. The list takes the place of the old one. Without it, show what is in focus, and the other themes. Only for a person to decide. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
 | `change <id> [options]` | Change what a goal waits for, its prompt, its theme, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
@@ -54,7 +55,7 @@
 | `help` | Show the usage |
 | `--version` | Print the version |
 
-`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve` and `rm`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve` and `rm`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person`, `pause` and `clean` take several IDs.
 
 A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on to the agent.
 
@@ -171,6 +172,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `turned_down` | Where the branch was when the goal was last rejected or reset, or, if git did not say, the commit of its last arrival at a step. A merge of that commit [opens no gate](OPERATING.md#gates-that-open-after-the-merge) |
 | `released` | `true` at a gate with `hold` where the goal does not have its resources |
+| `paused` | Whether a person has [paused](OPERATING.md#pausing-a-goal-at-its-gate) the goal at its gate: `at`, the `gate_since` of the stop, `ended_at` once the pause has ended, and `released` if it gave up resources. It counts only for that stop |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
 | `from` | The [issue](ISSUES.md) that the goal was made from: its `item`, a name that never changes, and its `url` |
 | `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |

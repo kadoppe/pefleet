@@ -156,7 +156,13 @@ fn note(
     match goal.status() {
         Status::Launching | Status::Running { .. } if limit.is_some() => limit,
         Status::Gate { .. } => {
-            let Some(AtGate { since, quick, .. }) = needs.and_then(|needs| needs.gate) else {
+            let Some(AtGate {
+                since,
+                quick,
+                paused,
+                ..
+            }) = needs.and_then(|needs| needs.gate)
+            else {
                 return Some("asking its conditions".into());
             };
             let step = goal.cur_step();
@@ -172,11 +178,21 @@ fn note(
             if let Some(since) = since.filter(|_| lead.is_none()) {
                 note += &format!(" for {}", fmt_secs(now.saturating_sub(since).max(0)));
             }
+            // First, because it says why nothing happens: a person has decided so.
+            if let Some(at) = paused {
+                note = format!(
+                    "paused for {} ({note})",
+                    fmt_secs(now.saturating_sub(at).max(0))
+                );
+            }
             if step.as_ref().is_some_and(|step| step.flag("hold")) {
                 // An errand holds them in any case.
                 note += match goal.keeps_at_gate() || goal.has_repair() {
                     true => " (holding resources)",
                     false if goal.look_again().is_some() => " (without its resources)",
+                    false if goal.released_by_pause() => {
+                        " (without its resources: given up for the pause)"
+                    }
                     false => " (without its resources: another goal had them)",
                 };
             }
