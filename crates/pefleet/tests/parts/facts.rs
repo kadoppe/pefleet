@@ -98,6 +98,10 @@ fn last_declaration_counts() {
         s.screen(screen);
         assert_eq!(s.facts(Need::Screen).screen, Some(expected), "{screen:?}");
     }
+    // A worker can declare its step and then stop at a dialog.
+    s.screen(&[DONE]);
+    s.stage.agent("pf-a", "blocked 2");
+    assert_eq!(s.facts(Need::Screen).screen, Some(Screen::Done));
 }
 
 #[test]
@@ -112,12 +116,19 @@ fn conditions_that_are_not_met() {
     let missing = format!("missing artifact: {}", s.dir.join("report.md").display());
     let elsewhere = "the worktree is not on the branch of the goal (main) but on elsewhere";
     assert_eq!(s.unmet(), [&missing, elsewhere, "uncommitted changes: 1"]);
+    // A later step, whose work may be on any branch
+    s.goal["steps"] = json!([{"name": "impl"}, {"name": "split", "any_branch": true}]);
+    s.goal["step"] = 1.into();
+    assert_eq!(s.unmet(), ["uncommitted changes: 1"]);
 
     s.goal["done_when"]["artifacts"] = json!([absolute]);
     run_git(&s.dir, &["switch", "-q", "--detach"]);
     commit(&s.dir, "draft");
     let missing = format!("missing artifact: {}", absolute.display());
     let detached = "the worktree is not on any branch (detached HEAD)";
+    assert_eq!(s.unmet(), [detached], "also if any branch will do");
+    s.goal["steps"] = json!(null);
+    s.goal["step"] = json!(null);
     assert_eq!(s.unmet(), [&missing, detached]);
 
     s.settings = s
@@ -276,6 +287,17 @@ fn the_record_tells_what_is_still_open() {
         expected.path = s.records(&session);
         assert_eq!(s.facts(Need::Record).record, Some(Record::Found(expected)));
     }
+}
+
+/// The queue still names the record of the attempt before, whose worker got another token.
+#[test]
+fn the_record_of_the_attempt_before_does_not_count() {
+    let mut s = Scene::new();
+    s.goal["transcript"] = s
+        .records(&Session::new(1000, "ffff").says(1001, "x"))
+        .into();
+    s.goal["transcript_token"] = "ffff".into();
+    assert_eq!(s.facts(Need::Record).record, Some(Record::None));
 }
 
 #[test]

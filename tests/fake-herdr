@@ -38,7 +38,6 @@
 #   commit:<path> create a file and commit it, then done
 #   branch:<name> create a branch and switch to it, then done
 #   human         ask for a human decision and go idle
-#   human-done    ask for a human decision, then declare completion
 #   silent        go idle without declaring anything
 #   working       stay busy
 #   blocked       become blocked without a declaration
@@ -204,7 +203,6 @@ case "${1:-} ${2:-}" in
     case "$b" in
       done|make:*|commit:*|branch:*) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       human) echo "⏺ PEFLEET_NEED_HUMAN: $token please choose an approach" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
-      human-done) printf '%s\n' "⏺ PEFLEET_NEED_HUMAN: $token not sure" "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       silent) bump "$name" idle 2 ;;
       working) bump "$name" working 1 ;;
       blocked) bump "$name" blocked 2 ;;

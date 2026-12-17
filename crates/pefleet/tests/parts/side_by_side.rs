@@ -114,6 +114,28 @@ fn on_macos_the_programs_find_the_bash_that_comes_with_it() {
     assert!(good && printed.contains("\nit is 3.2."), "{printed}");
 }
 
+/// A test that gives git no name would otherwise fail only in CI on Linux, after the landing.
+#[test]
+fn git_knows_nobody_in_the_programs() {
+    let dir = scene();
+    let asks = "git --version && ! git var GIT_COMMITTER_IDENT";
+    let mut command = command(&dir, &[("one", asks)], "", "exit 0");
+    // Whoever calls it has a name, in each of the ways that git knows.
+    let config = dir.join("config");
+    write(&config, "[user]\nname = me\nemail = me@example.invalid\n");
+    command
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .env("GIT_COMMITTER_NAME", "me")
+        .env("GIT_COMMITTER_EMAIL", "me@example.invalid")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "user.name")
+        .env("GIT_CONFIG_VALUE_0", "me")
+        .env("GIT_CONFIG_KEY_1", "user.email")
+        .env("GIT_CONFIG_VALUE_1", "me@example.invalid");
+    let (good, printed) = ended(command);
+    assert!(good, "{printed}");
+}
+
 #[test]
 fn nothing_runs_if_the_build_fails() {
     let dir = scene();

@@ -75,7 +75,7 @@ The older program meets the stand-ins of today, and until `s.update()` a test ca
 
 `tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/fake-cards`, `tests/lib.sh` or the file itself, or an extension in Rust that a script calls. No other change can make it fail. The tests in `crates/pefleet-extensions` use the first two stand-ins too. A few tests in `tests/run.sh` use these files too, so it does not replace them.
 
-`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up, and it puts bash 3.2 first in `PATH`, as CI does. If a busy machine makes tests fail, `cargo test` is the calmer way.
+`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up, and it puts bash 3.2 first in `PATH`, as CI does. In the tests that it runs, git knows no name of a person, as on the Linux machines of CI. If a busy machine makes tests fail, `cargo test` is the calmer way.
 
 At the end, `tests/run.sh` and `tests/extensions.sh` name the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 

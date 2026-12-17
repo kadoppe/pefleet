@@ -38,6 +38,18 @@ fn a_worker_that_stays_at_a_dialog_parks_its_goal_and_gets_nothing_more() {
     });
 }
 
+/// Each terminal has to be able to read the screen of such a worker.
+#[test]
+fn a_declaration_counts_although_its_worker_is_at_a_dialog_now() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "done-blocked");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+    });
+}
+
 /// What the agent has left unread goes to the shell of its pane, which takes each line for a command.
 #[test]
 fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
