@@ -234,6 +234,25 @@ fn open_comments_knows_what_is_dealt_with() {
 }
 
 #[test]
+fn open_comments_knows_a_marker_only_in_its_whole_form() {
+    let (goal, _) = commented();
+    let bodies = [
+        "Done. <!-- pefleet:answer T1  -->",
+        "<!-- pefleet:answer T2 5 --> more",
+        "Done. <!-- pefleet:answer T3 05 -->\n",
+        "<!-- pefleet:answer  4 -->",
+    ];
+    let all: Vec<Value> = bodies
+        .iter()
+        .enumerate()
+        .map(|(n, body)| thread(&format!("M{n}"), &[says_on(&format!("D{n}"), "ada", body)]))
+        .collect();
+    threads(&goal, &all);
+    let out = printed(&open_comments(&goal).answers(0, ""));
+    assert_eq!(markers(&out), ["T3 5"]);
+}
+
+#[test]
 fn open_comments_reads_every_page_and_every_kind() {
     let (goal, _) = commented();
     for n in 1..=5 {

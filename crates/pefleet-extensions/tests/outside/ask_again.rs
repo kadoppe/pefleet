@@ -268,6 +268,24 @@ fn github_ask_again_without_pull_requests() {
 }
 
 #[test]
+fn github_ask_again_leaves_closed_and_merged_pull_requests_alone() {
+    let mut asking = Asking::left_behind("APPROVED");
+    asking.again().answers(0, "");
+    asking.push_to_12("Fix the list");
+    // GitHub says that it is closed, while prs.json still says that it is open.
+    asking.goal.change_pull(12, "state", json!("CLOSED"));
+    asking.twice().answers(0, "");
+    // One that prs.json calls merged is not even looked at.
+    asking.goal.change_pull(12, "state", json!("MERGED"));
+    asking.goal.write_prs();
+    let before = asking.goal.gh_calls("");
+    asking.twice().answers(0, "");
+    assert_eq!(asking.goal.gh_calls(""), before);
+    asking.cards_written(0);
+    asking.requests("");
+}
+
+#[test]
 fn github_ask_again_after_a_yes() {
     let mut asking = Asking::left_behind("APPROVED");
     let said = asking.again().answers(0, "");
