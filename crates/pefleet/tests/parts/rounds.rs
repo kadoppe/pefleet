@@ -803,6 +803,8 @@ fn a_daemon_that_begins_without_a_queue_recovers_the_launches_later() {
     stop.store(true, Ordering::Relaxed);
     let _ = wait_for_end(&stage, daemon, "the daemon");
     assert_eq!(goal(&stage, "a")["status"], "park", "{}", log(&stage));
+    // The prompt may have arrived already.
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
 
 // --- A damaged queue ---------------------------------------------------------------

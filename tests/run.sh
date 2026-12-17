@@ -2035,7 +2035,6 @@ herdr_test_adopt_is_not_interrupted_between_rename_and_write() {
 }
 
 # --- Completion after parking -------------------------------------------------
-
 test_running_daemon_flags_late_declaration() {
   export PEFLEET_WAIT_HUMAN=1
   quiet p add a "A" --timeout-min 0; behave a working

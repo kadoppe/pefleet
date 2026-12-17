@@ -205,7 +205,7 @@ fn a_command_in_the_background_needs_both_signs() {
     story(|s| {
         s.set("PEFLEET_IDLE_GRACE_SECS", "60");
         s.set("PEFLEET_MAX_PARALLEL", "3");
-        for id in ["stopped", "helper", "unknown"] {
+        for id in ["stopped", "helper", "without"] {
             at_work(s, id, "silent");
         }
         s.transcript("stopped", 700, |session| {
@@ -217,12 +217,12 @@ fn a_command_in_the_background_needs_both_signs() {
             let session = session.calls(0, "t1", "Bash", json!({"command": "make"}));
             session.answers(0, "t1", json!({}))
         });
-        s.transcript("unknown", 700, starts_command);
-        // Nobody can tell which processes are in this pane.
-        let pane = s.goal("unknown")["pane"].as_str().unwrap().to_string();
+        s.transcript("without", 700, starts_command);
+        // This pane shows no process of the worker. What counts if nobody can tell is in `facts.rs`.
+        let pane = s.goal("without")["pane"].as_str().unwrap().to_string();
         fs::remove_file(s.stage.stub.join("procinfo").join(pane)).unwrap();
         s.run("tick");
-        for id in ["stopped", "helper", "unknown"] {
+        for id in ["stopped", "helper", "without"] {
             assert_eq!(s.prompts(id), 2, "{id}: {}", s.log());
         }
     });
