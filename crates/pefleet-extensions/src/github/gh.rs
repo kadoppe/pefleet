@@ -1,5 +1,6 @@
 //! Asking GitHub through its CLI. Whatever goes wrong here can be over in a minute, so each failure ends with "later".
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::ops::Deref;
 
@@ -99,6 +100,28 @@ pub fn call(world: &World, args: &[&str]) -> Result<Vec<u8>, End> {
     Ok(output.out)
 }
 
+/// What gh says to these arguments with this input, also if it has failed. With an account, which is a directory with the
+/// settings of gh, it asks with that login. A token in the environment would win over that, so it gets none.
+pub fn output(
+    world: &World,
+    args: &[&str],
+    account: &OsStr,
+    input: &[u8],
+) -> Result<run::Output, End> {
+    const TOKENS: &[&str] = &[
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ];
+    let (unset, set) = match account.is_empty() {
+        true => (&[][..], vec![]),
+        false => (TOKENS, vec![("GH_CONFIG_DIR", account.to_owned())]),
+    };
+    let output = run::output_without(&world.gh(), args, unset, &set, input);
+    output.map_err(|error| no_answer(&format!("gh cannot be started: {error}")))
+}
+
 /// Exactly one document, which is an object of this type
 pub fn one<T: DeserializeOwned>(out: &[u8], about: &str) -> Result<T, End> {
     let read = serde_json::from_slice::<Object<T>>(out);
@@ -126,7 +149,7 @@ fn host(url: &str) -> &str {
 }
 
 /// The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
-fn reason(err: &str) -> &str {
+pub fn reason(err: &str) -> &str {
     let lines = err.lines().take_while(|line| !line.starts_with("hint: "));
     let last = lines.filter(|line| !line.is_empty()).last();
     last.unwrap_or("no answer")

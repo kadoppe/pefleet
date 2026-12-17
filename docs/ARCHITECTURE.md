@@ -142,11 +142,13 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
 | `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
 | `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
+| `issue.rs` | What an issue lacks: `issue/form`. It never says what is in the issue | `answer`, `json`, `world` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
 | `github/request.rs` | What the errands of several watchers say in the same way | Nothing |
 | The others in `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
+| `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | The same |
 
-Four of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
+Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
 one in a test also runs the example, and wants the same answer. So if one of these gets another rule, its example does too.
 
 To change an extension, change its file there, and for another setting or program that it needs, also the table in `main.rs` and
@@ -193,8 +195,8 @@ one write, and that a module has one subject.
 | A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/parts/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the documentation. In `crates/pefleet/tests/parts/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card` and the file with notes](OPERATING.md#what-pefleet-allows-a-worker). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in `crates/pefleet`. People write theirs in any language. One that is to come with pefleet is [in Rust](#the-extensions-in-rust), in `crates/pefleet-extensions`, with a small file in `extensions/`. The older scripts there move one after the other. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
-| A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and no Rust code names it |
-| What an issue has to say before a goal is made from it | An extension: a [check of issues](ISSUES.md#a-check-of-your-own). It knows the headings, and no Rust code does |
+| A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and nothing in `crates/pefleet` names it |
+| What an issue has to say before a goal is made from it | An extension: a [check of issues](ISSUES.md#a-check-of-your-own). It knows the headings, and nothing in `crates/pefleet` does |
 | A checker for the language or the style of cards | An extension of the person: [a program](OPERATING.md#a-checker-for-the-text-of-cards) that gets the texts and answers with its exit code. None comes with pefleet, and no Rust code names one |
 | A review tool | An extension: a program that [shows two commits or some files](GATES.md#connecting-another-tool) and answers with the comments. It knows no gates and writes no verdict, and no Rust code names it |
 | Who has the next move at a gate, for another service | An extension: a [follower](OPERATING.md#who-has-the-next-move). It knows the service, and the kernel knows only its five words |

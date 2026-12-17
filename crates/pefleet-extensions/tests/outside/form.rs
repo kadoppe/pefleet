@@ -196,7 +196,7 @@ fn issue_form_never_prints_the_issue() {
 #[test]
 fn issue_form_with_a_list_of_its_own() {
     let goal = Goal::new();
-    let script = fs::read_to_string(root().join("extensions").join(FORM)).unwrap();
+    let script = fs::read_to_string(root().join("examples/extensions").join(FORM)).unwrap();
     let mine: Vec<String> = script
         .lines()
         .map(|line| match line.starts_with("optional=") {

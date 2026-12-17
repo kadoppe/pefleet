@@ -18,6 +18,8 @@ pub enum End {
     Person(Vec<u8>),
     /// 30: ask again later
     Later(String),
+    /// 30, with the reason on the standard error. A tracker says it there, because its standard output is the answer.
+    LaterAside(String),
     /// 1: the extension cannot work, and this is for whoever repairs it. It is never a yes.
     Broken(String),
 }

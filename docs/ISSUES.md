@@ -16,7 +16,7 @@ You, or an agent that you talk to, still write the prompt. pefleet copies nothin
 
 ## Switching it on
 
-For GitHub, you need the GitHub CLI with a login, and `jq`. Put this into `pefleet.conf`:
+For GitHub, you need the GitHub CLI with a login. Put this into `pefleet.conf`:
 
 ```bash
 PEFLEET_TRACKER=tracker/github
@@ -108,7 +108,7 @@ With `--json` there is one object per line:
 
 ## A check of your own
 
-What an issue has to say differs between projects, so a program says what is missing. Yours takes the place of the shipped one if it has the same name: `.pefleet/extensions/issue/form` for you, or `.pefleet-project/extensions/issue/form` for [a team](TEAM.md#sharing-with-a-team). With another name, set `PEFLEET_ISSUE_CHECK`, which a project cannot do. If only the headings differ, copy [`issue/form`](../extensions/issue/form) and change the list at its top.
+What an issue has to say differs between projects, so a program says what is missing. Yours takes the place of the shipped one if it has the same name: `.pefleet/extensions/issue/form` for you, or `.pefleet-project/extensions/issue/form` for [a team](TEAM.md#sharing-with-a-team). With another name, set `PEFLEET_ISSUE_CHECK`, which a project cannot do. If only the headings differ, copy [the example `issue/form`](../examples/extensions/issue/form) and change the list at its top. It is a script that needs `jq`, and decides the same as the shipped one, which is in Rust.
 
 It is an [extension](EXTENSIONS.md) that runs at the top of the main checkout, with all settings of pefleet as variables, and has 20 seconds. Its argument is `look`, and on its standard input is the issue:
 
@@ -166,6 +166,6 @@ An issue:
 - `accepted` is who has marked it last, or `null` if it is not marked now.
 - Check that the address belongs to the place that you are set up for, before you send a login anywhere.
 
-Exit code 0 means that this is the answer. 30 means that you cannot tell now, for example without a network, or because the answer of the service makes no sense. With any other code, there is no answer, for example because there is no such issue or a setting is wrong. In both cases, say why on the standard error. There are 20 seconds for an answer. Name the programs that you need in a [line about the extension](EXTENSIONS.md#lines-about-the-extension-itself). [`tracker/github`](../extensions/tracker/github) is an example.
+Exit code 0 means that this is the answer. 30 means that you cannot tell now, for example without a network, or because the answer of the service makes no sense. With any other code, there is no answer, for example because there is no such issue or a setting is wrong. In both cases, say why on the standard error. There are 20 seconds for an answer. Name the programs that you need in a [line about the extension](EXTENSIONS.md#lines-about-the-extension-itself). [`tracker/github`](../crates/pefleet-extensions/src/tracker.rs) is an example, in Rust.
 
 **This form is new and can still grow.** A later version may ask for the comments of an issue, and may call the program with other arguments, so end with another code than 0 for one that you do not know.

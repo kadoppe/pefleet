@@ -2,8 +2,8 @@
 
 use std::ops::Deref;
 
-use serde::Deserialize;
 use serde::de::{DeserializeOwned, Deserializer, Error};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// A type that is only read from an object. Without this, an array with the values in the order of the fields would do too.
@@ -45,6 +45,28 @@ pub fn read(text: &[u8]) -> Option<Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let value = serde_json::from_str(text).or_else(|_| serde_json::from_str(&mended(text)));
     value.ok()
+}
+
+/// The one document in this text, as jq reads it: a byte that is no text is an unknown character, and a mark at the
+/// beginning is left out. Unlike jq, this takes no half of an emoji.
+pub fn lossy(text: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(text);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    serde_json::from_str(text).ok()
+}
+
+/// A value in one line, as `jq -c` writes it. That differs from `serde_json` only in DEL, which jq writes as `\u007f`.
+/// No other byte of the output can be DEL, so it is in a text.
+pub fn as_jq_writes(value: &impl Serialize) -> Vec<u8> {
+    let text = serde_json::to_vec(value).expect("a value of our own types can be written");
+    let mut written = Vec::with_capacity(text.len());
+    for byte in text {
+        match byte {
+            0x7f => written.extend(b"\\u007f"),
+            _ => written.push(byte),
+        }
+    }
+    written
 }
 
 /// The text with an unknown character for every escaped half of a surrogate pair that has lost its other half
@@ -97,6 +119,22 @@ mod tests {
         }
         assert_eq!(read("\u{feff}[1]".as_bytes()), Some(json!([1])));
         assert_eq!(read(b"[\"a\xff\"]"), Some(json!(["a\u{fffd}"])));
+    }
+
+    #[test]
+    fn jq_writes_del_otherwise() {
+        let value = json!({"a\u{7f}": ["\u{7f}\u{0}\u{1f}\n\"\\/\u{2028}é", 1, null]});
+        let written = String::from_utf8(as_jq_writes(&value)).unwrap();
+        assert_eq!(
+            written,
+            r#"{"a\u007f":["\u007f\u0000\u001f\n\"\\/\u{2028}é",1,null]}"#
+                .replace("\\u{2028}", "\u{2028}")
+        );
+        assert_eq!(
+            lossy(b"\xef\xbb\xbf[\"a\xff\"]"),
+            Some(json!(["a\u{fffd}"]))
+        );
+        assert_eq!(lossy(br#"["\ud83d"]"#), None);
     }
 
     #[test]

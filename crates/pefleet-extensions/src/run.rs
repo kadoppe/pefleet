@@ -44,7 +44,21 @@ pub fn output_of(
     set: &[(&str, OsString)],
     input: &[u8],
 ) -> io::Result<Output> {
+    output_without(program, args, &[], set, input)
+}
+
+/// The same, without some of the variables of this program
+pub fn output_without(
+    program: &OsStr,
+    args: &[impl AsRef<OsStr>],
+    unset: &[&str],
+    set: &[(&str, OsString)],
+    input: &[u8],
+) -> io::Result<Output> {
     let mut command = Command::new(program);
+    for name in unset {
+        command.env_remove(name);
+    }
     command.args(args).envs(set.iter().cloned());
     command.stdin(match input {
         [] => Stdio::null(),
@@ -131,6 +145,19 @@ mod tests {
         assert_eq!((some.code, &*some.err), (Some(2), "why\n"));
         assert!(!some.has_read_all);
         assert!(sh("exit 0").has_read_all);
+    }
+
+    #[test]
+    fn a_program_can_be_started_without_a_variable() {
+        let set = [("ONE", OsString::from("1"))];
+        let said = output_without(
+            OsStr::new("sh"),
+            &["-c", "echo ${HOME-none} $ONE"],
+            &["HOME"],
+            &set,
+            b"",
+        );
+        assert_eq!(said.unwrap().out, b"none 1\n");
     }
 
     #[test]
