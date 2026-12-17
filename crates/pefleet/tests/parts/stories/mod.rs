@@ -10,6 +10,7 @@
 //! Each file here has the stories about one subject.
 
 mod checks;
+mod errands;
 mod gates;
 mod goals;
 mod setup;
@@ -35,6 +36,10 @@ use crate::common::{
 use crate::plain::plain;
 
 static NEVER: AtomicBool = AtomicBool::new(false);
+
+/// The beginning of an extension that waits until [`Scene::during_check`] lets it go
+const WAITS: &str = r#"touch "$PEFLEET_HOME/started"
+until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.05; done"#;
 
 /// A queue of its own, with the helpers of `outside/scene.rs` that stories need. Those that are there too have the same names.
 struct Scene {
@@ -336,13 +341,11 @@ impl Scene {
 
     /// A check `slow` that waits until [`Scene::during_check`] lets it go, and then ends like this
     fn slow_check(&self, end: &str) {
-        let wait = r#"touch "$PEFLEET_HOME/started"
-until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.05; done"#;
-        self.extension("slow", &format!("{wait}\n{end}"));
+        self.extension("slow", &format!("{WAITS}\n{end}"));
     }
 
-    /// Run a command, do something else while its check `slow` runs, and let the check end. Gives what came of the
-    /// command.
+    /// Run a command, do something else while its check `slow` runs, or another extension that begins with [`WAITS`],
+    /// and let it end. Gives what came of the command.
     #[track_caller]
     fn during_check(&self, line: &str, act: impl FnOnce()) -> Result<(), Failure> {
         /// The check also has to end if the test fails meanwhile, or that would wait for ever.
