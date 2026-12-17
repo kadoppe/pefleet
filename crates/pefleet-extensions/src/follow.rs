@@ -39,7 +39,27 @@ pub fn look(world: &World) -> Result<Answer, End> {
         let usage = "usage: github look, with the question as JSON on standard input";
         return Err(End::Broken(usage.into()));
     }
-    let question = question(&world.input()?)?;
+    let looked = follow(world, &world.input()?)?;
+    let out = serde_json::to_string(&Answers {
+        goals: looked.goals,
+    });
+    let out = out.map_err(|error| End::Broken(error.to_string()))?;
+    // As jq writes it
+    let out = out.replace('\u{7f}', "\\u007f");
+    Ok(Answer::Partly(out.into_bytes(), looked.notes))
+}
+
+/// What the follower has found out
+pub struct Looked {
+    pub goals: Vec<Said>,
+    /// Why goals are left out, or why GitHub has not answered, one line each. A line about a goal begins with its ID and
+    /// `: left out, `.
+    pub notes: String,
+}
+
+/// Who has the next move in the goals of this question, which is the JSON that `look` reads. `github/mergeable` asks so.
+pub fn follow(world: &World, question: &[u8]) -> Result<Looked, End> {
+    let question = self::question(question)?;
     let mut notes = String::new();
     let mut repos = BTreeMap::new();
     for asked in &question {
@@ -72,11 +92,10 @@ pub fn look(world: &World) -> Result<Answer, End> {
             _ => {}
         }
     }
-    let out = serde_json::to_string(&Answers { goals: answers });
-    let out = out.map_err(|error| End::Broken(error.to_string()))?;
-    // As jq writes it
-    let out = out.replace('\u{7f}', "\\u007f");
-    Ok(Answer::Partly(out.into_bytes(), notes))
+    Ok(Looked {
+        goals: answers,
+        notes,
+    })
 }
 
 // --- The question ---------------------------------------------------------------------------------------------------
@@ -1172,14 +1191,14 @@ struct Answers {
 
 /// What is said about a goal, with the keys in the order of the script
 #[derive(Serialize)]
-struct Said {
+pub struct Said {
     goal: String,
     /// `None` if there is nothing to follow, because the goal has no `prs.json`
-    next: Option<&'static str>,
+    pub next: Option<&'static str>,
     /// Why, in one line
-    text: String,
+    pub text: String,
     /// Where that is to be done
-    url: Option<String>,
+    pub url: Option<String>,
     news: Vec<String>,
     /// With over, the commit of the goal's branch that was found to be merged
     commit: Option<String>,

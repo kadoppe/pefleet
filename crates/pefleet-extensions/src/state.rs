@@ -157,6 +157,51 @@ impl Split {
     }
 }
 
+/// Does this file in the directory of the goal, such as `before-merge.md`, say anything? One that is not there says nothing.
+pub fn says_something(world: &World, name: &str) -> Result<bool, End> {
+    let path = world.state()?.join(name);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let cannot = |_| End::Broken(format!("cannot read {name} in the directory of the goal"));
+    let text = fs::read(&path).map_err(cannot)?;
+    Ok(text.iter().any(|byte| !b" \t\n\x0b\x0c\r".contains(byte)))
+}
+
+impl Split {
+    /// What the last segment names as its branch, as jq gives it for `.segments[-1].branch`: `null` for nothing. `None` if the
+    /// file is not there, or has nothing but blanks.
+    pub fn last_branch(&self) -> Result<Option<String>, End> {
+        if !self.0.exists() {
+            return Ok(None);
+        }
+        let wrong = || End::Broken(format!("{} is not as expected", self.path()));
+        let text = fs::read(&self.0).map_err(|_| wrong())?;
+        if text.trim_ascii().is_empty() {
+            return Ok(None);
+        }
+        let file = json::lossy(&text).ok_or_else(wrong)?;
+        let last = match &file {
+            Value::Null => &Value::Null,
+            Value::Object(file) => match file.get("segments").unwrap_or(&Value::Null) {
+                Value::Null => &Value::Null,
+                Value::Array(segments) => match segments.last().unwrap_or(&Value::Null) {
+                    Value::Null => &Value::Null,
+                    Value::Object(segment) => segment.get("branch").unwrap_or(&Value::Null),
+                    _ => return Err(wrong()),
+                },
+                _ => return Err(wrong()),
+            },
+            _ => return Err(wrong()),
+        };
+        let raw = match last {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        Ok(Some(raw.trim_end_matches('\n').to_string()))
+    }
+}
+
 /// A text that is not empty, or else `None`
 fn word<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(match Value::deserialize(deserializer)? {

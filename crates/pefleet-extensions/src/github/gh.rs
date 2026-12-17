@@ -90,6 +90,30 @@ fn graphql(world: &World, url: &str, query: &str, options: &[&str]) -> Result<Ve
     )
 }
 
+/// What gh says to a GraphQL query or mutation with these variables, also if it has failed: gh fails too if only a part of
+/// the answer is missing. The host is that of the URL. If gh cannot be started, that is what it has said.
+pub fn graphql_output(
+    world: &World,
+    url: &str,
+    query: &str,
+    fields: &[(&str, &str)],
+) -> run::Output {
+    let mut args = ["api", "graphql", "--hostname", host(url), "-f"]
+        .map(String::from)
+        .to_vec();
+    args.push(format!("query={query}"));
+    for (name, value) in fields {
+        args.extend(["-f".to_string(), format!("{name}={value}")]);
+    }
+    let output = run::output_of(&world.gh(), &args, &[], b"");
+    output.unwrap_or_else(|error| run::Output {
+        code: None,
+        out: vec![],
+        err: format!("gh cannot be started: {error}"),
+        has_read_all: true,
+    })
+}
+
 /// What gh prints if it has done what it should. With anything else, this is over until later.
 pub fn call(world: &World, args: &[&str]) -> Result<Vec<u8>, End> {
     let output = run::output(&world.gh(), args);
@@ -175,9 +199,13 @@ fn host(url: &str) -> &str {
 
 /// The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
 pub fn reason(err: &str) -> &str {
+    said_why(err).unwrap_or("no answer")
+}
+
+/// The same, and nothing if gh has given no reason
+pub fn said_why(err: &str) -> Option<&str> {
     let lines = err.lines().take_while(|line| !line.starts_with("hint: "));
-    let last = lines.filter(|line| !line.is_empty()).last();
-    last.unwrap_or("no answer")
+    lines.filter(|line| !line.is_empty()).last()
 }
 
 #[cfg(test)]
