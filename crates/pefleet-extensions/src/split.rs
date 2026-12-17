@@ -187,7 +187,8 @@ fn stacked(world: &World, git: &Git, parts: &[Part]) -> Result<String, No> {
             }
             // Once a segment is merged, it no longer differs from its base.
             let from = started.clone().unwrap_or(below);
-            start.get_or_insert(from).clone()
+            start.get_or_insert_with(|| from.clone());
+            from
         };
         // Without an answer, this goes on: whether something is missing is asked later, and that needs its answers.
         let said = git.ask(&["diff", "--quiet", &format!("{from}...{tip}"), "--"])?;

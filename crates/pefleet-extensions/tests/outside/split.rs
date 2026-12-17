@@ -430,11 +430,41 @@ fn split_check_after_a_fix_and_a_merge_of_the_trunk() {
 #[test]
 fn split_check_without_the_commit_that_the_goal_began_with() {
     let mut goal = goal_in_three_segments();
+    // With the same files, nothing can be missing.
+    goal.set.push(("PEFLEET_GOAL_BASE", format!("{:040}", 1)));
+    assert_eq!(goal.run(CHECK).code, Some(0));
     change(&goal, "pefleet/a-3", "echo fixed > one.txt");
     goal.set.push(("PEFLEET_GOAL_BASE", String::new()));
     agrees(&goal);
     goal.set.push(("PEFLEET_GOAL_BASE", format!("{:040}", 1)));
     goal.run(CHECK).answers(1, "");
+}
+
+/// Then each segment is compared with its own base, also if that is not a part of the split.
+#[test]
+fn split_check_compares_each_segment_with_its_own_base() {
+    let mut goal = goal_with_work();
+    goal.set = vec![("PEFLEET_GOAL_BASE", String::new())];
+    two_segments(&goal, "main");
+    goal.git(&["branch", "other", "pefleet/a"]);
+    goal.segments(&[ONE, ["two", "pefleet/a-2", "other"]]);
+    let said = goal.run(CHECK).answers(10, "");
+    let expected = "Segment two is empty: other and pefleet/a-2 do not differ.\n";
+    assert_eq!(said.out, expected);
+
+    // The history to look at begins with the base of the first one.
+    change(&goal, "pefleet/a-2", "echo fix > fix.txt");
+    agrees(&goal);
+
+    // The second one is in main already, and that is not its base.
+    goal.git(&["branch", "old", "main~1"]);
+    goal.git(&["branch", "-f", "pefleet/a-1", "main"]);
+    goal.segments(&[
+        ["two", "pefleet/a-2", "main"],
+        ["one", "pefleet/a-1", "old"],
+    ]);
+    goal.set.push(("PEFLEET_GOAL_BRANCH", "pefleet/a-1".into()));
+    agrees(&goal);
 }
 
 #[test]

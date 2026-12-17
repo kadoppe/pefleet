@@ -32,7 +32,9 @@ impl<T> Deref for Object<T> {
 /// miss everything else. `serde_json` refuses both.
 pub fn read(text: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(text);
-    let value = serde_json::from_str(&text).or_else(|_| serde_json::from_str(&mended(&text)));
+    // Some editors write this mark at the beginning of a file.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let value = serde_json::from_str(text).or_else(|_| serde_json::from_str(&mended(text)));
     value.ok()
 }
 
@@ -70,7 +72,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn half_of_an_emoji_is_one_unknown_character() {
+    fn what_can_be_read_is_read() {
         for (text, expected) in [
             (r#"["\ud83d\ude00"]"#, "\u{1f600}"),
             (r#"["\ude00b"]"#, "\u{fffd}b"),
@@ -84,6 +86,7 @@ mod tests {
         ] {
             assert_eq!(read(text.as_bytes()), Some(json!([expected])), "{text}");
         }
+        assert_eq!(read("\u{feff}[1]".as_bytes()), Some(json!([1])));
         assert_eq!(read(b"[\"a\xff\"]"), Some(json!(["a\u{fffd}"])));
     }
 

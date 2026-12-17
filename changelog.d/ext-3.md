@@ -4,4 +4,5 @@
 
 ### Fixed
 
+- `split/check` no longer sends the worker back if git itself has failed. It ends as broken then.
 - `review/ran` no longer overlooks a review, or that one has failed, if the text beside it in the transcript was cut in the middle of an emoji.
