@@ -471,6 +471,22 @@ fn request_that_is_not_typed_in_time(kind: Kind) {
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
 
+/// What the stand-in says about a worker that is busy, at a dialog and free again. Cleaning up and watching go by this,
+/// and the stories have it from `Plain`.
+fn worker_that_works_and_asks(kind: Kind) {
+    let stage = Stage::new();
+    let t = terminal(kind, &stage);
+    let place = start(&*t, &stage, &NOWHERE).0.unwrap();
+    for (state, expected) in [
+        ("working 50", Status::Working),
+        ("blocked 51", Status::Blocked),
+        ("idle 52", Status::Idle),
+    ] {
+        stage.agent(NAME, state);
+        assert_eq!(status(&*t, &place), Some(expected), "{state}");
+    }
+}
+
 macro_rules! for_terminals_with_reports {
     ($($test:ident)*) => {
         mod tmux { $(#[test] fn $test() { super::$test(super::Kind::Tmux) })* }
@@ -483,7 +499,7 @@ for_terminals_with_reports! {
     agent_that_has_ended_is_started_once_more agent_that_has_come_after_all_is_used nothing_is_started_again_without_an_answer
     nothing_is_typed_into_a_dialog prompt_that_does_not_arrive
     terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
-    request_that_is_not_typed_in_time
+    request_that_is_not_typed_in_time worker_that_works_and_asks
 }
 
 macro_rules! for_both_terminals {
@@ -497,7 +513,7 @@ for_both_terminals! {
     agent_that_has_ended_is_started_once_more agent_that_has_come_after_all_is_used nothing_is_started_again_without_an_answer
     nothing_is_typed_into_a_dialog prompt_that_does_not_arrive person_acts_between_the_attempts
     terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
-    request_that_is_not_typed_in_time
+    request_that_is_not_typed_in_time worker_that_works_and_asks
 }
 
 /// What a terminal answers while a worker gets a request with each behavior and a nudge, and then in a dialog and at the

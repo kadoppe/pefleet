@@ -15,6 +15,7 @@ mod gates;
 mod goals;
 mod landing;
 mod setup;
+mod tidy;
 mod worktrees;
 
 use std::collections::BTreeMap;
