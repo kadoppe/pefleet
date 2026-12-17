@@ -44,10 +44,11 @@ if [ "$(uname -s)" = Darwin ]; then
   PATH="$out/bash-3.2:$PATH"
 fi
 
-# Git knows nobody here, as on the machines of CI. Otherwise it takes the name of the person or makes one up, and a test
-# that gives git no name fails only there.
+# Git knows nobody here, as on the Linux machines of CI. Otherwise it takes the name of the person or makes one up, and a
+# test that gives git no name fails only there.
 printf '[user]\n\tuseConfigOnly = true\n' > "$out/gitconfig" || exit 1
 nobody=(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL
+  -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$out/gitconfig")
 
 # The programs are a process group of their own, so that none is left over if this script is told to end. What the
