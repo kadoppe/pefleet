@@ -120,3 +120,26 @@ fn the_worktree_cannot_stand_in_for_what_was_committed() {
     assert_eq!(goal.git_in("a", &["status", "--porcelain"]), "");
     assert_eq!(goal.run(SMALL).answers(20, "").out, why);
 }
+
+/// Only a branch with the name of the target says what is there already, and not any other that the target tracks or where
+/// goals start.
+#[test]
+fn the_conditions_compare_with_no_branch_of_another_name() {
+    let mut goal = unchanged();
+    goal.commit("a", "src/a.rs");
+    goal.git(&["update-ref", "refs/remotes/origin/dev", "pefleet/a"]);
+    goal.commit("a", "docs/a.md");
+    let code_counts = |goal: &Goal| {
+        let said = goal.run(DOCS).answers(20, "");
+        assert_eq!(said.out, "src/a.rs is no document\n");
+    };
+    goal.set.push(("PEFLEET_BASE", "origin/dev".into()));
+    code_counts(&goal);
+    goal.set.pop();
+    goal.git(&["remote", "add", "origin", "../none"]);
+    goal.git(&["config", "branch.main.remote", "origin"]);
+    goal.git(&["config", "branch.main.merge", "refs/heads/dev"]);
+    let upstream = goal.git(&["rev-parse", "--symbolic-full-name", "main@{upstream}"]);
+    assert_eq!(upstream, "refs/remotes/origin/dev");
+    code_counts(&goal);
+}

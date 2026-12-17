@@ -19,6 +19,8 @@ pub struct Output {
     pub code: Option<i32>,
     pub out: Vec<u8>,
     pub err: String,
+    /// Has it got all of its input? If not, its answer is about something else, but it may say why it has stopped.
+    pub has_read_all: bool,
 }
 
 impl Output {
@@ -32,8 +34,7 @@ pub fn output(program: &OsStr, args: &[&str]) -> io::Result<Output> {
     output_of(program, args, &[], b"")
 }
 
-/// The same with more variables, and with something to read. It also fails if the program does not read all of that, because
-/// then its answer is about something else.
+/// The same with more variables, and with something to read
 ///
 /// The program can leave another one behind that keeps the standard error open, such as an agent for a login. Nobody waits
 /// for that one, so this is not `Command::output`.
@@ -71,10 +72,7 @@ pub fn output_of(
         stdout.read_to_end(&mut out)?;
     }
     let code = child.wait()?.code();
-    if let Some(writer) = writer {
-        let written = writer.join();
-        written.unwrap_or_else(|_| Err(io::Error::other("the input was not written")))?;
-    }
+    let has_read_all = writer.is_none_or(|writer| matches!(writer.join(), Ok(Ok(()))));
 
     let end = Instant::now() + LAST_WORDS;
     let left = || end.saturating_duration_since(Instant::now());
@@ -86,6 +84,7 @@ pub fn output_of(
         code,
         out,
         err: String::from_utf8_lossy(&err).into(),
+        has_read_all,
     })
 }
 
@@ -123,11 +122,15 @@ mod tests {
     }
 
     #[test]
-    fn a_program_gets_all_of_its_input_or_has_not_answered() {
+    fn it_is_known_whether_a_program_has_got_all_of_its_input() {
         let much = vec![b'x'; 300_000];
-        let with = |text| output_of(OsStr::new("sh"), &["-c", text], &[], &much);
-        assert_eq!(with("cat").unwrap().out, much);
-        assert!(with("head -c 1 >/dev/null").is_err());
+        let with = |text| output_of(OsStr::new("sh"), &["-c", text], &[], &much).unwrap();
+        let all = with("cat");
+        assert_eq!((all.out, all.has_read_all), (much.clone(), true));
+        let some = with("head -c 1 >/dev/null; echo why >&2; exit 2");
+        assert_eq!((some.code, &*some.err), (Some(2), "why\n"));
+        assert!(!some.has_read_all);
+        assert!(sh("exit 0").has_read_all);
     }
 
     #[test]

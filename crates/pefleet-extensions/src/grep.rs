@@ -32,7 +32,8 @@ pub fn lines(want: Want, expressions: &[&OsStr], input: &[u8]) -> Result<Vec<u8>
     let said = said.map_err(|error| End::Broken(format!("cannot ask grep: {error}")))?;
     match said.code {
         // It has found some, or none.
-        Some(0 | 1) => Ok(said.out),
+        Some(0 | 1) if said.has_read_all => Ok(said.out),
+        Some(0 | 1) => Err(End::Broken("grep has not read all lines".into())),
         _ => Err(End::Broken(format!("grep has failed: {}", said.err.trim()))),
     }
 }
@@ -55,6 +56,13 @@ mod tests {
             assert_eq!(ask(want, none, b"a\nb\n"), Ok(vec![]));
             assert!(matches!(ask(want, "(", b"a\nb\n"), Err(End::Broken(_))));
         }
+        // It stops at once, and what it says counts and not the lines that it has not read.
+        let much = b"a\n".repeat(200_000);
+        let Err(End::Broken(why)) = ask(Want::Others, "(", &much) else {
+            panic!("a wrong expression is no answer");
+        };
+        assert!(why.starts_with("grep has failed: "), "{why}");
+        assert!(why.len() > "grep has failed: ".len());
         let found = ask(Want::FittingInAnyCase, "A$", b"a\nb\n");
         assert_eq!(found, Ok(b"a\n".into()));
         assert_eq!(ask(Want::Others, "a", b"a\nA\n"), Ok(b"A\n".into()));
