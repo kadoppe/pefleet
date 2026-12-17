@@ -6,8 +6,9 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process::{self, Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
@@ -97,6 +98,11 @@ impl Said {
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(input).unwrap();
         }
+        Said::of_child(child)
+    }
+
+    /// What a program that runs already says until its end
+    pub fn of_child(child: Child) -> Self {
         let output = child.wait_with_output().unwrap();
         Said {
             code: output.status.code(),
@@ -437,6 +443,15 @@ impl Goal {
             }
         }
         said
+    }
+
+    /// Start a shipped extension for the goal, in a process group of its own, as pefleet starts a review tool. `Said::of_child`
+    /// has its answer.
+    pub fn start(&self, extension: &str) -> Child {
+        let mut command = self.command("extensions", extension);
+        command.process_group(0);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().unwrap()
     }
 
     fn command(&self, dir: &str, extension: &str) -> Command {
