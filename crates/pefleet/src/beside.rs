@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::io;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -38,6 +38,7 @@ struct Flight {
     id: String,
     begun: Begun,
     thread: JoinHandle<(Answer, String)>,
+    stop: &'static AtomicBool,
 }
 
 impl Flight {
@@ -80,7 +81,13 @@ impl Beside {
         match spawned {
             Ok(thread) => {
                 let id = id.into();
-                self.flights().push(Flight { id, begun, thread });
+                let flight = Flight {
+                    id,
+                    begun,
+                    thread,
+                    stop,
+                };
+                self.flights().push(flight);
                 Ok(())
             }
             Err(error) => Err(Box::new((begun, error))),
@@ -121,5 +128,17 @@ impl Beside {
     pub fn take_all(&self) -> Vec<Landed> {
         let flights = std::mem::take(&mut *self.flights());
         flights.into_iter().map(Flight::land).collect()
+    }
+}
+
+impl Drop for Beside {
+    /// Only after a panic is anything left here. Then the programs end before their lock files go, so that nobody
+    /// takes a check for over while its program still works in the worktree. The records say `running`, and the
+    /// next daemon runs the checks again.
+    fn drop(&mut self) {
+        for flight in std::mem::take(&mut *self.flights()) {
+            flight.stop.store(true, Ordering::Relaxed);
+            drop(flight.land());
+        }
     }
 }

@@ -181,15 +181,16 @@ impl Work<'_> {
         let duty = goal.duty();
         let check = duty.check(index);
         let check = check.ok_or_else(|| Refusal::no(format!("{id} has no check {index}")))?;
-        let user = check
-            .exclusive
-            .and_then(|name| Some((name, self.queue.uses_exclusive(name)?)));
-        if let Some((name, user)) = user {
+        // This one and those after it, so that no check runs for nothing
+        let mut used = (index..).map_while(|i| duty.check(i)).filter_map(|later| {
+            let name = later.exclusive?;
+            Some((later.name, name, self.queue.uses_exclusive(name)?))
+        });
+        if let Some((needs, name, user)) = used.next() {
             let other = user.running_check().map(|c| c.name).unwrap_or_default();
             return Err(Refusal::no(format!(
-                "the check {other} of {} uses {name}, which the check {} needs alone. Try again when it has ended",
-                user.id(),
-                check.name
+                "the check {other} of {} uses {name}, which the check {needs} needs alone. Try again when it has ended",
+                user.id()
             )));
         }
         let now = self.now;

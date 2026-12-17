@@ -34,6 +34,7 @@ enum Checks {
     /// Let each run beside the rounds
     Beside,
 }
+
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
 const OVERTIME_SECS: u64 = 60;
 
@@ -283,7 +284,12 @@ impl Engine {
         if let Some(stop) = self.settings.stop {
             stop.store(true, Ordering::Relaxed);
         }
-        for landed in self.beside.take_all() {
+        let landed = self.beside.take_all();
+        // Its queue and its log belong to nobody or to another home now. The lock files go with the old one.
+        if self.has_lost_its_home() {
+            return;
+        }
+        for landed in landed {
             let what = format!("{}: stopping the check", landed.id);
             self.end(&what, contain(|| self.land_check(landed)));
         }

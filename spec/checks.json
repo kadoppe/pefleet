@@ -4681,7 +4681,7 @@
     "do": []
   },
   {
-    "name": "accept refuses a check whose exclusive name another goal uses",
+    "name": "accept refuses at once if a later check needs an exclusive name that another goal uses",
     "now": 10000,
     "queue": {
       "goals": [
@@ -4691,7 +4691,7 @@
           "status": "park",
           "token": "t1",
           "prompted_step": 0,
-          "steps": [{"name": "one", "prompt": "do one", "checks": [{"run": "c/suite", "exclusive": "suite"}]}]
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/suite", "exclusive": "suite"}]}]
         },
         {
           "id": "b",

@@ -320,7 +320,7 @@ A check runs beside the rounds: while it runs, the daemon goes on with the other
   "checks": [{ "run": "tests", "exclusive": "suite" }] }
 ```
 
-Of the checks with the same exclusive name, only one runs at a time, whichever goal it belongs to. The others wait until it has ended. The name is a word of your own, apart from the names of resources. It works the same in `watch_checks`. `pefleet tick` and `accept` wait for the checks that they run, and `accept` refuses a check whose exclusive name the check of another goal uses.
+Of the checks with the same exclusive name, only one runs at a time, whichever goal it belongs to. The others wait until it has ended, also while a check that has lost its pefleet and does not end waits for a person. The name is a word of your own, apart from the names of resources. It works the same in `watch_checks`. `pefleet tick` and `accept` wait for the checks that they run, and `accept` refuses a check whose exclusive name the check of another goal uses.
 
 **The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If git does not name these commits any more, that counts as `30`. Without worktrees there is nothing to compare. If a check leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
 

@@ -236,7 +236,7 @@ impl Engine {
     }
 
     /// Was there a home when this process began, and is it lost?
-    fn has_lost_its_home(&self) -> bool {
+    pub(crate) fn has_lost_its_home(&self) -> bool {
         self.anchor.1.is_some() && self.is_lost()
     }
 
