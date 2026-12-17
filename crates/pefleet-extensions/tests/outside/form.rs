@@ -17,7 +17,7 @@ fn form(goal: &Goal, text: &str) -> Said {
 }
 
 fn ask(goal: &Goal, question: &str) -> Said {
-    goal.run_args(FORM, &["look"], question.as_bytes())
+    goal.run_with_args(FORM, &["look"], question.as_bytes())
 }
 
 /// What is missing, without what it says about each
@@ -228,6 +228,6 @@ fn issue_form_without_a_proper_question() {
         assert_eq!(said.out, "");
         assert_ne!(said.err, "", "{question}");
     }
-    let said = goal.run_args(FORM, &[], br#"{"issue": {"text": "x"}}"#);
+    let said = goal.run_with_args(FORM, &[], br#"{"issue": {"text": "x"}}"#);
     said.answers(1, "usage");
 }

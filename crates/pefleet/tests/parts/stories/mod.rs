@@ -12,6 +12,7 @@
 mod checks;
 mod gates;
 mod goals;
+mod setup;
 mod worktrees;
 
 use std::collections::BTreeMap;
@@ -207,6 +208,33 @@ impl Scene {
         run_git(&repo, &["config", "user.name", "pefleet-test"]);
         run_git(&repo, &["config", "user.email", "test@example.invalid"]);
         repo
+    }
+
+    /// Run git in the repository, and give back what it prints.
+    #[track_caller]
+    fn git(&self, words: &[&str]) -> String {
+        run_git(&self.repo(), words)
+    }
+
+    /// The commit that a name stands for in the repository
+    #[track_caller]
+    fn tip(&self, name: &str) -> String {
+        self.git(&["rev-parse", name])
+    }
+
+    /// The worktree of a goal
+    #[track_caller]
+    fn worktree(&self, id: &str) -> PathBuf {
+        let goal = self.goal(id);
+        let worktree = goal["worktree"].as_str();
+        PathBuf::from(worktree.unwrap_or_else(|| panic!("{id} has no worktree\n{}", self.log())))
+    }
+
+    /// The directory in which the worker of a goal was started
+    #[track_caller]
+    fn started_in(&self, id: &str) -> PathBuf {
+        let pane = self.goal(id)["pane"].as_str().unwrap().to_owned();
+        PathBuf::from(read(&self.stage.stub.join("panes").join(pane)))
     }
 
     #[track_caller]

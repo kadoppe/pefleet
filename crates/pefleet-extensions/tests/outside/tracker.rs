@@ -19,7 +19,7 @@ fn goal() -> Goal {
 
 /// Ask the tracker a question: `find` or `look`.
 fn ask(goal: &Goal, what: &str, question: &Value) -> Said {
-    goal.run_args(TRACKER, &[what], question.to_string().as_bytes())
+    goal.run_with_args(TRACKER, &[what], question.to_string().as_bytes())
 }
 
 fn find(goal: &Goal, number: u32) -> Said {
@@ -629,17 +629,17 @@ fn tracker_github_without_a_proper_question() {
     let goal = goal();
     issue(&goal, 1, |_| {});
     refuses(
-        goal.run_args(TRACKER, &[], b"{}"),
+        goal.run_with_args(TRACKER, &[], b"{}"),
         1,
         "usage: github find|look",
     );
     refuses(
-        goal.run_args(TRACKER, &["other"], b"{}"),
+        goal.run_with_args(TRACKER, &["other"], b"{}"),
         1,
         "usage: github find|look",
     );
     for question in ["", "no json", "[]"] {
-        let said = goal.run_args(TRACKER, &["find"], question.as_bytes());
+        let said = goal.run_with_args(TRACKER, &["find"], question.as_bytes());
         assert_eq!((said.code, said.out.as_str()), (Some(1), ""), "{question}");
     }
 }

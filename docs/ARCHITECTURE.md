@@ -133,8 +133,8 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `json.rs` | What `serde` does not do by itself with a JSON document, such as one with half of an emoji | Nothing |
 | `time.rs` | Times as other programs write them | Nothing |
 | `world.rs` | The variables and the settings of an extension. Nothing else reads the environment | `answer` |
-| `run.rs` | Other programs. Nothing else starts one | Nothing |
-| `git.rs` | Questions to git, as a person would ask them or so that the repository cannot sway the answer | `answer`, `run`, `world` |
+| `run.rs` | Other programs, also several at once with a time limit. Nothing else starts one | Nothing |
+| `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
 | `state.rs` | The files in the state of a goal, such as `prs.json` and `segments.json`. Nothing else knows their form | `answer`, `json`, `world` |
 | `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
@@ -146,6 +146,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
 | `github/request.rs` | What the errands of several watchers say in the same way | Nothing |
 | The others in `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
+| `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
 | `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | The same |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped

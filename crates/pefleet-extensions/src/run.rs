@@ -5,8 +5,8 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -102,6 +102,108 @@ pub fn output_without(
     })
 }
 
+/// Several programs at the same time, without input. One that has not ended after `ticks` waits as long as `tick` says is
+/// ended, and has no exit code then. Each wait is one of the program `sleep`.
+///
+/// Whatever they print is read while they run, since a program waits when nobody reads it.
+pub fn all_within(
+    program: &OsStr,
+    calls: &[Vec<String>],
+    tick: &OsStr,
+    ticks: u32,
+) -> Vec<io::Result<Output>> {
+    let start = |args: &Vec<String>| Running::start(program, args);
+    let mut running: Vec<io::Result<Running>> = calls.iter().map(start).collect();
+    for _ in 0..ticks {
+        let mut have_ended = true;
+        for one in running.iter_mut().flatten() {
+            have_ended &= one.has_ended();
+        }
+        if have_ended {
+            break;
+        }
+        sleep(tick);
+    }
+    let finish = |one: io::Result<Running>| one.and_then(Running::finish);
+    running.into_iter().map(finish).collect()
+}
+
+/// A program that runs, and what it has printed until now
+struct Running {
+    child: Child,
+    out: Receiver<Vec<u8>>,
+    err: Receiver<Vec<u8>>,
+    ended: Option<ExitStatus>,
+}
+
+impl Running {
+    fn start(program: &OsStr, args: &[String]) -> io::Result<Self> {
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::null());
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let out = parts_of(child.stdout.take());
+        let err = parts_of(child.stderr.take());
+        Ok(Running {
+            child,
+            out,
+            err,
+            ended: None,
+        })
+    }
+
+    fn has_ended(&mut self) -> bool {
+        if self.ended.is_none() {
+            self.ended = self.child.try_wait().ok().flatten();
+        }
+        self.ended.is_some()
+    }
+
+    /// What it has said, after it has been ended if it still runs. Something that it has left behind can keep its output
+    /// open, so only its last words count, also when it has ended by itself. What it printed before is in them.
+    fn finish(mut self) -> io::Result<Output> {
+        let has_ended = self.has_ended();
+        if !has_ended {
+            let _ = self.child.kill();
+        }
+        let status = self.child.wait()?;
+        let out = last_words(&self.out);
+        Ok(Output {
+            code: status.code().filter(|_| has_ended),
+            out,
+            err: String::from_utf8_lossy(&last_words(&self.err)).into(),
+            has_read_all: true,
+        })
+    }
+}
+
+/// What comes through a pipe, in parts, until it is closed
+fn parts_of(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+    let (send, parts) = mpsc::channel();
+    if let Some(mut pipe) = pipe {
+        thread::spawn(move || {
+            let mut part = [0; 4096];
+            while let Ok(length @ 1..) = pipe.read(&mut part) {
+                let _ = send.send(part[..length].to_vec());
+            }
+        });
+    }
+    parts
+}
+
+/// What arrives until the pipe is closed, or until the program has had time enough after its end
+fn last_words(parts: &Receiver<Vec<u8>>) -> Vec<u8> {
+    let end = Instant::now() + LAST_WORDS;
+    let left = || end.saturating_duration_since(Instant::now());
+    let mut words = Vec::new();
+    while let Ok(part) = parts.recv_timeout(left()) {
+        words.extend(part);
+    }
+    words
+}
+
 /// Wait as long as a setting says, in any form that the program `sleep` knows, such as `0.5` or `1m`. If it knows this one
 /// not, it says so to the standard error, and nobody waits.
 pub fn sleep(time: &OsStr) {
@@ -158,6 +260,35 @@ mod tests {
             b"",
         );
         assert_eq!(said.unwrap().out, b"none 1\n");
+    }
+
+    #[test]
+    fn programs_that_run_together_end_in_time() {
+        let calls = [
+            vec!["-c".into(), "head -c 300000 /dev/zero; echo err >&2".into()],
+            vec!["-c".into(), "echo before; exec sleep 30".into()],
+            vec!["-c".into(), "exit 3".into()],
+            vec![
+                "-c".into(),
+                "sleep 30 </dev/null 2>&1 & echo left; exit 0".into(),
+            ],
+        ];
+        let begin = Instant::now();
+        let said = all_within(OsStr::new("sh"), &calls, OsStr::new("0.01"), 50);
+        assert!(begin.elapsed() < Duration::from_secs(10));
+        let said: Vec<Output> = said.into_iter().map(Result::unwrap).collect();
+        assert_eq!((said[0].code, said[0].out.len()), (Some(0), 300_000));
+        assert_eq!(said[0].err, "err\n");
+        assert_eq!((said[1].code, &*said[1].out), (None, &b"before\n"[..]));
+        assert_eq!(said[2].code, Some(3));
+        assert_eq!((said[3].code, &*said[3].out), (Some(0), &b"left\n"[..]));
+        let none = all_within(
+            OsStr::new("/no/such/program"),
+            &calls[..1],
+            OsStr::new("0"),
+            1,
+        );
+        assert!(none[0].is_err());
     }
 
     #[test]

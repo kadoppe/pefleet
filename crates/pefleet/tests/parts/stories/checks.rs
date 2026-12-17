@@ -320,3 +320,52 @@ fn done_during_a_check_warns_about_a_busy_worker() {
         assert!(s.log().contains(warning), "{}", s.log());
     });
 }
+
+// --- What the answer of a check stands for -----------------------------------------
+
+/// The answer is about the commit that was checked.
+#[test]
+fn a_check_runs_again_if_the_work_changes_and_parks_the_third_time() {
+    story(|s| {
+        s.repository();
+        let commits =
+            r#"echo run >> "$PEFLEET_GOAL_STATE/runs"; git commit -q --allow-empty -m more"#;
+        s.extension("commits", commits);
+        s.add("a", &checked(&json!(["commits"])), "--cwd repo");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!(s.goal("a")["check_moves"], 1);
+        assert!(
+            s.log().contains("has changed while it was checked"),
+            "{}",
+            s.log()
+        );
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        s.run("tick");
+        assert!(s.reason("a").contains("changed 3 times"), "{}", s.log());
+        let runs = read(&s.home().join("goals/a/runs"));
+        assert_eq!(runs.lines().count(), 3);
+        let why = s.refused("accept a");
+        assert!(why.contains("has changed while it was checked"), "{why}");
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn what_a_check_leaves_uncommitted_is_logged() {
+    story(|s| {
+        s.repository();
+        s.extension("reports", "echo report > report.txt");
+        s.add("a", &checked(&json!(["reports"])), "--cwd repo");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        assert!(
+            s.log().contains("WARN a: after the check reports"),
+            "{}",
+            s.log()
+        );
+    });
+}

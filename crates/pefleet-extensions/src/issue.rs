@@ -24,7 +24,12 @@ const PROBLEM: &str = "The problem: what is in the way today, with what was seen
 
 pub fn form(world: &World) -> Result<Answer, End> {
     let question = world.input()?;
-    if world.argument().is_none_or(|argument| argument != "look") {
+    if world
+        .args()
+        .into_iter()
+        .next()
+        .is_none_or(|argument| argument != "look")
+    {
         let usage = r#"usage: form look, with {"issue": {"text": "..."}} on standard input"#;
         return Err(End::Broken(usage.into()));
     }

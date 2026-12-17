@@ -85,9 +85,9 @@ impl World {
         Ok(set(name).ok_or_else(|| is_missing(name))?.into())
     }
 
-    /// The argument behind the name of the extension, which says what it is asked, if it is asked something
-    pub fn argument(&self) -> Option<OsString> {
-        std::env::args_os().nth(2)
+    /// The arguments after the name of the extension
+    pub fn args(&self) -> Vec<OsString> {
+        std::env::args_os().skip(2).collect()
     }
 
     /// All that somebody gives the extension to read

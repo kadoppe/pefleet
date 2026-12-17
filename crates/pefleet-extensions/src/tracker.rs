@@ -198,7 +198,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
     let usage = || {
         End::Broken("usage: github find|look, with the question as JSON on standard input".into())
     };
-    let argument = world.argument().ok_or_else(usage)?;
+    let argument = world.args().into_iter().next().ok_or_else(usage)?;
     let written = match argument.to_str() {
         Some("find") => {
             let mut issues = tracker.find(&question)?;
@@ -548,7 +548,7 @@ fn read<T: DeserializeOwned>(value: Value) -> Result<T, End> {
 }
 
 fn later(why: &str) -> End {
-    End::LaterAside(format!("cannot ask GitHub: {why}"))
+    End::Unanswered(format!("cannot ask GitHub: {why}\n"))
 }
 
 fn unexpected() -> End {
@@ -558,7 +558,7 @@ fn unexpected() -> End {
 /// The standard output of a tracker is its answer, so a reason to ask later goes to the standard error.
 fn aside(end: End) -> End {
     match end {
-        End::Later(why) => End::LaterAside(why),
+        End::Later(why) => End::Unanswered(format!("{why}\n")),
         other => other,
     }
 }

@@ -122,6 +122,31 @@ pub fn output(
     output.map_err(|error| no_answer(&format!("gh cannot be started: {error}")))
 }
 
+/// What gh has printed for a call that ran beside others
+pub struct Printed {
+    pub out: Vec<u8>,
+    /// Why there is no answer, if what it has printed is none
+    pub reason: String,
+}
+
+/// Calls that run at the same time. What each has printed decides, and not its exit code: gh also fails if only a part of an
+/// answer is missing. One that has not ended after about 14 seconds is ended, so that a host that does not answer cannot
+/// take the others with it. Followers have 20.
+pub fn all_at_once(world: &World, calls: &[Vec<String>]) -> Vec<Printed> {
+    let said = run::all_within(&world.gh(), calls, OsStr::new("0.1"), 140);
+    let printed = |said: std::io::Result<run::Output>| match said {
+        Ok(said) => Printed {
+            reason: reason(&said.err).into(),
+            out: said.out,
+        },
+        Err(error) => Printed {
+            out: vec![],
+            reason: format!("gh cannot be started: {error}"),
+        },
+    };
+    said.into_iter().map(printed).collect()
+}
+
 /// Exactly one document, which is an object of this type
 pub fn one<T: DeserializeOwned>(out: &[u8], about: &str) -> Result<T, End> {
     let read = serde_json::from_slice::<Object<T>>(out);
