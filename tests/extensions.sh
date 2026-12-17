@@ -1035,6 +1035,7 @@ test_land_does_not_ask_once_the_rejected_work_has_landed_in_a_new_form() {
 # --- Comments on pull requests ---------------------------------------------------
 # The goal a with the pull request 12, on which nobody has written yet. ada is who asks, alice and bob are listed, eve is not
 commented() { goal_with_work; pull pefleet/a 12; change_pull 12 '.talk = {threads: [], reviews: [], comments: []}'; write_prs; HEAD=$(tip pefleet/a); }
+user() { echo "{\"__typename\":\"User\",\"login\":\"$2\",\"id\":\"U_$1\",\"databaseId\":$1}"; }
 who() { case "$1" in ada) user 1 ada ;; alice) user 1001 alice ;; bob) user 1002 bob ;; *) user 9 "$1" ;; esac; }
 # A comment from long ago. $1: its ID, $2: who, $3: what, $4: a filter for jq that changes it
 says_on() {
