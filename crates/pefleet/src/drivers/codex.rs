@@ -193,7 +193,7 @@ impl Harness for Codex {
                 .as_str()
                 .is_some_and(|id| finished.contains(id))
         });
-        let names: BTreeSet<&str> = open.map(|call| tool_of(call)).collect();
+        let names: BTreeSet<&str> = open.map(tool_of).collect();
         names.into_iter().map(String::from).collect()
     }
 

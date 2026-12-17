@@ -154,6 +154,8 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
    If a goal is about an issue, and `pefleet help` knows `--from`, use `pefleet add ID --from URL` with the rest. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs `PEFLEET_TRACKER`: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `pefleet add --again`, and the label that accepts an issue, only if the person says so. `pefleet issues` shows what is accepted or taken.
 
+   If the person wants another agent for a goal, such as Codex CLI, and `pefleet help` lists `--agent-kind`, add `--agent-kind codex`, with its own arguments in `--agent-args`. Only Herdr and Rex can run it. If `add` refuses it, tell the person why, and do not add it with the default agent instead. "Agents" in TERMINALS.md says what works with each, and what a worker of Codex needs to commit and to write its card.
+
    `add` can also say that the issue lacks something. Then the goal is in the queue. If the brief does not say it either, find it out as above, and give the goal a better brief before it starts. `change` does that, if `pefleet help` says so. If a check of the project refuses the issue, tell the person what it says, and do not switch the check off.
 
 4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown. If `pefleet help` lists `preview`, `pefleet preview ID` shows the request with which its step begins, with the rules and the text of the step around your brief. Use it if you wonder whether these contradict the brief.

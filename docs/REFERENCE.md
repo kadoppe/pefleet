@@ -72,7 +72,8 @@ Options of `add`:
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
 | `--base REF` | Starting point of the branch |
 | `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it. Two unfinished goals cannot use the same branch, and the worktree of a finished goal has to be removed with `clean` first |
-| `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
+| `--agent-kind KIND` | The agent of this goal, such as `codex`. Defaults to `PEFLEET_AGENT_KIND`. `add` refuses one that the terminal cannot run. See [Agents](TERMINALS.md#agents) |
+| `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` if the goal has the agent of that setting |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
@@ -145,6 +146,7 @@ To change what a goal waits for, its prompt, its theme, its steps or its place, 
 | `resources` | Array of resource names |
 | `base` | Ref the branch starts from |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
+| `agent_kind` | The agent of this goal. Defaults to `PEFLEET_AGENT_KIND` and is fixed at launch |
 | `agent_args` | Extra arguments for the agent of this goal, separated by spaces |
 | `theme` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal. Absent if it has none |
 | `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |
@@ -249,7 +251,7 @@ pefleet init && pefleet inbox    # SANDBOX /tmp/try: queues outside of it are no
 | What your queues share: the [list of queues](REPORTS.md#several-queues) and the [cards](OPERATING.md#writing-a-card) | `state` |
 | Notifications | lines in `notifications.log`. Only a program in `PEFLEET_NOTIFY` whose path is in the sandbox is called instead |
 | Temporary files of pefleet | `tmp` |
-| Transcripts of the agent | `projects`. `PEFLEET_TRANSCRIPT_ROOT` can name another place, also one outside |
+| Transcripts of the agent | `projects`, and for Codex CLI `codex/sessions`. `PEFLEET_TRANSCRIPT_ROOT` and `PEFLEET_CODEX_HOME` can name other places, also ones outside |
 
 - **What leads out is refused,** and the message says what it is: one of the paths in the settings, or a goal in a repository outside. So clone a repository into the sandbox to try goals with it. A queue with a goal from outside is not used at all, because cleaning up would delete a branch there. A `pefleet.conf` from outside never runs.
 - **Name the terminal for the workers** with `PEFLEET_BACKEND`. Without it, `start`, `run`, `tick` and `adopt` are refused, because the terminal is the real one, also in a sandbox.
@@ -299,8 +301,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. `github/ask-again` [leaves these people out](EXTENSIONS.md#asking-for-another-review) while their comments are open. A project cannot set them |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
-| `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
-| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker), and [settings without suggestions](TERMINALS.md#terminals-and-agents) unless yours have `--settings` |
+| `PEFLEET_AGENT_KIND` | `claude` | The agent of a goal without its own. See [Agents](TERMINALS.md#agents) |
+| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent of `PEFLEET_AGENT_KIND`, separated by spaces. A goal with another agent does not get them. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker), and [settings without suggestions](TERMINALS.md#terminals-and-agents) unless yours have `--settings` |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
@@ -335,6 +337,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](REPORTS.md#tokens) from it |
 | `PEFLEET_TRANSCRIPT_ROOT` | `~/.claude/projects` | Where Claude Code keeps its transcripts. With `CLAUDE_CONFIG_DIR` set, `projects` in that directory |
+| `PEFLEET_CODEX_HOME` | `~/.codex` | Where Codex CLI keeps its records, in `sessions`. With `CODEX_HOME` set, that directory |
 | `PEFLEET_TRANSCRIPT_TAIL` | `200` | Lines to read from the end of a transcript |
 
 For settings that are on or off, `1` means on and `0` means off.

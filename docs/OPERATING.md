@@ -247,7 +247,7 @@ Two minutes after the end that Claude Code has named, pefleet tells the waiting 
 - **If the limit ends earlier,** for example because you have bought more usage or the limit was reset, use `pefleet continue ID` on one of the waiting goals. If its worker gets an answer, all others go on by themselves. If not, it waits again. A goal on an [errand](EXTENSIONS.md#watching-goals-that-wait) takes no text with it.
 - **What says so:** `list` shows `usage-limit` under WAITING-ON, and under NOTE how long the limit lasts. `top` and [`state`](REPORTS.md#the-whole-queue-for-other-programs) have the same, and `wait` reports it once as a `warning`.
 - **If Claude Code does not say when the limit ends,** pefleet tries again after 2, 4, 8 and 16 minutes and then every 30. You are notified once the second try has failed, or after half an hour, and then once a day while it lasts. An end that has passed already or is more than 35 days away counts as none.
-- **Which goals wait:** those whose agent is started with the same arguments, that is the same `PEFLEET_AGENT_KIND`, `PEFLEET_AGENT_ARGS` and `--agent-args`. Some limits are only for one model, so goals with another one go on. If the limit is for all models, they meet it themselves and wait too.
+- **Which goals wait:** those whose agent is started with the same arguments, that is the same agent, from `PEFLEET_AGENT_KIND` or `--agent-kind`, and the same `PEFLEET_AGENT_ARGS` and `--agent-args`. Some limits are only for one model, so goals with another one go on. If the limit is for all models, they meet it themselves and wait too.
 - A waiting goal keeps its slot. If you add goals for another model while all slots are taken by waiting ones, raise `PEFLEET_MAX_PARALLEL`.
 - If the terminal does not answer when the time has come, the timeout of the goal begins anew, and it is parked after that as usual.
 - If the worker of a waiting goal ends, the goal is parked as usual. If no goal is left that has met the limit, the next one starts and finds out whether it still holds.
@@ -422,6 +422,14 @@ pefleet starts Claude Code with two permissions, so that no goal stops at a dial
 - **The same workers lack it as for the card:** one that you have taken over with `adopt`, one that was started before the update to this version, and another agent than Claude Code. Allow them the file, or answer the dialog once. If the goal is parked already, use `pefleet continue` after that.
 - **Some paths cannot be in such a rule** without meaning other files too. pefleet then leaves the permission out, and the worker may ask. That is so if the path of `$PEFLEET_HOME` has one of `*`, `?`, `[`, `]`, `{`, `}`, `!` and `\`, or a blank or a comma anywhere after a closing parenthesis. In Orca, a single quote does it too.
 - If `$PEFLEET_HOME` is behind a link, the file is allowed under both names. If only `goals` or the directory of a goal is a link, the worker asks.
+
+**A worker of Codex CLI gets no permission from pefleet.** Codex takes none on its command line. Its rules are in files, and they match no command with a variable in front of it or a heredoc, which the command of the card has. And its sandbox, `workspace-write` by default, keeps more out than Claude Code does: in a worktree, it protects `.git` and the directory that git keeps for the worktree, so a commit fails. The notes, the cards and the network are outside of it too. So a worker of Codex asks for each of these, and its goal is [parked at the dialog](#a-worker-at-a-dialog) if nobody answers. Choose one of these:
+
+- **`--approve-for-me`** in `PEFLEET_AGENT_ARGS`, if Codex is the agent of your settings, or in `--agent-args` of the goal. Codex then lets a model of its own decide what its sandbox does not let through. This is what `tests/real-run.sh --agent-kind codex` does. Or set `approvals_reviewer = "auto_review"` in the configuration of Codex.
+- **Rules of your own** in `~/.codex/rules/`, for example for `git commit`, and answer the rest yourself.
+- `--dangerously-bypass-approvals-and-sandbox` turns the sandbox off. Use it only on a machine on which the worker can do no harm.
+
+Start `codex` once in your repository before the first goal, and say that you trust it. Codex asks that for the main checkout, so it covers the worktrees too.
 
 #### Asking the worker for a card
 

@@ -223,7 +223,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
 | `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
 | `--asked WATCHER=KEY` | An [errand](EXTENSIONS.md#watching-goals-that-wait) that the worker has had before. It is not sent again. Repeatable |
-| `--resources`, `--timeout-min`, `--cwd`, `--agent-args`, `--backend` | As for `add` |
+| `--resources`, `--timeout-min`, `--cwd`, `--agent-kind`, `--agent-args`, `--backend` | As for `add` |
 | `--copy`, `--setup` | As for `add`, but only for a worktree that pefleet creates. Setup does not run in one that was taken over |
 
 Before you use it:

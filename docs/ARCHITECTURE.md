@@ -197,7 +197,7 @@ one write, and that a module has one subject.
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
 | A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/parts/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the documentation. In `crates/pefleet/tests/parts/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
-| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card` and the file with notes](OPERATING.md#what-pefleet-allows-a-worker). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
+| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` or `--agent-kind` starts another one in Herdr and Rex, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card` and the file with notes](OPERATING.md#what-pefleet-allows-a-worker). To read its records, implement `Harness` in a file in `drivers/`, as `drivers/codex.rs` does, and let `Settings::harness_of` choose it by the name of its program. Add a row to the table of agents in TERMINALS.md |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in `crates/pefleet`. People write theirs in any language. One that is to come with pefleet is [in Rust](#the-extensions-in-rust), in `crates/pefleet-extensions`, with a small file in `extensions/`. The older scripts there move one after the other. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and nothing in `crates/pefleet` names it |
 | What an issue has to say before a goal is made from it | An extension: a [check of issues](ISSUES.md#a-check-of-your-own). It knows the headings, and nothing in `crates/pefleet` does |
@@ -215,8 +215,8 @@ one write, and that a module has one subject.
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr, Rex, tmux and Orca behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
-agent are read.
+has Herdr, Rex, tmux and Orca behind it, and `Harness` Claude Code and Codex CLI. What only Claude Code has, such as the
+sessions of a person for `orchestrate`, is no part of `Harness`.
 
 ## What does not follow the rule today
 
@@ -230,7 +230,7 @@ Do not take these as examples.
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
 - `adopt.rs` asks the terminal and git while it holds the lock, each with a time limit.
-- `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
+- `Settings::worktrees` and `Settings::for_person` return the drivers themselves and not the traits, and
   `launch.rs` names the workspace without a worktree.
 - Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.

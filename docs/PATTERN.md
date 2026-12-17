@@ -866,6 +866,31 @@ The tests about the terminal run against stubs of all four, and all others can. 
 worker does, not how the terminal reports it, so the same one fits each. Only where the backends differ on
 purpose, as with retries at startup, do the expectations differ.
 
+## Keeping the agent replaceable
+
+What differs between agents is behind one trait, `Harness`, as what differs between terminals is behind
+`Terminal`. Claude Code and Codex CLI are its two cases, and a third, small one stands for an agent about
+which nothing is known. Each says how the agent is started, with which arguments and permissions, whether
+it is there and logged in, where the record of the session with a token is, and what that record says:
+the last time, open calls, a usage limit, the tokens. The settings pick the case by the name of the
+program, in the goal's `agent_kind` or in `PEFLEET_AGENT_KIND`, and nothing else knows agents by name.
+
+Some things only one agent has, and they stay out of the trait until a second one has them too:
+
+- **Reporting the state.** tmux and Orca learn what an agent does from the hooks and the list of sessions
+  of Claude Code. Codex has hooks, but lists its sessions with their state only in an experimental
+  protocol. So the start says whether the agent can report, and these two terminals refuse one that
+  cannot, at `add`. pefleet never guesses the state of an agent from its screen.
+- **The session of a person.** `orchestrate`, `wait` and the skills are about Claude Code, and so are
+  the parts of it that list and resume sessions.
+- **Permissions.** Claude Code takes them on its command line. Codex takes none there, and its rules
+  match no command with a variable in front of it, which the card has. Its workers get none, and the
+  person chooses how its sandbox lets the commits and the card through.
+
+The kind is written to the goal at launch, like the terminal. So a usage limit is shared only by goals
+with the same agent and the same arguments, and another setting later does not change the agent of a
+worker that exists.
+
 ## Detecting stalls
 
 The timeout is the last safety net and takes tens of minutes to fire. Noticing earlier that nothing
@@ -881,6 +906,10 @@ it and measures the time since the last record. It uses the timestamps inside th
 modification time of the file. Below, the time since the last record is called **silence**.
 
 ### Finding the transcript
+
+Codex CLI appends to one file per session too, in a directory for the day on which the session began,
+and the first line names the working directory. It compresses files older than seven days, so pefleet
+reads those of the last eight days and treats an older worker as one without a transcript.
 
 Claude Code appends the records of each session to a JSONL file, in a directory that depends on the
 working directory. The directory's name is the path of the working directory with everything but
@@ -1087,8 +1116,8 @@ slow. If it was not a stall after all, the nudge should not interrupt the work.
 
 ### Without a transcript
 
-Sometimes there is no transcript: the prompt is not recorded yet, the agent is not Claude Code, or
-the location has changed. Silence cannot be measured then.
+Sometimes there is no transcript: the prompt is not recorded yet, the agent is neither Claude Code nor
+Codex CLI, or the location or the form has changed. Silence cannot be measured then.
 
 The minimal implementation falls back to a simpler check. It notes when it first saw the worker idle
 without a declaration, and nudges it once that has lasted longer than the same limit. This cannot

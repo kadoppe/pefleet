@@ -210,13 +210,8 @@ fn review_ran_reads_the_transcript_of_codex() {
     goal.set.push(("PEFLEET_REVIEW_AGENT", "reviewer".into()));
     one(&goal);
     goal.set.push(("PEFLEET_REVIEW_AGENT", "other".into()));
-    assert_eq!(
-        goal.run(RAN)
-            .answers(10, "")
-            .out
-            .contains("Start other with spawn_agent"),
-        true
-    );
+    let said = goal.run(RAN).answers(10, "").out;
+    assert!(said.contains("Start other with spawn_agent"), "{said}");
 }
 
 #[track_caller]
