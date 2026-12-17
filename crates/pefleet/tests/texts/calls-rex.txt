@@ -1,7 +1,7 @@
 $ pefleet init
 Created DIR/home/queue.json
 To see whether anything is missing for the first goal: PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet doctor
-$ pefleet add a Do it
+$ pefleet add a Do it --agent-args --verbose
 Added a
 $ pefleet tick
 ! TIME INFO a: created the worktree DIR/repo.worktrees/a (branch pefleet/a, from HEAD)
@@ -11,7 +11,7 @@ $ pefleet tick
 
 === rex-calls.log
 --autostart=false ls --json
-new pefleet:a --cwd DIR/repo.worktrees/a --keep-open --json -- claude --model opus --allowedTools=Bash(PEFLEET_SANDBOX=DIR pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR /PATH/OF/pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home /PATH/OF/pefleet card:*) --allowedTools=Edit(/DIR/home/goals/a/notes.md) --settings={"env":{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"}}
+new pefleet:a --cwd DIR/repo.worktrees/a --keep-open --json -- claude --model opus --verbose --allowedTools=Bash(PEFLEET_SANDBOX=DIR pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR /PATH/OF/pefleet card:*) --allowedTools=Bash(PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home /PATH/OF/pefleet card:*) --allowedTools=Edit(/DIR/home/goals/a/notes.md) --settings={"env":{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"}}
 block call -s block:1 -b block:1 program_status
 block call -s block:1 -b block:1 program_status
 send -s block:1 -b block:1

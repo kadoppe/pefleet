@@ -129,7 +129,7 @@ A sandbox does not replace the terminal. To start workers, name a stand-in from 
   - A driver or a stand-in for a terminal: also run `tests/run.sh --all-on` with the name of that terminal, before the review. Without the option, the general tests run only on the stand-in for Herdr.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
-  - An extension in Rust: `crates/pefleet-extensions/tests/outside/`, which starts the small file as pefleet does, with the same stand-ins. A decision that needs no process is tested next to the code.
+  - An extension in Rust: `crates/pefleet-extensions/tests/outside/`, which starts the small file as pefleet does, with the same stand-ins. If it has an example in `examples/extensions/`, that one is run too and has to give the same answer. Older tests of `gate/*` are in `crates/pefleet/tests/outside/extensions.rs`. A decision that needs no process is tested next to the code.
   - What pefleet does with a goal from round to round, if neither the terminal nor what a command prints is the subject: `crates/pefleet/tests/parts/stories.rs`. It looks like a test from outside and costs a quarter of the CPU time, because nothing starts pefleet or a stand-in for a terminal. Its top says what does not work there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
@@ -249,7 +249,7 @@ The repository is public. Keep names of companies and private projects, internal
 - Shell scripts run with bash 3.2: no associative arrays, no `${var,,}`, no `mapfile`.
 - A path for `rm` that begins with a variable is written `"${VAR:?}"/...`, so that an empty variable cannot remove the wrong directory.
 
-**Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one should name the file, the exit code, and where the output is. The shipped ones are also examples, so write them so that others can learn from them. They are moving to Rust, [one after the other](docs/EXTENSIONS.md#shipped-extensions-in-rust).
+**Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one should name the file, the exit code, and where the output is. Those in `examples/extensions/` are there to learn from, so keep them short and clear. The shipped ones are moving to Rust, [one after the other](docs/EXTENSIONS.md#shipped-extensions-in-rust).
 
 ## Making a release
 
@@ -425,6 +425,8 @@ SECURITY.md                  how to report a vulnerability, and what counts as o
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
+examples/extensions/         some shipped extensions in shell, for people who write their own. The tests of the shipped ones in
+                             Rust run these too, and want the same answers
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 examples/crit-story.md       a rule that lets the worker write a story for crit, which extensions/review/crit shows

@@ -1,8 +1,10 @@
 //! The goal `a` as an extension finds it: its branch, its worktree, its state, and its pull requests on GitHub, which is
 //! `tests/fake-gh`. `tests/extensions.sh` has the same for the extensions that are still scripts.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
@@ -74,18 +76,39 @@ pub fn command(program: impl AsRef<Path>) -> Command {
 /// What an extension has answered
 pub struct Said {
     pub code: Option<i32>,
+    /// The standard output as a text, and as it is
     pub out: String,
+    pub raw: Vec<u8>,
     pub err: String,
 }
 
 impl Said {
     pub fn of(command: &mut Command) -> Self {
-        let output = command.output().unwrap();
+        Said::with_input(command, b"")
+    }
+
+    pub fn with_input(command: &mut Command, input: &[u8]) -> Self {
+        // `Stdio::null()` of `command` stays, unless there is something to read.
+        if !input.is_empty() {
+            command.stdin(Stdio::piped());
+        }
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(input).unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
         Said {
             code: output.status.code(),
-            out: String::from_utf8(output.stdout).unwrap(),
-            err: String::from_utf8(output.stderr).unwrap(),
+            out: String::from_utf8_lossy(&output.stdout).into(),
+            raw: output.stdout,
+            err: String::from_utf8_lossy(&output.stderr).into(),
         }
+    }
+
+    /// Has it answered, or is it broken?
+    fn is_answer(&self) -> bool {
+        matches!(self.code, Some(0 | 10 | 20 | 30))
     }
 
     /// It has ended with this code and says this: to the standard error if it is broken, and otherwise only to the
@@ -193,6 +216,40 @@ impl Goal {
         self.git_in(worktree, &["commit", "-q", "-m", file]);
     }
 
+    /// Commit a file of one line in the worktree of the goal, under a name that need not be UTF-8. macOS has no such files,
+    /// so it is only in git.
+    #[track_caller]
+    pub fn commit_bytes(&self, name: &[u8]) {
+        let line = self.dir.join("line");
+        fs::write(&line, "one\n").unwrap();
+        let blob = self.git_in("a", &["hash-object", "-w", line.to_str().unwrap()]);
+        let mut entry = format!("100644,{blob},").into_bytes();
+        entry.extend(name);
+        let mut git = command("git");
+        git.args(["update-index", "--add", "--cacheinfo"])
+            .arg(OsStr::from_bytes(&entry))
+            .current_dir(self.worktree());
+        let said = Said::of(&mut git);
+        assert_eq!(said.code, Some(0), "{}", said.err);
+        self.git_in("a", &["commit", "-q", "-m", "a name"]);
+    }
+
+    /// Undo all that the goal has committed.
+    #[track_caller]
+    pub fn anew(&self) {
+        self.git_in("a", &["reset", "-q", "--hard", "main"]);
+    }
+
+    /// The main checkout, with `main`
+    pub fn repo(&self) -> PathBuf {
+        self.dir.join("repo")
+    }
+
+    /// The worktree of the goal
+    pub fn worktree(&self) -> PathBuf {
+        self.dir.join("a")
+    }
+
     pub fn tip(&self, branch: &str) -> String {
         self.git(&["rev-parse", branch])
     }
@@ -276,10 +333,32 @@ impl Goal {
     // --- Extensions ---
 
     /// Run a shipped extension for the goal, with the variables that pefleet would give it.
+    #[track_caller]
     pub fn run(&self, extension: &str) -> Said {
-        let mut command = command(root().join("extensions").join(extension));
+        self.run_with(extension, b"")
+    }
+
+    /// The same, with something to read. If there is an example in shell that does the same, it has to give the same answer.
+    #[track_caller]
+    pub fn run_with(&self, extension: &str, input: &[u8]) -> Said {
+        let run = |dir: &str| Said::with_input(&mut self.command(dir, extension), input);
+        let said = run("extensions");
+        let example = "examples/extensions";
+        if root().join(example).join(extension).exists() {
+            let other = run(example);
+            if said.is_answer() || other.is_answer() {
+                let of = |said: &Said| (said.code, OsString::from_vec(said.raw.clone()));
+                let why = format!("{extension} and its example ({}{})", said.err, other.err);
+                assert_eq!(of(&said), of(&other), "{why}");
+            }
+        }
+        said
+    }
+
+    fn command(&self, dir: &str, extension: &str) -> Command {
+        let mut command = command(root().join(dir).join(extension));
         command
-            .current_dir(self.dir.join("a"))
+            .current_dir(self.worktree())
             .env("STUB", self.dir.join("stub"))
             .env("PEFLEET_GH", root().join("tests/fake-gh"))
             .env("PEFLEET_GITHUB_RETRY_SECS", "0")
@@ -289,12 +368,15 @@ impl Goal {
             .env("PEFLEET_GOAL_STATUS", "gate")
             .env("PEFLEET_GOAL_STATE", self.dir.join("state"))
             .env("PEFLEET_GOAL_BRANCH", "pefleet/a")
+            .env("PEFLEET_GOAL_WORKTREE", self.worktree())
             .env("PEFLEET_GOAL_BASE", &self.base)
+            .env("PEFLEET_GOAL_TARGET", "main")
             .env("PEFLEET_GOAL_TRANSCRIPT", "")
+            .env("PEFLEET_STEP_COMMIT", self.tip("pefleet/a"))
             .env("PEFLEET_STEP_STARTED_AT", "0")
             .env("PEFLEET_ERRAND_KEY", "")
             .envs(self.set.iter().cloned());
-        Said::of(&mut command)
+        command
     }
 
     /// Run the extension with answers of gh that make no sense, and without any answer. These `answers` are added to

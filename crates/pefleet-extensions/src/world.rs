@@ -1,11 +1,12 @@
 //! What pefleet tells an extension, which is its environment. Nothing else in this crate reads that.
 
 use std::ffi::OsString;
+use std::io::{self, Read};
 use std::path::PathBuf;
 
 use crate::answer::End;
 
-/// A setting that a person can change, with its default
+/// A setting that a person can change, with its default, which is empty if there is none
 pub type Setting = (&'static str, &'static str);
 
 /// What one extension may ask for. Its file in `extensions/` says the same to pefleet and to people.
@@ -24,6 +25,50 @@ impl World {
     /// The branch of the goal
     pub fn branch(&self) -> Result<String, End> {
         Ok(known("PEFLEET_GOAL_BRANCH")?.to_string_lossy().into())
+    }
+
+    /// The branch of the goal, if it has one of its own
+    pub fn own_branch(&self) -> Option<OsString> {
+        set("PEFLEET_GOAL_BRANCH")
+    }
+
+    /// The worktree of the goal, if it has one
+    pub fn worktree(&self) -> Option<OsString> {
+        set("PEFLEET_GOAL_WORKTREE")
+    }
+
+    /// The branch that the work is meant for, if there is one
+    pub fn target(&self) -> Option<OsString> {
+        set("PEFLEET_GOAL_TARGET")
+    }
+
+    /// The commit at which the branch of the goal started, if it is known
+    pub fn start(&self) -> Option<OsString> {
+        set("PEFLEET_GOAL_BASE")
+    }
+
+    /// The commit with which the goal has reached its step, if it is known
+    pub fn step_commit(&self) -> Option<OsString> {
+        set("PEFLEET_STEP_COMMIT")
+    }
+
+    /// Where goals start, if the person has chosen that. This is a setting of pefleet, and none of an extension.
+    pub fn base(&self) -> Option<OsString> {
+        set("PEFLEET_BASE")
+    }
+
+    /// The directory with what comes with pefleet
+    pub fn shipped(&self) -> Result<PathBuf, End> {
+        let name = "PEFLEET_DIR";
+        Ok(set(name).ok_or_else(|| is_missing(name))?.into())
+    }
+
+    /// All that somebody gives the extension to read
+    pub fn input(&self) -> Result<Vec<u8>, End> {
+        let mut input = Vec::new();
+        let read = io::stdin().read_to_end(&mut input);
+        read.map_err(|error| End::Broken(format!("cannot read the input: {error}")))?;
+        Ok(input)
     }
 
     /// One of the settings of this extension. An empty one counts as not set.

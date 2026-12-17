@@ -521,3 +521,49 @@ fn a_worktree_is_made_from_what_the_queue_says() {
         assert!(why.contains("not ignored by git"), "{why}");
     });
 }
+
+#[test]
+fn a_goal_that_is_sent_back_goes_on_with_its_commits() {
+    story(|s| {
+        let repo = s.repo();
+        repository(&repo);
+        let steps = json!([{"name": "design", "prompt": "D"}, {"name": "look", "type": "gate"}]);
+        s.add("a", &steps, "--cwd repo");
+        s.run("tick");
+        let worktree = PathBuf::from(s.goal("a")["worktree"].as_str().unwrap());
+        let design = commit(&worktree, "design.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+
+        s.behave("a", "working");
+        s.run("reject a again");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!(run_git(&worktree, &["rev-parse", "HEAD"]), design);
+        assert!(worktree.join("design.txt").exists());
+    });
+}
+
+/// When such a step is complete is in `facts.rs`. This is about a new worker in the middle of it.
+#[test]
+fn a_new_worker_goes_on_on_another_branch_if_the_step_allows_any() {
+    story(|s| {
+        repository(&s.repo());
+        let steps = json!([{"name": "split", "prompt": "S", "any_branch": true}]);
+        s.behave("a", "working");
+        s.add("a", &steps, "--cwd repo");
+        s.run("tick");
+        let worktree = PathBuf::from(s.goal("a")["worktree"].as_str().unwrap());
+        run_git(&worktree, &["switch", "-q", "-c", "part-1"]);
+        fs::remove_file(s.stage.stub.join("agents/pf-a")).unwrap();
+        s.run("tick");
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!(s.prompts("a"), 2);
+        let branch = run_git(&worktree, &["branch", "--show-current"]);
+        assert_eq!(branch, "part-1");
+    });
+}

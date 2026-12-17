@@ -4,10 +4,16 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
 mod answer;
+mod changes;
+mod gate;
+mod git;
 mod github;
+mod grep;
 mod json;
 mod run;
 mod state;
+mod suite;
+mod trunk;
 mod world;
 
 use std::io::{self, Write};
@@ -26,25 +32,65 @@ struct Extension {
     run: fn(&World) -> Result<Answer, End>,
 }
 
-const EXTENSIONS: &[Extension] = &[Extension {
-    name: "github/conflicts",
-    needs: &["gh"],
-    settings: conflicts::SETTINGS,
-    run: conflicts::run,
-}];
+/// In the order of their names
+const EXTENSIONS: &[Extension] = &[
+    Extension {
+        name: "changes/list",
+        needs: &[],
+        settings: &[],
+        run: changes::list,
+    },
+    Extension {
+        name: "changes/protected",
+        needs: &[],
+        settings: &[changes::PROTECTED],
+        run: changes::protected,
+    },
+    Extension {
+        name: "gate/docs",
+        needs: &[],
+        settings: gate::SETTINGS_OF_DOCS,
+        run: gate::docs,
+    },
+    Extension {
+        name: "gate/small",
+        needs: &[],
+        settings: gate::SETTINGS_OF_SMALL,
+        run: gate::small,
+    },
+    Extension {
+        name: "github/conflicts",
+        needs: &["gh"],
+        settings: conflicts::SETTINGS,
+        run: conflicts::run,
+    },
+    Extension {
+        name: "suite/ran",
+        needs: &[],
+        settings: &[],
+        run: suite::ran,
+    },
+    Extension {
+        name: "trunk/merged",
+        needs: &[],
+        settings: &[],
+        run: trunk::merged,
+    },
+];
 
 fn main() -> ExitCode {
     let name = std::env::args_os().nth(1).unwrap_or_default();
     let name = name.to_string_lossy();
     if name == "--version" {
         let version = env!("CARGO_PKG_VERSION");
-        return say(0, &format!("pefleet-extensions {version}"));
+        return say(0, format!("pefleet-extensions {version}").as_bytes());
     }
     match ask(&name) {
         Ok(Answer::Fine) => ExitCode::SUCCESS,
-        Ok(Answer::Fix(text)) => say(10, &text),
+        Ok(Answer::Says(text)) => say(0, &text),
+        Ok(Answer::Fix(text)) => say(10, text.as_bytes()),
         Err(End::Person(text)) => say(20, &text),
-        Err(End::Later(text)) => say(30, &text),
+        Err(End::Later(text)) => say(30, text.as_bytes()),
         Err(End::Broken(why)) => {
             // If nobody can hear it, the exit code still says it.
             let _ = writeln!(io::stderr(), "{why}");
@@ -65,8 +111,8 @@ fn ask(name: &str) -> Result<Answer, End> {
 }
 
 /// Print the message and end with this code. A message that does not arrive is no answer.
-fn say(code: u8, text: &str) -> ExitCode {
-    match io::stdout().write_all(format!("{text}\n").as_bytes()) {
+fn say(code: u8, text: &[u8]) -> ExitCode {
+    match io::stdout().write_all(&[text, b"\n"].concat()) {
         Ok(()) => code.into(),
         Err(_) => ExitCode::FAILURE,
     }
@@ -109,11 +155,11 @@ mod tests {
                 found.collect()
             };
             assert_eq!(lines[0], "#!/bin/sh", "{name}");
-            assert_eq!(
-                after("# pefleet-needs: "),
-                [extension.needs.join(" ")],
-                "{name}"
-            );
+            let needs = match extension.needs {
+                [] => vec![],
+                needs => vec![needs.join(" ")],
+            };
+            assert_eq!(after("# pefleet-needs: "), needs, "{name}");
             // None of those that are here changes anything.
             assert!(!text.contains("pefleet-changes:"), "{name}");
             let settings = after("#   PEFLEET_").into_iter();
@@ -122,6 +168,9 @@ mod tests {
             let expected = extension.settings.iter().map(|(name, _)| *name);
             assert_eq!(settings, expected.collect::<Vec<_>>(), "{name}");
             for (setting, default) in extension.settings {
+                if default.is_empty() {
+                    continue;
+                }
                 let said = format!("(default: {default})");
                 assert!(text.contains(&said), "{name}: {setting} {said}");
             }

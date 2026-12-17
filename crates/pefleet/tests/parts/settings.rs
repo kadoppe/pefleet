@@ -122,9 +122,11 @@ fn settings_reach_the_part_that_uses_them() {
         ("PEFLEET_STALL_SECS", "11"),
         ("PEFLEET_STALL_COMMAND_SECS", "12"),
         ("PEFLEET_COMMAND_WAIT", "0"),
+        ("PEFLEET_IDLE_GRACE_SECS", "14"),
         ("PEFLEET_TIMEOUT_MIN", "13"),
         ("PEFLEET_BRANCH_PREFIX", "mine/"),
         ("PEFLEET_TRANSCRIPT", "0"),
+        ("PEFLEET_TRANSCRIPT_TAIL", "15"),
         ("PEFLEET_MERGE_AFTER", "0"),
         ("PEFLEET_WORKTREE_COPY", ".env:cache"),
         ("PEFLEET_WORKTREE_ROOT", "/trees"),
@@ -137,6 +139,7 @@ fn settings_reach_the_part_that_uses_them() {
         stall_secs: 11,
         stall_command_secs: 12,
         command_wait: false,
+        idle_grace_secs: 14,
         timeout_min: 13,
         branch_prefix: "mine/".into(),
         agent: settings.kernel.agent.clone(),
@@ -149,6 +152,7 @@ fn settings_reach_the_part_that_uses_them() {
     assert_eq!(worktrees.copy, ".env:cache");
     assert_eq!(worktrees.root, Some("/trees".into()));
     assert_eq!(settings.harness().projects, None);
+    assert_eq!(settings.harness().tail, 15);
 }
 
 /// Cleaning up deletes things, so only the exact word for "on" counts.
