@@ -873,6 +873,64 @@
     "do": []
   },
   {
+    "name": "only the check that could not answer is asked again, and not those before it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", "c/b", "c/c"]}],
+          "check_state": {"c/b": {"waits": 1}},
+          "check_run": {
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "later",
+      "message": "still running",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_state": {"c/b": {"waits": 2}},
+          "check_run": {
+            "phase": "later",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
     "name": "a check puts off its answer for too long",
     "now": 10000,
     "queue": {
