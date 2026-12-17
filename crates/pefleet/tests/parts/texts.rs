@@ -1246,7 +1246,19 @@ fn what_add_says_and_writes() {
         &["add", "g", "x", "--ahead-of", "nobody"],
         &["add", "g", "x", "--ahead-of", "b"],
     ];
-    let text = session(&stage, "herdr", commands);
+    let mut text = session(&stage, "herdr", commands);
+    file(
+        "home/policy.md",
+        "# Where we go\n\n- Only the new importer.\n",
+    );
+    text += &session(
+        &stage,
+        "herdr",
+        &[
+            &["add", "h", "x"],
+            &["add", "h", "x", "--fits", " for the importer\n"],
+        ],
+    );
     expect("add.txt", &(text + &left(&stage, "queue.json")));
 }
 

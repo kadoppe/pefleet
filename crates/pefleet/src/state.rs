@@ -395,6 +395,7 @@ fn about(
     json!({
         "goal": goal.id(),
         "from": get(goal.get("from"), "url"),
+        "fits": goal.get("fits"),
         "theme": goal.theme(),
         "focus_place": queue.place_in_focus(goal),
         "status": goal.get("status"),

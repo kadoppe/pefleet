@@ -24,17 +24,18 @@ use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, change, explained, failure, finish,
-    need_named_terminal, need_one_text, need_queue, no_queue, read_pipeline, read_steps, separated,
-    text_and_options, text_from, told, until_option, unused, with_terminals, with_text,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, change, explained, failure, finish, keep_fit,
+    need_fit, need_named_terminal, need_one_text, need_queue, no_queue, read_pipeline, read_steps,
+    separated, text_and_options, text_from, told, until_option, unused, with_terminals, with_text,
 };
 use crate::sandbox::Sandbox;
 use crate::screen;
 use crate::settings::Settings;
 use crate::{
     adopt, allow, answer, ask, author, card, cards, change, conf, daemon, doctor, facts, files,
-    focus, history, inbox, insights, issues, launch, list, opened, orchestrate, place, queue_check,
-    queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top, wait,
+    focus, history, inbox, insights, issues, launch, list, opened, orchestrate, place, policy,
+    queue_check, queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top,
+    wait,
 };
 
 /// The help
@@ -42,7 +43,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]] [--fits REASON]";
 const APPROVE_USAGE: &str =
     "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
@@ -530,6 +531,8 @@ struct NewGoal {
     /// The address of the issue that it is made from
     from: Option<String>,
     again: bool,
+    /// Why it fits the policy, as given
+    fits: Option<String>,
 }
 
 fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
@@ -549,7 +552,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
-    let (mut from, mut again) = (None, false);
+    let (mut from, mut again, mut fits) = (None, false, None);
     let mut options = Options::of(options, ADD_USAGE);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -595,6 +598,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
             }
             "--again" => {
                 again = options.flag(option)?;
+                continue;
+            }
+            "--fits" => {
+                fits = Some(options.value_of(option)?.to_string());
                 continue;
             }
             "--setup" => {
@@ -676,6 +683,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
         place,
         from,
         again,
+        fits,
     })
 }
 
@@ -686,8 +694,19 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         place,
         from,
         again,
+        fits,
     } = new_goal(&engine.settings, words)?;
     let id = text(get(&Value::Object(goal.clone()), "id"));
+    // Before the tracker is asked, because a goal that does not fit needs no issue
+    let fits = need_fit(
+        &engine.settings,
+        fits.as_deref(),
+        &format!("add {id} ..."),
+        "Not added.",
+    )?;
+    if let Some(fit) = &fits {
+        goal.insert("fits".into(), json!(fit.reason));
+    }
     let mut remark = None;
     // Before the lock, because the tracker and the check can take their time
     if let Some(url) = from {
@@ -720,6 +739,9 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     // The goal is in the queue now, whatever came after that. Programs read the other output.
     if let Some(remark) = remark {
         complain(&remark);
+    }
+    if let Some(fit) = fits {
+        keep_fit(&engine.settings, &id, &fit, "add");
     }
     finish(engine, followed).map(drop)
 }
@@ -781,6 +803,12 @@ fn check(engine: &Engine) -> Done {
             notes.display()
         ));
     }
+    if let Ok(Some(policy)) = policy::read(&engine.settings) {
+        say(&format!(
+            "Policy for new goals: {}. add and adopt need --fits",
+            policy.path.display()
+        ));
+    }
     for line in files::own_beside_project(&engine.settings) {
         say(&line);
     }
@@ -816,6 +844,7 @@ fn gates(engine: &Engine) -> Done {
         let line = json!({
             "goal": goal.id(),
             "from": get(goal.get("from"), "url"),
+            "fits": goal.get("fits"),
             "gate": name,
             "since": goal.get("gate_since"),
             "note": match goal.gate_note(&engine.settings.kernel) {

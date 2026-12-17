@@ -2213,6 +2213,27 @@ goal is added, and `add` says that nobody has looked.
 **Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
 answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
 
+### Why a new goal needs a reason
+
+A goal that goes against an earlier decision is easy to add: the agent that adds it has not read the notes of the person,
+or the person has forgotten the decision. A skill that tells the agent to read them first is skipped by whoever does not
+use it. So a person can write a policy for new goals, and `add` and `adopt` then refuse a goal without a reason why it
+fits, and print the policy.
+
+**This one refuses, unlike the check of issues,** because the person has asked for it by writing the file, and a refusal
+is what made it work: a hint is read past, as the skill was. pefleet does not judge the reason. Making whoever adds a goal
+read the policy and say a sentence about it was enough to catch goals that did not fit, while it was tried in a script
+around pefleet.
+
+**The file is the switch,** and there is no setting. It belongs to the person, like the notes for the agent: a project
+cannot bring one. The rule depends on nothing in the queue, so the commands decide it and the kernel only knows the key.
+It comes before the tracker, git and the terminal are asked, and before `adopt` renames an agent, so that a refusal costs
+nothing and has nothing to undo.
+
+**The reason outlasts the goal.** It is a key of the goal, and also a line of its own file, because the queue forgets a
+goal that is cleaned up, and the reasons are what one wants to read again when a direction has changed. It is not in
+`history.jsonl`, which holds no texts.
+
 ### Taking over work in progress
 
 Work that was started by hand, or with another orchestrator, can join the queue at a later step. The

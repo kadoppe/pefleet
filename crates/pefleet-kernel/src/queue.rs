@@ -393,6 +393,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         "from",
         Type::Keys(&[("item", Type::Text), ("url", Type::Text)]),
     ),
+    ("fits", Type::Text),
 ];
 
 /// A time limit, or another number of minutes
@@ -1039,5 +1040,18 @@ mod tests {
         for (key, _) in STEP_KEYS {
             assert!(crate::problems::KNOWN_KEYS.contains(key), "{key}");
         }
+    }
+
+    #[test]
+    fn a_reason_why_a_goal_fits_is_a_text() {
+        let goal = |fits: Value| match serde_json::json!({"id": "a", "fits": fits}) {
+            Value::Object(map) => Goal(map),
+            _ => unreachable!("an object"),
+        };
+        assert_eq!(goal("it fits".into()).check_types(), Ok(()));
+        assert_eq!(
+            goal(1.into()).check_types(),
+            Err("cannot read queue.json: a: fits: not a string".into())
+        );
     }
 }

@@ -16,15 +16,16 @@ use crate::engine::{Engine, Failure, now, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, failure, need_one_text, need_queue, read_pipeline,
-    read_steps, separated, text_and_options, text_from, told, until_option, unused, with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, failure, keep_fit, need_fit, need_one_text,
+    need_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
+    until_option, unused, with_terminals,
 };
 use crate::place::{is_same, logical};
 use crate::scratch;
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt>|--prompt-file FILE --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
+const USAGE: &str = "usage: adopt <id> <prompt>|--prompt-file FILE --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--fits REASON]";
 
 /// What the person has said
 #[derive(Default)]
@@ -49,6 +50,7 @@ struct Wish<'a> {
     setup: Option<&'a str>,
     backend: &'a str,
     ask_person: bool,
+    fits: Option<&'a str>,
 }
 
 fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
@@ -107,6 +109,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             "--copy" => wish.copy.push(value),
             "--setup" => wish.setup = Some(value),
             "--backend" => wish.backend = value,
+            "--fits" => wish.fits = Some(value),
             _ => return options.unknown(option),
         }
     }
@@ -597,6 +600,13 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let settings = &engine.settings;
     let wish = wish(settings, words)?;
+    // Before git and the terminal are asked, because a goal that does not fit needs neither
+    let fit = need_fit(
+        settings,
+        wish.fits,
+        &format!("adopt {} ...", wish.id),
+        "Not taken over.",
+    )?;
     let at = position(&wish)?;
     let asked = asked(&wish)?;
     // What git is asked about the repositories has a limit. One of them can be on a disk that does not answer.
@@ -606,7 +616,10 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     // What was made of a missing answer says nothing.
     need_answers(&git, &settings.goal_dir(wish.cwd)?)?;
     let found = found?;
-    let goal = new_goal(&wish, &found)?;
+    let mut goal = new_goal(&wish, &found)?;
+    if let Some(fit) = &fit {
+        goal.insert("fits".into(), json!(fit.reason));
+    }
     let name = agent_name(wish.id);
     let worktree = found.worktree.as_deref();
 
@@ -707,6 +720,9 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     drop(lock);
     drop(deaf);
 
+    if let Some(fit) = &fit {
+        keep_fit(settings, wish.id, fit, "adopt");
+    }
     let queue = engine.follow(settled).map_err(failure)?;
     let agent = taken.as_ref().map(|(_, taken)| &taken.agent);
     let agent = agent.zip(handover);

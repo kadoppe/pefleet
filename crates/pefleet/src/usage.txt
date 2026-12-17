@@ -21,6 +21,8 @@ Usage: pefleet <command> [arguments]
                                                  or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
                                                  Says what the issue lacks, see PEFLEET_ISSUE_CHECK
                              --again             another goal from an issue that was taken before
+                             --fits REASON       why the goal fits the policy for new goals. Needed if there is a
+                                                 policy.md in the directory that check prints
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -33,7 +35,7 @@ Usage: pefleet <command> [arguments]
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --prompt-file --resources --timeout-min --cwd --base --copy --setup
-                             --backend --agent-args --ask-person
+                             --backend --agent-args --ask-person --fits
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.

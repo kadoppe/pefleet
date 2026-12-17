@@ -40,6 +40,7 @@ mod options;
 mod orchestrate;
 mod own;
 mod place;
+mod policy;
 pub mod preview;
 mod project;
 mod queue_check;

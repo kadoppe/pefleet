@@ -58,6 +58,7 @@ const LAYERS: &[&[&str]] = &[
         "issue_check",
         "launch",
         "own",
+        "policy",
         "preview",
         "queue_check",
         "reviews",

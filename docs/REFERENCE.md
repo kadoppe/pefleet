@@ -79,6 +79,7 @@ Options of `add`:
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
 | `--theme NAME` | What the goal is about. Goals of a theme in focus go first. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
 | `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
+| `--fits REASON` | Why the goal fits the [policy for new goals](OPERATING.md#a-policy-for-new-goals). Needed if `$PEFLEET_HOME/policy.md` exists, and kept in any case. `adopt` has it too |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
@@ -173,6 +174,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
 | `from` | The [issue](ISSUES.md) that the goal was made from: its `item`, a name that never changes, and its `url` |
+| `fits` | Why the goal fits the [policy for new goals](OPERATING.md#a-policy-for-new-goals), as `add` or `adopt` got it with `--fits` |
 | `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked. `nothing_open` names the [gate for questions](GATES.md#gates-for-questions) that the goal goes past after the checks, unless its worker asks something meanwhile |
@@ -229,6 +231,7 @@ git config pefleet.home ../notes/pefleet
 - `pefleet stop` also works if the directory is part of the repository. It refuses only if git tracks `daemon.pid` or `daemon.lock`, which say what process to stop, or the directory itself as a link or a submodule. The daemon ends by itself then, at the latest in its next round.
 - git does not know where every file comes from. If a pull breaks off, or you use `git reset` to leave somebody's branch, files can stay behind that git does not track, and pefleet would use them. Look into `.pefleet` then. And do not start pefleet while a pull is running, because the first look at a command's start does not wait for git.
 - `orchestrator.md` in this directory has your [notes for the agent that looks after the queue](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue), if you have written any.
+- `policy.md` in this directory is your [policy for new goals](OPERATING.md#a-policy-for-new-goals), if you have written one. `fits.jsonl` has a line for each goal that was added or taken over with a reason why it fits: `at`, `goal`, `command` (`add` or `adopt`), whether a `policy` was in force, and the reason in `fits`. Nothing shortens it, and nothing reads it, so you can delete it at any time.
 - `proposals/` in this directory has what `github/comments` has [proposed and done](OPERATING.md#comments-on-your-pull-requests), in one file for each thread. Do not change these files while a card is open. What is over is removed after 90 days.
 - Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.

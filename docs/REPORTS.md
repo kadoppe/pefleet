@@ -438,6 +438,7 @@ A goal has these keys:
 |---|---|
 | `goal`, `status`, `step` | The ID, the [status](CONCEPTS.md#goal-status) and the name of the current step |
 | `from` | The address of the [issue](ISSUES.md) that it was made from, or `null` |
+| `fits` | Why the goal [fits the policy for new goals](OPERATING.md#a-policy-for-new-goals), as it was added or taken over with it, or `null` |
 | `theme`, `focus_place` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal, and the place of that in `focus`, from 1 on. Each is `null` if there is none |
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |

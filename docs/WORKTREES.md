@@ -224,6 +224,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
 | `--asked WATCHER=KEY` | An [errand](EXTENSIONS.md#watching-goals-that-wait) that the worker has had before. It is not sent again. Repeatable |
 | `--resources`, `--timeout-min`, `--cwd`, `--agent-args`, `--backend` | As for `add` |
+| `--fits REASON` | Why the work fits the [policy for new goals](OPERATING.md#a-policy-for-new-goals). Needed if there is one, before anything else is looked at |
 | `--copy`, `--setup` | As for `add`, but only for a worktree that pefleet creates. Setup does not run in one that was taken over |
 
 Before you use it:

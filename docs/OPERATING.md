@@ -54,6 +54,7 @@ The [skill](#skills-for-claude-code) `operate` reads it when the agent takes ove
 | It belongs into | What |
 |---|---|
 | `orchestrator.md` | What you have decided before, such as work that you have stopped on purpose or what you want to see at a gate. Traps of this machine and this project that the agent meets, such as a check that fails without a reason |
+| [`policy.md`](#a-policy-for-new-goals) | The direction that every new goal has to fit, in a few lines. pefleet shows it to whoever adds a goal without a reason |
 | [`rules/`](PIPELINES.md#prompt-files-and-rules) | What workers have to know: how to work on the code, and traps that they meet in their worktrees. If both need it, it belongs here too |
 | Neither | What pefleet shows itself: the state of goals, what has happened, and what waits. And what is a rule for every queue, because the skills have those |
 
@@ -61,6 +62,22 @@ The [skill](#skills-for-claude-code) `operate` reads it when the agent takes ove
 - **Nothing gets in without you.** The agent may propose a sentence, and changes the file only after your yes to the exact words.
 - **Put no secrets in it.** The agent sends what it reads to its model.
 - **A project cannot bring such a file,** because this agent may approve and push, and takes what is in there for your words. If you make it a link to a file of the repository, or set `PEFLEET_HOME` to a directory that git tracks, others can write it all the same.
+
+### A policy for new goals
+
+A goal that goes against something you have decided, such as a feature for a part that is about to be replaced, is easy to add without a word, by an agent that has not read your notes or by yourself. To stop that, write the direction that new goals have to fit into `$PEFLEET_HOME/policy.md`, a text file of any form. Without it, nothing is different.
+
+With the file, `add` and `adopt` refuse a goal without `--fits REASON`, print the file, and say how to give the reason:
+
+```bash
+pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importer is done, and search is next in the plan"
+```
+
+- **pefleet does not judge the reason.** It only makes whoever adds a goal read the policy and say why the goal fits it. Whether that is true stays with you.
+- **The reason is kept.** The goal has it in the key `fits`, which [`state`](REPORTS.md#the-whole-queue-for-other-programs) and [`gates`](GATES.md#the-keys-of-gates) show, and `fits.jsonl` in the same directory keeps a line for each goal, also after the goal has left the queue. A reason is kept without the file too.
+- **The file is the switch.** An empty file counts, and one that cannot be read stops every `add` until it can. `pefleet check` says when a policy is in force.
+- **Keep it short.** It is printed whole at each refusal. Decisions that only the agent needs, and traps, stay in `orchestrator.md`.
+- **A project cannot bring one,** and workers never get it. Put no secrets in it, because it is shown to agents that add goals.
 
 ### Skills for Claude Code
 
