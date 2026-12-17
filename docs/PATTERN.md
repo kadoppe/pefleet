@@ -2031,6 +2031,12 @@ the move of the worker, unless no watcher would send it there or the worker is g
 for days without a word in just the goals that this is for. `needs_person` of `state` does not change: the
 person can open the gate in any case.
 
+What the views count as the person's follows from the same answer, through one rule of the kernel,
+`waits_elsewhere`. It says `others` or `worker` only if pefleet itself has nothing for the person there: no watcher
+asks for them, no errand has failed, nothing has to be looked at again, and the worker can still get an errand. So
+`inbox`, `list`, `top` and the first call of `wait` agree, and none of them has a second way to guess. `state` has the
+result as a key of its own beside `needs_person`, because `top` only reads `state`.
+
 Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
 whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,
 unlike conditions, because goals keep the steps that they came with, and those that wait now are the ones that it is
@@ -2085,6 +2091,15 @@ those that were taken over. A number that is known to be too small is more usefu
 wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
+
+The history also knows what a follower said at a gate, so that `insights` can tell the time of the person from the
+time of others. It records the word of the follower, the fact, and not the result of `waits_elsewhere`. That
+result also changes with the clock and with watchers, without any decision, so no line could be written at the
+moment when it changes. A line at a gate carries the word, and a short line `turn` says when only the word has
+changed. That one has no step on purpose, so that an older pefleet cannot read it as a move, and does not end a stay
+there. The line of a daemon that starts without a follower ends every word, because otherwise "others" would count
+until the next move of each goal. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
+that asks for the person, or a worker that has got no errand for long, makes the gate the person's sooner there.
 
 ### What holds up the others
 
