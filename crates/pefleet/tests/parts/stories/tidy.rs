@@ -372,7 +372,7 @@ fn commits_of_others_and_from_before_a_reset_are_not_the_work() {
         assert_eq!(s.status("a"), "done");
         merged(s, "a");
 
-        // A commit in the second of the reset does not count.
+        // Nothing has been committed since this reset.
         s.run("reset a");
         s.behave("a", "done");
         s.run("tick");
@@ -380,6 +380,17 @@ fn commits_of_others_and_from_before_a_reset_are_not_the_work() {
         assert_eq!(s.status("a"), "done");
         s.run("tick");
         whole(s, "a");
+
+        // A commit after the reset is work.
+        s.run("reset a");
+        s.age("a", "reset_at", 1);
+        s.behave("a", "commit:again.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        merged(s, "a");
+        s.run("tick");
+        gone(s, "a");
     });
 }
 
