@@ -1065,6 +1065,10 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
             assert!(says_kind || kind.file_name() == "changes", "{first}");
+            // For one that is written in Rust, a test in crates/pefleet-extensions compares what it says with the program.
+            if text.contains("/extensions/start\"") {
+                continue;
+            }
             let code = text
                 .lines()
                 .filter(|line| !line.trim_start().starts_with('#'));

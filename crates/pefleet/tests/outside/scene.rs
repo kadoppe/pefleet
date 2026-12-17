@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use pefleet::files;
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
@@ -846,12 +847,15 @@ exec git \"$@\"",
     // --- Shipped extensions, one at a time ---
 
     /// Run a shipped check or watcher for the goal `a`, which has a worktree. It has to end with this code and say
-    /// this. GitHub is `tests/fake-gh`, with the pull requests from [`Scene::pull`].
+    /// this. GitHub is `tests/fake-gh`, with the pull requests from [`Scene::pull`]. The extension is the one that came with
+    /// the pefleet of this scene, so that the release tests those in its archive. One that is written in Rust needs `cargo
+    /// build` before, because `cargo test -p pefleet` does not build its program.
     #[track_caller]
     pub fn answers(&self, extension: &str, code: i32, text: &str) {
         let goal = self.goal("a");
         fs::create_dir_all(self.goal_dir("a")).unwrap();
-        let mut command = self.command(root().join("extensions").join(extension));
+        let shipped = files::shipped(&self.program);
+        let mut command = self.command(shipped.join("extensions").join(extension));
         let worktree = self.worktree("a");
         command.current_dir(&worktree).env("PWD", &worktree);
         command
@@ -866,7 +870,8 @@ exec git \"$@\"",
                 "PEFLEET_STEP_COMMIT",
                 self.tip(goal["branch"].as_str().unwrap()).trim(),
             )
-            .env("PEFLEET_DIR", root())
+            .env("PEFLEET_DIR", &shipped)
+            .env("PEFLEET_PROGRAM", &self.program)
             .env("PEFLEET_GOAL_TRANSCRIPT", "")
             .env("PEFLEET_STEP_STARTED_AT", "0")
             .env("PEFLEET_ERRAND_KEY", "");

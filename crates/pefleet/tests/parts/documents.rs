@@ -460,6 +460,21 @@ fn every_command_is_in_the_usage_and_on_the_page() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The settings of extensions with this text. A script has a default for each in its code, and one that is written in Rust
+/// has a list in the small file that starts it.
+fn settings_of_extensions(text: &str) -> Vec<String> {
+    let is_name = |name: &str| name.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+    let parts = text.split("${PEFLEET_").skip(1);
+    let in_code = parts.filter_map(|part| part.split_once(":="));
+    let lines = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("#   PEFLEET_"));
+    let in_lists = lines.filter_map(|line| line.split_once(' '));
+    let names = in_code.chain(in_lists).map(|(name, _)| name);
+    let names = names.filter(|name| is_name(name));
+    names.map(|name| format!("`PEFLEET_{name}`")).collect()
+}
+
 /// A person can set what has a default there, and finds it only in the documentation.
 #[test]
 fn the_settings_of_the_shipped_extensions_are_on_a_page() {
@@ -467,18 +482,14 @@ fn the_settings_of_the_shipped_extensions_are_on_a_page() {
     let text = |start: &'static str| {
         let files = files.iter().filter(move |file| file.starts_with(start));
         files
-            .map(|file| read(&root().join(file)))
+            .map(|file| read(&root().join(file)) + "\n")
             .collect::<String>()
     };
     let (extensions, docs) = (text("extensions/"), text("docs/"));
-    let parts = extensions.split("${PEFLEET_").skip(1);
-    let named = parts.filter_map(|part| part.split_once(":="));
-    let is_name = |name: &str| name.chars().all(|c| c.is_ascii_uppercase() || c == '_');
-    let names: Vec<_> = named
-        .filter(|(name, _)| is_name(name))
-        .map(|(name, _)| format!("`PEFLEET_{name}"))
-        .collect();
+    let names = settings_of_extensions(&extensions);
     assert!(names.len() > 5, "only {names:?} found");
+    let small = settings_of_extensions(&text("extensions/github/conflicts"));
+    assert_eq!(small, ["`PEFLEET_GITHUB_RETRY_SECS`"]);
     let missing: Vec<_> = names.iter().filter(|name| !docs.contains(*name)).collect();
     assert!(missing.is_empty(), "on no page in docs/: {missing:?}");
 }

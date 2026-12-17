@@ -209,6 +209,11 @@ fn github_conflicts_with_unexpected_answers() {
         answer(|pull| pull["headRefOid"] = json!("")),
         answer(|pull| pull["baseRefName"] = json!(null)),
         answer(|pull| pull["number"] = json!("1")),
+        answer(|pull| pull["baseRef"] = json!([{"oid": "b"}])),
+        answer(|pull| pull["baseRef"]["target"] = json!(["b"])),
+        answer(|_| ())
+            .replace(r#""data":{"#, r#""data":[{"#)
+            .replace("}}}}", "}}}]}"),
         answer(|pull| {
             pull.as_object_mut().unwrap().remove("state");
         }),
