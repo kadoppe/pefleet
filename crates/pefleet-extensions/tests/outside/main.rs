@@ -2,10 +2,13 @@
 //! itself. What pefleet does with their answers is tested in `crates/pefleet`.
 
 mod changes;
+mod ci;
 mod conflicts;
 mod gate;
+mod pr;
 mod review;
 mod scene;
+mod screenshots;
 mod split;
 mod start;
 mod suite;
