@@ -262,9 +262,10 @@ that has committed nothing of its own offers no review, and never shows files.
   as `pefleet reject` without `--to` sends it. A goal parked in its first work step goes back to that one. This needs no
   daemon, so `u` cannot take it back. If the work has changed during the review, or another review of it is open, the
   comments wait, and `n` in `inbox` sends them.
-- **When you finish without comments, nothing is accepted.** Once you have opened a review of the goal, `y` in `inbox`
+- **When you finish without comments, nothing is accepted.** Once you have finished a review of the goal, `y` in `inbox`
   accepts it as [`pefleet accept`](TROUBLESHOOTING.md#dealing-with-a-parked-goal) does, with its conditions and checks, and
-  `n` sends it back. Before that, `y` and `n` answer its card, if it has one.
+  `n` sends it back. Before that, `y` and `n` answer its card, if it has one. Its other keys stay those of the card.
+  `inbox` waits for `accept` meanwhile, also for its checks. `pefleet accept` says if comments are left that nobody gets.
 
 ### Gates that need a review
 

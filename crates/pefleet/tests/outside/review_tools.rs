@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
 use crate::common::{read, root, script, write};
-use crate::inbox::waiting_daemon;
+use crate::inbox::{waiting_daemon, write_card};
 use crate::scene::{Scene, play_on_one_terminal};
 
 /// It writes down what it was asked to show, and waits for the file `finish-<commit>`, or `finish-files`, of the test. The
@@ -980,12 +980,34 @@ fn a_parked_goal_without_commits_of_its_own_offers_no_review() {
         parked(s, false);
         let said = s.refused("review a");
         assert!(
-            said.contains("a has committed nothing of its own that could be shown"),
+            said.contains("a has committed nothing of its own that git can show"),
             "{said}"
         );
         let inbox = s.run("inbox");
         assert!(inbox.contains("parked"), "{inbox}");
         assert!(!inbox.contains("r review"), "{inbox}");
         assert!(shown(s).is_empty());
+    });
+}
+
+#[test]
+fn after_a_review_of_a_parked_goal_its_card_still_takes_a_text() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        write_card(s, "Which pull request?");
+        s.run(&format!("card --goal a --commit {} card.json", tip(s)));
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Accept it? y");
+        press(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        press(&mut view, "Later");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        let inbox = s.run("inbox");
+        assert!(inbox.contains("Later"), "{inbox}");
+        assert_eq!(s.status("a"), "park");
     });
 }

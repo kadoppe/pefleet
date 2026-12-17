@@ -16,7 +16,7 @@
 | It stopped halfway, or on the wrong track within the step | `continue` with what to do differently |
 | The mistake was made in an earlier step | `reject --to` that step, with what is wrong and what right looks like. Without `--to` it goes back one work step |
 
-- If `pefleet help` says that `review` opens a parked goal, and `PEFLEET_REVIEW_TOOL` is set, the person can read its change with `r` in `pefleet inbox` before they decide. Offer that when they are to look at the work, and use `pefleet review ID` if they ask you to open it. Comments that they finish there send the goal back by themselves. A review without comments accepts nothing: wait for their yes, which `y` in the inbox carries out, or then use `accept`.
+- If `pefleet help` says that `review` opens a parked goal, and `PEFLEET_REVIEW_TOOL` is set, the person can read its change with `r` in `pefleet inbox` before they decide. Offer that when they are to look at the work, and use `pefleet review ID` if they ask you to open it. Comments that they finish there send the goal back by themselves. A review without comments accepts nothing: wait for their yes, which `y` in the inbox carries out, or then use `accept`. Before you use `accept`, `reject` or `continue`, look at REVIEW in `pefleet inbox`: if comments wait or a review is open, tell the person and let them decide there.
 - If it is parked for the same reason again, do not try the same again. Find the cause, or ask.
 - `done` skips every check and all steps that are left. `pefleet reset` begins from the first step. Both only if the person wants that.
 

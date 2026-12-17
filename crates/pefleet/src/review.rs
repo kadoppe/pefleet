@@ -132,7 +132,9 @@ fn find(settings: &Settings, id: &str, which: &Which) -> Result<Found, String> {
             };
             subject.ok_or(match look {
                 Look::Commits => {
-                    format!("{id} has committed nothing of its own that could be shown")
+                    format!(
+                        "{id} has committed nothing of its own that git can show beside its target"
+                    )
                 }
                 _ => format!("{id} has changed nothing that could be shown{and}"),
             })?

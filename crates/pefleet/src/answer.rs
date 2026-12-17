@@ -74,7 +74,8 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         return match say {
             Say::Yes => gate()?.accept(),
             Say::Reject(feedback) => gate()?.send_back(feedback),
-            _ => Err("It is parked, so only a yes or a no goes to pefleet.".into()),
+            // The rest is for its card, as before the review.
+            say => into_card(&places.cards, entry, say, via),
         };
     }
     match say {

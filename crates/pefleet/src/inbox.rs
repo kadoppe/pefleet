@@ -691,7 +691,12 @@ fn add_parked(
     };
     entry["review"] = review(settings, at, work.map(|work| &work.outlook), None);
     entry["review"]["stop"] = json!({"home": home, "gate": gate, "since": since});
-    if reviews::of_stop(settings, at).is_empty() {
+    // Only once the person has finished one. A tool that did not start, or a review that was ended, says nothing.
+    let all = reviews::of_stop(settings, at);
+    if !all
+        .iter()
+        .any(|it| it.ended(How::Comments) || it.ended(How::Nothing))
+    {
         return;
     }
     let tip = work.and_then(|work| work.tip.as_deref());
@@ -717,7 +722,6 @@ fn add_parked(
     entry["keys"]["yes"] = not_yes.is_none().into();
     entry["keys"]["no"] = not_no.is_none().into();
     entry["keys"]["ask"] = false.into();
-    entry["keys"]["back"] = false.into();
     entry["commit"] = tip.into();
     entry["files"] = work.map(|work| work.files.as_str()).into();
     entry["verdict"] = json!({
