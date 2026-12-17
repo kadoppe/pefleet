@@ -1,11 +1,14 @@
 //! Other programs. Nothing else in this crate starts one.
 //!
 //! What they print comes through pipes, so nothing is left behind if pefleet ends this program in the middle. It tells the
-//! whole process group to end, and so these programs too.
+//! whole process group to end, and so these programs too. The one exception is a server that a program starts in a group
+//! of its own, as crit does: whoever has learnt its ID ends it with [`end`], and [`listen`] lets this program do that after
+//! a signal.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -100,6 +103,148 @@ pub fn output_without(
         err: String::from_utf8_lossy(&err).into(),
         has_read_all,
     })
+}
+
+/// Run a program to its end, without input and without some of the variables of this program, and give what it prints on
+/// both of its outputs together, in the order in which it printed it, as `2>&1` does. That is in `out`.
+pub fn output_together(
+    program: &OsStr,
+    args: &[impl AsRef<OsStr>],
+    unset: &[&str],
+    set: &[(&str, OsString)],
+) -> io::Result<Output> {
+    let (mut reader, writer) = io::pipe()?;
+    let mut command = Command::new(program);
+    for name in unset {
+        command.env_remove(name);
+    }
+    command.args(args).envs(set.iter().cloned());
+    command.stdin(Stdio::null());
+    command.stdout(writer.try_clone()?).stderr(writer);
+    let mut child = command.spawn()?;
+    // Otherwise the end of the pipe that writes would stay open here, and the reading would never end.
+    drop(command);
+    let mut out = Vec::new();
+    reader.read_to_end(&mut out)?;
+    let code = child.wait()?.code();
+    Ok(Output {
+        code,
+        out,
+        err: String::new(),
+        has_read_all: true,
+    })
+}
+
+/// A program that goes on in the background, while this one reads what it says on its standard error. Its standard output
+/// goes nowhere.
+pub struct Background {
+    child: Child,
+    parts: Receiver<Vec<u8>>,
+    said: Vec<u8>,
+    ended: bool,
+}
+
+/// Start a program in the background, without input.
+pub fn background(program: &OsStr, args: &[impl AsRef<OsStr>]) -> io::Result<Background> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    let mut child = command.stderr(Stdio::piped()).spawn()?;
+    let parts = parts_of(child.stderr.take());
+    Ok(Background {
+        child,
+        parts,
+        said: vec![],
+        ended: false,
+    })
+}
+
+impl Background {
+    /// What it has said on its standard error until now
+    pub fn said(&mut self) -> &[u8] {
+        while let Ok(part) = self.parts.try_recv() {
+            self.said.extend(part);
+        }
+        &self.said
+    }
+
+    pub fn has_ended(&mut self) -> bool {
+        if !self.ended {
+            self.ended = self.child.try_wait().ok().flatten().is_some();
+        }
+        self.ended
+    }
+
+    /// Tell it to end, and kill it if it has not ended after this time.
+    pub fn end(&mut self, patience: Duration) {
+        if self.has_ended() {
+            return;
+        }
+        let Ok(pid) = libc::pid_t::try_from(self.child.id()) else {
+            return;
+        };
+        // SAFETY: kill touches no memory. The child has not been reaped, so the number is still its own.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        let until = Instant::now() + patience;
+        while !self.has_ended() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+        if !self.has_ended() {
+            let _ = self.child.kill();
+        }
+    }
+
+    /// Wait until it has ended, and give all that it has said. Something that it has left behind can keep its standard
+    /// error open, so only its last words count after its end.
+    pub fn finish(mut self) -> Vec<u8> {
+        let _ = self.child.wait();
+        self.said();
+        self.said.extend(last_words(&self.parts));
+        self.said
+    }
+}
+
+static TOLD_TO_END: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note(_: libc::c_int) {
+    TOLD_TO_END.store(true, Ordering::Relaxed);
+}
+
+/// From now on, SIGTERM, SIGINT and SIGHUP do not end this program, but set the flag that this returns. Whoever has started
+/// something that would stay behind looks at it, and ends that. This also holds for a signal that was ignored at the start:
+/// it means that the review is over, and the server has to end with it.
+pub fn listen() -> &'static AtomicBool {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: sigaction is a plain C structure, for which all zeros is a valid value.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = note as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
+        // SAFETY: the pointer is valid for the time of the calls. The handler only stores to an atomic, which is allowed at
+        // any moment.
+        unsafe {
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+    &TOLD_TO_END
+}
+
+/// Tell the process with this ID to end, which is no child of this one, and wait until it has ended, at most for this time.
+/// Has it ended? 0 and what is no ID are never told, since `kill` would take them for a whole group.
+pub fn end(pid: u32, patience: Duration) -> bool {
+    let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return true;
+    };
+    // SAFETY: kill touches no memory.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let until = Instant::now() + patience;
+    let runs = || runs(&pid.to_string());
+    while runs() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    !runs()
 }
 
 /// Several programs at the same time, without input. One that has not ended after `ticks` waits as long as `tick` says is
