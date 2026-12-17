@@ -148,6 +148,7 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/pefleet/src/drivers/mod.rs", 5), // one `pub mod` for each driver
     ("crates/pefleet/src/drivers/terminals.rs", 4), // one line for each terminal
     ("crates/pefleet/src/settings.rs", 11),
+    ("crates/pefleet-extensions/src/changes.rs", 1), // a file in which agents look for instructions
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so

@@ -1,12 +1,8 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Read paths, one per line, and print those that no gate should let pass without a person. Like changes/list, this is
 # a helper for conditions: $PEFLEET_DIR/extensions/changes/protected
 #   PEFLEET_GATE_PROTECTED   extended regular expression, without regard to case, for paths in addition to those below
 # Always protected, because programs or agents follow them: everything with a name that begins with a dot, on the way
 # to it too, and the files in which agents look for instructions.
-set -uo pipefail
-export LC_ALL=C
-always='(^|/)\.|(^|/)(claude|agents|gemini|skill)(\.[^/]*)?\.md$'
-# grep fails with 1 if nothing matches, and with more if the expression is wrong. -a: a name may be in any language.
-grep -a -i -E -e "$always" ${PEFLEET_GATE_PROTECTED:+-e "$PEFLEET_GATE_PROTECTED"}
-[ $? -le 1 ]
+# It is written in Rust: crates/pefleet-extensions/src/changes.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" changes/protected "$@"

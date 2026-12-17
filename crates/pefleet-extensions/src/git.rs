@@ -1,0 +1,93 @@
+//! Questions to git about the repository in which the extension runs
+
+use std::ffi::{OsStr, OsString};
+
+use crate::answer::End;
+use crate::run::{self, Output};
+use crate::world::World;
+
+/// How git is asked
+pub struct Git {
+    set: Vec<(&'static str, OsString)>,
+}
+
+impl Git {
+    /// As a person would ask it
+    pub fn plain() -> Self {
+        Git { set: vec![] }
+    }
+
+    /// What the repository says about its own history does not count, because the worker can write that too. This is for
+    /// whoever decides in place of a person.
+    pub fn unswayed(world: &World) -> Result<Self, End> {
+        let set = vec![
+            ("LC_ALL", "C".into()),
+            ("GIT_NO_REPLACE_OBJECTS", "1".into()),
+            // There is no such file with grafts. git would have something to say about an empty one.
+            ("GIT_GRAFT_FILE", "/dev/null/none".into()),
+            // Nor is there such an index. With that of the worktree, git can read a file from there instead of its own copy.
+            ("GIT_INDEX_FILE", world.shipped()?.join("no-index").into()),
+        ];
+        Ok(Git { set })
+    }
+
+    /// What git answers, whatever its exit code says
+    pub fn ask(&self, args: &[impl AsRef<OsStr>]) -> Result<Output, End> {
+        let said = run::output_of(OsStr::new("git"), args, &self.set, b"");
+        said.map_err(|error| End::Broken(format!("cannot ask git: {error}")))
+    }
+
+    /// What git prints. If it fails, so does the extension.
+    pub fn read(&self, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, End> {
+        let said = self.ask(args)?;
+        match said.succeeded() {
+            true => Ok(said.out),
+            false => Err(failed(&said)),
+        }
+    }
+
+    /// The ID of the commit that this name stands for, if there is one
+    pub fn commit(&self, name: &OsStr) -> Result<Option<String>, End> {
+        self.id(name, "commit")
+    }
+
+    /// The ID of all the files in the commit that this name stands for, if there is one
+    pub fn tree(&self, name: &OsStr) -> Result<Option<String>, End> {
+        self.id(name, "tree")
+    }
+
+    fn id(&self, name: &OsStr, kind: &str) -> Result<Option<String>, End> {
+        let mut what = name.to_owned();
+        what.push(format!("^{{{kind}}}"));
+        let args = ["rev-parse", "-q", "--verify"].map(OsStr::new);
+        let said = self.ask(&[&args[..], &[&what]].concat())?;
+        Ok(said.succeeded().then(|| line(&said.out)))
+    }
+
+    /// Does the history of `later` contain `earlier`?
+    pub fn is_ancestor(&self, earlier: &str, later: &str) -> Result<bool, End> {
+        let said = self.ask(&["merge-base", "--is-ancestor", earlier, later])?;
+        match said.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failed(&said)),
+        }
+    }
+}
+
+/// The full name of a local branch, which cannot be taken for a tag or anything else
+pub fn local(branch: &OsStr) -> OsString {
+    let mut name = OsString::from("refs/heads/");
+    name.push(branch);
+    name
+}
+
+/// What git has printed, if that is an ID or a number, and so a text
+pub fn line(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).trim_end().into()
+}
+
+/// The last words of git are the reason.
+fn failed(said: &Output) -> End {
+    End::Broken(format!("git has failed: {}", said.err.trim_end()))
+}

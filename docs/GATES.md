@@ -167,7 +167,7 @@ if grep -q '^+.*What you have to do' <<<"$changes"; then echo "users have to do 
 echo "the changelog asks for nothing"
 ```
 
-This one is only useful as a veto next to another one, as in `["gate/small", "gate/nothing-to-do"]`: a worker can forget to write it down.
+For a longer one, read [the example `gate/docs`](../examples/extensions/gate/docs), which decides the same as the shipped condition. The one above is only useful as a veto next to another one, as in `["gate/small", "gate/nothing-to-do"]`: a worker can forget to write it down.
 
 - **Never run or trust what the worker controls:** scripts, hooks and configuration in the worktree, its Makefile, files in `PEFLEET_GOAL_STATE`, the transcript. Look at commits and not at files.
 - They are asked in the order of the list, and the first that does not agree ends it. For "one or the other", write a condition that calls both. `$PEFLEET_DIR` is the directory with what comes with pefleet:

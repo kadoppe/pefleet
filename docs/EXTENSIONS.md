@@ -189,19 +189,21 @@ A [review tool](GATES.md#connecting-another-tool), in which a person comments on
 
 ## Examples to read
 
-These come with pefleet, in [`extensions/`](../extensions). Read them in this order:
+Read these scripts in this order. The first two are in [`examples/extensions/`](../examples/extensions). pefleet comes with the same in [Rust](#shipped-extensions-in-rust), and the same tests run both, so an example does what the shipped one does.
 
-1. [`suite/ran`](../extensions/suite/ran) compares a file in `PEFLEET_GOAL_STATE` with the commit that the goal has now.
-2. [`trunk/merged`](../extensions/trunk/merged) uses all answers but `30`, and asks git a question that has three answers: yes, no and an error.
-3. [`github/screenshots`](../extensions/github/screenshots) asks another service, which can fail, and has settings.
+1. [`suite/ran`](../examples/extensions/suite/ran) compares a file in `PEFLEET_GOAL_STATE` with the commit that the goal has now.
+2. [`trunk/merged`](../examples/extensions/trunk/merged) uses all answers but `30`, and asks git a question that has three answers: yes, no and an error.
+3. [`github/screenshots`](../extensions/github/screenshots) asks another service, which can fail, and has settings. This one is still a script in what comes with pefleet.
+
+For a condition of a gate, read [`gate/docs`](../examples/extensions/gate/docs), and [what is special about one](GATES.md#conditions-of-your-own). The examples are not part of the installation. If you copy one, give it another name than the shipped one has, or yours takes its place in every goal.
 
 `trunk/land` changes something. It shows how much care that takes, and is no example for a beginning.
 
 ## Shipped extensions in Rust
 
-The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, this is only `github/conflicts`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, `gate/docs`, `gate/small`, `github/conflicts`, `suite/ran` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
 
-That file is still there for one in Rust, as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
+That file is still there for one in Rust, such as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
 
 **To change what one does,** look for a setting first. Otherwise, write an extension of your own that calls it, and name yours in the pipeline. This one sends no errand on a Friday:
 
