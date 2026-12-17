@@ -63,6 +63,8 @@ fn the_formula_needs_exactly_the_archives_of_a_release() {
         !text.contains(&"b".repeat(64)),
         "the checksum of a package: {text}"
     );
+    // No shipped extension needs it, and people who need it for their own install it themselves.
+    assert!(!text.contains("\"jq\""), "{text}");
     for missing in &targets {
         let others: Vec<_> = targets
             .iter()
@@ -346,8 +348,10 @@ fn a_package_belongs_to_root_and_has_the_files_next_to_the_executable() {
     let link = "./usr/bin/pefleet -> ../lib/pefleet/pefleet";
     assert!(entries.iter().any(|(_, _, name)| name == link), "{list}");
 
-    // Not jq: only some checks need it. And ps is not on every system, but pefleet calls it.
+    // ps is not on every system, but pefleet calls it.
     assert_eq!(field(&package, "Depends"), "git, procps");
+    // No shipped extension needs jq.
+    assert_eq!(field(&package, "Recommends"), "");
 
     // A script of the package could stop a daemon or leave something behind.
     let control = dir.join("control");

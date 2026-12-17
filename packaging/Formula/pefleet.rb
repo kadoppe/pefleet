@@ -5,9 +5,6 @@ class Pefleet < Formula
   version "0.0.0"
   license "MIT"
 
-  # The extensions need it. macOS has had one since Sequoia.
-  uses_from_macos "jq", since: :sequoia
-
   on_macos do
     # Stops `brew install --force` on an Intel Mac, which ignores disable!
     depends_on arch: :arm64

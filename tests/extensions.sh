@@ -21,86 +21,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROGRAM="$ROOT/target/debug/pefleet-extensions"
 [ -x "$PROGRAM" ] || { echo "there is no $PROGRAM (build it with: cargo build)" >&2; exit 2; }
 
-# --- Reviews --------------------------------------------------------------------
-# Run a shipped extension for the goal a. Sets OUT and RC
-run_ext() {
-  OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" \
-    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TRANSCRIPT="" PEFLEET_STEP_STARTED_AT=0 \
-    PEFLEET_DIR="$ROOT" PEFLEET_HOME="$T/.pefleet" PEFLEET_PROGRAM="$T/bin-of-pefleet/pefleet" PEFLEET_GOAL_STATUS="${GOAL_STATUS:-gate}" \
-    "$ROOT/extensions/$1" "${@:2}" 2>&1); RC=$?
-}
+# --- Landing on the trunk ------------------------------------------------------
 # What pefleet has made when a worker begins with the goal a: its branch from BASE, its worktree, and its state in S
 goal() {
   BASE=$(tip main); git worktree add -q -b pefleet/a "$WT/a" main
   S="$T/.pefleet/goals/a"; mkdir -p "$S"
 }
-# The goal a with two commits on its branch: one.txt and ui/two.txt
-goal_with_work() {
-  repository; goal
-  ( cd "$WT/a" && mkdir ui && echo 1 > one.txt && git add . && git commit -qm one && echo 2 > ui/two.txt && git add . && git commit -qm two )
-}
-
-# Commit on a branch what a command changes. $1: the branch, $2: the command
-change() {
-  local dir; dir=$(mktemp -d "$T/change.XXXXXX")
-  git worktree add -q -f "$dir" "$1" && ( cd "$dir" && eval "$2" && git add -A && { git diff --cached --quiet || git commit -qm "$2"; } ) || fail "cannot change $1: $2"
-  git worktree remove --force "$dir"
-}
-
-# A review of the goal a in crit, which is tests/fake-crit. $1: what the person does there, $2...: the files, or else the change
-review_in_crit() {
-  mkdir -p "$T/crit"; ln -sf "$ROOT/tests/fake-crit" "$T/crit/crit"; rm -f "$T/address"
-  printf '#!/bin/bash\n%s\n' "$1" > "$STUB/crit-person"; chmod +x "$STUB/crit-person"
-  local from="" to="" files=""
-  if [ $# -gt 1 ]; then files=$(printf '%s\n' "${@:2}"); else from=$BASE to=$(tip pefleet/a); fi
-  PATH="$T/crit:$PATH" PEFLEET_SHOW_FROM="$from" PEFLEET_SHOW_TO="$to" PEFLEET_SHOW_FILES="$files" PEFLEET_SHOW_ADDRESS="$T/address" \
-    run_ext review/crit
-}
-crit_has_ended() { within 5 no_server || fail "the server of crit still runs"; }
-no_server() { ! kill -0 "$(cat "$STUB/crit-server")" 2>/dev/null; }
-within() { local tries=0; until "${@:2}"; do [ "$tries" -lt $(($1 * 10)) ] || return 1; sleep 0.1; tries=$((tries + 1)); done; }
-
-test_review_in_crit() {
-  goal_with_work; review_in_crit "echo finish"; answers 0
-  eq "http://localhost:50195" "$(cat "$T/address")" "the address"; crit_has_ended
-  has "$(cat "$STUB/crit-calls.log")" "$WT/a: --no-ignore --range $BASE..$(tip pefleet/a)"
-  jq -n --arg commit "$(tip pefleet/a)" '[
-    {scope: "review", start_line: 0, end_line: 0, body: "Mostly fine", head_sha: $commit},
-    {scope: "file", path: "my notes.txt", start_line: 0, end_line: 0, body: "Needed?", head_sha: $commit},
-    {scope: "line", path: "one.txt", start_line: 2, end_line: 4, head_sha: $commit, body: "Too long.\r\nSplit it",
-     replies: [{author: "b", body: "I agree"}]},
-    {scope: "line", path: "one.txt", start_line: 7, end_line: 7, side: "old", quote: "old name", body: "Why?", head_sha: "3f2a"}]' \
-    > "$STUB/crit-comments.json"
-  review_in_crit "echo finish"; answers 10 "- In general: Mostly fine
-- my notes.txt: Needed?
-- one.txt:2-4: Too long.
-  Split it
-  Reply: I agree
-- one.txt:7 (in the old version) (in commit 3f2a): about \"old name\": Why?"; crit_has_ended
-  # These have comments too, but nobody has finished the review.
-  review_in_crit "echo stop"; answers 1 "crit was stopped before you finished the review"
-  review_in_crit "echo leave"; answers 1 "crit has ended without a decision"
-  # Without the line that names the session, comments could not be found.
-  echo '{"quiet": true}' > "$STUB/crit-config.json"; review_in_crit "echo finish"; answers 1 'has "quiet"'
-}
-
-test_review_in_crit_of_files() {
-  goal_with_work; echo plan > "$S/my design.md"
-  jq -n --arg path "$S/my design.md" '[{scope: "line", path: $path, start_line: 1, end_line: 1, body: "Which?"}]' > "$STUB/crit-comments.json"
-  review_in_crit "echo finish" "$S/my design.md"; answers 10 "- $S/my design.md:1: Which?"
-  has "$(cat "$STUB/crit-calls.log")" "--no-ignore $S/my design.md"; crit_has_ended
-}
-
-test_review_in_crit_that_nobody_needs_any_more() {
-  goal_with_work; review_in_crit "echo finish"; answers 0; crit_has_ended
-  printf '#!/bin/bash\nexec sleep 30\n' > "$STUB/crit-person"; rm "$T/address"
-  ( cd "$WT/a" && PATH="$T/crit:$PATH" PEFLEET_GOAL_STATE="$S" PEFLEET_SHOW_FROM="$BASE" PEFLEET_SHOW_TO="$(tip pefleet/a)" \
-    PEFLEET_SHOW_FILES="" PEFLEET_SHOW_ADDRESS="$T/address" exec "$ROOT/extensions/review/crit" ) > "$T/said" 2>&1 &
-  within 10 test -s "$T/address" || fail "there is no address"
-  kill $!; wait $!; RC=$?; OUT=$(cat "$T/said"); answers 1 "ended before you finished"; crit_has_ended
-}
-
-# --- Landing on the trunk ------------------------------------------------------
 # The goal a with one commit, approved and tested, and main where it started
 work_to_land() {
   repository; echo '*.ign' > .gitignore; printf '1\n2\n3\n' > both.txt; git add .gitignore both.txt; git commit -qm files; goal

@@ -95,5 +95,5 @@ Write what the yes covers. "Yes, but without the rule" is a yes to the rest.
 ## 6. At the end
 
 - Say what is set now, and what is still open.
-- `doctor` looks at what the goals in the queue need. So it can say nothing yet about a program that only a shipped pipeline needs, such as jq or the GitHub CLI. Say that it should run again after the first goal with that pipeline is added, and before the daemon starts.
+- `doctor` looks at what the goals in the queue need. So it can say nothing yet about a program that only a shipped pipeline needs, such as the GitHub CLI. jq is needed only by extensions of the person's own that use it, and no shipped one. Say that it should run again after the first goal with that pipeline is added, and before the daemon starts.
 - Start no daemon and add no goal. Offer the next step: one small goal, with the skill `learn`, which also tries the setup.

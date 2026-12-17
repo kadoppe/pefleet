@@ -304,7 +304,7 @@ This is against a slip, yours or that of the agent that looks after your queue. 
 
 ### crit
 
-`review/crit` is for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It comes with pefleet, was written for crit 0.25.1 and needs `jq`.
+`review/crit` is for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It comes with pefleet, and was written for crit 0.25.1.
 
 - crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
 - Closing the tab of the browser ends nothing. Open the address again, or use `pefleet review ID --end`.

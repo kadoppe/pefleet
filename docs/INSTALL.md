@@ -15,13 +15,14 @@ You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](TERMINALS.md#terminals-and-agents).
 - git 2.33 or later, and bash 3.2 or later. The bash that comes with macOS is enough. Workers on Herdr also need `ps` and `stty`, which only very small Linux systems lack.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](PIPELINES.md#shipped-pipelines-and-checks). You need neither if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
-- git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
+- The [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](PIPELINES.md#shipped-pipelines-and-checks) that end in a pull request. You do not need it if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
+- git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash and tmux are new enough there, and all three are in Ubuntu 24.04 and Debian 13.
+- jq only for [extensions of your own](EXTENSIONS.md) that use it, and for the skill `give-feedback`. No extension that comes with pefleet needs it.
 - macOS or Linux. On Ubuntu 24.04 (arm64), pefleet 0.7.0 has run in tmux 3.4 [with a stand-in for the agent](TERMINALS.md#what-has-been-tested). Nobody has used it on Linux with a real agent, or with Herdr or Rex.
 
 Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Orca 1.4.309, Claude Code 2.1.346.
 
-[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, whether you are logged in to Claude Code, and whether jq and the GitHub CLI are there if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux or Orca shows when a goal starts.
+[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, whether you are logged in to Claude Code, and whether the GitHub CLI and the programs that your own extensions name are there if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux or Orca shows when a goal starts.
 
 ## Install
 
@@ -33,9 +34,9 @@ On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for a
 sudo apt install ./pefleet_<version>_<arch>.deb
 ```
 
-This brings git, and jq too unless you have switched off recommended packages. tmux and the GitHub CLI are only suggested, so install them yourself if you use them. There is no apt repository, so **this package does not update itself**, and `apt upgrade` never finds a new version. `sudo apt remove pefleet` removes everything but your queues. Run `pefleet stop` for each queue first, because a daemon that runs goes on without it.
+This brings git. tmux and the GitHub CLI are only suggested, so install them yourself if you use them. There is no apt repository, so **this package does not update itself**, and `apt upgrade` never finds a new version. `sudo apt remove pefleet` removes everything but your queues. Run `pefleet stop` for each queue first, because a daemon that runs goes on without it.
 
-With Homebrew, on Apple silicon and on Linux. This brings jq if your Mac has none, and always on Linux. There, Homebrew also needs a C compiler, which is `sudo apt install build-essential` on Ubuntu.
+With Homebrew, on Apple silicon and on Linux. On Linux, Homebrew also needs a C compiler, which is `sudo apt install build-essential` on Ubuntu.
 
 ```bash
 brew install kadoppe/tap/pefleet
@@ -46,7 +47,7 @@ Or download the archive for your system from the [releases](https://github.com/k
 On Linux, these commands get the archive of the latest release. The first one is for Ubuntu and Debian:
 
 ```bash
-sudo apt install curl git jq tmux
+sudo apt install curl git tmux
 version=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/kadoppe/pefleet/releases/latest) &&
   name="pefleet-${version##*/v}-$(uname -m)-unknown-linux-musl" &&
   curl -fLO "https://github.com/kadoppe/pefleet/releases/download/${version##*/}/$name.tar.gz" &&
