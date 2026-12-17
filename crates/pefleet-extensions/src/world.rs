@@ -24,6 +24,21 @@ impl World {
         Ok(set(name).ok_or_else(|| is_missing(name))?.into())
     }
 
+    /// The ID of the goal, if pefleet has named it
+    pub fn goal(&self) -> Option<OsString> {
+        set("PEFLEET_GOAL_ID")
+    }
+
+    /// The step at which the goal is, if pefleet has named it
+    pub fn step(&self) -> Option<OsString> {
+        set("PEFLEET_STEP")
+    }
+
+    /// The repository of the goal, if it has one
+    pub fn repo(&self) -> Option<OsString> {
+        set("PEFLEET_GOAL_REPO")
+    }
+
     /// The branch of the goal
     pub fn branch(&self) -> Result<String, End> {
         Ok(known("PEFLEET_GOAL_BRANCH")?.to_string_lossy().into())

@@ -145,8 +145,9 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `issue.rs` | What an issue lacks: `issue/form`. It never says what is in the issue | `answer`, `json`, `world` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
 | `github/request.rs` | What the errands of several watchers say in the same way | Nothing |
-| The others in `github/` | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
+| The others in `github/`, but for the two below | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
 | `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
+| `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed. They ask the follower as a function, and no longer as a program | All above but `main` |
 | `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | The same |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped

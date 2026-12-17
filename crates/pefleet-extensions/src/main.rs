@@ -26,7 +26,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use answer::{Answer, End};
-use github::{ci, conflicts, pr, screenshots};
+use github::{ci, conflicts, merge, mergeable, pr, screenshots};
 use world::{Setting, World};
 
 /// One extension, with what its small file says about it too
@@ -89,6 +89,20 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: conflicts::SETTINGS,
         run: conflicts::run,
+    },
+    Extension {
+        name: "github/merge",
+        needs: &["gh"],
+        changes: Some(merge::CHANGES),
+        settings: merge::SETTINGS,
+        run: merge::run,
+    },
+    Extension {
+        name: "github/mergeable",
+        needs: &["gh"],
+        changes: None,
+        settings: mergeable::SETTINGS,
+        run: mergeable::run,
     },
     Extension {
         name: "github/pr",
