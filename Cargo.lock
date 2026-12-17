@@ -59,6 +59,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pefleet-extensions"
+version = "0.14.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pefleet-kernel"
 version = "0.14.0"
 dependencies = [
