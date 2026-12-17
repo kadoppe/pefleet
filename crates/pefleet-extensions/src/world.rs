@@ -60,6 +60,11 @@ impl World {
         Ok(known("PEFLEET_GOAL_BRANCH")?.to_string_lossy().into())
     }
 
+    /// The pull request that a person has named for the goal, which is then the only one that counts
+    pub fn pull_request(&self) -> Option<String> {
+        set("PEFLEET_GOAL_PULL_REQUEST").map(|url| url.to_string_lossy().into())
+    }
+
     /// The branch of the goal, if it has one of its own
     pub fn own_branch(&self) -> Option<OsString> {
         set("PEFLEET_GOAL_BRANCH")

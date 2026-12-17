@@ -515,3 +515,133 @@ fn github_pr_with_unexpected_answers() {
     says_later(&goal, &format!("unexpected answer about {}", url(9)));
     assert_eq!(fs::read(goal.state("prs.json")).unwrap(), before);
 }
+
+const NAMED: &str = "https://github.invalid/o/r/pull/12";
+
+/// The goal names the pull request 12 of the remote `o/r`, which is open and has the commits of the branch. The worker has
+/// opened another one, 13, from the same branch.
+fn with_named_pull_request() -> Goal {
+    let mut goal = Goal::new();
+    goal.git(&["remote", "add", "origin", "https://github.invalid/o/r.git"]);
+    goal.pull("pefleet/a", 12, "OPEN");
+    goal.change_pull(12, "url", json!(NAMED));
+    goal.pull("pefleet/a", 13, "OPEN");
+    goal.change_pull(13, "url", json!("https://github.invalid/o/r/pull/13"));
+    set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", NAMED)]);
+    goal
+}
+
+#[test]
+fn github_pr_follows_only_the_pull_request_that_a_person_has_named() {
+    let goal = with_named_pull_request();
+    // What the worker writes does not count.
+    fs::write(
+        goal.state("prs.json"),
+        json!([{"url": "https://github.invalid/o/r/pull/13", "branch": "pefleet/a"}]).to_string(),
+    )
+    .unwrap();
+    goal.run(PR).answers(0, "");
+    assert_eq!(urls(&goal), [json!(NAMED)]);
+    assert_eq!(goal.prs()[0]["branch"], "pefleet/a");
+    assert_eq!(goal.gh_calls("pr list"), 0);
+    // Only a definite answer is for a person.
+    let answer = goal.stub("gh-answer");
+    let partly = r#"{"data":{"resource":null},"errors":[{"type":"FORBIDDEN"}]}"#;
+    fs::write(&answer, partly).unwrap();
+    says_later(&goal, &format!("unexpected answer about {NAMED}"));
+    fs::remove_file(answer).unwrap();
+    fs::write(goal.stub("gh-down"), "").unwrap();
+    says_later(&goal, "error connecting to api.github.com");
+    fs::remove_file(goal.stub("gh-down")).unwrap();
+
+    empty_commit(&goal);
+    goal.run(PR)
+        .answers(10, "different commits. Push your commits");
+    goal.change_pull(12, "headRefOid", json!(goal.tip("pefleet/a")));
+    goal.run(PR).answers(0, "");
+
+    goal.segments(&[["one", "pefleet/a", "main"]]);
+    goal.run(PR).answers(10, "must not be split. Remove");
+}
+
+#[test]
+fn github_pr_stops_at_a_named_pull_request_that_does_not_fit() {
+    let mut goal = with_named_pull_request();
+    let missing = "https://github.invalid/o/r/pull/99";
+    set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", missing)]);
+    goal.run(PR).answers(
+        20,
+        "The pull request https://github.invalid/o/r/pull/99 that the goal names does not exist",
+    );
+    set(&mut goal, &[("PEFLEET_GOAL_PULL_REQUEST", NAMED)]);
+
+    goal.change_pull(12, "branch", json!("theirs"));
+    goal.run(PR).answers(
+        20,
+        "is from the branch theirs, but the goal works on pefleet/a.",
+    );
+    goal.change_pull(12, "branch", json!("pefleet/a"));
+
+    goal.change_pull(12, "baseRefName", json!("develop"));
+    goal.run(PR).answers(
+        20,
+        "goes into develop, but the goal's work is meant for main. Add the goal again with --base origin/develop.",
+    );
+    goal.change_pull(12, "baseRefName", json!("main"));
+
+    goal.change_pull(12, "isCrossRepository", json!(true));
+    goal.change_pull(12, "headRepositoryOwner", json!({"login": "stranger"}));
+    goal.run(PR)
+        .answers(20, "is not in a repository that is a remote here.");
+    goal.change_pull(12, "isCrossRepository", json!(false));
+    goal.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.invalid/o/other.git",
+    ]);
+    goal.run(PR)
+        .answers(20, "is not in a repository that is a remote here.");
+    goal.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.invalid/o/r.git",
+    ]);
+
+    goal.change_pull(12, "state", json!("CLOSED"));
+    goal.run(PR).answers(20, "that the goal names is closed.");
+    let mut during_errand = with_named_pull_request();
+    set(
+        &mut during_errand,
+        &[("PEFLEET_GOAL_PULL_REQUEST", NAMED), ERRAND],
+    );
+    during_errand.change_pull(12, "state", json!("CLOSED"));
+    during_errand.run(PR).answers(0, "");
+
+    goal.change_pull(12, "state", json!("MERGED"));
+    goal.run(PR).answers(0, "");
+    empty_commit(&goal);
+    goal.run(PR).answers(
+        20,
+        "was merged without the latest commits of pefleet/a. A goal that names its pull request opens no other one.",
+    );
+    assert_eq!(goal.gh_calls("pr list"), 0);
+}
+
+#[test]
+fn github_pr_closes_nothing_for_a_goal_that_names_its_pull_request() {
+    let mut goal = with_named_pull_request();
+    set(
+        &mut goal,
+        &[("PEFLEET_GOAL_PULL_REQUEST", NAMED), CLOSE_STALE],
+    );
+    fs::write(
+        goal.state("prs.json"),
+        json!([{"url": "https://github.invalid/o/r/pull/13", "branch": "pefleet/a"}]).to_string(),
+    )
+    .unwrap();
+    goal.run(PR).answers(0, "");
+    assert_eq!(goal.on_github(13)["state"], "OPEN");
+    assert_eq!(goal.gh_calls("pr close"), 0);
+}
