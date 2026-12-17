@@ -1255,6 +1255,7 @@ impl<'w> Asking<'w> {
         if here.state != before {
             return Err(newer(here).into());
         }
+        self.world.may_change();
         let said = gh::graphql_output(
             self.world,
             &here.url,
@@ -1314,7 +1315,11 @@ impl<'w> Asking<'w> {
                     })
                     .collect(),
             ),
-            Some(_) => None,
+            // The old script ended with 1 here, too.
+            Some(_) => {
+                let why = "pefleet card has answered in an unexpected form";
+                return Err(End::Broken(why.into()).into());
+            }
         };
         let fits = entry
             .card
