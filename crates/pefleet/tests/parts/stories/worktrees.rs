@@ -151,8 +151,8 @@ fn a_goal_after_another_starts_from_its_branch_whatever_its_name() {
         s.run("tick");
         assert_eq!([s.status("a"), s.status("c")], ["done", "done"]);
         assert_eq!([s.status("b"), s.status("d")], ["running", "running"]);
-        s.tip("refs/heads/me/feature-a");
         assert_eq!(s.goal("b")["base_ref"], "me/feature-a");
+        assert_eq!(s.tip("me/feature-a"), s.tip("pefleet/b"), "{}", s.log());
         assert!(s.worktree("b").join("from-a.txt").exists());
         assert_eq!(s.goal("d")["base_ref"], "pefleet/c");
         assert!(s.worktree("d").join("from-c.txt").exists());
@@ -259,7 +259,7 @@ fn a_step_may_end_on_another_branch_and_the_next_one_may_not() {
 #[test]
 fn after_a_step_on_another_branch_the_branch_of_the_goal_counts() {
     story(|s| {
-        let repo = s.repository();
+        s.repository();
         let steps = json!([
             {"name": "split", "prompt": "S", "any_branch": true},
             {"name": "g", "type": "gate"},
@@ -276,7 +276,7 @@ fn after_a_step_on_another_branch_the_branch_of_the_goal_counts() {
         assert_eq!(s.status("a"), "gate", "{}", s.log());
         let reached = &s.goal("a")["reached"]["g"]["commit"];
         assert_eq!(reached, &s.tip("pefleet/a"));
-        assert_ne!(reached, &run_git(&repo, &["rev-parse", "part-1"]));
+        assert_ne!(reached, &s.tip("part-1"));
 
         s.stage.end_agent("pf-a");
         s.run("approve a");

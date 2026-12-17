@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Scene, story};
-use crate::common::{commit_text, read, write};
+use crate::common::{commit_text, read, within, write};
 
 /// A repository in which git ignores what the setups make, `deps/`, and what may be copied, `.env.local`
 #[track_caller]
@@ -55,8 +55,8 @@ fn a_setup_prepares_the_worktree_before_the_worker_starts() {
         s.run("tick");
         assert_eq!(s.status("c"), "running", "{}", s.log());
 
-        let worktree = s.worktree("c");
-        let (worktree, repo) = (worktree.to_str().unwrap(), s.repo());
+        let (path, repo) = (s.worktree("c"), s.repo());
+        let worktree = path.to_str().unwrap();
         // After the merge of both bases and the copying
         assert_eq!(
             wrote(s, "c", "seen"),
@@ -191,12 +191,16 @@ fn a_setup_over_its_time_limit_is_stopped_and_without_one_it_takes_its_time() {
         );
         // What it has started in the background ends too.
         let child = read(&child);
-        let mut alive = Command::new("kill");
-        let alive = alive
-            .args(["-0", child.trim()])
-            .stderr(Stdio::null())
-            .status();
-        assert!(!alive.unwrap().success(), "{child} is still there");
+        let child = child.trim();
+        assert!(!child.is_empty(), "the setup has not written its child");
+        let alive = || {
+            let mut probe = Command::new("kill");
+            let probe = probe.args(["-0", child]).stderr(Stdio::null()).status();
+            probe.unwrap().success()
+        };
+        // It may take a moment until it is gone.
+        let gone = within(Duration::from_secs(5), || !alive());
+        assert!(gone, "{child} is still there");
 
         s.set("PEFLEET_SETUP_TIMEOUT_SECS", "0");
         s.set("PEFLEET_WORKTREE_SETUP", "sleep 1.5; echo finished");
