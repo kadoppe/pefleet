@@ -382,6 +382,7 @@ fn tracker_github_looks_at_all_accepted_issues_and_at_those_of_goals() {
 
     let answer = self::answer(look(&goal, json!([]), false));
     assert_eq!(answer["issues"], json!([]));
+    assert_eq!(answer["me"], json!({"id": "github:1", "name": "ada"}));
     let mut items: Vec<String> = (0..120).map(|n| format!("github:I_x{n}")).collect();
     items.push("github:I_8".into());
     let calls = goal.gh_calls("api graphql");
@@ -564,7 +565,9 @@ fn tracker_github_without_a_proper_answer() {
         |one| {
             one.as_object_mut().unwrap().remove("lastEditedAt");
         },
-        |one| one["author"]["login"] = Value::Null,
+        |one| {
+            one["author"].as_object_mut().unwrap().remove("login");
+        },
         |one| one["labels"]["nodes"] = json!([{"name": null}]),
         |one| one["timelineItems"]["nodes"] = json!([null]),
         |one| one["userContentEdits"]["nodes"] = json!([null]),
@@ -593,6 +596,10 @@ fn tracker_github_without_a_proper_answer() {
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     goal.set.push(("PEFLEET_GH", gh.to_str().unwrap().into()));
     refuses(find(&goal, 1), 30, "cannot ask GitHub: gh: too many");
+    goal.set.pop();
+    goal.set
+        .push(("PEFLEET_GH", goal.stub("none").to_str().unwrap().into()));
+    refuses(find(&goal, 1), 30, "cannot ask GitHub: ");
     goal.set.pop();
     fs::write(goal.stub("gh-down"), "").unwrap();
     refuses(find(&goal, 1), 30, "error connecting");
