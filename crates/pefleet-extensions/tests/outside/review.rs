@@ -147,6 +147,12 @@ fn review_ran_reads_a_record_with_the_second_half_of_an_emoji() {
     reads_a_record_with(r"\ude00 look");
 }
 
+/// And one that was cut there ends with its first half.
+#[test]
+fn review_ran_reads_a_record_with_the_first_half_of_an_emoji() {
+    reads_a_record_with(r"look \ud83d");
+}
+
 #[track_caller]
 fn reads_a_record_with(half: &str) {
     let goal = goal(&[]);

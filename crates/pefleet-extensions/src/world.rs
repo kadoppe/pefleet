@@ -52,6 +52,21 @@ impl World {
         set("PEFLEET_STEP_COMMIT")
     }
 
+    /// When the step has started, in seconds since 1970, or 0 if nobody knows
+    pub fn step_started(&self) -> Result<i64, End> {
+        let name = "PEFLEET_STEP_STARTED_AT";
+        let Some(started) = set(name) else {
+            return Ok(0);
+        };
+        let seconds = started.to_str().and_then(|text| text.parse().ok());
+        seconds.ok_or_else(|| End::Broken(format!("{name} is no number of seconds")))
+    }
+
+    /// The transcript of the worker, if it has one
+    pub fn transcript(&self) -> Option<PathBuf> {
+        set("PEFLEET_GOAL_TRANSCRIPT").map(PathBuf::from)
+    }
+
     /// Where goals start, if the person has chosen that. This is a setting of pefleet, and none of an extension.
     pub fn base(&self) -> Option<OsString> {
         set("PEFLEET_BASE")

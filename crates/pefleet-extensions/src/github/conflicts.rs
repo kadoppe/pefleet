@@ -96,7 +96,9 @@ pub fn run(world: &World) -> Result<Answer, End> {
     if !live.iter().any(|one| one.is(&Merge::Conflicting)) {
         return Ok(Answer::Fine);
     }
-    let request = request(&live, &world.branch()?, state::segments(world)?.as_deref());
+    let split = state::Split::of(world)?;
+    let segments = split.is_there().then(|| split.path());
+    let request = request(&live, &world.branch()?, segments.as_deref());
     if request.chars().count() > LONGEST {
         let why = "Pull requests conflict with their base, but there are too many for one request";
         return Err(End::Person(why.into()));

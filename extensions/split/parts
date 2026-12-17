@@ -1,42 +1,7 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Helper: the parts of a goal that was split, one JSON object on each line: name, branch, and the two commits between
 # which its change is. pefleet asks this when somebody reviews the goal, so that they can review each pull request by itself.
 # A part that does not differ from its base any more, for example because it is merged, is left out. Without a split it
 # says nothing.
-# pefleet-needs: jq
-set -uo pipefail
-file="$PEFLEET_GOAL_STATE/segments.json"
-fail() { printf '%s\n' "$*" >&2; exit 1; }
-
-[ -s "$file" ] || exit 0
-segments=$(jq -r '.segments[] | [.name, .branch, .base]
-  | if all(.[]; type == "string" and . != "") then @tsv else error("incomplete") end' "$file" 2>/dev/null) \
-  || fail "$file does not say which parts there are."
-[ -n "$segments" ] || exit 0
-
-# As in split/check: if a branch exists both here and on a remote, the one on the remote is newer.
-resolve() {
-  local remote
-  for remote in $(git remote); do git rev-parse -q --verify "refs/remotes/$remote/$1^{commit}" && return; done
-  git rev-parse -q --verify "refs/heads/$1^{commit}"
-}
-earlier=" "
-while IFS=$'\t' read -r name branch base; do
-  case "$earlier" in
-    *" $base "*) start=$(git rev-parse -q --verify "refs/heads/$base^{commit}") || start=$(resolve "$base") ;;
-    *) start=$(resolve "$base") ;;
-  esac
-  found=$?
-  earlier="$earlier$branch "
-  # Somebody has tidied it away.
-  to=$(git rev-parse -q --verify "refs/heads/$branch^{commit}") || continue
-  [ "$found" = 0 ] || fail "There is no branch $base, on which $name builds."
-  from=$(git merge-base "$start" "$to") || fail "$branch and $base have no common history."
-  git diff --quiet "$from" "$to" --
-  case $? in
-    0) continue ;;
-    1) ;;
-    *) fail "git cannot compare $base and $branch." ;;
-  esac
-  jq -cn --arg name "$name" --arg branch "$branch" --arg from "$from" --arg to "$to" '{$name, $branch, $from, $to}' || exit 1
-done <<<"$segments"
+# It is written in Rust: crates/pefleet-extensions/src/split.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" split/parts "$@"

@@ -383,6 +383,17 @@ fn split_check_without_an_answer_of_git() {
     }
 }
 
+/// Nor is it the fault of the worker.
+#[test]
+fn split_check_blames_nobody_if_git_fails() {
+    for word in ["--is-ancestor", "remote", "merge-base"] {
+        let mut goal = goal_with_work();
+        two_segments(&goal, "main");
+        git_fails_at(&mut goal, word);
+        goal.run(CHECK).answers(1, "git has failed: no such luck");
+    }
+}
+
 #[test]
 fn split_check_notices_what_the_goal_has_taken_back() {
     let goal = goal_in_three_segments();

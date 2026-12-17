@@ -1,4 +1,4 @@
-//! What the types of `serde` do not say by themselves about a JSON document
+//! What `serde` does not do by itself with a JSON document
 
 use std::ops::Deref;
 
@@ -23,5 +23,83 @@ impl<T> Deref for Object<T> {
 
     fn deref(&self) -> &T {
         &self.0
+    }
+}
+
+/// The one document in this text, as far as it can be read
+///
+/// Some programs cut a text in the middle of an emoji, and bytes get lost. Then a character is unknown, which is no reason to
+/// miss everything else. `serde_json` refuses both.
+pub fn read(text: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(text);
+    let value = serde_json::from_str(&text).or_else(|_| serde_json::from_str(&mended(&text)));
+    value.ok()
+}
+
+/// The text with an unknown character for every escaped half of a surrogate pair that has lost its other half
+fn mended(text: &str) -> String {
+    let half = |at: &str| {
+        let digits = at.strip_prefix("\\u")?.get(..4)?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut mended = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('\\') {
+        mended.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let length = match half(rest) {
+            Some(0xd800..0xdc00) if matches!(half(&rest[6..]), Some(0xdc00..0xe000)) => 12,
+            Some(0xd800..0xe000) => {
+                mended.push_str("\\ufffd");
+                rest = &rest[6..];
+                continue;
+            }
+            // The backslash and what it escapes
+            _ => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        mended.push_str(&rest[..length]);
+        rest = &rest[length..];
+    }
+    mended + rest
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn half_of_an_emoji_is_one_unknown_character() {
+        for (text, expected) in [
+            (r#"["\ud83d\ude00"]"#, "\u{1f600}"),
+            (r#"["\ude00b"]"#, "\u{fffd}b"),
+            (r#"["a\ud83d"]"#, "a\u{fffd}"),
+            (
+                r#"["\ud83d\ud83d\ude00\ude00"]"#,
+                "\u{fffd}\u{1f600}\u{fffd}",
+            ),
+            (r#"["\ud83d\n\\ude00"]"#, "\u{fffd}\n\\ude00"),
+            (r#"["\ud83dü"]"#, "\u{fffd}ü"),
+        ] {
+            assert_eq!(read(text.as_bytes()), Some(json!([expected])), "{text}");
+        }
+        assert_eq!(read(b"[\"a\xff\"]"), Some(json!(["a\u{fffd}"])));
+    }
+
+    #[test]
+    fn what_is_no_document_stays_none() {
+        for text in [
+            "",
+            "{",
+            "\\",
+            r#""\"#,
+            r#""\ud83"#,
+            r#""\ud83d"#,
+            "{} {}",
+            "\"\n\"",
+        ] {
+            assert_eq!(read(text.as_bytes()), None, "{text}");
+        }
     }
 }
