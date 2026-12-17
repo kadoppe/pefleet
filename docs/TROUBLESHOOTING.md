@@ -14,6 +14,8 @@ Look at the worker in its terminal, then choose:
 | `done <id>` | Marks the whole goal as done without checking anything. Remaining steps are skipped |
 | `reset <id>` | Sets the goal back to pending at its first step. The worktree and its commits stay |
 
+If you want to read its change before you accept it, open it [in your review tool](GATES.md#a-parked-goal).
+
 The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
 
 If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.

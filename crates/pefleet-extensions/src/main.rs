@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
 mod answer;
+mod card;
 mod changes;
 mod follow;
 mod gate;
@@ -26,7 +27,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use answer::{Answer, End};
-use github::{ci, conflicts, merge, mergeable, pr, screenshots};
+use github::{ask_again, ci, conflicts, covers, merge, mergeable, open_comments, pr, screenshots};
 use world::{Setting, World};
 
 /// One extension, with what its small file says about it too
@@ -77,6 +78,13 @@ const EXTENSIONS: &[Extension] = &[
         run: gate::small,
     },
     Extension {
+        name: "github/ask-again",
+        needs: &["gh"],
+        changes: Some(ask_again::CHANGES),
+        settings: ask_again::SETTINGS,
+        run: ask_again::run,
+    },
+    Extension {
         name: "github/ci",
         needs: &["gh"],
         changes: None,
@@ -91,6 +99,13 @@ const EXTENSIONS: &[Extension] = &[
         run: conflicts::run,
     },
     Extension {
+        name: "github/covers",
+        needs: &[],
+        changes: None,
+        settings: &[],
+        run: covers::run,
+    },
+    Extension {
         name: "github/merge",
         needs: &["gh"],
         changes: Some(merge::CHANGES),
@@ -103,6 +118,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: mergeable::SETTINGS,
         run: mergeable::run,
+    },
+    Extension {
+        name: "github/open-comments",
+        needs: &["gh"],
+        changes: None,
+        settings: open_comments::SETTINGS,
+        run: open_comments::run,
     },
     Extension {
         name: "github/pr",
@@ -190,6 +212,7 @@ fn main() -> ExitCode {
             note(&why);
             ExitCode::from(30)
         }
+        Err(End::No) => ExitCode::FAILURE,
         Err(End::Broken(why)) => {
             // If nobody can hear it, the exit code still says it.
             let _ = writeln!(io::stderr(), "{why}");

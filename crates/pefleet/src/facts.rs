@@ -41,6 +41,14 @@ pub fn is_at(goal: &Goal, at: At) -> bool {
         && Stop::of(goal).and_then(|stop| stop.since) == Some(at.since)
 }
 
+/// The same, but the goal may also be parked in that step since then. Reviews belong to such a stop too.
+pub fn is_stopped_at(goal: &Goal, at: At) -> bool {
+    let is_parked = matches!(goal.status(), GoalStatus::Park { .. })
+        && goal.step_name() == at.gate
+        && Stop::of(goal).and_then(|stop| stop.since) == Some(at.since);
+    is_parked || is_at(goal, at)
+}
+
 /// The worker of a goal, as the queue describes it
 pub struct Handle {
     pub name: String,

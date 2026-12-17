@@ -112,6 +112,11 @@ impl Entry<'_> {
         self.value["verdict"].is_object()
     }
 
+    /// Is it a parked goal that the person has reviewed, so that a yes accepts it and a no sends it back at once?
+    pub fn is_parked(&self) -> bool {
+        self.value["verdict"]["parked"] == true
+    }
+
     /// Can the person open it in their review tool?
     pub fn can_be_reviewed(&self) -> bool {
         self.value["review"]["offers"] == true
@@ -545,6 +550,7 @@ fn put_reviews(pages: &mut Pages, entry: &Entry, now: i64, reading: Reading) {
                 let can_approve = part.is_empty() && is_now && entry.offers("yes");
                 let ask = match (&reading, can_approve) {
                     (Reading::Open(..), true) if entry.asks() => " Take the recommendations? y",
+                    (Reading::Open(..), true) if entry.is_parked() => " Accept it? y",
                     (Reading::Open(..), true) => " Approve it? y",
                     _ => "",
                 };
