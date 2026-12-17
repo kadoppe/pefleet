@@ -4,6 +4,7 @@
 mod changes;
 mod ci;
 mod conflicts;
+mod follow;
 mod gate;
 mod pr;
 mod review;
