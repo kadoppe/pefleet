@@ -1112,3 +1112,18 @@ fn follow_github_notices_a_missing_field() {
     );
     unknown(&ask(&odd), &unread);
 }
+
+/// pefleet compares news with what it was told before, also over an update. So they are written as jq wrote them.
+#[test]
+fn follow_github_writes_its_answer_as_jq_did() {
+    let odd = "x\u{7f}\u{1}é\u{2028}\"\\/\t";
+    let review =
+        json!({"state": "CHANGES_REQUESTED", "submittedAt": odd, "author": {"login": "alice"}});
+    let goal = followed(moves(&[opinions(json!([review]))]));
+    let said = look(&goal, &["a"]);
+    let expected = format!(
+        "{{\"goals\":[{{\"goal\":\"a\",\"next\":\"you\",\"text\":\"alice wants changes on #12\",\"url\":\"{}\",\"news\":[\"changes:12@x\\u007f\\u0001é\u{2028}\\\"\\\\/\\t\"],\"commit\":null}}]}}\n",
+        url(12)
+    );
+    assert_eq!(said.out, expected);
+}
