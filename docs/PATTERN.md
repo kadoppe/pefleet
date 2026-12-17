@@ -2098,7 +2098,8 @@ result also changes with the clock and with watchers, without any decision, so n
 moment when it changes. A line at a gate carries the word, and a short line `turn` says when only the word has
 changed. That one has no step on purpose, so that an older pefleet cannot read it as a move, and does not end a stay
 there. The line of a daemon that starts without a follower ends every word, because otherwise "others" would count
-until the next move of each goal. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
+until the next move of each goal. A daemon that starts with one writes what it says at each gate, because a word that
+has not changed since makes no line `turn`. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
 that asks for the person, or a worker that has got no errand for long, makes the gate the person's sooner there.
 
 ### What holds up the others

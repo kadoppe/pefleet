@@ -463,6 +463,22 @@ pub fn turns(before: &Queue, after: &Queue, config: &Config, now: Time) -> Vec<T
     turns.collect()
 }
 
+/// What the follower says now about each goal at a gate, as lines `turn`. A daemon that starts with a follower writes
+/// these, because one without a follower before it has ended every word in the history, and [`turns`] only tells a
+/// change.
+pub fn words(queue: &Queue, config: &Config, now: Time) -> Vec<Turn> {
+    let at_gate = |goal: &&Goal| Place::of(goal).is_some_and(|place| place.state == State::Gate);
+    let said = queue.goals().iter().filter(at_gate);
+    let said = said.filter_map(|goal| Some((goal, goal.next_word(config)?)));
+    let turns = said.map(|(goal, next)| Turn {
+        at: now,
+        event: "turn",
+        goal: goal.id().into(),
+        next: Some(next),
+    });
+    turns.collect()
+}
+
 impl Queue {
     /// How many goals have not started although their `after` is met. See [`Move::ready`].
     pub(crate) fn ready_to_start(&self) -> usize {
@@ -667,6 +683,21 @@ mod tests {
         // Only a new `at`
         assert!(turns(Some("others"), Some("others"), &follows()).is_empty());
         assert!(turns(Some("you"), Some("others"), &Config::default()).is_empty());
+    }
+
+    #[test]
+    fn a_daemon_with_a_follower_tells_what_it_says_at_each_gate() {
+        let said = |next: Option<&str>, config: &Config| {
+            let words = words(&queue(at_gate(next, 9100)), config, 9200);
+            words
+                .into_iter()
+                .map(|turn| json!(turn))
+                .collect::<Vec<Value>>()
+        };
+        let line = json!({"at": 9200, "event": "turn", "goal": "a", "next": "others"});
+        assert_eq!(said(Some("others"), &follows()), [line]);
+        assert!(said(None, &follows()).is_empty());
+        assert!(said(Some("others"), &Config::default()).is_empty());
     }
 
     #[test]

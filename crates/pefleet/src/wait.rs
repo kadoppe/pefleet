@@ -105,6 +105,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         }
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
+        left_elsewhere(engine, &elsewhere);
     }
     // What comes while this waits is told as it comes.
     let mut may_be_late = !is_first;
@@ -792,10 +793,12 @@ fn waiting(queue: &Queue, config: &Config, now: Time) -> (Vec<Event>, Vec<Elsewh
         if needs.why == ForWhat::Gate
             && let Some(turn) = goal.waits_elsewhere(config, now)
         {
+            // Since when the follower has said so, and not since when the goal is at the gate
+            let said = goal.next_move(config).map(|known| known.since);
             elsewhere.push(Elsewhere {
                 goal: goal.id().into(),
                 worker: turn == Turn::Worker,
-                since,
+                since: said.filter(|at| *at > 0).unwrap_or(since),
             });
             return None;
         }
@@ -1080,13 +1083,13 @@ DONE b
         let tags = Elsewhere {
             goal: "tags".into(),
             worker: false,
-            since: 9000,
+            since: 9100,
         };
         assert_eq!(elsewhere, [tags]);
         let text = nothing_new(&at_gates(), &config, true, 10000);
         assert!(
             text.ends_with(
-                "waiting for a person: yours (gate for 16m40s), noted (gate for 16m40s); waiting for others: tags (for 16m40s)"
+                "waiting for a person: yours (gate for 16m40s), noted (gate for 16m40s); waiting for others: tags (for 15m00s)"
             ),
             "{text}"
         );

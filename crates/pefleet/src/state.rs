@@ -407,7 +407,9 @@ fn about(
         },
         "needs_person": needs_person(settings, queue, goal),
         "next_move": next_move(goal, config),
-        "waits_elsewhere": goal.waits_elsewhere(config, now),
+        // Only at the gate itself: a worker at a dialog on an errand needs the person.
+        "waits_elsewhere": goal.for_person().filter(|needs| needs.why == ForWhat::Gate)
+            .and(goal.waits_elsewhere(config, now)),
         "waits_for": null,
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),

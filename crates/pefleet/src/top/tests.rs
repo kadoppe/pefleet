@@ -1674,4 +1674,13 @@ fn gates_where_others_have_the_next_move_are_counted_apart_from_what_needs_you()
     find(&grid, "NOTHING NEEDS YOU");
     find(&grid, "2 wait for others or their worker");
     find(&small(&object), "NOTHING NEEDS YOU  +2 elsewhere");
+
+    // A worker at a dialog on its errand needs the person, whatever the key says.
+    let goals = object["goals"].as_array_mut().unwrap();
+    let pager = goals
+        .iter_mut()
+        .find(|goal| goal["goal"] == "pager")
+        .unwrap();
+    pager["needs_person"]["why"] = json!("dialog");
+    find(&draw(&object), "NEEDS YOU 1");
 }

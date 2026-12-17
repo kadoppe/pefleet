@@ -310,7 +310,9 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         });
     };
     let mut lead = lead(&known, now);
-    if turn == follow::Turn::Worker && elsewhere.is_none() {
+    // Not if a watcher or a later step has something for the person: the note says that.
+    let noted = goal.watchers_with_word().next().is_some() || goal.look_again().is_some();
+    if turn == follow::Turn::Worker && elsewhere.is_none() && !noted {
         lead += ". Its worker could repair it, but is not at it";
     }
     if next == Next::Over {

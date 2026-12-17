@@ -106,7 +106,7 @@ pub fn under_way(object: &Value) -> Vec<&Value> {
 /// Is the goal at a gate where others or its worker have the next move, as the follower says? Then it does not need the
 /// person, although `needs_person` is set.
 pub fn waits_elsewhere(goal: &Value) -> bool {
-    !goal["needs_person"].is_null() && !goal["waits_elsewhere"].is_null()
+    text(&goal["needs_person"], "why") == "gate" && !goal["waits_elsewhere"].is_null()
 }
 
 /// Does the worker ask something? On an errand, its goal is at a gate or done.

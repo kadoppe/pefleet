@@ -11,6 +11,7 @@ use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
 use pefleet_kernel::text::one_line;
+use pefleet_kernel::times;
 use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Reading, Stamp, Status, What};
 
 use crate::chain::{Chain, contain, said};
@@ -477,14 +478,23 @@ impl Engine {
         let config = &self.settings.kernel;
         let (limit, places) = (config.max_parallel, &config.places);
         let version = env!("CARGO_PKG_VERSION");
-        self.remember(&[history::run(
-            now(),
+        let at = now();
+        let mut lines = vec![history::run(
+            at,
             pid,
             version,
             limit,
             places,
             config.follows,
-        )]);
+        )];
+        // What the follower says counts again from here, also after a daemon without one.
+        if config.follows
+            && let Ok(queue) = self.store.read()
+        {
+            let words = times::words(&queue, config, at);
+            lines.extend(words.iter().map(|line| serde_json::json!(line)));
+        }
+        self.remember(&lines);
         if let Err(why) = queues::note(&self.settings) {
             self.log(&format!(
                 "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"

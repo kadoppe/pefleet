@@ -87,6 +87,10 @@ fn a_goal_whose_worker_is_gone_gets_its_answer_and_wait_tells_the_move_of_a_pers
         let said = s.run("wait --timeout-min 0");
         let others = "waiting for a person: no goal; waiting for others: a (for ";
         assert!(said.contains(others), "{said}");
+        assert!(
+            said.contains("1 goal at a gate waits for others or its worker, and is left out"),
+            "{said}"
+        );
         // Without a watcher and without a worker, a conflict is the move of the person.
         says(s, "worker", "#12 conflicts with its base", &["conflict:12"]);
         s.run("tick");
