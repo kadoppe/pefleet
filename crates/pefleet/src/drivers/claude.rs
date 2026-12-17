@@ -521,9 +521,10 @@ fn record(line: &[u8]) -> Option<Value> {
     value.ok().filter(Value::is_object)
 }
 
-/// A line in which every escaped second half of a surrogate pair that has lost its first half stands
-/// for an unknown character. Text that was cut in the middle of an emoji begins like that, and is no
-/// reason to miss what else the record says. serde_json refuses it, jq does not.
+/// A line in which every escaped half of a surrogate pair that has lost its other half stands for an
+/// unknown character. Text that was cut in the middle of an emoji begins with a second half or ends
+/// with a first half, and is no reason to miss what else the record says. serde_json refuses it, jq
+/// does not. The crate `pefleet-extensions` holds the same rule.
 fn mended(line: &str) -> String {
     let half = |at: &str| {
         let digits = at.strip_prefix("\\u")?.get(..4)?;
@@ -536,7 +537,7 @@ fn mended(line: &str) -> String {
         rest = &rest[start..];
         let length = match half(rest) {
             Some(0xd800..0xdc00) if matches!(half(&rest[6..]), Some(0xdc00..0xe000)) => 12,
-            Some(0xdc00..0xe000) => {
+            Some(0xd800..0xe000) => {
                 mended.push_str("\\ufffd");
                 rest = &rest[6..];
                 continue;
