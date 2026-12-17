@@ -522,9 +522,9 @@ fn record(line: &[u8]) -> Option<Value> {
 }
 
 /// A line in which every escaped half of a surrogate pair that has lost its other half stands for an
-/// unknown character. Text that was cut in the middle of an emoji begins with a second half or ends
-/// with a first half, and is no reason to miss what else the record says. serde_json refuses it, jq
-/// does not. The crate `pefleet-extensions` holds the same rule.
+/// unknown character, wherever it is. Text that was cut in the middle of an emoji begins with a second
+/// half or ends with a first half, and is no reason to miss what else the record says. serde_json
+/// refuses it, jq does not. The crate `pefleet-extensions` holds the same rule.
 fn mended(line: &str) -> String {
     let half = |at: &str| {
         let digits = at.strip_prefix("\\u")?.get(..4)?;
@@ -633,6 +633,21 @@ mod tests {
             "",
         ] {
             assert_eq!(seconds(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn halves_of_emojis_alone_are_unknown_and_whole_ones_stay() {
+        for (line, expected) in [
+            (r#"{"t":"\ud83d\ude00"}"#, "\u{1f600}"),
+            (r#"{"t":"\ude00b"}"#, "\u{fffd}b"),
+            (r#"{"t":"a\ud83d"}"#, "a\u{fffd}"),
+            (r#"{"t":"\ud83d a"}"#, "\u{fffd} a"),
+            (r#"{"t":"\ud83d\ud83d\ude00"}"#, "\u{fffd}\u{1f600}"),
+            (r#"{"t":"\ud83d\\ude00"}"#, "\u{fffd}\\ude00"),
+        ] {
+            let found = record(line.as_bytes()).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(found["t"], expected, "{line}");
         }
     }
 }
