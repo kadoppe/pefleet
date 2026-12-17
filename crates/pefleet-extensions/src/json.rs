@@ -7,8 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// A type that is only read from an object. Without this, an array with the values in the order of the fields would do too.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Object<T>(pub T);
+
+impl<T: Serialize> Serialize for Object<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -59,6 +65,19 @@ pub fn lossy(text: &[u8]) -> Option<Value> {
 /// No other byte of the output can be DEL, so it is in a text.
 pub fn as_jq_writes(value: &impl Serialize) -> Vec<u8> {
     let text = serde_json::to_vec(value).expect("a value of our own types can be written");
+    let mut written = Vec::with_capacity(text.len());
+    for byte in text {
+        match byte {
+            0x7f => written.extend(b"\\u007f"),
+            _ => written.push(byte),
+        }
+    }
+    written
+}
+
+/// A value on several lines, as `jq` writes it without `-c`
+pub fn as_jq_writes_pretty(value: &impl Serialize) -> Vec<u8> {
+    let text = serde_json::to_vec_pretty(value).expect("a value of our own types can be written");
     let mut written = Vec::with_capacity(text.len());
     for byte in text {
         match byte {
@@ -135,6 +154,14 @@ mod tests {
             Some(json!(["a\u{fffd}"]))
         );
         assert_eq!(lossy(br#"["\ud83d"]"#), None);
+        let pretty = String::from_utf8(as_jq_writes_pretty(
+            &json!({"a": ["\u{7f}"], "b": {}, "c": []}),
+        ))
+        .unwrap();
+        assert_eq!(
+            pretty,
+            "{\n  \"a\": [\n    \"\\u007f\"\n  ],\n  \"b\": {},\n  \"c\": []\n}"
+        );
     }
 
     #[test]

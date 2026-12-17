@@ -208,7 +208,7 @@ fn other_programs_get_only_what_is_exported() {
         ("KEPT".into(), Some("2".into())),
         ("PATH".into(), {
             let mut path = OsString::from("/extra:");
-            path.push(std::env::var_os("PATH").unwrap());
+            path.push(common::path());
             Some(path)
         }),
         ("PEFLEET_OPEN".into(), Some("1".into())),

@@ -689,6 +689,20 @@ impl Reader {
                     }
                 }
             }
+            // pefleet has taken it already, which happens only for a parked goal. So nothing waits and nothing can be taken
+            // back. What went to its card goes on below.
+            Ok(given) if given["said"].is_string() => {
+                let said = text_of(&given, "said").lines().next().unwrap_or_default();
+                let text = match text_of(&given, "answer") {
+                    _ if !said.is_empty() => said.to_string(),
+                    "yes" => "Accepted.".into(),
+                    _ => "Sent back.".into(),
+                };
+                self.note = Some(text);
+                if let Mode::Write(held, _) = std::mem::take(&mut self.mode) {
+                    self.drafts.remove(&held.draft());
+                }
+            }
             Ok(given) => {
                 let text = match &self.mode {
                     Mode::Write(held, _) if held.writes == Writes::Ask => {

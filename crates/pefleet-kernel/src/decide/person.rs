@@ -64,6 +64,25 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// Is the goal still at this gate, or parked in this step, since the same time? Only for what a person says, because a
+    /// verdict of another program names a gate.
+    fn still_stopped(&self, id: &str, stop: &Stop) -> Done {
+        let goal = self.queue.goal(id);
+        let since = goal.and_then(|goal| match goal.status() {
+            Status::Gate { since, .. } => since,
+            Status::Park { .. } => goal.time("parked_at"),
+            _ => None,
+        });
+        let is_there = goal.is_some_and(|goal| goal.step_name() == stop.gate)
+            && since.is_some_and(|since| json::same(&since.into(), &stop.since));
+        match is_there {
+            true => Ok(()),
+            false => Err(Refusal::no(format!(
+                "{id} has moved since, so nothing was done"
+            ))),
+        }
+    }
+
     /// Is the branch still at the commit that was looked at, if the answer names one? If nobody knows where the branch
     /// is, the answer does not count either.
     fn at_commit(id: &str, stop: Option<&Stop>, now: &str) -> Done {
@@ -238,6 +257,8 @@ impl Work<'_> {
         commit: &str,
     ) -> Done {
         match by.kind() {
+            // A person who names the stop has seen the goal there, for example parked, and means that one.
+            By::Person if let Some(stop) = stop => self.still_stopped(id, stop)?,
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
             By::Conditions | By::Follower => return Err(Refusal::no(NOT_SO)),

@@ -152,6 +152,7 @@ fn to_approve(entry: &Entry) -> String {
         lost += " A review of it is still open.";
     }
     match entry.value["card"].is_object() {
+        _ if entry.is_parked() => format!("Accept {name}{commit}, as accept does? {next}{lost}"),
         true if entry.asks() => {
             format!("Take all recommendations for {name}{commit}? {next}{lost}")
         }

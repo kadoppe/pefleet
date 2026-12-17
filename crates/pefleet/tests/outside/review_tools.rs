@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
 use crate::common::{read, root, script, write};
-use crate::inbox::waiting_daemon;
+use crate::inbox::{waiting_daemon, write_card};
 use crate::scene::{Scene, play_on_one_terminal};
 
 /// It writes down what it was asked to show, and waits for the file `finish-<commit>`, or `finish-files`, of the test. The
@@ -289,12 +289,15 @@ fn a_review_that_nobody_needs_ends_with_its_tool() {
             last["ended"]["why"]
                 .as_str()
                 .unwrap()
-                .contains("not at this gate"),
+                .contains("the goal has moved on"),
             "{last}"
         );
         assert!(!is_alive(s, &shown(s)[2]));
         let said = s.refused("review a");
-        assert!(said.contains("a is not waiting at a gate"), "{said}");
+        assert!(
+            said.contains("a is neither waiting at a gate nor parked"),
+            "{said}"
+        );
         s.run("rm a");
         assert!(!s.home().join("reviews/a").exists());
     });
@@ -888,5 +891,146 @@ fn a_commit_that_comes_while_a_text_is_typed_has_to_be_reviewed_too() {
         let said = s.run_script(typed, &[]);
         assert!(said.contains("has to be looked at again"), "{said}");
         assert_eq!(s.status("a"), "gate");
+    });
+}
+
+// --- A parked goal -------------------------------------------------------------------
+
+/// The goal `a`, parked in its second step after the first has committed something, because a check of the second could not
+/// find what it looks for. Once the file `pr` of the test is there, it can. With `committed` false, the goal has only one
+/// step, which has committed nothing and asks a person.
+fn parked(s: &mut Scene, committed: bool) {
+    s.repository();
+    s.extension("review/x", TOOL);
+    s.extension(
+        "pr",
+        r#"[ -f "$STUB/pr" ] && exit 0; echo "no pull request"; exit 20"#,
+    );
+    s.set("PEFLEET_REVIEW_TOOL", "review/x");
+    s.set("STUB", s.stage.stub.clone().to_str().unwrap());
+    let steps = match committed {
+        true => {
+            json!([{"name": "design", "prompt": "D"}, {"name": "impl", "prompt": "I", "checks": ["pr"]}])
+        }
+        false => json!([{"name": "impl", "prompt": "I"}]),
+    };
+    s.steps(&steps);
+    s.run("add a A --steps-file steps.json");
+    if committed {
+        s.behave("a", "commit:work.txt");
+        s.run("tick");
+        s.behave("a", "done");
+    } else {
+        s.behave("a", "human");
+    }
+    s.wait_until("it is parked", || {
+        s.run("tick");
+        s.status("a") == "park"
+    });
+}
+
+#[test]
+fn a_parked_goal_is_reviewed_and_accepted_with_a_yes_in_inbox() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("r review");
+        press(&mut view, "r");
+        view.wait_until_it_shows("http://localhost:5");
+        let range = format!(" {} {} ", s.tip("main").trim(), tip(s));
+        assert!(shown(s)[0].ends_with(&range), "{:?}", shown(s));
+        finish(s, &tip(s), "0\n");
+        view.wait_until_it_shows("without a comment. Accept it? y");
+        // Its check can find what it looks for by now.
+        write(&s.stage.stub.join("pr"), "");
+        press(&mut view, "y");
+        view.wait_until_it_shows("as accept does?");
+        press(&mut view, "\r");
+        s.wait_until("it is accepted", || s.log().contains("ACCEPT a"));
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn comments_of_a_review_send_a_parked_goal_back_to_the_step_before() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        let commit = tip(s);
+        s.run("review a");
+        s.behave("a", "working");
+        finish(s, &commit, "10\n- work.txt:1: Why?\n");
+        s.wait_until("it is sent back", || s.log().contains("REJECT a"));
+        s.run("tick");
+        s.wait_until("the worker hears it", || {
+            s.step("a") == "1/2 design" && s.last_request("a").contains("work.txt:1: Why?")
+        });
+        let request = s.last_request("a");
+        assert!(
+            request.contains(&format!("a review of commit {commit}")),
+            "{request}"
+        );
+        // Without a daemon, because nothing has to wait for a round
+        assert_eq!(verdicts(s), 0);
+    });
+}
+
+#[test]
+fn a_parked_goal_without_commits_of_its_own_offers_no_review() {
+    play_on_one_terminal(|s| {
+        parked(s, false);
+        let said = s.refused("review a");
+        assert!(
+            said.contains("a has committed nothing of its own that git can show"),
+            "{said}"
+        );
+        let (mut view, _inbox) = s.view("inbox");
+        let screen = view.wait_until_it_shows("please choose an approach");
+        assert!(!screen.contains("r review"), "{screen}");
+        assert!(shown(s).is_empty());
+    });
+}
+
+#[test]
+fn after_a_review_of_a_parked_goal_its_card_still_takes_a_text() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        write_card(s, "Which pull request?");
+        s.run(&format!("card --goal a --commit {} card.json", tip(s)));
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Accept it? y");
+        press(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        press(&mut view, "Later");
+        press(&mut view, "\r");
+        let screen = view.wait_until_it_shows("Not read yet.");
+        assert!(!screen.contains("Sent back"), "{screen}");
+        let inbox = s.run("inbox");
+        assert!(inbox.contains("Later"), "{inbox}");
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn n_in_inbox_sends_a_reviewed_parked_goal_back_with_the_text() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Accept it? y");
+        press(&mut view, "n");
+        view.wait_until_it_shows("Send a back to design");
+        press(&mut view, "Name it better");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("the next round resumes it");
+        s.behave("a", "working");
+        s.run("tick");
+        s.wait_until("the worker hears it", || {
+            s.step("a") == "1/2 design" && s.last_request("a").contains("Name it better")
+        });
     });
 }

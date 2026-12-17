@@ -1,10 +1,16 @@
 //! GitHub, and what only these extensions know about it
 
+pub mod answers;
+pub mod ask_again;
 pub mod ci;
+pub mod comments;
 pub mod conflicts;
+pub mod covers;
 pub mod gh;
 pub mod merge;
 pub mod mergeable;
+pub mod open_comments;
 pub mod pr;
+pub mod proposal;
 mod request;
 pub mod screenshots;
