@@ -106,7 +106,7 @@ fn people(goal: &mut Goal, people: &str) {
 }
 
 /// A review of pull request 12
-fn reviewed(goal: &Goal, id: &str, login: &str, body: &str, state: &str) {
+pub fn reviewed(goal: &Goal, id: &str, login: &str, body: &str, state: &str) {
     let mut review = says_on(id, login, body);
     review["state"] = json!(state);
     review["submittedAt"] = review["createdAt"].clone();
@@ -115,7 +115,7 @@ fn reviewed(goal: &Goal, id: &str, login: &str, body: &str, state: &str) {
     });
 }
 
-fn opinion_of(goal: &Goal, login: &str, state: &str, commit: &str) {
+pub fn opinion_of(goal: &Goal, login: &str, state: &str, commit: &str) {
     let opinion = json!({"state": state, "submittedAt": "2026-01-01T00:00:00Z", "author": who(login), "commit": {"oid": commit}});
     talk(goal, |talk| match talk.get_mut("opinions") {
         Some(Value::Array(all)) => all.push(opinion),
