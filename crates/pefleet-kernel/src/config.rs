@@ -51,7 +51,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             agent: String::new(),
-            agent_kind: "claude".into(),
+            agent_kind: String::new(),
             max_parallel: 2,
             places: BTreeMap::new(),
             park_holds: true,

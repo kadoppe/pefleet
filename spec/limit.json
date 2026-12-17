@@ -903,6 +903,7 @@
   },
   {
     "name": "a goal without a kind of its own gets that of the settings, and waits for its reset",
+    "config": {"agent_kind": "claude"},
     "now": 100000,
     "queue": {
       "goals": [

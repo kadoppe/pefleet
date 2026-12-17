@@ -631,7 +631,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
         return told("--again is for another goal from an issue, so it needs --from");
     }
     if agent_kind.is_some_and(|kind: &str| kind.trim().is_empty()) {
-        return told("--agent-kind needs the name of an agent, such as claude or codex");
+        return told("--agent-kind needs the name of an agent");
     }
     let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(ADD_USAGE));

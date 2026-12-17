@@ -105,7 +105,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             "--timeout-min" => wish.timeout = Some(value),
             "--cwd" => wish.cwd = value,
             "--agent-kind" if value.trim().is_empty() => {
-                return told("--agent-kind needs the name of an agent, such as claude or codex");
+                return told("--agent-kind needs the name of an agent");
             }
             "--agent-kind" => wish.agent_kind = value,
             "--agent-args" => wish.agent_args = value,

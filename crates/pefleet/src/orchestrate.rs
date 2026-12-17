@@ -10,7 +10,7 @@ use crate::settings::Settings;
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let settings = &engine.settings;
-    let (harness, name) = (settings.claude(), settings.session_name());
+    let (harness, name) = (settings.for_person(), settings.session_name());
     let resume = match harness.running() {
         Ok(running) => {
             if let Some(session) = running.iter().find(|session| session.name == name) {

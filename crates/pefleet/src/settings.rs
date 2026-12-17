@@ -602,8 +602,8 @@ pub struct Settings {
     pub disk: &'static dyn Disk,
     merge_after: bool,
     transcripts: Option<PathBuf>,
-    /// Where Codex CLI keeps its sessions, `None` if they must not be read
-    codex_sessions: Option<PathBuf>,
+    /// Where the other agent keeps the records of its sessions, `None` if they must not be read
+    rollouts: Option<PathBuf>,
     transcript_tail: usize,
     values: BTreeMap<String, OsString>,
 }
@@ -741,7 +741,7 @@ impl Settings {
             transcripts: read
                 .on("PEFLEET_TRANSCRIPT")
                 .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
-            codex_sessions: read
+            rollouts: read
                 .on("PEFLEET_TRANSCRIPT")
                 .then(|| read.path("PEFLEET_CODEX_HOME").join("sessions")),
             transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
@@ -861,7 +861,7 @@ impl Settings {
         self.verdicts = self.cwd.join(&self.verdicts);
         self.kernel.goal_state = files::goal_state_pattern(&self.home);
         self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));
-        self.codex_sessions = self.codex_sessions.take().map(|dir| self.cwd.join(dir));
+        self.rollouts = self.rollouts.take().map(|dir| self.cwd.join(dir));
     }
 
     /// What a person calls the project of this queue
@@ -1132,7 +1132,7 @@ impl Settings {
     }
 
     /// Claude Code, for the sessions in which a person talks to it. Workers get [`Settings::harness_for`].
-    pub fn claude(&self) -> ClaudeCode {
+    pub fn for_person(&self) -> ClaudeCode {
         let text = |name| Values(&self.values).text(name);
         ClaudeCode {
             program: self.program("PEFLEET_CLAUDE"),
@@ -1161,14 +1161,14 @@ impl Settings {
             return Box::new(ClaudeCode {
                 kind: kind.into(),
                 args,
-                ..self.claude()
+                ..self.for_person()
             });
         }
         if Codex::is_kind(kind) {
             return Box::new(Codex {
                 kind: kind.into(),
                 args,
-                sessions: self.codex_sessions.clone(),
+                sessions: self.rollouts.clone(),
                 tail: self.transcript_tail,
             });
         }

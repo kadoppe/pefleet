@@ -1,8 +1,8 @@
 //! Check: the worker has started another agent during this step, to review its work.
 //!
 //! The transcript of the worker shows that. Its records are read as they come and not into types, because only a few of their
-//! fields matter, and the form of the others can change at any time. A transcript of Codex CLI begins with its
-//! `session_meta`, and one of Claude Code never does.
+//! fields matter, and the form of the others can change at any time. The transcript of Codex CLI, its rollout, begins
+//! with a line of the type `session_meta`, and one of the other agent never does.
 
 use std::fs;
 
@@ -30,9 +30,9 @@ pub fn ran(world: &World) -> Result<Answer, End> {
         let path = transcript.display();
         End::Broken(format!("cannot read {path}: {error}"))
     })?;
-    let codex = is_codex(&text);
-    let reviewed = match codex {
-        true => has_codex_review(&text, &agent, since),
+    let rollout = is_rollout(&text);
+    let reviewed = match rollout {
+        true => has_rollout_review(&text, &agent, since),
         false => has_review(&text, &agent, since),
     };
     if reviewed {
@@ -42,7 +42,7 @@ pub fn ran(world: &World) -> Result<Answer, End> {
         "" => (String::new(), "a fresh agent"),
         agent => (format!("{agent} "), agent),
     };
-    let tool = match codex {
+    let tool = match rollout {
         true => "spawn_agent",
         false => "the Agent tool",
     };
@@ -77,7 +77,7 @@ fn has_review(transcript: &[u8], agent: &str, since: i64) -> bool {
     })
 }
 
-fn is_codex(transcript: &[u8]) -> bool {
+fn is_rollout(transcript: &[u8]) -> bool {
     let first = transcript
         .split(|byte| *byte == b'\n')
         .next()
@@ -85,9 +85,9 @@ fn is_codex(transcript: &[u8]) -> bool {
     json::read(first).is_some_and(|line| line["type"] == "session_meta")
 }
 
-/// The same in a transcript of Codex CLI: a call of `spawn_agent` whose result names the agent that it has started.
-/// Codex does not record whether a call failed, and a failure names no agent.
-fn has_codex_review(transcript: &[u8], agent: &str, since: i64) -> bool {
+/// The same in a rollout: a call of `spawn_agent` whose result names the agent that it has started. A rollout does not
+/// say whether a call failed, and a failure names no agent.
+fn has_rollout_review(transcript: &[u8], agent: &str, since: i64) -> bool {
     let lines = transcript.split(|byte| *byte == b'\n');
     let matters = |line: &&[u8]| {
         let text = String::from_utf8_lossy(line);
