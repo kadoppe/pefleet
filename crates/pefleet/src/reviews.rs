@@ -1,4 +1,4 @@
-//! Reviews of goals at a gate, in the tool that the person has chosen. The tool is an extension that runs for as long as the
+//! Reviews of goals at a gate, or of parked ones, in the tool that the person has chosen. The tool is an extension that runs for as long as the
 //! review does. It gets two commits or some files, and answers with the comments. It knows nothing of gates and verdicts,
 //! and this knows no tool.
 //!
@@ -27,7 +27,7 @@ use crate::drivers::git::{Repo, is_full};
 use crate::drivers::program::End;
 use crate::engine::now;
 use crate::extension::{self, Places};
-use crate::facts::{At, is_at};
+use crate::facts::{At, is_stopped_at};
 use crate::flock::{flock, hold, is_held};
 use crate::scratch::Scratch;
 use crate::settings::{REVIEW_PARTS, Settings};
@@ -128,21 +128,25 @@ impl Subject {
     }
 }
 
-/// What a review of the goal would show now. Without a change, for example because it is merged, the files. `None` if there
-/// is nothing at all. With `base`, the change since the branch left that one. Fails if git does not answer.
+/// What a review of the goal would show now. Without a change, for example because it is merged, the files, unless only the
+/// commits count. `None` if there is nothing at all. With `base`, the change since the branch left that one. Fails if git
+/// does not answer.
 pub fn subject(
     settings: &Settings,
     goal: &Goal,
     look: Look,
     base: Option<&str>,
 ) -> Result<Option<Subject>, String> {
-    if (look == Look::Change || base.is_some())
+    if (look != Look::Files || base.is_some())
         && let Some(change) = change(settings, goal, base)?
     {
         return Ok(Some(change));
     }
     if base.is_some() {
         return Err("there is no change since then".into());
+    }
+    if look == Look::Commits {
+        return Ok(None);
     }
     let paths = facts::artifact_files(settings, goal).into_iter();
     let paths = paths.map(|(_, path)| settings.cwd.join(path));
@@ -566,7 +570,7 @@ pub fn has_finished(settings: &Settings, goal: &Goal) -> bool {
     let all = of_goal(settings, goal.id()).into_iter().rev();
     let mut finished = all.filter(|review| {
         let is_finished = review.ended(How::Comments) || review.ended(How::Nothing);
-        is_finished && is_at(goal, review.record.at())
+        is_finished && is_stopped_at(goal, review.record.at())
     });
     finished.next().is_some_and(|last| last.ended(How::Nothing))
 }
@@ -983,8 +987,12 @@ fn watch(
         looked = Instant::now();
         // If nobody can read the queue at the moment, the goal may well be there.
         let queue = settings.store().read();
-        if queue.is_ok_and(|queue| !queue.goal(at.goal).is_some_and(|goal| is_at(goal, at))) {
-            break (How::Left, "the goal is not at this gate any more".into());
+        if queue.is_ok_and(|queue| {
+            !queue
+                .goal(at.goal)
+                .is_some_and(|goal| is_stopped_at(goal, at))
+        }) {
+            break (How::Left, "the goal has moved on".into());
         }
     };
     over.store(true, Ordering::Relaxed);

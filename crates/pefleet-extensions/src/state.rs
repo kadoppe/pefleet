@@ -209,3 +209,101 @@ fn word<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D:
         _ => None,
     })
 }
+
+/// What `github/ask-again` keeps in `ask-again.json` about one pull request. Copies of the old script read and write it
+/// too, so it has the same fields with the same types.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Asked {
+    /// The number of the pull request
+    pub number: u64,
+    /// The name of its card
+    pub name: String,
+    /// Its commit at the last look
+    pub head: String,
+    /// The IDs of those who were asked, or for whom the person has said no, at this commit
+    pub handled: Vec<String>,
+    /// The logins of those who were asked after the last answer
+    pub sent: Vec<String>,
+    /// The logins of those whom GitHub refused then
+    pub denied: Vec<String>,
+    /// Those whom GitHub has refused, and of whom the person has not heard yet
+    pub refused: Vec<String>,
+    /// Is the next look the one to say so?
+    pub ready: bool,
+    /// The commit that the last answer was about, if it was too late
+    pub unused: String,
+    /// What was asked, if anything
+    #[serde(default)]
+    pub card: Option<AskedCard>,
+}
+
+/// The question to the person about a pull request
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AskedCard {
+    /// Is the card there? It is written only after this note.
+    pub asked: bool,
+    /// The commit that it is about
+    pub head: String,
+    pub people: Vec<Object<Reviewer>>,
+    /// The text of the card, as it was written
+    pub text: serde_json::Map<String, Value>,
+}
+
+/// Somebody on GitHub
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Reviewer {
+    pub id: String,
+    pub login: String,
+}
+
+/// What `github/ask-again` keeps, by the address of each pull request, in the order in which they came
+pub type AskedAbout = Vec<(String, Asked)>;
+
+fn asked_again(world: &World) -> Result<PathBuf, End> {
+    Ok(world.state()?.join("ask-again.json"))
+}
+
+/// What `github/ask-again` has kept. A file that is not as it writes it counts as none, as with the old script.
+pub fn asked(world: &World) -> Result<AskedAbout, End> {
+    let path = asked_again(world)?;
+    let Ok(text) = fs::read(&path) else {
+        return Ok(vec![]);
+    };
+    let read = || -> Option<AskedAbout> {
+        let Value::Object(all) = json::lossy(&text)? else {
+            return None;
+        };
+        let one = |(url, entry): (String, Value)| {
+            let entry = serde_json::from_value::<Object<Asked>>(entry).ok()?;
+            Some((url, entry.0))
+        };
+        all.into_iter().map(one).collect()
+    };
+    Ok(read().unwrap_or_default())
+}
+
+/// Write what `github/ask-again` keeps, as a whole, since a copy of it can read it at any time.
+pub fn write_asked(world: &World, about: &AskedAbout) -> Result<(), End> {
+    let path = asked_again(world)?;
+    let all: serde_json::Map<String, Value> = about
+        .iter()
+        .map(|(url, entry)| {
+            (
+                url.clone(),
+                serde_json::to_value(entry).expect("our own type"),
+            )
+        })
+        .collect();
+    let mut text = json::as_jq_writes(&all);
+    text.push(b'\n');
+    let mut new = path.clone().into_os_string();
+    new.push(format!(".{}", std::process::id()));
+    let write = || {
+        fs::write(&new, &text)?;
+        fs::rename(&new, &path)
+    };
+    write().map_err(|_| {
+        let _ = fs::remove_file(&new);
+        End::Broken(format!("cannot write {}", path.display()))
+    })
+}

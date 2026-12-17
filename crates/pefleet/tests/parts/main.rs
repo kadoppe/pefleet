@@ -52,6 +52,7 @@ mod settings;
 mod side_by_side;
 mod skills;
 mod space;
+mod stand_ins;
 mod state;
 mod store;
 mod stories;

@@ -95,9 +95,11 @@ impl Works {
             let is_old = |goal: &Goal| {
                 let known = self.known.get(goal.id());
                 known.is_none_or(|(_, work)| {
+                    // Whether a yes can follow a review depends on the work that it has shown.
+                    let after_review = goal.needs_review(&settings.kernel)
+                        || matches!(goal.status(), Status::Park { .. });
                     !(work.at..work.at + LOOK_AGAIN).contains(&now)
-                        || goal.needs_review(&settings.kernel)
-                            && reviews::has_ended_since(settings, goal, work.at)
+                        || after_review && reviews::has_ended_since(settings, goal, work.at)
                 })
             };
             let due = wanted.iter().filter(|(goal, _)| is_old(goal));
@@ -353,9 +355,11 @@ fn of_queue(
         let card = cards.get(goal.id()).copied().filter(|card| {
             Stop::of(goal).is_some() && card.fit(Some(goal), None, None) != Fit::Over
         });
-        // Whoever says yes at a gate has to know to what.
+        // Whoever says yes at a gate has to know to what, and whoever can review a parked goal what there is.
         let is_gate = matches!(goal.status(), Status::Gate { .. });
-        (card.is_some() || is_gate).then_some((goal, card))
+        let can_review =
+            matches!(goal.status(), Status::Park { .. }) && !settings.review_tool().is_empty();
+        (card.is_some() || is_gate || can_review).then_some((goal, card))
     });
     let wanted: Vec<(&Goal, Option<&Card>)> = wanted.collect();
     works.learn(settings, &wanted, now);
@@ -427,6 +431,8 @@ fn of_queue(
             let talk = gates.cards.talk(gates.home, goal).ok().flatten();
             entry["talk"] = json!(talk.map(|talk| talk.said).unwrap_or_default());
             add_verdict(&mut entry, settings, goal, work, gates, rank);
+        } else if entry["needs_person"]["why"] == "park" && !settings.review_tool().is_empty() {
+            add_parked(&mut entry, settings, goal, work, gates.home);
         }
         entries.push(entry);
     }
@@ -637,6 +643,7 @@ fn add_verdict(
         let answer = waiting.as_ref().map(|(own, _)| own);
         let answer = answer.filter(|own| own.does != Does::Asks);
         entry["review"] = review(settings, at, work.map(|work| &work.outlook), answer);
+        entry["review"]["stop"] = json!({"home": gates.home, "gate": at.gate, "since": at.since});
     }
     if let Some((own, fate)) = waiting {
         let can_go_back = fate == Fate::Waiting;
@@ -663,6 +670,73 @@ fn add_verdict(
         }
         entry["refused"] = json!({"given": given_at_gate(&own), "why": why});
     }
+}
+
+/// Whether the person can open the change of a parked goal in their review tool, and what has become of that. Once they have
+/// opened one there, a yes accepts the goal and a no sends it back with the comments, at once. Before that, a card has the
+/// keys, as for every parked goal.
+fn add_parked(
+    entry: &mut Value,
+    settings: &Settings,
+    goal: &Goal,
+    work: Option<&Work>,
+    home: &str,
+) {
+    let (gate, since) = (goal.step_name(), Stop::of(goal).and_then(|stop| stop.since));
+    let Some(since) = since else { return };
+    let at = At {
+        goal: goal.id(),
+        gate: &gate,
+        since,
+    };
+    entry["review"] = review(settings, at, work.map(|work| &work.outlook), None);
+    entry["review"]["stop"] = json!({"home": home, "gate": gate, "since": since});
+    // Only once the person has finished one. A tool that did not start, or a review that was ended, says nothing.
+    let all = reviews::of_stop(settings, at);
+    if !all
+        .iter()
+        .any(|it| it.ended(How::Comments) || it.ended(How::Nothing))
+    {
+        return;
+    }
+    let tip = work.and_then(|work| work.tip.as_deref());
+    let accept = settings.command(&format!("accept {}", goal.id()));
+    let not_yes = match tip {
+        None => Some("git has not answered, so nobody knows which work this is about.".into()),
+        Some("") => Some(format!(
+            "git does not find its branch, so nobody knows which work this is about. If that is right: {accept}"
+        )),
+        _ => None,
+    };
+    let back_to = goal
+        .sent_back_to()
+        .and_then(|at| goal.step(at))
+        .map(|step| step.name());
+    let not_no = back_to
+        .is_none()
+        .then_some("There is no work step that could do it again.");
+    if !entry["keys"].is_object() {
+        entry["keys"] =
+            json!({"yes": false, "no": false, "options": [], "text": false, "back": false});
+    }
+    entry["keys"]["yes"] = not_yes.is_none().into();
+    entry["keys"]["no"] = not_no.is_none().into();
+    entry["keys"]["ask"] = false.into();
+    entry["commit"] = tip.into();
+    entry["files"] = work.map(|work| work.files.as_str()).into();
+    entry["verdict"] = json!({
+        "home": home,
+        "gate": gate,
+        "parked": true,
+        "asks": false,
+        "since": since,
+        "next": goal.step(goal.step_idx() + 1).map(|step| step.name()),
+        "back_to": back_to,
+        "not_yes": not_yes,
+        "review_first": null,
+        "not_no": not_no,
+        "not_ask": "It is parked, so its worker gets no errand.",
+    });
 }
 
 /// Whether the person can open the goal in their review tool, and what has become of the reviews that were opened at this stop.

@@ -557,6 +557,10 @@ pub enum Fact {
         pane: String,
         workspace: Value,
     },
+    /// The place that was opened is closed again, because its agent did not start. Only if the goal still names it
+    Closed {
+        workspace: String,
+    },
 }
 
 /// Facts about a worker and its work. One that has not been looked up is absent. The kernel asks for it

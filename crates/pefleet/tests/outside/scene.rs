@@ -823,6 +823,39 @@ exec git \"$@\"",
         self.stage.calls("closed.log").len()
     }
 
+    /// How many places of workers are open in the terminal, also those whose agent has ended. In Orca, a terminal ends
+    /// with its agent, unless a test keeps its shell.
+    pub fn places_open(&self) -> usize {
+        let stub = &self.stage.stub;
+        let entries = |dir: &str| -> Vec<String> {
+            let Ok(entries) = fs::read_dir(stub.join(dir)) else {
+                return vec![];
+            };
+            let names = entries.map(|entry| entry.unwrap().file_name());
+            names
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect()
+        };
+        match self.terminal {
+            "herdr" => entries("open")
+                .iter()
+                .filter(|name| name.starts_with('w'))
+                .count(),
+            "rex" => entries("blocks").len(),
+            "tmux" => entries("tmux").len(),
+            "orca" => entries("orca")
+                .iter()
+                .filter(|handle| {
+                    let agent = fs::read_to_string(stub.join("orca").join(handle).join("agent"));
+                    let runs =
+                        agent.is_ok_and(|name| stub.join("agents").join(name.trim()).is_file());
+                    runs || stub.join("shell").join(handle).is_file()
+                })
+                .count(),
+            other => panic!("no stand-in for {other}"),
+        }
+    }
+
     /// How often the terminal was asked to close the place of a worker, also if it has refused. In Herdr, the repository
     /// can have a place too, whose name begins differently.
     pub fn asked_to_close(&self) -> usize {

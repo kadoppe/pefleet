@@ -68,7 +68,7 @@ fn start_in(t: &dyn Terminal, dir: &Path, old: &Place) -> (Result<Place, String>
     };
     let mut facts = Vec::new();
     let place = launch(t, &opening, None, &pace(), &mut |fact| facts.push(fact));
-    (place.map_err(StartError::why), facts)
+    (place.map_err(|failed| failed.error.why()), facts)
 }
 
 /// Try once more after a start that has left the worker in this place.
@@ -90,7 +90,7 @@ fn start_again(
     };
     let mut facts = Vec::new();
     let place = launch_again(t, &opening, None, &pace(), &mut |fact| facts.push(fact));
-    (place, facts)
+    (place.map_err(|failed| failed.error), facts)
 }
 
 fn at(place: &Place) -> Worker<'_> {

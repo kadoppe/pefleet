@@ -60,8 +60,8 @@ setup() {
   export PEFLEET_BACKEND="$TERMINAL" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
   export PEFLEET_ORCA="$ROOT/tests/fake-orca" PEFLEET_ORCA_READY_SECS=3
-  # Under tmux and in Orca, pefleet also asks Claude Code itself. That must never be the real one
-  mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
+  # Under tmux and in Orca, pefleet also asks Claude Code itself. That must never be the real one, nor any real terminal
+  mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$ROOT/tests/not-real:$PATH"
   unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   ln -s "$ROOT/tests/fake-notify" "$T/stand-in-notify"; export PEFLEET_NOTIFY="$T/stand-in-notify"

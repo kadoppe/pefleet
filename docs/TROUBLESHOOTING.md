@@ -14,6 +14,8 @@ Look at the worker in its terminal, then choose:
 | `done <id>` | Marks the whole goal as done without checking anything. Remaining steps are skipped |
 | `reset <id>` | Sets the goal back to pending at its first step. The worktree and its commits stay |
 
+If you want to read its change before you accept it, open it [in your review tool](GATES.md#a-parked-goal).
+
 The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
 
 If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
@@ -47,6 +49,8 @@ Some reasons pass by themselves, so pefleet tries once more before it parks the 
 - **The terminal took too long or gave no answer during the start.** The agent may be there all the same. If it is, pefleet uses it and starts no other one. If nobody can tell, the goal is parked, and the reason says that the agent may be running. Until then, the log and `list` say that it may still be coming. So look into the terminal before you use `reset`, which forgets about that agent.
 
 Anything else parks the goal at once, such as a missing program, a wrong argument, a dialog, or an agent that runs and does not accept input in time. So does a terminal that does not answer when pefleet looks for a worker that the goal had before, or that was too slow to open the place of the worker, because nobody knows where the agent would be then. Remove the reason, then use `continue`.
+
+When the goal is parked because its agent has ended or could not even be started, pefleet closes the place that it has opened for it, so that `continue` does not open a second one beside it. The log says `closed the place`, and the reason why the agent ended is in the reason of the goal. A place in which the agent may still be stays open: one where it stopped at a dialog or does not accept input, or where it may still be coming.
 
 pefleet looks at the program that it finds in its own `PATH`. If your terminal starts another one, or if it is only a small script that starts the real one, as with some version managers, an update can go unnoticed.
 
