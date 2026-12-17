@@ -197,6 +197,16 @@ impl Scene {
         said
     }
 
+    /// The same in another directory, as somebody who has gone there
+    #[track_caller]
+    pub fn run_in(&self, dir: &Path, line: &str) -> String {
+        let mut command = self.pefleet(line);
+        command.current_dir(dir).env("PWD", dir);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "pefleet {line} in {}: {said}", dir.display());
+        said
+    }
+
     /// Run a command that pefleet has to refuse, and give back what it says.
     #[track_caller]
     pub fn refused(&self, line: &str) -> String {
@@ -223,6 +233,20 @@ impl Scene {
     pub fn wait_in_background(&self) -> Daemon {
         let said = File::create(self.stage.stub.join("wait.said")).unwrap();
         Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start another command in the background, for a test that sends it signals or runs two at once. It ends with the
+    /// test at the latest, and [`Daemon::ends`] gives its exit code.
+    #[track_caller]
+    pub fn in_background(&self, line: &str) -> Daemon {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let said = File::create(self.stage.stub.join(format!("background.{n}"))).unwrap();
+        let mut command = self.pefleet(line);
+        let copy = || said.try_clone().unwrap();
+        Daemon(spawn_with_usual_signals(
+            command.stdout(copy()).stderr(copy()),
+        ))
     }
 
     /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
