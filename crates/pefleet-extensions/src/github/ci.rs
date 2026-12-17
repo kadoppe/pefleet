@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::gh::{self, State, Word};
 use super::request::{leave_alone, numbered, short};
@@ -31,7 +32,9 @@ struct Page {
     #[serde(rename = "number")]
     _number: u64,
     state: State,
-    commits: Object<Commits>,
+    /// `Commits`, which matter only if it is open
+    #[serde(default)]
+    commits: Value,
 }
 
 #[derive(Deserialize)]
@@ -176,7 +179,9 @@ fn look(world: &World, url: &str) -> Result<Option<Live>, End> {
     }
     let mut found: Option<(Word, Vec<Check>)> = None;
     for page in pages {
-        let node = page.commits.0.nodes.into_iter().next();
+        let commits = serde_json::from_value::<Object<Commits>>(page.commits);
+        let commits = commits.map_err(|_| gh::unexpected(url))?;
+        let node = commits.0.nodes.into_iter().next();
         let commit = node.map(|node| node.0.commit.0);
         let commit = commit.filter(|_| page.state == State::Open);
         let commit = commit.ok_or_else(|| gh::unexpected(url))?;

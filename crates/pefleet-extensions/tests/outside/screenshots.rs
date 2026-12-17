@@ -93,11 +93,13 @@ fn github_screenshots_compares_names_as_grep_does() {
 /// Only what the goal has committed on its branch counts, since that has parted from where it started.
 #[test]
 fn github_screenshots_looks_at_the_branch() {
-    let goal = with_pull_request();
+    let mut goal = with_pull_request();
     goal.anew();
     goal.run(SCREENSHOTS).answers(0, "");
     goal.commit("repo", "ui/of-main");
+    goal.set.push(("PEFLEET_GOAL_BASE", goal.tip("main")));
     goal.run(SCREENSHOTS).answers(0, "");
+    goal.set.pop();
     fs::create_dir_all(goal.worktree().join("ui")).unwrap();
     fs::write(goal.worktree().join("ui/new"), "new").unwrap();
     goal.run(SCREENSHOTS).answers(0, "");

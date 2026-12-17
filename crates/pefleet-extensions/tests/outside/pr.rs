@@ -144,6 +144,13 @@ fn github_pr_check_compares_the_base() {
     // Without a base, there is nothing to compare.
     split("");
     goal.run(PR).answers(0, "");
+    // With anything but a text, nobody can compare it, and that is never a yes.
+    let text = fs::read_to_string(goal.state("segments.json")).unwrap();
+    for wrong in ["1", "true", "false", "{}", r#"["main"]"#] {
+        let text = text.replace(r#""base":"""#, &format!(r#""base":{wrong}"#));
+        fs::write(goal.state("segments.json"), text).unwrap();
+        goal.run(PR).answers(10, "segments.json");
+    }
     // GitHub has changed the base after the merge of the lower one, and that of a merged one does not matter.
     goal.forget_pulls();
     split("pefleet/a-1");
@@ -332,6 +339,10 @@ fn github_pr_closes_stale_drafts_only_if_asked() {
         url(2)
     );
     assert_eq!(goal.gh_calls(&comment), 1);
+    // The draft that the goal has now is in the list too, and stays open.
+    goal.run(PR).answers(0, "");
+    assert_eq!(goal.on_github(2)["state"], "OPEN");
+    assert_eq!(goal.gh_calls("pr close"), 1);
     // It is closed already.
     assert_eq!(again(&goal), "CLOSED");
     assert_eq!(goal.gh_calls("pr close"), 1);

@@ -86,11 +86,43 @@ pub struct Segment {
     #[serde(default, deserialize_with = "word")]
     pub branch: Option<String>,
     /// The branch on which it builds, which is that of an earlier one or any other
-    #[serde(default, deserialize_with = "word")]
-    pub base: Option<String>,
+    #[serde(default)]
+    pub base: Base,
     /// Why this one can be released without those after it
     #[serde(default, deserialize_with = "word")]
     pub releasable_why: Option<String>,
+}
+
+/// What a segment says about its base
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(from = "Value")]
+pub enum Base {
+    /// Nothing, `null` or an empty text
+    #[default]
+    Missing,
+    Branch(String),
+    /// Something else than a text, so nobody can compare it with a branch
+    Wrong,
+}
+
+impl From<Value> for Base {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Null => Base::Missing,
+            Value::String(text) if text.is_empty() => Base::Missing,
+            Value::String(text) => Base::Branch(text),
+            _ => Base::Wrong,
+        }
+    }
+}
+
+impl Base {
+    pub fn branch(&self) -> Option<&str> {
+        match self {
+            Base::Branch(name) => Some(name),
+            Base::Missing | Base::Wrong => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]

@@ -27,7 +27,7 @@ impl Part {
         Some(Part {
             name: in_one_line(segment.name.as_deref()?),
             branch: in_one_line(segment.branch.as_deref()?),
-            base: in_one_line(segment.base.as_deref()?),
+            base: in_one_line(segment.base.branch()?),
         })
     }
 }
@@ -123,10 +123,10 @@ fn complete(split: &Split) -> Result<Vec<Part>, No> {
     let (mut parts, mut gaps) = (Vec::new(), String::new());
     for (n, segment) in segments.iter().enumerate() {
         for (key, value) in [
-            ("name", &segment.name),
-            ("branch", &segment.branch),
-            ("base", &segment.base),
-            ("releasable_why", &segment.releasable_why),
+            ("name", segment.name.as_deref()),
+            ("branch", segment.branch.as_deref()),
+            ("base", segment.base.branch()),
+            ("releasable_why", segment.releasable_why.as_deref()),
         ] {
             if value.is_none() {
                 gaps += &format!("\nsegments[{n}] has no {key}");

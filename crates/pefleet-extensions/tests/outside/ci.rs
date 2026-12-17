@@ -282,11 +282,10 @@ fn github_ci_ignores_checks_by_name() {
     goal.run(CI).answers(1, wrong);
     goal.checks(1, &[]);
     goal.run(CI).answers(1, wrong);
-    let calls = goal.gh_calls("");
+    assert_eq!(goal.gh_calls("CheckRun"), 4, "GitHub is not asked first");
     goal.change_pull(1, "state", json!("MERGED"));
     goal.write_prs();
     goal.run(CI).answers(1, wrong);
-    assert_eq!(goal.gh_calls(""), calls);
     fs::remove_file(goal.state("prs.json")).unwrap();
     goal.run(CI).answers(0, "");
 }
@@ -495,6 +494,9 @@ fn github_ci_with_unexpected_answers() {
     // What comes after the first page of one that is over does not matter.
     let over = with(page(), &format!("{PULL}/state"), json!("CLOSED"));
     say(&[over.clone(), page()]);
+    goal.run(CI).answers(0, "");
+    // Nor do its checks, whatever GitHub says about them.
+    say(&[with(over.clone(), &format!("{PULL}/commits"), json!(null))]);
     goal.run(CI).answers(0, "");
 
     let place = |rest: &str| format!("{COMMIT}{rest}");

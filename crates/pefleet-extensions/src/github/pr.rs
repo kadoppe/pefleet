@@ -12,7 +12,7 @@ use super::gh::{self, State, Word};
 use crate::answer::{Answer, End};
 use crate::git::{self, Git};
 use crate::json::{Object, given};
-use crate::state::{self, NewPullRequest, PullRequest, Split};
+use crate::state::{self, Base, NewPullRequest, PullRequest, Split};
 use crate::world::{Setting, World};
 
 const CLOSE_STALE: &str = "PEFLEET_GITHUB_CLOSE_STALE";
@@ -109,7 +109,11 @@ fn branches(world: &World) -> Result<Result<Vec<Branch>, String>, End> {
     let branches = segments.map(|segment| {
         Some(Branch {
             name: segment.0.branch?,
-            base: segment.0.base,
+            base: match segment.0.base {
+                Base::Missing => None,
+                Base::Branch(name) => Some(name),
+                Base::Wrong => return None,
+            },
         })
     });
     let branches: Option<Vec<Branch>> = branches.collect();

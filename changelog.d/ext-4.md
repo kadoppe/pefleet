@@ -5,5 +5,5 @@
 
 ### Fixed
 
-- `github/ci` and `github/pr` ask again later if a field is missing in an answer of GitHub. Until now, `github/ci` could take that for a commit without checks.
-- `github/pr` no longer sends the worker back if git itself has failed. It ends as broken then.
+- `github/ci`, `github/pr` and `github/screenshots` ask again later if a field is missing in an answer of GitHub. Until now, `github/ci` could take that for a commit without checks.
+- `github/pr` no longer tells the worker that a merge lacks commits if git failed to compare them. It ends as broken then.
