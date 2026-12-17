@@ -313,7 +313,7 @@ What you answer goes into the card, and the agent that looks after the queue get
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
 | `?` | Ask the worker of a goal at a gate [something](GATES.md#asking-the-worker-something). It answers and changes nothing, and the goal stays at its gate |
-| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question. If the chosen entry has no answer, it is the one that you have answered last |
+| `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question. If the chosen entry still waits for you, it is your [last answer](#answering) |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
 
@@ -327,7 +327,8 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 **After an answer,** the next entry that waits for you is chosen, or the one above if it was the last. So you can go through the list without moving. If nothing waits any more, the answered one stays chosen, and so it does after `?`, because you still have to decide there.
 
-- `u` takes your last answer back from anywhere in the list, and goes to its entry. Right after the answer, it always means that one. After any other key, the chosen entry goes first if it has an answer itself.
+- `u` takes your last answer back from anywhere in the list, and goes to its entry. Right after the answer, it always means that one. After any other key, the chosen entry goes first if it has an answer itself, also if it is too late for that one.
+- An answer takes about a second to get into the list. If you press `u` before that, the view asks you to press it again.
 - For older answers, go to their entry.
 
 **What becomes of it.** The entry moves to YOU HAVE ANSWERED, and says whether somebody has read it. If nobody has after 2 minutes, it says so with a `!`: the session is probably gone. A program only looks from time to time, so there it takes at least 15 minutes, and the entry says when to expect it. When the agent has done what you wanted, the entry is under CLOSED WITH A REPORT for a day, with its report. If an agent has read an answer and said nothing for a day, a goal that still waits is open again.

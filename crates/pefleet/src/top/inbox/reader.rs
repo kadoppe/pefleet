@@ -1,6 +1,7 @@
 //! What the keys do in `inbox`: what the person has chosen and seen, and what they are about to answer.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -9,6 +10,10 @@ use super::super::object::{number, text as text_of};
 use super::entries::{CHANGED, Entries, Entry, FOR_WORKER, Reading};
 use super::{Give, Opened, Say};
 use crate::screen::Key;
+
+/// For how long an answer can be missing in the list because that is from before it. After that, the answer is gone again:
+/// a round or another inbox was faster than the look.
+const ON_ITS_WAY: Duration = Duration::from_secs(5);
 
 /// An entry as it was when the person began to answer it
 #[derive(Clone)]
@@ -192,7 +197,7 @@ pub struct Reader {
     /// What `u` takes back if the chosen entry has no answer
     pub last: Option<Last>,
     /// What was answered a moment ago, as it was before, until the answer is in view
-    pub sent: Vec<Held>,
+    pub sent: Vec<(Held, Instant)>,
     /// For each stop of a goal at a gate, its work as it was when the person began to read. It stays when the goal is out of
     /// the list for a while, such as during an errand.
     pub read: BTreeMap<String, (Value, Value)>,
@@ -217,8 +222,9 @@ impl Reader {
     /// gone, the one in its place follows, but not while they write about it.
     pub fn settle(&mut self, all: &Entries) {
         let entries = &all.shown[..];
-        let is_there = |sent: &Held| all.each().any(|entry| is_as_before(entry, sent));
-        self.sent.retain(is_there);
+        self.sent.retain(|(sent, at)| {
+            at.elapsed() < ON_ITS_WAY && all.each().any(|entry| is_as_before(entry, sent))
+        });
         // What is there at the start is not new.
         let at_start = || entries.iter().map(Entry::news).collect();
         let seen = self.seen.get_or_insert_with(at_start);
@@ -531,6 +537,9 @@ impl Reader {
         if chosen.is_some_and(|entry| entry.key == last.key || !last.is_fresh) {
             return chosen;
         }
+        if self.is_at_another_answer(all) {
+            return None;
+        }
         // Not an answer that somebody else has given there since
         all.each().find(|entry| {
             entry.key == last.key
@@ -539,20 +548,34 @@ impl Reader {
         })
     }
 
+    /// Has the person gone to an answer that is not the last one? Then they mean that, also if it is too late for it.
+    fn is_at_another_answer(&self, all: &Entries) -> bool {
+        let Some(last) = self.last.as_ref().filter(|last| !last.is_fresh) else {
+            return false;
+        };
+        let chosen = all.shown.get(self.at);
+        chosen.is_some_and(|entry| entry.was_answered() && entry.key != last.key)
+    }
+
     fn take_back(&mut self, all: &Entries) -> Act {
         self.open = true;
         if self.back_to(all).is_some() {
             return Act::Give(true);
         }
+        let gone = |name: &str| format!("The answer to {name} cannot be taken back any more.");
+        if self.is_at_another_answer(all) {
+            self.note = all.shown.get(self.at).map(|entry| gone(&entry.name));
+            return Act::Nothing;
+        }
         if let Some(last) = &self.last {
             let name = &last.name;
             let entry = all.each().find(|entry| entry.key == last.key);
-            self.note = Some(if self.sent.iter().any(|sent| sent.key == last.key) {
+            self.note = Some(if self.sent.iter().any(|(sent, _)| sent.key == last.key) {
                 format!("The answer to {name} is not in view yet. Press u again in a moment.")
             } else if entry.is_some_and(|entry| entry.offers("back")) {
                 format!("{name} has another answer now. Look at that first.")
             } else {
-                format!("Too late to take back the answer to {name}.")
+                gone(name)
             });
         }
         Act::Nothing
@@ -563,7 +586,7 @@ impl Reader {
         let at = entries.iter().position(|entry| entry.key == key)?;
         let waits = |at: &usize| {
             let entry = &entries[*at];
-            let is_sent = self.sent.iter().any(|sent| is_as_before(entry, sent));
+            let is_sent = self.sent.iter().any(|(sent, _)| is_as_before(entry, sent));
             entry.needs_person() && entry.key != key && !is_sent
         };
         let below = (at + 1..entries.len()).find(waits);
@@ -625,11 +648,12 @@ impl Reader {
                 self.note = Some("Taken back.".into());
                 self.last = None;
                 if let Some(entry) = to_take_back {
-                    self.sent.retain(|sent| sent.key != entry.key);
+                    self.sent.retain(|(sent, _)| sent.key != entry.key);
                     // The person sees what they can answer anew.
                     if self.chosen.as_ref() != Some(&entry.key) {
                         self.chosen = Some(entry.key.clone());
                         self.top = 0;
+                        self.note = Some(format!("Took back the answer to {}.", entry.name));
                     }
                     // To write it better, and not once more
                     let given = &entry.value["answered"]["given"];
@@ -688,10 +712,13 @@ impl Reader {
         });
         // As it is now, and not as it was when they began to write
         let now = all.each().find(|entry| entry.key == held.key);
-        self.sent.extend(now.map(Held::of));
+        self.sent
+            .extend(now.map(|entry| (Held::of(entry), Instant::now())));
         if held.writes == Writes::Ask {
             return;
         }
+        // This is no new look at the work, as a key for going there is: if it has changed since the person has read it, they
+        // hear so before a yes.
         if let Some(at) = self.next(&held.key, &all.shown) {
             (self.at, self.top) = (at, 0);
             self.chosen = Some(all.shown[at].key.clone());

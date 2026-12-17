@@ -1831,7 +1831,7 @@ fn the_last_answer_can_be_taken_back_from_another_entry() {
     // Other keys change nothing about that, and the person sees what they have taken back.
     assert_eq!(view.say("jn\x1bu", None), back("one"));
     assert_eq!(view.chosen(), "one");
-    assert!(view.text().contains("Taken back."));
+    assert!(view.text().contains("Took back the answer to one."));
     // Only once
     view.entries(0)[0] = three_gates().entries(0)[0].clone();
     view.draw();
@@ -1855,11 +1855,53 @@ fn the_last_answer_can_be_taken_back_from_another_entry() {
     now_in_view(&mut view, 0);
     view.entries(0)[0]["keys"]["back"] = false.into();
     assert_eq!(view.say("u", None), []);
-    assert!(view.text().contains("Too late to take back"));
+    assert!(
+        view.text()
+            .contains("The answer to one cannot be taken back any more.")
+    );
     view.entries(0)[0] = before;
     view.entries(0)[0]["answered"]["given"]["at"] = 6.into();
     assert_eq!(view.say("u", None), []);
     assert!(view.text().contains("one has another answer now."));
     // There, it is as for every other answer.
     assert_eq!(view.say("Gu", None), back("one"));
+
+    // Whoever goes to an older answer means that one, and not the last, also if it is too late for it.
+    let mut view = three_gates();
+    view.say("y\r", None);
+    now_in_view(&mut view, 0);
+    view.say("y\r", None);
+    now_in_view(&mut view, 1);
+    view.entries(0)[0]["keys"]["back"] = false.into();
+    view.say("G", None);
+    assert_eq!(view.chosen(), "one");
+    assert_eq!(view.say("u", None), []);
+    assert!(
+        view.text()
+            .contains("The answer to one cannot be taken back any more.")
+    );
+    assert_eq!(view.say("gu", None), back("two"));
+}
+
+#[test]
+fn an_answer_that_never_comes_into_view_does_not_hide_its_goal_for_ever() {
+    let mut view = three_gates();
+    // A round can take a question before the next look, and then the goal is as before.
+    view.entries(0)[0]["keys"]["ask"] = true.into();
+    view.say("?why\r", None);
+    view.reader.sent[0].1 -= std::time::Duration::from_secs(6);
+    assert_eq!(view.say("jy\ry\r", None).len(), 2);
+    assert_eq!(view.chosen(), "one");
+}
+
+#[test]
+fn the_only_answer_for_a_worker_says_until_when_it_can_be_taken_back() {
+    let mut view = three_gates();
+    view.entries(0).truncate(1);
+    view.entries(0)[0]["verdict"]["asks"] = true.into();
+    view.say("n1: the old one\r", None);
+    assert!(
+        view.text()
+            .contains("Its worker gets this with the next round.")
+    );
 }

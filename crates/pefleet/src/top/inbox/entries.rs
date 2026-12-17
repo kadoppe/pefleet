@@ -89,6 +89,11 @@ impl Entry<'_> {
         self.rank < ANSWERED
     }
 
+    /// Is it in the list because of its answer?
+    pub fn was_answered(&self) -> bool {
+        (ANSWERED..FOR_OTHERS).contains(&self.rank)
+    }
+
     pub fn waits_elsewhere(&self) -> bool {
         self.rank >= FOR_OTHERS
     }
@@ -230,7 +235,7 @@ pub fn entries<'a>(objects: &[&'a Value], names: &'a [String]) -> Vec<Entry<'a>>
     }
     let place = |entry: &Entry| {
         let since = entry.since;
-        let since = if (3..FOR_OTHERS).contains(&entry.rank) {
+        let since = if entry.was_answered() {
             since.map(|at| -at)
         } else {
             since

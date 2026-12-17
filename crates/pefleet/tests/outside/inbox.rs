@@ -1655,6 +1655,9 @@ esac"#,
         send_later(&mut view, "y");
         view.wait_until_it_shows("Answer 1, \"Delete it\", to");
         send_later(&mut view, "\r");
+        // The goal waits too, so it is chosen now.
+        view.wait_until_it_shows("Answered preview. u takes it back.");
+        send(&mut view, "j");
         view.wait_until_it_shows("Nobody reads this: no daemon is running.");
 
         // Set back, because whoever looks after the queue would not hear of any answer for 2 minutes.
