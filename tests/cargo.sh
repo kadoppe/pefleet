@@ -38,6 +38,12 @@ if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) &&
   PATH="$(dirname "$real"):$PATH"
 fi
 
+# The scripts have to work with the bash of macOS, and tests start them with the one that is first in PATH. CI does the same
+if [ "$(uname -s)" = Darwin ]; then
+  mkdir "$out/bash-3.2" && ln -s /bin/bash "$out/bash-3.2/bash" || exit 1
+  PATH="$out/bash-3.2:$PATH"
+fi
+
 # The programs are a process group of their own, so that none is left over if this script is told to end. What the
 # unfinished ones have said then shows which test gave no answer.
 set -m

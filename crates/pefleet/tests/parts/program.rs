@@ -111,6 +111,8 @@ fn program_that_ignores_the_request_to_end_is_killed() {
     let t = Temp::new();
     let command = "trap '' TERM; echo $$ > leader; while :; do sleep 0.1; done";
     let end = bash(&t, command, |run| {
+        // Everything else waits meanwhile.
+        assert!(run.grace <= Duration::from_secs(10));
         run.limit = Duration::from_secs(2);
         run.grace = Duration::from_millis(200);
     });

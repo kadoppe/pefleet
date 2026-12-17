@@ -549,6 +549,26 @@ fn a_git_that_does_not_work() {
 }
 
 #[test]
+fn what_stops_every_goal_comes_first() {
+    let stage = scene();
+    let goals = json!([goal("a", json!({"base": "gone"})), goal("b", json!({}))]);
+    put(&stage, &goals);
+    let text = says(&stage, 1, &[("PEFLEET_AGENT_KIND", "/no/such/claude")]);
+    let is_title = |line: &&str| !line.starts_with(['-', ' ']) && line.ends_with(':');
+    let titles: Vec<&str> = text.lines().filter(is_title).collect();
+    assert_eq!(
+        titles[..2],
+        ["Stops every goal:", "Stops only some goals:"],
+        "{text}"
+    );
+    assert!(
+        some(&text).starts_with("- a: there is no gone in"),
+        "{text}"
+    );
+    assert!(text.ends_with("\n2 things would stop a goal.\n"), "{text}");
+}
+
+#[test]
 fn a_base_that_does_not_exist() {
     let stage = scene();
     let repo = stage.dir.join("repo");

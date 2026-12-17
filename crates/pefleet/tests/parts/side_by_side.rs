@@ -98,6 +98,22 @@ fn a_program_that_fails_or_dies_fails_the_run_and_stops_no_other() {
     }
 }
 
+/// A mistake that only this bash makes something of would otherwise be found in CI, after the landing.
+#[test]
+fn on_macos_the_programs_find_the_bash_that_comes_with_it() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let dir = scene();
+    // Whoever calls it has another one first, which also starts the script itself.
+    let another =
+        "#!/bin/sh\n[ \"$1\" != -c ] || { echo it is another one; exit; }\nexec /bin/bash \"$@\"";
+    script(&dir.join("bin/bash"), another);
+    let asks = "bash -c 'echo \"it is $BASH_VERSION\"'";
+    let (good, printed) = run(&dir, &[("one", asks)], "");
+    assert!(good && printed.contains("\nit is 3.2."), "{printed}");
+}
+
 #[test]
 fn nothing_runs_if_the_build_fails() {
     let dir = scene();

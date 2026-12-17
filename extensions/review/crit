@@ -74,10 +74,12 @@ fi
 # crit ends with 0 whatever happens, and says on its standard error what it was. The standard output is a request for an
 # agent. crit also reads a configuration in the worktree, and with --no-ignore, the worker cannot hide files from you there.
 crit --no-ignore "${what[@]}" >/dev/null 2>"$said" & client=$!
-address=""
-while [ -z "$address" ] && kill -0 "$client" 2>/dev/null; do
+address=""; ended=""
+while [ -z "$address" ] && [ -z "$ended" ]; do
+  # Asked before the look, so that the last look comes after the last word of crit
+  kill -0 "$client" 2>/dev/null || ended=1
   address=$(sed -n 's/^[A-Z][a-z]* .*crit daemon at \([^ ]*\) .*/\1/p' "$said" | head -n 1)
-  [ -n "$address" ] || sleep 0.2
+  [ -n "$address$ended" ] || sleep 0.2
 done
 [ -z "$address" ] || printf '%s\n' "$address" > "$PEFLEET_SHOW_ADDRESS"
 # A signal ends the waiting, and not crit.
