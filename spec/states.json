@@ -1176,6 +1176,39 @@
       "do": [{"reply": "a is not urgent"}]
     },
     {
+      "event": {"type": "pause", "on": true},
+      "states": ["gate", "gate, check cancelled"],
+      "change": {"a": {"set": {"paused": {"at": 10000, "gate_since": 5}}}},
+      "do": [
+        {"log": "PAUSE a: paused by a person at look"},
+        {"reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before"}
+      ]
+    },
+    {
+      "event": {"type": "pause", "on": true},
+      "states": ["gate+errand", "gate+errand, launching", "gate+errand, check queued", "gate+errand, check running"],
+      "change": {"a": {"set": {"paused": {"at": 10000, "gate_since": 5}}}},
+      "do": [
+        {"log": "PAUSE a: paused by a person at look"},
+        {"reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before. Its worker finishes the errand that it is on, and gets no other"}
+      ]
+    },
+    {
+      "event": {"type": "pause", "on": true},
+      "states": ["gate, conditions due"],
+      "refuse": {"kind": "no", "text": "a: the conditions of its gate are being asked. Try again in a moment"}
+    },
+    {
+      "event": {"type": "pause", "on": true},
+      "states": ["pending", "waiting", "launching", "running", "park", "done", "done+errand", "running, check queued", "running, check later", "running, check running", "waiting, check cancelled", "park, check cancelled", "park, check of accept", "done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a is not at a gate. Only a goal at a gate can be paused"}
+    },
+    {
+      "event": {"type": "pause", "on": false},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate, conditions due", "gate+errand", "gate+errand, launching", "park", "done", "done+errand", "running, check queued", "running, check later", "running, check running", "gate+errand, check queued", "gate+errand, check running", "waiting, check cancelled", "gate, check cancelled", "park, check cancelled", "park, check of accept", "done, check cancelled"],
+      "do": [{"reply": "a is not paused"}]
+    },
+    {
       "event": {"type": "ask_conditions", "sender": 77, "facts": {"commit": "abc", "head": "abc"}},
       "states": [
         "pending",

@@ -72,6 +72,8 @@ the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
+`pause` carries no `seen` either, only `on`, and from `inbox` a `stop` like a verdict. It writes `paused` with `at` and the `gate_since` of the stop, and ending it adds `ended_at`. A record counts only for the stop that it names. While a goal is paused, no watcher is due, an answer of a watcher that was running is `stale`, the follower is not asked about it, and only a person can ask its worker something. `pause.json` has the cases about it.
+
 `focus` is about no goal. It carries `themes`, the names of those whose goals go first, and the key `focus` of the queue keeps them. `themes.json` has the cases about it, and about the key `theme` of a goal. How the line looks with a focus is in `views.json`.
 
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
