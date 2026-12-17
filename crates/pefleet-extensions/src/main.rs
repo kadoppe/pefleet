@@ -29,8 +29,8 @@ use std::process::ExitCode;
 
 use answer::{Answer, End};
 use github::{
-    answers, ask_again, ci, conflicts, covers, merge, mergeable, open_comments, pr, proposal,
-    screenshots,
+    answers, ask_again, ci, comments, conflicts, covers, merge, mergeable, open_comments, pr,
+    proposal, screenshots,
 };
 use world::{Setting, World};
 
@@ -101,6 +101,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: ci::SETTINGS,
         run: ci::run,
+    },
+    Extension {
+        name: "github/comments",
+        needs: &["gh", "pefleet>=0.14"],
+        changes: Some(comments::CHANGES),
+        settings: comments::SETTINGS,
+        run: comments::run,
     },
     Extension {
         name: "github/conflicts",

@@ -3,6 +3,7 @@
 pub mod answers;
 pub mod ask_again;
 pub mod ci;
+pub mod comments;
 pub mod conflicts;
 pub mod covers;
 pub mod gh;
