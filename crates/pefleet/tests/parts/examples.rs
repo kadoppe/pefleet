@@ -111,13 +111,16 @@ fn every_example_makes_a_queue_that_is_valid() {
                 "echo ",
                 "cp ",
                 "cat >",
+                "pefleet allow",
             ];
             typed.any(|line| begins.iter().any(|begin| line.starts_with(begin)))
         });
         let begin: String = begin.cloned().collect();
         let begin = begin.replace("pefleet start\n", "");
         // The repository has no remote, and nobody answers the question of `allow`, so it allows what it shows.
-        let begin = begin.replace("git pull\n", "");
+        let begin = begin
+            .replace("pefleet stop\n", "")
+            .replace("git pull\n", "");
         let allow = "pefleet allow \"$(pefleet allow | sed -n 's/^To allow exactly this: pefleet allow //p')\"\n";
         let begin = begin.replace("pefleet allow\n", allow);
         // A clone of pefleet, for an example whose files are not on the page

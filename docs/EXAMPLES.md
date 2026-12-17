@@ -289,7 +289,7 @@ The worker got the output of the tests, and its next try passed. If the tests fa
 
 **The situation:** your team writes down work as issues on GitHub, and you mark those that are ready with a label. You want goals from them, and no goal from a text that somebody else changed after you had looked.
 
-**Once,** say where the issues are, and whose count: yours and those of your colleagues. [Goals from issues](ISSUES.md#switching-it-on) says how to find the IDs, and what else you can set. A project cannot set these, so [in a team](#a-team-in-which-everybody-has-a-queue) everybody does it in their own `pefleet.conf`:
+**Once,** say where the issues are, and whose issues count: yours and those of your colleagues. [Goals from issues](ISSUES.md#switching-it-on) says how to find the IDs, and what else you can set. A project cannot set these, so [in a team](#a-team-in-which-everybody-has-a-queue) everybody does it in their own `pefleet.conf`:
 
 ```bash
 cat >> .pefleet/pefleet.conf <<'END'
@@ -351,19 +351,22 @@ Then `pefleet start`, and from there on they go [as all others](#small-fixes-ove
 
 **What you decide:**
 
-- **Does the prompt say what the issue lacks?** pefleet looks at the issue only when you add the goal, and never compares it with your prompt. What the prompt leaves out, the worker does not know: its request names the issue, but says that the request counts and not the page. If the prompt lacks something, use `pefleet change` as the hint says, before the goal starts.
-- **Is the changed issue still right?** Read what eve has changed. If you agree, remove the label, and set it again. Until then, `add --from` refuses it:
+- **Does the prompt say what the issue lacks?** pefleet looks at the issue only when you add the goal, and never compares it with your prompt. What the prompt leaves out, the worker does not know: its request names the issue, but says that the request counts and not the page. `pefleet change`, as the hint says, works only until the goal starts, and with a daemon that runs, that can be at once. So write the whole prompt before `add`.
+- **Is the changed issue still right?** Read what eve has changed. If you agree, remove the label, and set it again, at least 10 minutes after the last change. Until then, `add --from` refuses it:
 
   ```text
   pefleet: no goal can be made from https://github.com/team/bookmarks/issues/15: eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
   ```
 
-- **When is the issue over?** pefleet writes nothing to GitHub, so close it yourself once the work is on `main`. Until then, `pefleet issues` lists it as taken, and a second goal from it is refused, also after the first one has left the queue. Use `--again` if the first one was given up:
+- **When is the issue over?** pefleet does not close it, so do that yourself once the work is on `main`. As long as it is open, `pefleet issues` lists it as taken:
 
   ```text
   https://github.com/team/bookmarks/issues/12  taken by import (pending)  Import addresses from a file
   https://github.com/team/bookmarks/issues/14  taken by sort (pending)    Sort the list by the time of adding
+  https://github.com/team/bookmarks/issues/15  not accepted               eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
   ```
+
+  A second goal from an issue is refused, also after the first one has left the queue. Use `--again` if the first one was given up.
 
 ## A team in which everybody has a queue
 
@@ -392,19 +395,19 @@ git add .pefleet-project
 git commit -m "Share the rules and the tests for pefleet"
 ```
 
-**What you see:** from then on, pefleet uses none of it before you have looked at it. Until then, `add`, `start` and the other commands that start work stop, on both of your machines:
+**What you see:** from then on, pefleet uses none of it before you have looked at it. Until then, `add`, `start` and the other commands that start work stop, on both of your machines. Only while a daemon runs, they warn and go on, and the daemon goes on with what it had when it started:
 
 ```text
 pefleet: this project has settings, rules or programs for pefleet that you have not allowed. Look at them with: pefleet allow
 To work without them: PEFLEET_PROJECT=0 in /home/me/app/.pefleet/pefleet.conf
 ```
 
-**Each of you** pulls, looks at the files, and allows them. Restart a daemon that runs already, with `pefleet stop` before and `pefleet start` after:
+**Each of you** stops the daemon, so that no goal starts without the files, pulls, looks at the files, and allows them. Without a daemon, `pefleet stop` only says so:
 
 ```bash
+pefleet stop
 git pull
 pefleet allow
-pefleet add help "The help does not mention the command list" --pipeline quick-trunk
 ```
 
 ```text
@@ -431,13 +434,22 @@ Runs on this machine, with your permissions:
   new      extensions/suite/ran (executable), 5 lines, instead of pefleet's
 Allow this version (3ed87bde268499caf79950a5a9d490358fdd29e8)? [y/N] y
 Allowed .pefleet-project of HEAD at fd58d52 (version 3ed87bde268499caf79950a5a9d490358fdd29e8)
-Added help
 ```
 
-When somebody changes the files later, pefleet goes on with the version that you have allowed, and says so:
+Then goals get the rules and the check:
+
+```bash
+pefleet add help "The help does not mention the command list" --pipeline quick-trunk
+pefleet start
+```
+
+When somebody changes the files later, pefleet goes on with the version that you have allowed, and says so, here before the output of `pefleet list`:
 
 ```text
 pefleet: .pefleet-project has changed on HEAD. Still using the version of 2026-12-17. See what is new: pefleet allow
+ID    STATUS   STEP      QUIET  WAITING-ON  NOTE
+help  pending  1/4 impl  -      (ready)     -
+No daemon is running, so nothing goes on here. Start it with: pefleet start
 ```
 
 Then `pefleet allow` shows only what is new:
@@ -463,6 +475,7 @@ Allowed .pefleet-project of HEAD at b72ac3d (version 06d6f6a4c9e6817d850be49d0c1
   ```text
   https://github.com/team/bookmarks/issues/12  accepted by ada  Import addresses from a file
   https://github.com/team/bookmarks/issues/14  accepted by ada  Sort the list by the time of adding
+  https://github.com/team/bookmarks/issues/15  not accepted     eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
   ```
 
   So agree on it, for example by assigning an issue to yourself on GitHub before you make a goal from it. pefleet does not look at that.
