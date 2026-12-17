@@ -835,6 +835,9 @@ fn answer_of(head: &str) -> Value {
         "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "SUCCESS"}}}]}}}})
 }
 
+/// A change to the answer of GitHub
+type Change = Box<dyn Fn(&mut Value)>;
+
 /// What GitHub leaves out or says only half is no yes: it is asked again
 #[test]
 fn github_mergeable_takes_nothing_missing_for_a_yes() {
@@ -845,7 +848,7 @@ fn github_mergeable_takes_nothing_missing_for_a_yes() {
     m.stub("gh-answer-mergeable", &answer.to_string());
     m.run(MERGEABLE, &unchecked, &[]).answers(0, "may-merge");
     let why = format!("cannot ask GitHub: unexpected answer about {}", url(12));
-    let mut changes: Vec<Box<dyn Fn(&mut Value)>> = vec![
+    let mut changes: Vec<Change> = vec![
         Box::new(|pull| drop(pull.as_object_mut().unwrap().remove("reviewDecision"))),
         Box::new(|pull| {
             let commit = &mut pull["commits"]["nodes"][0]["commit"];
