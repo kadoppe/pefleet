@@ -560,15 +560,6 @@ impl Stage {
         path
     }
 
-    /// What tests/not-the-real-one has written down here. It is read only once: a stage that still has some when it goes
-    /// away fails the test.
-    pub fn real_calls(&self) -> Vec<String> {
-        let file = self.stub.join("real-calls");
-        let calls = self.calls("real-calls");
-        let _ = fs::remove_file(file);
-        calls
-    }
-
     /// The `PATH` of these tests without any pefleet, because the machine can have one installed. A directory with one is
     /// replaced by links to everything else in it.
     pub fn path_without_pefleet(&self) -> String {
