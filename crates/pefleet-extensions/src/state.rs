@@ -1,13 +1,15 @@
 //! The files in the state directory of a goal, as requests and extensions know them.
 
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::answer::End;
 use crate::json::{self, Object};
+use crate::run;
 use crate::world::World;
 
 /// An entry of `prs.json`, as far as anybody here reads it: a pull request of the goal when `github/pr` has looked. They are
@@ -306,4 +308,72 @@ pub fn write_asked(world: &World, about: &AskedAbout) -> Result<(), End> {
         let _ = fs::remove_file(&new);
         End::Broken(format!("cannot write {}", path.display()))
     })
+}
+
+/// The directory in which `github/answers`, `github/comments` and `github/proposal` keep a file about each card, and in
+/// `goals/` one about each goal
+pub fn proposals(world: &World) -> Result<PathBuf, End> {
+    let home = world
+        .home()
+        .ok_or_else(|| End::Broken("PEFLEET_HOME is not set".into()))?;
+    Ok(PathBuf::from(home).join("proposals"))
+}
+
+/// The one document in such a file, as jq reads it. `None` if the file is not there, or has no such document.
+///
+/// Copies of the old scripts read and write these files too, and they take them as jq does, with whatever is in them. So
+/// here they stay values of JSON, and what reads them takes a missing field as `null`, as jq does.
+pub fn document(path: &Path) -> Option<Value> {
+    json::lossy(&fs::read(path).ok()?)
+}
+
+/// Write such a file as a whole, as jq writes it, beside it first. Whoever reads it gets the old or the new one.
+pub fn write_document(path: &Path, value: &Value) -> Result<(), End> {
+    let mut text = json::as_jq_writes_pretty(value);
+    text.push(b'\n');
+    let mut new = path.as_os_str().to_owned();
+    new.push(".tmp");
+    let write = || {
+        fs::write(&new, &text)?;
+        fs::rename(&new, path)
+    };
+    write().map_err(|_| End::Broken(format!("cannot write {}", path.display())))
+}
+
+/// A person can run a watcher by hand beside the daemon, and only one of the two may post about a card. The lock is a link
+/// beside the file of the card that names the process, so that the lock of a process that was ended does not hold.
+pub struct Lock {
+    path: PathBuf,
+    me: String,
+}
+
+impl Lock {
+    /// The lock of this file, or `None` if another process that runs has it
+    pub fn of(file: &Path) -> Option<Lock> {
+        let mut path = file.as_os_str().to_owned();
+        path.push(".lock");
+        let lock = Lock {
+            path: path.into(),
+            me: run::me().to_string(),
+        };
+        if symlink(&lock.me, &lock.path).is_ok() {
+            return Some(lock);
+        }
+        let owner = fs::read_link(&lock.path).unwrap_or_default();
+        let owner = owner.to_string_lossy();
+        if owner.is_empty() || run::runs(&owner) {
+            return None;
+        }
+        let _ = fs::remove_file(&lock.path);
+        symlink(&lock.me, &lock.path).ok().map(|()| lock)
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let owner = fs::read_link(&self.path).unwrap_or_default();
+        if owner.as_os_str() == self.me.as_str() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }

@@ -12,6 +12,7 @@ mod git;
 mod github;
 mod grep;
 mod issue;
+mod jq;
 mod json;
 mod review;
 mod run;
@@ -27,7 +28,9 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use answer::{Answer, End};
-use github::{ask_again, ci, conflicts, covers, merge, mergeable, open_comments, pr, screenshots};
+use github::{
+    ask_again, ci, conflicts, covers, merge, mergeable, open_comments, pr, proposal, screenshots,
+};
 use world::{Setting, World};
 
 /// One extension, with what its small file says about it too
@@ -132,6 +135,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: Some(pr::CHANGES),
         settings: pr::SETTINGS,
         run: pr::run,
+    },
+    Extension {
+        name: "github/proposal",
+        needs: &["gh", "pefleet>=0.14"],
+        changes: Some(proposal::CHANGES),
+        settings: &[],
+        run: proposal::run,
     },
     Extension {
         name: "github/screenshots",

@@ -9,5 +9,6 @@ pub mod merge;
 pub mod mergeable;
 pub mod open_comments;
 pub mod pr;
+pub mod proposal;
 mod request;
 pub mod screenshots;
