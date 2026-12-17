@@ -329,6 +329,68 @@ fn github_mergeable_counts_the_approval_of_a_bot_only_if_it_is_named() {
     m.ready(reviews(&[ghost]), 20, "nobody has approved #12");
 }
 
+/// Who has said what, also if an account is gone or GitHub names nobody
+#[test]
+fn github_mergeable_names_who_has_said_what() {
+    let mut m = Merging::new();
+    let head = m.head.clone();
+    let old = m.goal.tip("pefleet/a~1");
+    let main = m.goal.tip("main");
+    let mut gone = opinion("x", "User", "CHANGES_REQUESTED", 1, &head);
+    gone["author"] = json!(null);
+    let alice = opinion("alice", "User", "APPROVED", 1, &head);
+    m.ready(
+        reviews(&[alice.clone(), gone.clone()]),
+        20,
+        "#12: somebody wants changes",
+    );
+    let bob = opinion("bob", "User", "CHANGES_REQUESTED", 1, &head);
+    m.ready(
+        reviews(&[gone.clone(), bob, alice.clone()]),
+        20,
+        "#12: somebody and bob want changes",
+    );
+    gone["state"] = json!("APPROVED");
+    m.ready(reviews(&[gone]), 20, "nobody has approved #12");
+    m.ready(
+        asks(2, json!([null, null])),
+        20,
+        "#12: 2 reviewers were asked and have not answered",
+    );
+    m.ready(
+        asks(3, json!([asked("alice"), null])),
+        20,
+        "#12: alice and 2 others were asked and have not answered",
+    );
+    m.ready(
+        asks(3, json!([asked("alice"), asked("bob"), asked("carol")])),
+        20,
+        "#12: alice, bob and carol were asked and have not answered",
+    );
+    // Of two approvals at the same time, the last one in the answer counts.
+    let approved = |login: &str, commit: &str| opinion(login, "User", "APPROVED", 1, commit);
+    m.ready(
+        reviews(&[approved("alice", &old), approved("bob", &main)]),
+        0,
+        "2 commits came after the approval of bob.",
+    );
+    m.ready(
+        reviews(&[approved("bob", &main), approved("alice", &old)]),
+        0,
+        "1 commit came after the approval of alice.",
+    );
+    let bots = [("PEFLEET_GITHUB_MERGE_BOTS", "x")];
+    let two = [
+        opinion("claude", "Bot", "APPROVED", 1, &head),
+        opinion("other[bot]", "Bot", "APPROVED", 1, &head),
+    ];
+    m.goal.change_pull(12, "ready", reviews(&two));
+    m.run(MERGEABLE, &bots, &[]).answers(
+        20,
+        "#12: only claude and other[bot] have approved, and PEFLEET_GITHUB_MERGE_BOTS does not name them",
+    );
+}
+
 #[test]
 fn github_mergeable_wants_a_clear_method() {
     let mut m = Merging::new();
@@ -513,6 +575,11 @@ fn github_merge_without_a_permission_only_looks() {
             "nothing was merged, because PEFLEET_MERGE_ALLOWED is not",
         );
     }
+    // Its own arguments are not for github/mergeable.
+    let set = [("PEFLEET_MERGE_ALLOWED", "")];
+    let said = m.run(MERGE, &set, &["--json", "more"]);
+    assert_eq!(said.code, Some(0), "{}", said.err);
+    assert!(said.out.starts_with("may-merge: "), "{}", said.out);
     m.goal.change_pull(12, "moves", json!({"isDraft": true}));
     let said = m.merge("");
     assert_eq!(said.code, Some(20));
@@ -618,6 +685,25 @@ fn github_merge_says_what_became_of_it() {
         .answers(20, "#12 was closed without a merge");
     m.stub("gh-answer-merged", r#"{"data":{"resource":null}}"#);
     m.merge(&allowed).answers(30, "nobody knows");
+    // GitHub refuses, and gh says nothing but a hint
+    m.unstub("gh-answer-merged");
+    m.unstub("gh-merge");
+    let refused = r#"{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}"#;
+    m.stub("gh-answer-merge", refused);
+    let said = m.merge(&allowed).answers(20, "");
+    assert_eq!(said.out, "#12 is still open: GitHub gave no reason\n");
+    // Not every answer with errors is a refusal.
+    for odd in [
+        r#"{"data":{"mergePullRequest":null},"errors":[]}"#,
+        r#"{"data":{"mergePullRequest":null},"errors":[{"message":"no type"}]}"#,
+        r#"{"data":{},"errors":[{"type":"UNPROCESSABLE"}]}"#,
+        r#"{"errors":[{"type":"UNPROCESSABLE"}]}"#,
+    ] {
+        m.stub("gh-answer-merge", odd);
+        m.merge(&allowed)
+            .answers(30, "nobody knows whether #12 was merged");
+    }
+    assert_eq!(m.goal.on_github(12)["state"], "OPEN");
 }
 
 #[test]
