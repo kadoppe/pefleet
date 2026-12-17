@@ -1,6 +1,7 @@
 //! Goals with a worktree of their own
 
 use std::fs;
+use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -310,6 +311,67 @@ fn a_goal_that_gets_a_commit_while_its_worktree_goes_does_not_leave() {
         s.run("clean a");
         s.run("tick");
         assert!(s.has_left("a") && s.has_branch("pefleet/a"));
+    });
+}
+
+/// Between the proof that it is merged and its deletion
+#[test]
+fn a_branch_that_gets_a_commit_at_the_last_moment_stays_with_its_goal() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        s.set("PEFLEET_TIDY", "0");
+        s.run("clean a");
+        let before = s.tip("pefleet/a");
+        let late = "git update-ref refs/heads/pefleet/a $(git commit-tree -p pefleet/a -m late 'pefleet/a^{tree}')";
+        s.before_git("update-ref", 1, late);
+        let said = s.refused("tidy");
+        assert!(said.contains("a: has changed meanwhile"), "{said}");
+        let after = s.tip("pefleet/a");
+        assert_ne!(after, before, "nothing has happened in between");
+        assert_eq!(s.status("a"), "done");
+        assert!(!s.log().contains("deleted the branch"), "{}", s.log());
+
+        // A person has cleaned the goal, so it leaves. Nothing proves that the new commit is merged.
+        s.run("tidy");
+        assert!(s.has_left("a"));
+        assert_eq!(s.tip("pefleet/a"), after);
+    });
+}
+
+#[test]
+fn cleaning_up_does_not_begin_if_git_does_not_answer() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let repo = PathBuf::from(s.goal("a")["repo"].as_str().unwrap());
+        let (git, away) = (repo.join(".git"), repo.join("away"));
+        fs::rename(&git, &away).unwrap();
+        s.run("tick");
+        fs::rename(&away, &git).unwrap();
+        is_whole(s, "a");
+        for word in ["KEEP", "TIDY"] {
+            assert!(!s.log().contains(word), "{}", s.log());
+        }
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
+#[test]
+fn a_goal_without_a_target_says_why_a_person_has_to_clean_it() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        s.edit("a", "target", json!(""));
+        s.edit("b", "target", json!("gone"));
+        s.run("tick");
+        let list = s.run("list");
+        for (id, why) in [
+            ("a", "it has no target branch"),
+            ("b", "its target branch gone does not exist"),
+        ] {
+            is_whole(s, id);
+            let row = list.lines().find(|row| row.starts_with(id)).unwrap();
+            assert!(row.contains(&format!("{why}: clean it yourself")), "{row}");
+        }
     });
 }
 
