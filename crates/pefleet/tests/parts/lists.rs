@@ -19,6 +19,7 @@ const GROWING: &[(&str, &str)] = &[
     ("crates/pefleet/src/drivers/orca.rs", "NOT_FOR_ORCA"),
     ("crates/pefleet/src/drivers/reports.rs", "HOOKS"),
     ("crates/pefleet/src/project.rs", "NAMES"),
+    ("crates/pefleet-extensions/src/main.rs", "EXTENSIONS"),
     ("crates/pefleet-kernel/src/problems.rs", "KNOWN_KEYS"),
     ("crates/pefleet-kernel/tests/spec.rs", "STATES"),
     ("crates/pefleet-kernel/tests/spec.rs", "EVENTS"),

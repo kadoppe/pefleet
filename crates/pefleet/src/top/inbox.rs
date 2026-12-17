@@ -206,7 +206,7 @@ fn show(
                 }
                 Act::Give(back) => {
                     if let Some(answering) = answering {
-                        reader.give(&entries.shown, back, answering.give);
+                        reader.give(&entries, back, answering.give);
                     }
                     // After a refusal, an enter that was already on its way must not send.
                     seen_since = None;

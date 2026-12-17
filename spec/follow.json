@@ -2164,6 +2164,106 @@
     ]
   },
   {
+    "name": "also if the gate needs a review: whoever has merged it has decided about it",
+    "config": {
+      "follows": true,
+      "follow_approves": true,
+      "needs_review": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it",
+              "push": true
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "base_commit": "000",
+          "next_move": {
+            "next": "merge",
+            "text": "#12 can be merged",
+            "url": "https://h/o/r/pull/12",
+            "commit": null,
+            "since": 9500,
+            "at": 9700,
+            "told": [
+              "merge:12"
+            ],
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "name": "follow/x",
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "#12 is merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "over:12"
+          ],
+          "commit": "abcdef1234"
+        }
+      ],
+      "tips": {
+        "a": "abcdef1234"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "follow/x",
+              "via": "follower",
+              "commit": "abcdef1234",
+              "base": "000",
+              "said": "follow/x: #12 is merged"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since",
+          "next_move"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "OPEN a: 2/2 review without a person at abcdef1 (follow/x: #12 is merged)"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
     "name": "a gate before the push and a rejection of other work do not count",
     "config": {
       "follows": true,

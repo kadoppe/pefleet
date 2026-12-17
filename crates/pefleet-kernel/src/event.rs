@@ -6,6 +6,7 @@ use crate::effect::What;
 use crate::follow::{self, Move};
 use crate::json::Map;
 use crate::queue::{Reading, Stamp};
+use crate::review::Reviews;
 use crate::status::{Time, Token};
 use crate::usage::Answers;
 use serde::{Deserialize, Serialize};
@@ -257,6 +258,12 @@ pub enum Event {
         /// The commit of the branch now, or nothing
         #[serde(default)]
         commit: String,
+        /// Only a gate that needs a review needs them.
+        #[serde(default)]
+        reviews: Option<Reviews>,
+        /// Does the person say that it goes on without the review that the gate needs?
+        #[serde(default)]
+        without_review: bool,
     },
     Reject {
         goal: String,
@@ -800,7 +807,22 @@ impl Origin {
     pub fn kind(&self) -> By<'_> {
         By::of(&self.via)
     }
+
+    /// Has the person said it in the view of pefleet? That is no review tool.
+    pub(crate) fn is_inbox(&self) -> bool {
+        self.source == INBOX
+    }
+
+    /// Does the verdict say where it is from?
+    pub(crate) fn is_named(&self) -> bool {
+        !matches!(self.source.trim(), "" | UNKNOWN)
+    }
 }
+
+/// The `source` of what a person answers in `pefleet inbox`
+pub const INBOX: &str = "inbox";
+/// The `source` of a verdict that names none
+pub const UNKNOWN: &str = "unknown";
 
 const CONDITIONS: &str = "conditions";
 const FOLLOWER: &str = "follower";

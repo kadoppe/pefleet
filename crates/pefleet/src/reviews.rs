@@ -18,19 +18,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Stop;
-use pefleet_kernel::json::items;
-use pefleet_kernel::{Goal, Status, Time};
+use pefleet_kernel::review::{Change, Finished, Look, Missing, Part, Reviews, State};
+use pefleet_kernel::{Goal, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Value};
 
-use crate::drivers::git::Repo;
+use crate::drivers::git::{Repo, is_full};
 use crate::drivers::program::End;
 use crate::engine::now;
 use crate::extension::{self, Places};
+use crate::facts::{At, is_at};
 use crate::flock::{flock, hold, is_held};
 use crate::scratch::Scratch;
 use crate::settings::{REVIEW_PARTS, Settings};
-use crate::verdicts::{At, is_full};
 use crate::{daemon, facts, files, stop};
 
 /// How often the process that waits looks whether somebody has told it to end, and whether the goal is still at its gate
@@ -41,7 +41,7 @@ const TIME_TO_END: Duration = Duration::from_secs(10);
 /// How long to wait for somebody else who opens a review of the same goal
 const PATIENCE: Duration = Duration::from_secs(12);
 /// How long the parts of a split may take. Somebody has just pressed a key.
-const PARTS_LIMIT: Duration = Duration::from_secs(5);
+pub const PARTS_LIMIT: Duration = Duration::from_secs(5);
 
 // --- What there is to review --------------------------------------------------------
 
@@ -86,33 +86,6 @@ pub fn tool(settings: &Settings) -> Result<Tool, String> {
 fn is_for_terminal(tool: &Path) -> bool {
     let words = files::declared(tool, "review").unwrap_or_default();
     words.iter().any(|word| word.trim() == "terminal")
-}
-
-/// What a person has to look at before they open a gate
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Look {
-    /// The files that the last work step had to write, such as a design
-    Files,
-    Change,
-}
-
-/// `None` if the gate needs no look at the work
-pub fn wanted(goal: &Goal) -> Option<Look> {
-    // Whoever wrote the gate has said that a minute is enough.
-    if !matches!(goal.status(), Status::Gate { .. }) || goal.needs_quick_decision() {
-        return None;
-    }
-    if goal.cur_step()?.is_only_if_asked() {
-        return Some(Look::Files);
-    }
-    let before = (0..goal.step_idx()).rev().map_while(|at| goal.step(at));
-    let gates = before.take_while(|step| !step.is_work());
-    // There, a person has seen this work already. This one asks something else, such as whether it is released.
-    let has_seen = |gate: pefleet_kernel::Step| {
-        let by_itself = !items(gate.get("approve_if")).is_empty();
-        !gate.is_only_if_asked() && !gate.flag("quick_decision") && !by_itself
-    };
-    (!gates.into_iter().any(has_seen)).then_some(Look::Change)
 }
 
 /// What one review shows: what is between two commits, or else some files
@@ -185,21 +158,41 @@ pub fn subject(
 }
 
 fn change(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Option<Subject>, String> {
+    match compared(settings, goal, base)? {
+        Compared::Change(change) => Ok(Some(change)),
+        Compared::NoBase { branch, .. } if let Some(base) = base => {
+            Err(format!("{base} and {branch} have no commit in common"))
+        }
+        Compared::NoBase { .. } | Compared::Nothing => Ok(None),
+    }
+}
+
+/// What the branch of a goal has that the one it goes to does not have
+enum Compared {
+    Nothing,
+    Change(Subject),
+    /// There is a branch, but nobody knows what to compare it with.
+    NoBase {
+        branch: String,
+        to: String,
+    },
+}
+
+/// Fails if git does not answer.
+fn compared(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Compared, String> {
     let (Some(branch), Some(worktree)) = (goal.text("branch"), goal.text("worktree")) else {
-        return Ok(None);
+        return Ok(Compared::Nothing);
     };
     let own = goal
         .text("target")
         .map(|target| format!("refs/heads/{target}"));
-    let Some(since) = base.map(String::from).or(own) else {
-        return Ok(None);
-    };
-    if since.starts_with('-') {
+    let since = base.map(String::from).or(own);
+    if let Some(since) = since.as_ref().filter(|since| since.starts_with('-')) {
         return Err(format!("{since} is no branch"));
     }
     let to = facts::hear_branch_tip(settings, goal)?;
     if to.is_empty() {
-        return Ok(None);
+        return Ok(Compared::Nothing);
     }
     let git = settings.git_for_questions();
     let dir = goal.text("repo").unwrap_or(worktree);
@@ -207,21 +200,21 @@ fn change(settings: &Settings, goal: &Goal, base: Option<&str>) -> Result<Option
         git: &git,
         dir: Path::new(dir),
     };
-    let from = repo.merge_base(&since, &to);
+    let from = since.and_then(|since| repo.merge_base(&since, &to));
     if git.was_silent() {
         return Err("git does not answer".into());
     }
-    match from {
-        Some(from) if from == to => Ok(None),
-        Some(from) => Ok(Some(Subject {
-            branch: branch.into(),
+    let branch = branch.into();
+    Ok(match from {
+        Some(from) if from == to => Compared::Nothing,
+        Some(from) => Compared::Change(Subject {
+            branch,
             from,
             to,
             ..Subject::default()
-        })),
-        None if base.is_some() => Err(format!("{since} and {branch} have no commit in common")),
-        None => Ok(None),
-    }
+        }),
+        None => Compared::NoBase { branch, to },
+    })
 }
 
 /// How the work is that reviews of a goal are about
@@ -233,19 +226,28 @@ pub struct Outlook {
     tips: BTreeMap<String, String>,
     /// The fingerprint of its files
     files: String,
+    /// What the kernel has to know if the gate needs a finished review. Also without a review tool
+    known: Option<Reviews>,
 }
 
 impl Outlook {
-    /// This asks git. Nobody needs it without a review tool.
+    /// This asks git. Without a review tool, only a gate that needs a review needs it.
     pub fn of(settings: &Settings, goal: &Goal) -> Outlook {
+        let known = needed(settings, goal);
         if settings.review_tool().is_empty() {
-            return Outlook::default();
+            return Outlook {
+                known,
+                ..Outlook::default()
+            };
         }
-        let shown = wanted(goal).map(|look| subject(settings, goal, look, None));
+        let shown = goal
+            .wants_look()
+            .map(|look| subject(settings, goal, look, None));
         let mut outlook = Outlook {
             offers: matches!(shown, Some(Ok(Some(_)))),
             tips: BTreeMap::new(),
             files: facts::artifacts(settings, goal),
+            known,
         };
         let Some(dir) = goal.text("repo").or(goal.text("worktree")) else {
             return outlook;
@@ -264,6 +266,18 @@ impl Outlook {
             }
         }
         outlook
+    }
+
+    /// Why a yes does not count yet, and whether the person can open what is missing in their review tool. `tip` is where the
+    /// branch is.
+    pub fn missing(&self, settings: &Settings, goal: &Goal, tip: &str) -> Option<(Missing, bool)> {
+        let known = self.known.as_ref()?;
+        let missing = goal.review_missing(&settings.kernel, known, tip)?;
+        // Without a base, the tool could only show files, and that does not open the gate.
+        let can_open = known.has_tool
+            && known.change == Change::Some
+            && matches!(missing.state, State::Open | State::Again);
+        Some((missing, can_open))
     }
 
     /// Is the work another one by now than this review shows? `None` if nobody knows
@@ -540,6 +554,172 @@ pub fn to_show(reviews: &[Review]) -> Vec<&Review> {
     shown.map(|(_, review)| review).collect()
 }
 
+/// The same as [`known`], if the goal is at a gate that needs a finished review. Nobody else has to wait for git.
+pub fn needed(settings: &Settings, goal: &Goal) -> Option<Reviews> {
+    let is_needed = goal.needs_review(&settings.kernel);
+    is_needed.then(|| known(settings, goal))
+}
+
+/// Had the last finished review of this goal at its present stop no comments? Whether it was about the work as it is now
+/// takes git, so nobody should decide anything with this.
+pub fn has_finished(settings: &Settings, goal: &Goal) -> bool {
+    let all = of_goal(settings, goal.id()).into_iter().rev();
+    let mut finished = all.filter(|review| {
+        let is_finished = review.ended(How::Comments) || review.ended(How::Nothing);
+        is_finished && is_at(goal, review.record.at())
+    });
+    finished.next().is_some_and(|last| last.ended(How::Nothing))
+}
+
+/// Has one ended at this stop since then?
+pub fn has_ended_since(settings: &Settings, goal: &Goal, then: Time) -> bool {
+    let all = of_goal(settings, goal.id()).into_iter();
+    let mut ended = all.filter_map(|review| review.record.ended);
+    ended.any(|ended| ended.at >= then)
+}
+
+/// What is known about the reviews at the present stop of a goal, for the kernel, which judges it
+pub fn known(settings: &Settings, goal: &Goal) -> Reviews {
+    let mut known = Reviews {
+        change: Change::Some,
+        has_tool: !settings.review_tool().is_empty(),
+        whole: None,
+        parts: Vec::new(),
+        parts_show_all: false,
+    };
+    let (from, to) = match compared(settings, goal, None) {
+        Ok(Compared::Change(change)) => (Some(change.from), change.to),
+        Ok(Compared::NoBase { to, .. }) => (None, to),
+        Ok(Compared::Nothing) => {
+            known.change = Change::Nothing;
+            return known;
+        }
+        Err(_) => {
+            known.change = Change::Silent;
+            return known;
+        }
+    };
+    if from.is_none() {
+        known.change = Change::NoBase;
+    }
+    let (gate, Some(since)) = (goal.step_name(), Stop::of(goal).and_then(|stop| stop.since)) else {
+        return known;
+    };
+    let at = At {
+        goal: goal.id(),
+        gate: &gate,
+        since,
+    };
+    let all = of_stop(settings, at);
+    let commented = with_comments(&all);
+    let finished = |review: &Review| Finished {
+        tool: review.record.tool.clone(),
+        commit: review.record.subject.to.clone(),
+        comments: commented.iter().any(|other| other.dir == review.dir),
+        base: Some(review.record.subject.from.clone()).filter(|base| from.as_ref() != Some(base)),
+    };
+    let is_done = |review: &&Review| {
+        let is_finished = review.ended(How::Comments) || review.ended(How::Nothing);
+        is_finished && review.record.subject.is_change()
+    };
+    let done: Vec<&Review> = all.iter().filter(is_done).collect();
+    let (parts, whole): (Vec<&Review>, Vec<&Review>) = done
+        .iter()
+        .partition(|review| review.record.subject.part.is_some());
+    // With another base, it can have shown less. Its comments count all the same.
+    let is_whole = |review: &&&Review| {
+        let shown = &review.record.subject;
+        shown.to != to || from.as_ref().is_none_or(|from| *from == shown.from)
+    };
+    let has_comments =
+        |review: &&&Review| review.record.subject.to == to && finished(review).comments;
+    let last = whole.iter().rev().find(has_comments);
+    let last = last.or_else(|| whole.iter().rev().find(is_whole));
+    known.whole = last.map(|review| finished(review));
+    let is_enough = |it: &Finished| it.commit == to && !it.comments;
+    known.parts = match known.whole.as_ref().is_some_and(is_enough) {
+        _ if parts.is_empty() => Vec::new(),
+        true => commented_parts(settings, goal, &parts, finished),
+        // Without them, the whole can still be reviewed.
+        false => self::parts(settings, goal)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|part| {
+                let same = |review: &&&Review| {
+                    let shown = &review.record.subject;
+                    shown.part == part.part && (shown.to != part.to || shown.from == part.from)
+                };
+                Part {
+                    review: parts.iter().rev().find(same).map(|review| finished(review)),
+                    name: part.part.unwrap_or_default(),
+                    commit: part.to,
+                }
+            })
+            .collect(),
+    };
+    if !known.parts.is_empty() {
+        known.parts_show_all =
+            are_files_in_parts(settings, goal, from.as_deref(), &to, &known.parts);
+    }
+    known
+}
+
+/// Has one of the parts once had exactly the files of the goal, as `split/check` wants it of the last one? Fixes may have
+/// come on top there. Only what came to the branch of the goal afterwards is in no part.
+fn are_files_in_parts(
+    settings: &Settings,
+    goal: &Goal,
+    from: Option<&str>,
+    to: &str,
+    parts: &[Part],
+) -> bool {
+    let git = settings.git_for_questions();
+    let dir = goal.text("repo").or(goal.text("worktree"));
+    let repo = Repo {
+        git: &git,
+        dir: Path::new(dir.unwrap_or_default()),
+    };
+    let mut parts = parts.iter().rev();
+    parts.any(|part| repo.has_had_files_of(&part.commit, to, from))
+}
+
+/// The parts with comments, with the commit at which each is now. That needs only git.
+fn commented_parts(
+    settings: &Settings,
+    goal: &Goal,
+    parts: &[&Review],
+    finished: impl Fn(&Review) -> Finished,
+) -> Vec<Part> {
+    let git = settings.git_for_questions();
+    let dir = goal
+        .text("repo")
+        .or(goal.text("worktree"))
+        .unwrap_or_default();
+    let repo = Repo {
+        git: &git,
+        dir: Path::new(dir),
+    };
+    let commented = parts.iter().map(|review| (review, finished(review)));
+    let commented = commented.filter(|(_, review)| review.comments);
+    commented
+        .filter_map(|(review, finished)| {
+            let shown = &review.record.subject;
+            let commit = match repo.hear_branch_tip(&shown.branch) {
+                Ok(Some(tip)) => tip,
+                // The part is gone, for example because it is merged. Nobody could open its review again.
+                Ok(None) => return None,
+                // Nobody knows where it is, so the comments count.
+                Err(_) => shown.to.clone(),
+            };
+            Some(Part {
+                name: shown.part.clone().unwrap_or_default(),
+                commit,
+                review: Some(finished),
+            })
+        })
+        .collect()
+}
+
 /// What these reviews say, for the worker
 pub fn feedback(reviews: &[&Review]) -> String {
     let each = reviews.iter().map(|review| {
@@ -569,13 +749,6 @@ pub fn how_much(reviews: &[&Review]) -> String {
     };
     let tool = reviews.first().map_or("", |review| &review.record.tool);
     format!("{lines} from your review in {tool}")
-}
-
-/// Is the goal still at the gate, and for the same time?
-pub fn is_at(goal: &Goal, at: At) -> bool {
-    matches!(goal.status(), Status::Gate { .. })
-        && goal.step_name() == at.gate
-        && Stop::of(goal).and_then(|stop| stop.since) == Some(at.since)
 }
 
 // --- Opening one --------------------------------------------------------------------
@@ -816,49 +989,4 @@ fn watch(
     };
     over.store(true, Ordering::Relaxed);
     Some(reason)
-}
-
-#[cfg(test)]
-mod tests {
-    use pefleet_kernel::Queue;
-    use serde_json::{Value, json};
-
-    use super::{Look, wanted};
-
-    /// What the last of these steps offers while the goal waits there
-    fn at_last(steps: &[Value]) -> Option<Look> {
-        let queue = json!({"goals": [{"id": "a", "status": "gate", "step": steps.len() - 1, "steps": steps}]});
-        let queue = Queue::from_json(queue).unwrap();
-        wanted(queue.goal("a").unwrap())
-    }
-
-    #[test]
-    fn only_a_gate_with_new_work_offers_a_look() {
-        let work = || json!({"name": "impl", "prompt": "I"});
-        let gate = |more: &str| {
-            let mut gate = json!({"name": "look", "type": "gate"});
-            match more {
-                "" => {}
-                "approve_if" => gate[more] = json!(["gate/docs"]),
-                _ => gate[more] = true.into(),
-            }
-            gate
-        };
-        assert_eq!(at_last(&[work(), gate("")]), Some(Look::Change));
-        assert_eq!(at_last(&[work(), gate("quick_decision")]), None);
-        assert_eq!(at_last(&[work(), gate("only_if_asked")]), Some(Look::Files));
-        // The person has seen this work at the first gate, if somebody had to look there.
-        assert_eq!(at_last(&[work(), gate(""), gate("")]), None);
-        assert_eq!(
-            at_last(&[work(), gate(""), work(), gate("")]),
-            Some(Look::Change)
-        );
-        for other in ["quick_decision", "only_if_asked", "approve_if"] {
-            assert_eq!(
-                at_last(&[work(), gate(other), gate("")]),
-                Some(Look::Change),
-                "{other}"
-            );
-        }
-    }
 }

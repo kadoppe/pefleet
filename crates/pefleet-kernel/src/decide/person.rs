@@ -6,16 +6,28 @@ use crate::effect::{Kind, Need, Refusal, What};
 use crate::event::{Answer, By, CheckResult, Facts, Origin, Stop};
 use crate::json::{self, get};
 use crate::queue::{Check, Goal, Reading, Stamp};
+use crate::review::{Pass, Reviews, State, short};
 use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
 use crate::waits::{Wait, in_words};
-use serde_json::Value;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
 
 /// Conditions and the follower have events of their own, which say for which commit they agree.
 const NOT_SO: &str = "conditions and followers cannot approve or reject like a person";
+
+/// A yes of a person or of a verdict
+pub(super) struct Approval<'a> {
+    pub id: &'a str,
+    /// What the worker gets with its next step, or nothing
+    pub said: &'a str,
+    pub by: &'a Origin,
+    pub stop: Option<&'a Stop>,
+    pub commit: &'a str,
+    pub reviews: Option<&'a Reviews>,
+    pub without_review: bool,
+}
 
 impl Work<'_> {
     /// Is the goal stopped where a verdict from outside says? Checked so that a verdict does not count for a
@@ -71,14 +83,15 @@ impl Work<'_> {
     }
 
     /// Open a gate. What the person says with it is kept for the next step that a worker does, in the same write.
-    pub fn approve(
-        &mut self,
-        id: &str,
-        said: &str,
-        by: &Origin,
-        stop: Option<&Stop>,
-        commit: &str,
-    ) -> Done {
+    pub fn approve(&mut self, approval: &Approval) -> Done {
+        let Approval {
+            id,
+            said,
+            by,
+            stop,
+            commit,
+            ..
+        } = *approval;
         match by.kind() {
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
@@ -110,6 +123,7 @@ impl Work<'_> {
         }
         // After the errand, which can still change the commit
         Self::at_commit(id, stop, commit)?;
+        let pass = self.reviewed(goal, approval)?;
         let (label, gate) = (goal.step_label(), goal.step_name());
         let next = goal.next_work();
         if next.is_none() && !said.is_empty() {
@@ -119,7 +133,7 @@ impl Work<'_> {
         }
         let rejected = self.queue.rejected_base_note(goal);
         let now = self.now;
-        self.queue.approve(id, self.config, now, by, &Value::Null);
+        self.queue.approve(id, self.config, now, by, &pass.record());
         self.update(id, |g| {
             g.mark_reached(commit, now);
             if let Some(next) = next {
@@ -127,12 +141,24 @@ impl Work<'_> {
             }
         });
         self.log(match by.kind() {
-            By::Person | By::Conditions | By::Follower => format!("APPROVE {id}: approved {label}"),
+            By::Person | By::Conditions | By::Follower => {
+                let how = match &pass {
+                    Pass::Without if commit.is_empty() => " without a review".into(),
+                    Pass::Without => format!(" without a review at {}", short(commit)),
+                    Pass::Free | Pass::Reviewed { .. } => String::new(),
+                };
+                format!("APPROVE {id}: approved {label}{how}")
+            }
             By::Verdict(file) => {
                 let source = &by.source;
                 format!("VERDICT {id}: approved gate {gate} (by {source}, {file})")
             }
         });
+        if approval.without_review && pass != Pass::Without {
+            self.reply(format!(
+                "{id}: --without-review was not needed, so nothing is written down about it"
+            ));
+        }
         if let Some(rejected) = rejected.filter(|_| by.kind() == By::Person) {
             self.reply(format!(
                 "{id}: {rejected}. If a check stops it for that, read why before you use accept"
@@ -152,6 +178,30 @@ impl Work<'_> {
             self.reply_who_reads(id, next, said);
         }
         Ok(())
+    }
+
+    /// Does the gate need a review, and is there one of this work?
+    fn reviewed(&self, goal: &Goal, approval: &Approval) -> Result<Pass, Refusal> {
+        let Approval {
+            by,
+            stop,
+            commit,
+            without_review,
+            ..
+        } = *approval;
+        if let Some(pass) = goal.passes_unseen(self.config, by, stop, commit) {
+            return Ok(pass);
+        }
+        let reviews = approval.reviews.ok_or(Refusal::need(Need::Reviews))?;
+        let passed = reviews.allow(goal.id(), by, commit, without_review);
+        passed.map_err(|missing| Refusal {
+            // A verdict is tried again once git answers.
+            kind: match (by.kind(), missing.state) {
+                (By::Verdict(_), State::Silent) => Kind::Wait,
+                _ => Kind::No,
+            },
+            text: missing.text,
+        })
     }
 
     /// Say which step gets the text that came with an approval, and that older ones for it are still there. They can be
@@ -568,9 +618,11 @@ impl Work<'_> {
 
     /// A person sets the state directly. The last resort when the code has nothing to decide by.
     pub fn mark(&mut self, id: &str, status: &str) -> Done {
-        if self.queue.goal(id).is_none() {
+        let Some(goal) = self.queue.goal(id) else {
             return Err(Refusal::no(format!("no such goal: {id}")));
-        }
+        };
+        // Nobody has approved anything then, so nothing asks for the review. But it has to be visible.
+        let unseen = (status == "done" && goal.needs_review(self.config)).then(|| goal.step_name());
         let now = self.now;
         self.update(id, |g| {
             g.cancel_check();
@@ -614,7 +666,14 @@ impl Work<'_> {
                 g.forget_later_arrivals();
             }
         });
-        self.log(format!("MARK {id}: set to {status} by a person"));
+        let how = unseen.as_ref().map(|gate| {
+            self.reply(format!(
+                "{id}: its gate {gate} needs a finished review, and done does not ask for one"
+            ));
+            format!(", at {gate}, which needs a finished review")
+        });
+        let how = how.unwrap_or_default();
+        self.log(format!("MARK {id}: set to {status} by a person{how}"));
         Ok(())
     }
 }

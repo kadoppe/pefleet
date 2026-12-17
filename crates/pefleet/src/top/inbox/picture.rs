@@ -340,7 +340,12 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
         help.extend(pick.map(|pick| (2, (*pick, "pick"))));
         help.extend(entry.offers("text").then_some((2, ("a", "write"))));
         help.extend(entry.offers("ask").then_some((4, ("?", "ask"))));
-        help.extend(entry.offers("back").then_some((2, ("u", "take back"))));
+        help.extend(
+            reader
+                .back_to(entries)
+                .is_some()
+                .then_some((2, ("u", "take back"))),
+        );
         help.extend(entry.can_be_reviewed().then_some((3, ("r", "review"))));
     }
     help.extend(is_cut.then_some((4, ("space", "more"))));
@@ -422,7 +427,7 @@ fn put_list(grid: &mut Grid, entries: &[Entry], place: Place, now: i64, reader: 
         let is_at = |line: &Line| matches!(line, Line::Entry(at) if *at == reader.at);
         let chosen = lines.iter().position(is_at).unwrap_or(lines.len() - 1);
         // What was answered or waits for others does not push out what needs the person, unless they go down to it.
-        let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].rank < 3);
+        let needs = |line: &Line| matches!(line, Line::Entry(at) if entries[*at].needs_person());
         let end = lines.iter().rposition(needs).map_or(0, |at| at + 1);
         let least = (chosen + 1).saturating_sub(room);
         // Further down, where nothing needs the person any more, the chosen one gets back to the middle step by step.

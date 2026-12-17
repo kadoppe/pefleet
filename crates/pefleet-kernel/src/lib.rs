@@ -27,6 +27,7 @@ mod line;
 pub mod past;
 pub mod problems;
 pub mod queue;
+pub mod review;
 pub mod rules;
 pub mod sleeps;
 pub mod status;

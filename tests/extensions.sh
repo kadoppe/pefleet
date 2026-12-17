@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Automated tests for the scripts in extensions/ that are run as checks and watchers. They are programs of their own,
 # and so these tests need no pefleet: they give a script the directory, the variables and the files that pefleet would
-# give it. GitHub is tests/fake-gh. What pefleet does with the answer of a check is tested elsewhere.
+# give it. GitHub is tests/fake-gh. What pefleet does with the answer of a check is tested elsewhere. The tests of those
+# that are in Rust are in crates/pefleet-extensions, but a script can call one, so their program has to be there.
 #
 # Usage: tests/extensions.sh [--slowest N] [part of a test name]...
 #   Runs the tests whose names contain any of the parts, or all tests
 #   --slowest N       list the N slowest ones at the end
 #   TEST_JOBS         how many tests run at the same time (default: the number of cores)
 #   TEST_SLOW_SECS    name the tests that took longer at the end, which is no failure (default: 15)
-# Requires bash, jq and git
+# Requires bash, jq and git, and what cargo build makes
 #
 # The assertions and what runs the tests are in tests/lib.sh
 set -uo pipefail
@@ -17,6 +18,8 @@ unset CDPATH   # with it, cd can print the directory
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+PROGRAM="$ROOT/target/debug/pefleet-extensions"
+[ -x "$PROGRAM" ] || { echo "there is no $PROGRAM (build it with: cargo build)" >&2; exit 2; }
 
 # --- Splits, pull requests and reviews ------------------------------------------
 # Run a shipped extension for the goal a. Sets OUT and RC
@@ -24,7 +27,7 @@ run_ext() {
   OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" \
     PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
     PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 \
-    PEFLEET_DIR="$ROOT" PEFLEET_HOME="$T/.pefleet" PEFLEET_PROGRAM="$ROOT/tests/fake-cards" PEFLEET_GOAL_STATUS="${GOAL_STATUS:-gate}" \
+    PEFLEET_DIR="$ROOT" PEFLEET_HOME="$T/.pefleet" PEFLEET_PROGRAM="$T/bin-of-pefleet/pefleet" PEFLEET_GOAL_STATUS="${GOAL_STATUS:-gate}" \
     PEFLEET_GITHUB_COMMENT_PEOPLE="${PEOPLE-github:1001 github:1002}" PEFLEET_GITHUB_COMMENT_ROUNDS="${ROUNDS:-10}" "$ROOT/extensions/$1" "${@:2}" 2>&1); RC=$?
 }
 # What pefleet has made when a worker begins with the goal a: its branch from BASE, its worktree, and its state in S
@@ -348,11 +351,8 @@ test_github_pr_blames_nobody_if_jq_is_killed() {
 }
 
 test_github_watchers_if_jq_is_killed() {
-  local at; goal_with_work; pull pefleet/a 1; write_prs; change_pull 1 '.mergeable = "CONFLICTING"'
+  local at; goal_with_work; pull pefleet/a 1; write_prs
   set_checks 1 "$(check_run a FAILURE)" "$(check_run b "")"; jq_dies_at x
-  for at in '{url, branch, state}' '"UNKNOWN"))[0]' '.mergeable == "CONFLICTING")'; do
-    JQ_DIES_AT="$at"; run_ext github/conflicts; answers 1; ok rm "$T/died"
-  done
   for at in '!= "MERGED") | .url' '--arg v unknown' '--arg v running'; do JQ_DIES_AT="$at"; run_ext github/ci; answers 1; ok rm "$T/died"; done
   set_checks 1 "$(check_run a FAILURE)"; JQ_DIES_AT='--arg v failed'; run_ext github/ci; answers 1; ok rm "$T/died"
 }
@@ -382,63 +382,11 @@ test_github_screenshots_without_an_answer() {
 
 test_github_watchers_without_pull_requests() {
   local w bad; goal_with_work
-  for w in conflicts ci ask-again; do
+  for w in ci ask-again; do
     run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
     for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
     rm "$S/prs.json"
   done
-}
-
-test_github_conflicts_watcher() {
-  goal_with_work; pull pefleet/a 7; write_prs; run_ext github/conflicts; answers 0
-  change_pull 7 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "https://github.invalid/pull/7 conflicts"
-  local first; first=$(key); eq "conflict:7@$(git rev-parse pefleet/a | cut -c1-12)+bbbbbbbbbbbb" "$first"
-  has "$OUT" "- pefleet/a, merge main into it (https://github.invalid/pull/7)"; ng grep -q "Merge pefleet/a into" <<<"$OUT"
-  run_ext github/conflicts; eq "$first" "$(key)"
-  change_pull 7 '.baseRefOid = "old" | .baseTip = "c" * 40'; run_ext github/conflicts; ng test "$first" = "$(key)"; first=$(key)
-  change_pull 7 '.headRefOid = "d" * 40'; run_ext github/conflicts; eq "conflict:7@dddddddddddd+cccccccccccc" "$(key)"
-}
-
-test_github_conflicts_waits_for_the_answer() {
-  stack_of_three; change_pull 2 '.mergeable = ["UNKNOWN", "UNKNOWN", "CONFLICTING"]'
-  run_ext github/conflicts; answers 10 "pull/2 conflicts"
-  change_pull 1 '.mergeable = "UNKNOWN"'; run_ext github/conflicts; answers 30 "still computing"
-  change_pull 1 '.state = "MERGED"'; run_ext github/conflicts; answers 10
-}
-
-test_github_conflicts_in_a_stack() {
-  stack_of_three; change_pull 3 '.mergeable = "CONFLICTING"'; change_pull 1 '.mergeable = "CONFLICTING"'
-  run_ext github/conflicts; answers 10; eq "conflict:1@111111111111+bbbbbbbbbbbb,3@333333333333+bbbbbbbbbbbb" "$(key)"
-  eq "pefleet/a-1 main,pefleet/a-2 pefleet/a-1,pefleet/a-3 pefleet/a-2," "$(sed -n 's/^- \(.*\), merge \(.*\) into it (.*/\1 \2/p' <<<"$OUT" | tr '\n' ',')"
-  has "$OUT" "Merge pefleet/a-3 into pefleet/a too"
-  # The bottom one was merged since github/pr ran, and its branch deleted
-  change_pull 1 '.state = "MERGED"'; change_pull 2 '.baseRefName = "main"'
-  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge main into it"; ng grep -q "pefleet/a-1" <<<"$OUT"; has "$(key)" "conflict:3@"
-  # It is not asked about once prs.json knows
-  write_prs; rm "$STUB/gh-calls.log"; run_ext github/conflicts; answers 10; eq 0 "$(gh_calls pull/1)"
-}
-
-test_github_conflicts_after_a_merge_into_the_branch_below() {
-  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2 MERGED; change_pull 2 '.baseRefName = "pefleet/a-1"'; write_prs
-  change_pull 1 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "Merge pefleet/a-1 into pefleet/a too"
-  ng grep -q "pefleet/a-2" <<<"$OUT"; has "$OUT" "take its segment out of $S/segments.json"
-  # What the request asks for passes the checks
-  git branch -f pefleet/a-1 pefleet/a-2; commit_on pefleet/a-1 fix; ( cd "$WT/a" && git merge -q pefleet/a-1 ); segments "$(segment one pefleet/a-1 main)"
-  change_pull 1 ".headRefOid = \"$(git rev-parse pefleet/a-1)\""; ERRAND=x; run_ext split/check; answers 0; run_ext github/pr; answers 0
-  eq 1 "$(jq length "$S/prs.json")"
-}
-
-test_github_conflicts_in_too_many_pull_requests() {
-  goal_with_work; local n; for n in $(seq 10 69); do pull pefleet/a "$n"; done; write_prs
-  change_pull 10 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 20 "too many for one request"
-}
-
-test_github_conflicts_and_closed_pull_requests() {
-  stack_of_three; change_pull 1 '.mergeable = "CONFLICTING" | .state = "CLOSED"'; run_ext github/conflicts; answers 0
-  change_pull 3 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "- pefleet/a-2, merge"
-  ng grep -q "^- pefleet/a-1" <<<"$OUT"
-  change_pull 1 '.state = "OPEN" | .mergeable = "MERGEABLE"'; change_pull 2 '.state = "CLOSED"'
-  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge pefleet/a-1 into it (https://github.invalid/pull/2, closed)"; has "$OUT" "Do not reopen"
 }
 
 check_status() { jq -cn --arg n "$1" --arg s "$2" '{__typename: "StatusContext", context: $n, state: $s, targetUrl: "https://status.invalid/\($n)", createdAt: "2026-01-01T00:00:00Z"}'; }
@@ -532,13 +480,6 @@ nonsense() {
 refused_by_github() {
   echo "Not today" > "$STUB/gh-error"; run_ext "$1"; answers 30; eq "cannot ask GitHub: gh: Not today" "$OUT"
   : > "$STUB/gh-error"; run_ext "$1"; answers 30; eq "cannot ask GitHub: no answer" "$OUT"; rm "$STUB/gh-error"
-}
-
-test_github_conflicts_with_unexpected_answers() {
-  goal_with_work; pull pefleet/a 1; write_prs
-  local open='"number":1,"state":"OPEN","headRefOid":"h","baseRefName":"main"'
-  nonsense github/conflicts "{\"data\":{\"resource\":{$open,\"mergeable\":\"ODD\",\"baseRef\":{\"target\":{\"oid\":\"b\"}}}}}" \
-    "{\"data\":{\"resource\":{$open,\"mergeable\":\"CONFLICTING\",\"baseRef\":null}}}"
 }
 
 # --- Asking for another review ------------------------------------------------------
@@ -2052,7 +1993,12 @@ test_comments_of_two_pull_requests_go_into_one_errand() {
 
 # --- Running the tests --------------------------------------------------------
 # As in tests/run.sh, a test fails only through an assertion or a crash, and not through the code of its last command
-whole_test() { own_directory; "$1"; true; }
+whole_test() {
+  own_directory
+  # extensions/start looks for the program beside the pefleet that runs the extension
+  mkdir "$T/bin-of-pefleet"; ln -s "$ROOT/tests/fake-cards" "$T/bin-of-pefleet/pefleet"; ln -s "$PROGRAM" "$T/bin-of-pefleet/"
+  "$1"; true
+}
 
 if [ "${1:-}" = --one ]; then one_test "$2" "$2"; exit 0; fi
 usage() { echo "usage: tests/extensions.sh [--slowest N] [part of a test name]..." >&2; exit 2; }

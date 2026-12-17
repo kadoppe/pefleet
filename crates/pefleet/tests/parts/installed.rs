@@ -9,7 +9,7 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Stage, executable, read, script, write};
+use common::{Stage, executable, read, root, script, write};
 use serde_json::{Value, json};
 
 #[test]
@@ -42,7 +42,8 @@ impl Cellar {
     }
 
     /// Put the executable and its files into a directory of their own, and let the link lead there. The pipeline
-    /// `trial` has one step, and that and its request name the version.
+    /// `trial` has one step, and that and its request name the version. Its check is one of those that are written in Rust:
+    /// a small file, the shipped `start`, and something that stands for the program.
     fn install(&self, version: &str) {
         let files = self.keg(version).join("libexec");
         fs::create_dir_all(files.join("extensions")).unwrap();
@@ -56,17 +57,25 @@ impl Cellar {
         let request = format!("the request of version {version}");
         write(&files.join("prompts/trial.md"), &request);
         let checked = self.0.dir.join("checked").display().to_string();
-        let check = files.join("extensions/trial");
+        let shipped = root().join("extensions");
+        let text = read(&shipped.join("github/conflicts"));
+        let small = text.replace("github/conflicts", "trial");
+        script(&files.join("extensions/trial"), &small);
+        let start = read(&shipped.join("start"));
+        script(&files.join("extensions/start"), &start);
+        let program = files.join("extensions/pefleet-extensions");
         script(
-            &check,
+            &program,
             &format!(
-                "#!/bin/bash\necho \"$PEFLEET_GOAL_ID {version} $PEFLEET_DIR\" >> '{checked}'"
+                "#!/bin/bash\necho \"$1 $PEFLEET_GOAL_ID {version} $PEFLEET_DIR\" >> '{checked}'"
             ),
         );
         for path in [
             "pipelines/trial.json",
             "prompts/trial.md",
             "extensions/trial",
+            "extensions/start",
+            "extensions/pefleet-extensions",
         ] {
             let mut mode = fs::metadata(files.join(path)).unwrap().permissions();
             mode.set_readonly(true);
@@ -172,7 +181,7 @@ fn a_daemon_and_new_commands_go_on_with_its_files() {
     let kept = s.0.home().join("shipped").join(daemon.0.id().to_string());
     let kept = kept.display();
     let checked = read(&s.0.dir.join("checked"));
-    let expected = format!("a 1 {kept}\nb 1 {kept}\nc 1 {kept}\n");
+    let expected = format!("trial a 1 {kept}\ntrial b 1 {kept}\ntrial c 1 {kept}\n");
     assert_eq!(checked, expected);
 
     // The daemon is gone, so nothing holds a command back.

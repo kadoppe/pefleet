@@ -137,6 +137,8 @@ pub enum Need {
     Check(usize),
     /// `arrived` of [`crate::Event::Recovered`]
     Arrival,
+    /// `reviews` of [`crate::Event::Approve`]
+    Reviews,
 }
 
 impl Refusal {

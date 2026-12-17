@@ -10,7 +10,11 @@
 //!   `settings.rs` picks the driver. All others use it through a trait in `drivers/mod.rs`.
 //! - Nothing in `drivers/` reads the environment. What a driver needs of it comes from the caller.
 //! - Modules do not use each other in a circle, also not within a row.
-//! - The [`FILES_OF_EXTENSIONS`] are between the requests and the extensions. No Rust code names one.
+//! - The [`FILES_OF_EXTENSIONS`] are between the requests and the extensions. Neither the kernel nor `crates/pefleet`
+//!   names one.
+//! - `crates/pefleet-extensions` is outside of all this, like an extension that somebody else has written. It and the other
+//!   two crates do not know each other. In there, one module reads the environment, one starts programs, and only the
+//!   extensions about GitHub know GitHub.
 //!
 //! When this fails, the message says what to do. The program does not follow these rules everywhere yet.
 //! [`NAMED`], [`EXCEPTIONS`], [`ENVIRONMENT`] and [`CIRCLES`] have what is left, and are there to become shorter. If
@@ -182,6 +186,14 @@ const CIRCLES: &[(&str, &str)] = &[
 const HERE: &str = file!();
 const PROGRAM: &str = "crates/pefleet/src/";
 const KERNEL: &str = "crates/pefleet-kernel/src/";
+const EXTENSIONS: &str = "crates/pefleet-extensions/src/";
+
+/// Which crate of ours depends on which. There is nothing else.
+const DEPENDS: &[(&str, &str)] = &[("pefleet", "pefleet-kernel")];
+
+/// What may use `github` in `crates/pefleet-extensions/src`, besides the files in `github/`. A module may be here that does not
+/// exist yet.
+const ABOUT_GITHUB: &[&str] = &["follow.rs", "main.rs", "tracker.rs"];
 
 #[test]
 fn every_part_uses_only_what_is_further_in() {
@@ -197,6 +209,8 @@ fn every_part_uses_only_what_is_further_in() {
     let mut problems = check(&files, NAMED, EXCEPTIONS);
     problems.extend(check_environment(&files, ENVIRONMENT));
     problems.extend(check_circles(&files, CIRCLES));
+    problems.extend(check_extensions(&files));
+    problems.extend(check_crates(&manifests(&root)));
     assert!(
         problems.is_empty(),
         "The source breaks the rules about layers. The top of {HERE} explains them.\n\n{}\n",
@@ -217,6 +231,19 @@ fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
     }
 }
 
+/// The `Cargo.toml` of each crate, with its path from the top of the repository
+fn manifests(root: &Path) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    for entry in fs::read_dir(root.join("crates")).unwrap() {
+        let path = entry.unwrap().path().join("Cargo.toml");
+        if let Ok(text) = fs::read_to_string(&path) {
+            let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+            all.push((name.into(), text));
+        }
+    }
+    all
+}
+
 fn check(
     files: &[(String, String)],
     named: &[(&str, usize)],
@@ -227,7 +254,10 @@ fn check(
     let mut needed = BTreeSet::new();
     for (file, text) in files {
         let text = code(text);
-        check_files(file, &text, &mut problems);
+        // An extension may know them.
+        if !file.starts_with(EXTENSIONS) {
+            check_files(file, &text, &mut problems);
+        }
         if let Some(inside) = file.strip_prefix(PROGRAM) {
             if ["lib.rs", "main.rs"].contains(&inside) {
                 continue;
@@ -279,17 +309,7 @@ fn check_environment(files: &[(String, String)], known: &[(&str, &str, &str)]) -
             continue;
         }
         let text = code(text);
-        let mut found = paths(&text, "env");
-        let of_std = paths(&text, "std").into_iter();
-        found.extend(of_std.filter_map(|(line, path)| {
-            let rest = path.strip_prefix(&["env"])?;
-            Some((line, rest.to_vec()))
-        }));
-        let reading = found.iter().filter_map(|(line, path)| {
-            let what = path.first().filter(|what| READING.contains(what))?;
-            Some((*line, *what))
-        });
-        for (line, what) in reading.collect::<BTreeSet<_>>() {
+        for (line, what) in uses_of_std(&text, "env", READING) {
             let words = text.lines().nth(line - 1).unwrap_or_default();
             let names = |variable: &str| words.contains(&format!("\"{variable}\""));
             let place = known.iter().find(|(f, v, _)| f == file && names(v));
@@ -307,6 +327,91 @@ fn check_environment(files: &[(String, String)], known: &[(&str, &str, &str)]) -
             problems.push(format!(
                 "{file} does not read `{variable}` from the environment any more. Good. Remove that entry from ENVIRONMENT in {HERE}, so that it stays this way."
             ));
+        }
+    }
+    problems
+}
+
+/// Where a text uses one of these of a module of `std`, however it gets there
+fn uses_of_std<'a>(text: &'a str, module: &str, these: &[&str]) -> BTreeSet<(usize, &'a str)> {
+    let mut found = paths(text, module);
+    for (line, path) in paths(text, "std") {
+        if path.first() == Some(&module) {
+            found.push((line, path[1..].to_vec()));
+        }
+    }
+    let used = found.iter().filter_map(|(line, path)| {
+        let what = path.first().filter(|what| these.contains(what))?;
+        Some((*line, *what))
+    });
+    used.collect()
+}
+
+/// Does each module of the extensions do only what is its own?
+fn check_extensions(files: &[(String, String)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (file, text) in files {
+        let Some(inside) = file.strip_prefix(EXTENSIONS) else {
+            continue;
+        };
+        let text = code(text);
+        if inside != "world.rs" {
+            for (line, what) in uses_of_std(&text, "env", READING) {
+                problems.push(format!(
+                    "{file}:{line} uses `env::{what}`. In this crate, only world.rs reads the environment, so that one place knows what pefleet promises and which settings there are. Ask the `World` for it."
+                ));
+            }
+        }
+        if inside != "run.rs" {
+            for (line, what) in uses_of_std(&text, "process", &["Command"]) {
+                problems.push(format!(
+                    "{file}:{line} uses `process::{what}`. In this crate, only run.rs starts programs, so that all of them end with this one. Use a function in there."
+                ));
+            }
+        }
+        if inside.starts_with("github/") || ABOUT_GITHUB.contains(&inside) {
+            continue;
+        }
+        let module: Vec<&str> = inside.trim_end_matches(".rs").split('/').collect();
+        let used = paths_from_the_top(&module, &text).into_iter();
+        let lines = used.filter(|(_, path)| path.first() == Some(&"github"));
+        for line in lines.map(|(line, _)| line).collect::<BTreeSet<_>>() {
+            problems.push(format!(
+                "{file}:{line} uses `github`. An extension that is not about GitHub must work without it. Move what both need into a module of its own. If this one is about GitHub, put it into github/, or add it to ABOUT_GITHUB in {HERE}."
+            ));
+        }
+    }
+    problems
+}
+
+/// Do the crates depend on each other only where that is known?
+fn check_crates(manifests: &[(String, String)]) -> Vec<String> {
+    let name = |file: &str| file.split('/').nth(1).unwrap_or_default().to_owned();
+    let ours: Vec<String> = manifests.iter().map(|(file, _)| name(file)).collect();
+    let mut problems = Vec::new();
+    for (file, text) in manifests {
+        let from = name(file);
+        // In a table such as `[dev-dependencies]` or `[dependencies.serde]`, with that line itself
+        let mut in_table = false;
+        for (line, n) in text.lines().zip(1..) {
+            if line.starts_with('[') {
+                in_table = line.contains("dependencies");
+            }
+            if !in_table {
+                continue;
+            }
+            // The name of a crate is also in a path, or in `package = "..."`.
+            let is_part = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+            let line = line.split('#').next().unwrap_or_default();
+            let mut words = line.split(|c| !is_part(c));
+            let other = words.find(|word| *word != from && ours.iter().any(|one| one == word));
+            if let Some(to) = other
+                && !DEPENDS.contains(&(&from, to))
+            {
+                problems.push(format!(
+                    "{file}:{n} names `{to}`. `{from}` must not depend on it: pefleet and the extensions meet only as programs, through variables, text and exit codes, and the kernel knows neither. DEPENDS in {HERE} has what is allowed."
+                ));
+            }
         }
     }
     problems
@@ -384,7 +489,7 @@ fn check_files(file: &str, text: &str, problems: &mut Vec<String>) {
         for name in FILES_OF_EXTENSIONS {
             if line.contains(name) {
                 problems.push(format!(
-                    "{file}:{n} names `{name}`. Only requests and extensions know this file, so that a project can have others in their place. Use what the queue knows, or let an extension read the file and answer."
+                    "{file}:{n} names `{name}`. In these two crates, nothing knows this file, only requests and extensions do, so that a project can have others in their place. Use what the queue knows, or let an extension read the file and answer."
                 ));
             }
         }
@@ -845,7 +950,7 @@ fn only_a_driver_knows_the_name_of_its_tool() {
 }
 
 #[test]
-fn no_rust_code_knows_the_files_of_extensions() {
+fn neither_pefleet_nor_the_kernel_knows_the_files_of_extensions() {
     for file in [
         "crates/pefleet-kernel/src/rules.rs",
         "crates/pefleet/src/files.rs",
@@ -858,6 +963,72 @@ fn no_rust_code_knows_the_files_of_extensions() {
         }
         assert!(told(file, "// Like segments.json").is_empty());
     }
+    let extension = "crates/pefleet-extensions/src/state.rs";
+    assert!(told(extension, "let name = \"prs.json\";").is_empty());
+}
+
+#[test]
+fn each_module_of_the_extensions_does_only_what_is_its_own() {
+    let told = |file: &str, text: &str| {
+        let file = format!("crates/pefleet-extensions/src/{file}");
+        check_extensions(&[(file, text.into())])
+    };
+    let environment = "\nuse std::env::var_os;";
+    let words = ["src/github/ci.rs:2", "`env::var_os`", "only world.rs"];
+    assert_told(&told("github/ci.rs", environment), &words);
+    assert!(told("world.rs", environment).is_empty());
+    assert!(told("main.rs", "fn f() { std::env::args_os(); }").is_empty());
+
+    for text in [
+        "\nuse std::process::{Command, Stdio};",
+        "\nfn f() { std::process::Command::new(a); }",
+        "use std::process;\nfn f() { process::Command::new(a); }",
+    ] {
+        let words = ["src/trunk.rs:2", "`process::Command`", "only run.rs"];
+        assert_told(&told("trunk.rs", text), &words);
+        assert!(told("run.rs", text).is_empty());
+    }
+    assert!(told("main.rs", "use std::process::ExitCode;").is_empty());
+
+    for text in ["\nuse crate::github::gh;", "\nuse super::{github, run};"] {
+        let words = ["src/gate.rs:2", "`github`", "ABOUT_GITHUB"];
+        assert_told(&told("gate.rs", text), &words);
+        for fine in ["tracker.rs", "github/ci.rs"] {
+            assert!(told(fine, text).is_empty(), "{fine}");
+        }
+    }
+    let other = "use crate::run; // not crate::github\nlet a = \"github/ci\";";
+    assert!(told("gate.rs", other).is_empty());
+}
+
+#[test]
+fn the_crates_know_nothing_of_each_other() {
+    let told = |from: &str, line: &str| {
+        let all = ["pefleet", "pefleet-extensions", "pefleet-kernel"].map(|name| {
+            let more = if name == from { line } else { "" };
+            let text = format!("[package]\ndescription = \"pefleet\"\n{more}\n");
+            (format!("crates/{name}/Cargo.toml"), text)
+        });
+        check_crates(&all)
+    };
+    let dependency = |name: &str| format!("[dependencies.{name}]\npath = \"../{name}\"");
+    assert!(told("pefleet", &dependency("pefleet-kernel")).is_empty());
+    for (from, to) in [
+        ("pefleet", "pefleet-extensions"),
+        ("pefleet-kernel", "pefleet"),
+        ("pefleet-kernel", "pefleet-extensions"),
+        ("pefleet-extensions", "pefleet"),
+        ("pefleet-extensions", "pefleet-kernel"),
+    ] {
+        let words = [&format!("crates/{from}/Cargo.toml:3"), &*format!("`{to}`")];
+        let both = told(from, &dependency(to));
+        assert_told(&both[..1], &words);
+        let words = [&format!("crates/{from}/Cargo.toml:4"), &*format!("`{to}`")];
+        let other_name = format!("[dev-dependencies]\nx = {{ package = \"{to}\", path = \"..\" }}");
+        assert_told(&told(from, &other_name), &words);
+    }
+    let comment = "[dependencies]\n# not pefleet";
+    assert!(told("pefleet-extensions", comment).is_empty());
 }
 
 #[test]

@@ -10,17 +10,19 @@ use std::time::{Duration, Instant};
 
 use pefleet_kernel::Goal;
 use pefleet_kernel::cards::{ANSWER, Answer, Card, Fit, Kind};
+use pefleet_kernel::review::Reviews;
 use serde_json::Value;
 
 use crate::cards::{Cards, Locked, id};
 use crate::drivers::program::Program;
 use crate::engine::now;
+use crate::facts::{At, is_at};
 use crate::inbox::{given, given_at_gate};
 use crate::options::LONGEST;
 use crate::reviews::{self, How, Review};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
-use crate::verdicts::{self, At, Back, Reviewed, Seen};
+use crate::verdicts::{self, Back, Reviewed, Seen};
 use crate::{daemon, facts, stop};
 
 /// How long the view stands still for somebody else who changes the cards
@@ -77,7 +79,7 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     if shown.part.is_some() {
         return Err("They are about one part, and there can be more.".into());
     }
-    let is_there = |goal: &Goal| match reviews::is_at(goal, at) {
+    let is_there = |goal: &Goal| match is_at(goal, at) {
         false => Err("The goal is not at this gate any more."),
         true if goal.cur_step().is_some_and(|gate| gate.is_only_if_asked()) => {
             Err("This gate is for questions, so they are for your answer.")
@@ -203,7 +205,7 @@ impl<'a> AtGate<'a> {
         }
         let queue = self.settings.store().read()?;
         let goal = queue.goal(self.at.goal);
-        let goal = goal.filter(|goal| reviews::is_at(goal, self.at));
+        let goal = goal.filter(|goal| is_at(goal, self.at));
         goal.cloned()
             .ok_or_else(|| "It is not at this gate any more. Nothing was answered.".into())
     }
@@ -224,7 +226,7 @@ impl<'a> AtGate<'a> {
         let goal = self.goal()?;
         no_errand(&goal)?;
         // Not under the lock, because git can take long.
-        let (tip, files) = self.work(&goal)?;
+        let (tip, files, reviews) = self.work(&goal)?;
         let seen = |key: &str| self.entry[key].as_str();
         if seen("commit") != Some(&tip) || seen("files") != Some(&files) {
             return Err(
@@ -236,6 +238,11 @@ impl<'a> AtGate<'a> {
         let commit = Some(tip.as_str()).filter(|tip| !tip.is_empty());
         if commit.is_none() && goal.text("branch").is_some() {
             return Err("git does not find its branch. Nothing was approved.".into());
+        }
+        let config = &self.settings.kernel;
+        let missing = reviews.and_then(|known| goal.review_missing(config, &known, &tip));
+        if let Some(missing) = missing {
+            return Err(format!("{}. Nothing was approved.", missing.text));
         }
         let _locked = lock(self.cards)?;
         let goal = self.goal()?;
@@ -322,19 +329,29 @@ impl<'a> AtGate<'a> {
         Ok(Value::Null)
     }
 
-    /// The commit of the branch and the fingerprint of the files, as they are now
-    fn work(&self, goal: &Goal) -> Result<(String, String), String> {
+    /// The commit of the branch, the fingerprint of the files, and what is known about reviews if the gate needs one, as they
+    /// are now
+    fn work(&self, goal: &Goal) -> Result<(String, String, Option<Reviews>), String> {
         let (to, answer) = mpsc::channel();
+        let needs_review = goal.needs_review(&self.settings.kernel);
         let (settings, goal) = (self.settings.clone(), goal.clone());
         let look = move || {
             let tip = facts::hear_branch_tip(&settings, &goal);
-            let _ = to.send(tip.map(|tip| (tip, facts::artifacts(&settings, &goal))));
+            let _ = to.send(tip.map(|tip| {
+                let files = facts::artifacts(&settings, &goal);
+                (tip, files, reviews::needed(&settings, &goal))
+            }));
         };
         // Signals are for the thread that has the terminal.
         stop::without_signals(|| thread::spawn(look));
+        // A helper may have to say which parts there are.
+        let patience = match needs_review {
+            true => GIT_PATIENCE + reviews::PARTS_LIMIT,
+            false => GIT_PATIENCE,
+        };
         let silent = |_| "git does not answer, so nothing was approved. Try again.".to_string();
         answer
-            .recv_timeout(GIT_PATIENCE)
+            .recv_timeout(patience)
             .map_err(silent)?
             .map_err(|why| {
                 format!("git does not say where the work is, so nothing was approved: {why}")

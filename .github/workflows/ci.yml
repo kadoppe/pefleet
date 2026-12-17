@@ -46,8 +46,8 @@ jobs:
         timeout-minutes: 5
         run: packaging/promised.sh
 
-  # The shipped scripts are programs of their own, so nothing has to be built. ubuntu-22.04 is there for jq 1.6, the
-  # oldest one that docs/INSTALL.md promises. GitHub removes this image on 2027-04-17, and lets its jobs fail on some
+  # The shipped scripts are programs of their own, but a script can call an extension that is in Rust, so that program has
+  # to be there. ubuntu-22.04 is there for jq 1.6, the oldest one that docs/INSTALL.md promises. GitHub removes this image on 2027-04-17, and lets its jobs fail on some
   # days from 2027-03-23 on.
   extensions:
     name: Extensions (${{ matrix.os }})
@@ -69,6 +69,7 @@ jobs:
           version=$(jq --version)
           echo "$version"
           [[ "$version" == jq-1.6* ]]
+      - run: cargo build --locked -p pefleet-extensions
       - run: tests/extensions.sh
 
   # One job for each group of tests/run.sh, so that they run at the same time. The general one is about no terminal,
@@ -94,7 +95,8 @@ jobs:
         env:
           PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
 
-  # The same executable with the tests from outside in Rust. The job "rust" runs them too, but against a debug build.
+  # The same executable with the tests from outside in Rust. The job "rust" runs them too, but against a debug build. They
+  # also call shipped extensions, so pefleet-extensions has to be built too, which happens without any -p.
   outside:
     name: Outside, release build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

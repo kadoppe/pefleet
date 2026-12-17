@@ -20,6 +20,10 @@ useradd --create-home person
 as_person() { (cd /home/person && runuser -u person -- env HOME=/home/person "$@"); }
 version=$(as_person pefleet --version)
 [ "$version" = "pefleet $2" ] || fail "the version is $version"
+version=$(as_person /usr/lib/pefleet/extensions/pefleet-extensions --version)
+[ "$version" = "pefleet-extensions $2" ] || fail "the version of the extensions is $version"
+# A goal without pull requests, so this needs neither GitHub nor its CLI. It ends with 0 only if its program is found.
+as_person env PEFLEET_GOAL_STATE=/home/person /usr/lib/pefleet/extensions/github/conflicts || fail "github/conflicts does not run"
 as_person git init -q work
 in_work() { as_person env -C work "$@"; }
 in_work pefleet init

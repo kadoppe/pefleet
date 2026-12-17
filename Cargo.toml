@@ -4,9 +4,9 @@ members = ["crates/*"]
 
 # The one place for the version. `cargo update --workspace` brings it into Cargo.lock.
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 
-# Both crates take these with `lints.workspace = true`. CI makes an error of each warning.
+# All crates take these with `lints.workspace = true`. CI makes an error of each warning.
 [workspace.lints.clippy]
 allow_attributes_without_reason = "warn"
 dbg_macro = "warn"

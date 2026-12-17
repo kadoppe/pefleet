@@ -1,0 +1,27 @@
+#!/bin/sh
+# Helper: starts the program behind an extension that is written in Rust. $1 is the name of the extension, and the rest
+# is for it. The small files in the directories beside this one call it, and only this one knows where the program is.
+set -u
+
+# In a package, and in the copy that a daemon keeps, it is beside this file.
+found=$(dirname "$0")/pefleet-extensions
+
+# In a build from the source, it is beside the pefleet that runs the extension, perhaps behind links. Only an
+# absolute path counts: anything else would be looked up in the worktree, where the worker can put what it wants.
+pefleet=${PEFLEET_PROGRAM:-} links=0
+while [ ! -x "$found" ] || [ ! -f "$found" ]; do
+  case "$pefleet" in /*) ;; *) found=""; break ;; esac
+  dir=$(dirname "$pefleet") found=$(dirname "$pefleet")/pefleet-extensions
+  if [ -L "$pefleet" ] && [ "$links" -lt 40 ]; then
+    pefleet=$(readlink "$pefleet") links=$((links + 1))
+    case "$pefleet" in /*) ;; *) pefleet=$dir/$pefleet ;; esac
+  else
+    pefleet=""
+  fi
+done
+
+if [ -z "$found" ]; then
+  echo "pefleet-extensions is missing, the program behind ${1:-the extensions}. Install pefleet again, or run \"cargo build\" if you have built it from the source (with --release for a release build)" >&2
+  exit 1
+fi
+exec "$found" "$@"
