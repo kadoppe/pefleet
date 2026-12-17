@@ -137,6 +137,26 @@ fn without_an_end_the_tries_get_rarer_and_a_person_hears_of_it_if_it_lasts() {
     });
 }
 
+/// Claude Code cuts long text, sometimes in the middle of an emoji. The rest of the record still counts.
+#[test]
+fn a_limit_in_a_record_whose_text_was_cut_in_an_emoji_is_noticed() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "silent");
+        s.run("tick");
+        s.meets_limit("a", Some(36000));
+        s.cuts_emojis("a");
+        s.run("tick");
+        assert!(
+            s.log()
+                .contains("LIMIT a: the agent has reached its usage limit, which ends in "),
+            "{}",
+            s.log()
+        );
+        assert!(s.goal("a")["usage_limit"].is_object());
+    });
+}
+
 #[test]
 fn a_goal_that_waits_and_has_lost_its_worker_begins_again() {
     play_on_one_terminal(|s| {

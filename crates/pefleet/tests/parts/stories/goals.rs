@@ -321,3 +321,30 @@ fn keys_that_nobody_knows_survive_a_rejection_and_an_approval() {
         );
     });
 }
+
+/// Not when the goal is added. Its placeholders are filled in, and one that pefleet does not know stays.
+#[test]
+fn a_prompt_file_is_read_when_the_step_starts() {
+    story(|s| {
+        s.repository();
+        let file = s.home().join("prompts/impl.md");
+        write(&file, "old text");
+        let steps = json!([{"name": "impl", "prompt_file": "impl.md"}]);
+        write(&s.stage.dir.join("steps.json"), &steps.to_string());
+        s.run("add a 'The goal' --cwd repo --steps-file steps.json");
+        let text =
+            "Work on {{id}} in {{branch}} from {{base}}. Notes go to {{state}}. Keep {{other}}.";
+        write(&file, text);
+        s.behave("a", "working");
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains("The goal"), "{request}");
+        let (main, state) = (s.tip("main"), s.home().join("goals/a"));
+        let filled = format!(
+            "Work on a in pefleet/a from {main}. Notes go to {}. Keep {{{{other}}}}.",
+            state.display()
+        );
+        assert!(request.contains(&filled), "{request}");
+        assert!(state.is_dir());
+    });
+}

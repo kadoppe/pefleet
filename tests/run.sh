@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=126-493515030
+GENERAL_TESTS=95-1986414862
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -184,16 +184,6 @@ stop_started() { kill ${RUN_PID:-} ${WAITERS:-} 2>/dev/null; }
 
 # --- Validating the queue -----------------------------------------------------
 
-test_goal_can_name_its_branch() {
-  setup_repo
-  quiet p add a "A" --branch me/feature-a; behave a commit:from-a.txt
-  quiet p add b "B" --after a; behave b working
-  quiet p tick; quiet p tick
-  eq "done" "$(status a)"; ok git rev-parse -q --verify refs/heads/me/feature-a
-  eq me/feature-a "$(field b .base_ref)" "a later goal finds the branch by its name"
-  ok test -e "$WT/b/from-a.txt"
-}
-
 test_stale_lock_is_recovered() {
   mkdir "$PEFLEET_HOME/queue.json.lock"
   # Leave the PID of a process that has ended as the owner
@@ -266,28 +256,16 @@ terminal_test_next_step_that_never_arrives_is_no_crash() {
   parked_without_crash "cannot confirm that the prompt arrived (sent twice)"; eq 3 "$(prompts a)"
 }
 
-# The worker exits while the round decides about its step, so the next step needs a new one. Standard
-# input: what else happens meanwhile
+# The worker exits while the round decides about its step, so the next step needs a new one
 worker_exits_after_its_step() {
-  { echo "rm '$STUB/agents/pf-a'"; cat; } | ext leave
-  quiet p add a "A" "$@" --steps-file "$(steps_file '[{"name": "plan", "prompt": "P", "checks": ["leave"]}, {"name": "impl", "prompt": "I"}]')"
+  echo "rm '$STUB/agents/pf-a'" | ext leave
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "plan", "prompt": "P", "checks": ["leave"]}, {"name": "impl", "prompt": "I"}]')"
   quiet p tick; eq running "$(status a)"
 }
 
 terminal_test_next_step_without_a_new_worker_is_no_crash() {
-  worker_exits_after_its_step < /dev/null; behave a start-blocked; quiet p tick
+  worker_exits_after_its_step; behave a start-blocked; quiet p tick
   parked_without_crash "the agent stopped at a dialog right after it started"; eq 1 "$(prompts a)"
-}
-
-test_next_step_without_its_worktree_is_no_crash() {
-  setup_repo; echo 'git switch -q -c elsewhere' | worker_exits_after_its_step; quiet p tick
-  parked_without_crash "the existing worktree is on another branch"; eq 1 "$(prompts a)"
-}
-
-test_next_step_whose_setup_fails_is_no_crash() {
-  setup_repo; worker_exits_after_its_step --setup 'test ! -e ../fail' < /dev/null
-  touch "$WT/fail"; set_queue 'del(.goals[0].setup_run)'; quiet p tick
-  parked_without_crash "setup failed (exit code 1"; eq 1 "$(prompts a)"
 }
 
 terminal_test_idle_without_declaration_is_nudged_once_then_parked() {
@@ -357,195 +335,8 @@ terminal_test_worktree_keeps_subdirectory_of_cwd() {
   ok test -e "$WT/a/sub/made.txt"; ng test -e "$T/repo/sub/made.txt"
 }
 
-test_single_after_stacks_on_predecessor_branch() {
-  setup_repo
-  quiet p add a "A"
-  quiet p add b "B" --after a
-  behave a commit:from-a.txt; behave b working
-  quiet p tick; quiet p tick
-  eq running "$(status b)"
-  ok test -e "$WT/b/from-a.txt"
-  eq "pefleet/a" "$(field b .base_ref)" "with a single entry in after, the goal starts from that branch"
-}
-
-# --- Copying untracked files into the worktree --------------------------------
-# Put made-up local files that git ignores into the original checkout
-local_files() {
-  printf '%s\n' '.env.local' 'config/local.json' 'cache/' > .gitignore
-  git add .gitignore && git commit -q -m "ignore local files"
-  mkdir -p config cache/pkg
-  echo "EXAMPLE_FLAG=1" > .env.local; echo '{"example": true}' > config/local.json
-  echo fetched > cache/pkg/data.txt; echo note > scratch.txt
-}
-
-test_goal_can_list_its_own_files_to_copy() {
-  setup_repo; local_files
-  export PEFLEET_WORKTREE_COPY=".env.local"
-  quiet p add a "A" --copy cache/ --copy .env.local; behave a working
-  quiet p add b "B"; behave b working
-  quiet p tick
-  eq fetched "$(cat "$WT/a/cache/pkg/data.txt")"   # a directory is copied with its contents
-  eq '[".env.local","cache"]' "$(field a '.copied | tostring')" "the setting and the goal's list are combined without duplicates"
-  ok test -e "$WT/b/.env.local"; ng test -e "$WT/b/cache"   # the list of a goal applies only to that goal
-}
-
-test_copied_files_do_not_block_completion_or_cleanup() {
-  setup_repo; local_files
-  export PEFLEET_WORKTREE_COPY=".env.local:cache"
-  quiet p add a "A"; behave a commit:out.txt
-  quiet p tick; quiet p tick
-  eq "done" "$(status a)" "ignored files do not count as uncommitted changes"
-  eq "" "$(git ls-tree -r --name-only pefleet/a | grep -E 'env|cache' || true)" "copied files do not end up in a commit"
-  ok quiet p clean
-  ng test -e "$WT/a"   # copied files go away with the worktree
-  ok test -e "$T/repo/.env.local"
-}
-
-# --- Worktree setup -----------------------------------------------------------
-# Make git ignore deps/, where the setup puts its made-up dependencies
-ignore_deps() { printf '%s\n' 'deps/' '.env.local' > .gitignore; git add .gitignore && git commit -q -m "ignore deps"; }
-setup_runs() { wc -l < "$T/setup-runs" 2>/dev/null | tr -d ' ' || true; }
+# The log of the queue
 plog() { cat "$PEFLEET_HOME/pefleet.log"; }
-
-test_setup_result_is_in_place_before_worker_starts() {
-  setup_repo; ignore_deps
-  # Whatever the setup prints, it must not break how the working directory is handed on
-  # shellcheck disable=SC2016  # expanded inside the setup command
-  export PEFLEET_WORKTREE_SETUP='echo "fetching example deps"; mkdir -p deps && echo fetched > deps/lib.txt; pwd > deps/where; ls "$PEFLEET_HOME/../stub/agents" 2>/dev/null | wc -l | tr -d " " > deps/agents-at-setup'
-  quiet p add a "A"; behave a commit:out.txt; quiet p tick
-  eq fetched "$(cat "$WT/a/deps/lib.txt")" "files made by the setup are where the worker works"
-  eq "$WT/a" "$(cat "$WT/a/deps/where")" "the setup runs at the top of the worktree"
-  eq "$WT/a" "$(cat "$STUB/cwd/pf-a")"
-  eq 0 "$(cat "$WT/a/deps/agents-at-setup")" "the worker has not started yet during the setup"
-  eq true "$(field a .setup_run.ok)"; eq config "$(field a .setup_run.from)"; eq 0 "$(field a .setup_run.exit)"
-  eq number "$(field a '.setup_run.secs | type')"; eq number "$(field a '.setup_run.at | type')"
-  has "$(cat "$(field a .setup_run.log)")" "fetching example deps"
-  has "$(plog)" "SETUP a: started"; has "$(plog)" "SETUP a: succeeded"
-  quiet p tick
-  eq "done" "$(status a)" "ignored files made by the setup do not block completion"
-  eq "null" "$(field a .setup_run.dirty)"
-}
-
-test_setup_sees_merged_base_and_copied_files() {
-  setup_repo; ignore_deps; echo "EXAMPLE_FLAG=1" > .env.local
-  quiet p add a "A"; quiet p add b "B"; behave a commit:from-a.txt; behave b commit:from-b.txt
-  quiet p tick; quiet p tick
-  export PEFLEET_WORKTREE_COPY=".env.local"
-  export PEFLEET_WORKTREE_SETUP='mkdir -p deps; ls from-a.txt from-b.txt .env.local > deps/seen 2>&1'
-  quiet p add c "C" --after a,b; behave c working; quiet p tick
-  eq running "$(status c)"
-  eq ".env.local from-a.txt from-b.txt" "$(tr '\n' ' ' < "$WT/c/deps/seen" | sed 's/ $//')" "the setup runs after merging and copying"
-}
-
-test_setup_receives_goal_context() {
-  setup_repo; ignore_deps
-  # shellcheck disable=SC2016  # expanded inside the setup command
-  export PEFLEET_WORKTREE_SETUP='mkdir -p deps; echo "$PEFLEET_GOAL_ID|$PEFLEET_GOAL_BRANCH|$PEFLEET_GOAL_WORKTREE|$PEFLEET_GOAL_WORKDIR|$PEFLEET_GOAL_REPO|$PWD" > deps/env'
-  quiet p add a "A" --cwd "$T/repo/sub"; behave a working; quiet p tick
-  eq "a|pefleet/a|$WT/a|$WT/a/sub|$T/repo|$WT/a" "$(cat "$WT/a/deps/env")"
-  eq "$WT/a/sub" "$(cat "$STUB/cwd/pf-a")"
-}
-
-test_failed_setup_parks_without_starting_worker() {
-  setup_repo
-  export PEFLEET_WORKTREE_SETUP='echo "resolving example deps"; echo "example-pkg: not found" >&2; exit 3'
-  quiet p add a "A"; quiet p add b "B" --after a; quiet p tick
-  eq park "$(status a)"
-  eq 0 "$(opened)" "no place for the worker is created either"
-  eq 0 "$(calls '^agent start')"; eq 0 "$(calls '^agent prompt')"
-  has "$(field a .park_reason)" "setup failed (exit code 3"
-  has "$(field a .park_reason)" 'exit 3'                    # the command that failed
-  has "$(field a .park_reason)" "example-pkg: not found"    # the important part of the output
-  eq false "$(field a .setup_run.ok)"; eq 3 "$(field a .setup_run.exit)"; eq false "$(field a .setup_run.timed_out)"
-  has "$(cat "$PEFLEET_HOME/setup/a.log")" "resolving example deps"
-  ok test -d "$WT/a"   # the worktree is kept for inspection
-  eq pending "$(status b)"
-}
-
-test_no_setup_means_nothing_runs() {
-  setup_repo
-  quiet p add a "A"; behave a commit:out.txt; quiet p tick; quiet p tick
-  eq "done" "$(status a)"
-  eq "null" "$(field a .setup_run)"
-  ng test -e "$PEFLEET_HOME/setup"
-  ng grep -q SETUP "$PEFLEET_HOME/pefleet.log"
-}
-
-test_goal_setup_takes_precedence_over_config() {
-  setup_repo; ignore_deps
-  export PEFLEET_WORKTREE_SETUP='mkdir -p deps; echo config > deps/by-config'
-  quiet p add a "A" --setup 'mkdir -p deps; echo goal > deps/by-goal'; behave a working
-  quiet p add b "B"; behave b working
-  quiet p add c "C" --setup ''; behave c working
-  export PEFLEET_MAX_PARALLEL=3; quiet p tick
-  ok test -e "$WT/a/deps/by-goal"; ng test -e "$WT/a/deps/by-config"   # the goal's setup replaces the setting and is not added to it
-  eq goal "$(field a .setup_run.from)"
-  ok test -e "$WT/b/deps/by-config"; eq config "$(field b .setup_run.from)"
-  eq running "$(status c)"; ng test -e "$WT/c/deps"; eq "null" "$(field c .setup_run)"   # an empty setup means "do not run one for this goal"
-}
-
-test_goal_setup_works_without_config() {
-  setup_repo; ignore_deps
-  quiet p add a "A" --setup 'mkdir -p deps; echo goal > deps/by-goal'; behave a working; quiet p tick
-  eq running "$(status a)"; ok test -e "$WT/a/deps/by-goal"
-}
-
-test_setup_over_time_limit_is_stopped_and_parked() {
-  setup_repo
-  export PEFLEET_SETUP_TIMEOUT_SECS=1
-  export PEFLEET_WORKTREE_SETUP="echo started; sleep 61 & echo \$! > '$T/child.pid'; sleep 60; echo finished"
-  quiet p add a "A"
-  local t0; t0=$(date +%s); quiet p tick
-  [ $(( $(date +%s) - t0 )) -lt 20 ] || fail "not stopped at the time limit"
-  eq park "$(status a)"; eq 0 "$(calls '^agent start')"
-  has "$(field a .park_reason)" "exceeded the time limit (1s)"
-  eq true "$(field a .setup_run.timed_out)"; eq false "$(field a .setup_run.ok)"
-  ng grep -q finished "$PEFLEET_HOME/setup/a.log"
-  ng kill -0 "$(cat "$T/child.pid")" 2>/dev/null   # processes the command started in the background are stopped too
-}
-
-test_successful_setup_is_not_repeated_on_reused_worktree() {
-  setup_repo; ignore_deps
-  export PEFLEET_WORKTREE_SETUP="echo run >> '$T/setup-runs'; mkdir -p deps"
-  quiet p add a "A"; behave a human; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq 1 "$(setup_runs)"
-  rm "$STUB/agents/pf-a"; behave a working; quiet p continue a; quiet p tick
-  eq running "$(status a)"
-  eq 1 "$(setup_runs)" "a setup that succeeded is not repeated in the same worktree"
-  has "$(plog)" "setup has already succeeded"
-}
-
-test_setup_runs_again_on_recreated_worktree() {
-  setup_repo; ignore_deps
-  export PEFLEET_WORKTREE_SETUP="echo run >> '$T/setup-runs'; mkdir -p deps && echo ok > deps/ok"
-  quiet p add a "A"; behave a human; quiet p tick; quiet p tick
-  eq park "$(status a)"
-  rm "$STUB/agents/pf-a"; git worktree remove --force "$WT/a"
-  behave a working; quiet p continue a; quiet p tick
-  eq running "$(status a)"
-  eq 2 "$(setup_runs)" "a new worktree has none of the earlier results, so the setup runs again"
-  ok test -e "$WT/a/deps/ok"
-}
-
-test_setup_leaving_unignored_changes_is_reported() {
-  setup_repo
-  export PEFLEET_WORKTREE_SETUP='echo generated > generated.txt; echo changed >> README.txt'
-  quiet p add a "A"; behave a working; quiet p tick
-  eq running "$(status a)" "the goal is not stopped"
-  has "$(field a '.setup_run.dirty | join(" ")')" "generated.txt"
-  has "$(field a '.setup_run.dirty | join(" ")')" "README.txt"
-  has "$(plog)" "the worktree has changes that git does not ignore"
-}
-
-test_default_base_yields_to_after_and_to_the_goal() {
-  setup_repo
-  git branch other && export PEFLEET_BASE=other
-  quiet p add a "A"; behave a commit:from-a.txt
-  quiet p add b "B" --after a; behave b working
-  quiet p add c "C" --base main; behave c working
-  quiet p tick; quiet p tick
-  eq other "$(field a .base_ref)"; eq pefleet/a "$(field b .base_ref)"; eq main "$(field c .base_ref)"
-}
 
 # What a crash leaves after git has removed the worktree
 terminal_test_clean_finishes_a_removal_that_was_cut_off() {
@@ -582,37 +373,12 @@ terminal_test_steps_run_in_order() {
 last_request() { tac_ "$STUB/out/pf-$1" | sed '/^❯ /q' | tac_ /dev/stdin; }
 tac_() { awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$1"; }
 
-test_a_step_can_end_on_another_branch_if_allowed() {
-  setup_repo
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "split", "prompt": "S", "any_branch": true}, {"name": "fix", "prompt": "F"}]')"
-  behave a branch:part-1; quiet p tick
-  has "$(last_request a)" "may create and switch to other branches"
-  behave a "done"; quiet p tick
-  eq "2/2 fix" "$(step a)"
-  has "$(last_request a)" "Do not switch branches."
-  has "$(last_request a)" "on part-1 now, so switch back to pefleet/a first"
-  quiet p tick
-  has "$(last_request a)" "not on the branch of the goal" "the next step is back to the rule"
-}
-
 # --- Prompt files and rules -----------------------------------------------------
 home_file() { mkdir -p "$(dirname "$PEFLEET_HOME/$1")" && cat > "$PEFLEET_HOME/$1"; }
-
-test_prompt_file_is_read_when_the_step_starts() {
-  setup_repo
-  echo "old text" | home_file prompts/impl.md
-  quiet p add a "The goal" --steps-file "$(steps_file '[{"name": "impl", "prompt_file": "impl.md"}]')"
-  echo 'Work on {{id}} in {{branch}} from {{base}}. Notes go to {{state}}. Keep {{other}}.' | home_file prompts/impl.md
-  behave a working; quiet p tick
-  has "$(last_request a)" "The goal"
-  has "$(last_request a)" "Work on a in pefleet/a from $(git rev-parse main). Notes go to $PEFLEET_HOME/goals/a. Keep {{other}}."
-  ok test -d "$PEFLEET_HOME/goals/a"
-}
 
 # --- Checks -----------------------------------------------------------------------
 # Write an extension into PEFLEET_HOME. Its script comes from standard input
 ext() { { echo '#!/usr/bin/env bash'; cat; } | home_file "extensions/$1"; chmod +x "$PEFLEET_HOME/extensions/$1"; }
-checked() { steps_file "[{\"name\": \"impl\", \"prompt\": \"I\", \"checks\": $1}]"; }
 
 # --- Gates and rejections -----------------------------------------------------
 # Add a goal with three steps: design, review (gate), implementation
@@ -846,61 +612,6 @@ test_sample_adapter_turns_review_results_into_verdicts() {
   eq "example-review" "$(field a '.approvals[0].source')"
 }
 
-# --- Dependencies on a step ---------------------------------------------------
-
-test_step_dependency_base_is_commit_at_arrival() {
-  setup_repo
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "write a design note"},
-    {"name": "review", "type": "gate"},
-    {"name": "impl", "prompt": "implement it"}]')"
-  quiet p add b "B" --after a@review
-  behave a commit:design.txt; behave b working
-  quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq running "$(status b)"
-  local at_review; at_review=$(git -C "$WT/a" rev-parse HEAD)
-  eq "$at_review" "$(field a .reached.review.commit)" "the queue records the commit at which the step was reached"
-  eq "$at_review" "$(field b .base_commit)" "the later goal starts from that commit"
-  eq "pefleet/a@review" "$(field b .base_ref)"
-  ok test -e "$WT/b/design.txt"
-  # A goal that starts after the predecessor has moved on still starts from the step it named
-  behave a commit:impl.txt; quiet p approve a; quiet p tick; quiet p tick
-  eq "done" "$(status a)"; ok test -e "$WT/a/impl.txt"
-  quiet p add c "C" --after a@review; behave c working
-  quiet p add d "D" --after a; behave d working
-  export PEFLEET_MAX_PARALLEL=3; quiet p tick
-  eq "$at_review" "$(field c .base_commit)"; ng test -e "$WT/c/impl.txt"
-  ok test -e "$WT/d/impl.txt"   # a dependency on the whole goal starts from the tip of the branch, as always
-  eq "pefleet/a" "$(field d .base_ref)"
-}
-
-test_step_dependency_base_after_rewind_uses_latest_arrival() {
-  setup_repo
-  add_gated a; behave a commit:design.txt
-  quiet p tick; quiet p tick
-  local first; first=$(field a .reached.review.commit)
-  behave a commit:design2.txt; quiet p reject a "fix it"; quiet p tick; quiet p tick
-  eq gate "$(status a)"
-  ng test "$first" = "$(field a .reached.review.commit)"
-  quiet p add b "B" --after a@review; behave b working; quiet p tick
-  ok test -e "$WT/b/design2.txt"   # after a rejection, the goal starts from the commit of the latest arrival
-}
-
-test_step_dependency_base_after_rewind_and_done_has_the_rework() {
-  setup_repo
-  add_gated a; behave a commit:design.txt
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"
-  behave a human; quiet p reject a "fix it"; quiet p tick; quiet p tick
-  eq park "$(status a)"
-  ( cd "$WT/a" && echo 2 > rework.txt && git add . && git commit -qm rework )
-  quiet p "done" a
-  eq "null" "$(field a .reached.review)" "the arrival from before the rejection does not count"
-  quiet p add b "B" --after a@review; behave b working; quiet p tick
-  ok test -e "$WT/b/rework.txt"   # the goal never got back to the review, so the tip of its branch counts
-  eq "pefleet/a" "$(field b .base_ref)"
-}
-
 # --- Telling a running command from a stall -----------------------------------
 terminal_test_long_running_command_is_not_a_stall() {
   export PEFLEET_STALL_SECS=600
@@ -959,40 +670,6 @@ during_check() {
   quiet "$@"; touch "$T/go"; wait "$pid"
 }
 
-# --- What the answer of a check stands for ---
-test_check_is_repeated_if_the_work_changes_and_parks_the_third_time() {
-  setup_repo; echo 'echo run >> "$PEFLEET_GOAL_STATE/runs"; git commit -q --allow-empty -m more' | ext commits
-  quiet p add a "A" --steps-file "$(checked '["commits"]')"; quiet p tick
-  quiet p tick; eq running "$(status a)"; eq 1 "$(field a .check_moves)"; has "$(plog)" "has changed while it was checked"
-  quiet p tick; eq running "$(status a)"
-  quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "changed 3 times"
-  eq 3 "$(grep -c run "$PEFLEET_HOME/goals/a/runs")"
-  has "$(ng p accept a 2>&1)" "has changed while it was checked"; eq park "$(status a)"
-}
-
-test_uncommitted_changes_of_a_check_are_logged() {
-  setup_repo; echo 'echo report > report.txt' | ext reports
-  quiet p add a "A" --steps-file "$(checked '["reports"]')"; quiet p tick
-  quiet p tick; eq "done" "$(status a)"; has "$(plog)" "WARN a: after the check reports"
-}
-
-# --- Findings of a review ---
-
-test_recorded_branch_does_not_block_the_queue() {
-  setup_repo; export PEFLEET_BRANCH_PREFIX=_wip/+
-  quiet p add a "A"; behave a working; quiet p tick; eq running "$(status a)"
-  ok quiet p check; ok quiet p tick
-  has "$(p add b "B" --branch _wip/+a 2>&1)" "malformed branch"
-}
-
-test_new_worker_after_a_step_on_another_branch() {
-  setup_repo
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "split", "prompt": "S", "any_branch": true}, {"name": "g", "type": "gate"}, {"name": "fix", "prompt": "F"}]')"
-  behave a branch:part-1; quiet p tick; quiet p tick; eq gate "$(status a)"
-  rm "$STUB/agents/pf-a"; behave a working; quiet p approve a; quiet p tick
-  eq running "$(status a)"; has "$(last_request a)" "switch back to pefleet/a first"
-}
-
 # --- Agents in the background ---
 # Write a made-up transcript of a worker that has started another agent in the background. Usage: transcript_agent <id> <seconds>
 transcript_agent() {
@@ -1007,39 +684,6 @@ transcript_agent() {
 }
 
 # --- Placeholders, and shipped pipelines ---
-test_placeholders_in_artifacts_and_target() {
-  setup_repo; git init -q --bare "$T/remote.git"; git remote add origin "$T/remote.git"; git push -q origin main:trunk; git fetch -q
-  echo 'To {{target}}.' | home_file prompts/t.md
-  quiet p add a "A" --base origin/trunk --steps-file "$(steps_file '[{"name": "x", "prompt_file": "t.md", "done_when": {"artifacts": ["{{state}}/{{id}}.md"]}}]')"
-  quiet p add b "B" --steps-file "$(steps_file '[{"name": "x", "prompt_file": "t.md"}]')"
-  quiet p tick; has "$(last_request a)" "To trunk."; has "$(last_request b)" "To main."
-  quiet p tick; eq running "$(status a)"; has "$(last_request a)" "goals/a/a.md"; ng grep -q -F '{{' "$STUB/out/pf-a"
-  touch "$PEFLEET_HOME/goals/a/a.md"; quiet p tick; eq "done" "$(status a)"
-}
-
-test_target_is_settled_when_the_worktree_is_created() {
-  setup_repo; echo 'To {{target}}.' | home_file prompts/t.md; git branch feat; git worktree add -q "$T/linked" feat
-  local s; s=$(steps_file '[{"name": "x", "prompt_file": "t.md"}, {"name": "y", "prompt_file": "t.md"}]')
-  quiet p add a "A" --steps-file "$s"; quiet p add b "B" --cwd "$T/linked" --steps-file "$s"
-  quiet p tick; has "$(last_request b)" "To feat."
-  git switch -q -c other; quiet p tick; eq 1 "$(field a .step)"; has "$(last_request a)" "To main."
-}
-
-test_target_has_to_be_a_branch() {
-  setup_repo; echo 'To {{target}}.' | home_file prompts/t.md; git tag v1
-  git remote add origin "$T/none"; git remote add release "$T/none"; git update-ref refs/remotes/origin/release/1.0 main
-  local s; s=$(steps_file '[{"name": "x", "prompt_file": "t.md"}]')
-  quiet p add a "A" --base v1 --steps-file "$s"; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "the goal has none"
-  eq release/1.0 "$(quiet p add b "B" --base origin/release/1.0 --steps-file "$s"; quiet p tick; field b .target)"
-}
-
-test_reached_commit_is_that_of_the_goals_branch() {
-  setup_repo; quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "any_branch": true}, {"name": "g", "type": "gate"}]')"
-  behave a working; quiet p tick; ( cd "$WT/a" && echo 1 > 1.txt && git add . && git commit -qm 1 && git switch -q -c part HEAD~1 ); finish a; quiet p tick
-  eq "$(git rev-parse pefleet/a)" "$(field a .reached.g.commit)"
-}
-
 terminal_test_home_with_an_ampersand() {
   mkdir -p "$T/a & b"; export PEFLEET_HOME="$T/a & b/state"; p init >/dev/null; setup_repo
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}}]')"

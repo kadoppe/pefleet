@@ -4,6 +4,46 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-17
+
+### What you have to do
+
+- Only if the `PATH` of pefleet has another pefleet than the one that you use, or none: requests now call pefleet by its path. Workers that run during the update lack the permission for that. Answer their dialog when they write a card, and use `pefleet continue` if the goal is parked.
+- In the same case, if you use another agent than Claude Code, or take workers over with `adopt`: allow them `card` with the path too. `pefleet doctor` prints the path.
+
+### Added
+
+- `pefleet ask ID "..."`, or `?` in `pefleet inbox`, asks the worker of a goal at a gate something. It answers in one to three sentences with the reason, and adds more only if the answer would be wrong or misleading without it. It changes nothing, and the goal stays at its gate. `pefleet ask ID` and `inbox` show the answer, and `pefleet wait` has the new event `reply`. Until now, a question could only go through `reject`, and workers took it for an order. See [Asking the worker something](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#asking-the-worker-something).
+- The documentation and the skill `operate` say how to [have something small changed](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#having-something-small-changed): `reject` without `--to` goes back only to the last work step before the gate.
+- `pefleet doctor` says if the `PATH` has another pefleet, with its version, or none.
+- A gate can say that only a finished review opens it. Set `"needs_review": true` at a gate of a pipeline, or `PEFLEET_NEEDS_REVIEW=1` for all gates at which you look at a change, also those of goals that are in the queue already. `y` in `pefleet inbox` then opens the review until you have finished one, and `pefleet approve` is refused and says what is missing. A review counts only for the commit that you have seen, and only without comments that wait. If you are in a hurry, `pefleet approve ID --without-review` goes on, and the log says so. With the setting, gates with `approve_if` do not open by themselves any more. Without the key and the setting, nothing changes. See [Gates that need a review](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#gates-that-need-a-review).
+- You can open the work of a goal in your review tool from `pefleet inbox`. Set `PEFLEET_REVIEW_TOOL=review/crit` for [crit](https://crit.md), and press `r` at a gate. The address is then at the top of the entry. If you finish with comments, the goal goes back to its worker with them. If you finish without any, `inbox` asks whether you want to approve. Each part of a split goal can be opened by itself. The command `pefleet review ID` does the same without `inbox`. [Reviewing in a tool of your own](https://github.com/kadoppe/pefleet/blob/main/docs/GATES.md#reviewing-in-a-tool-of-your-own) says more, also how to connect another tool.
+
+### Changed
+
+- The watcher `github/conflicts` is a program in Rust now and no longer a bash script. Its name, settings, requests and exit codes are the same, and it needs no jq any more. The other extensions that come with pefleet follow, one after the other. If you want one to do something else, write [one of your own that calls it](https://github.com/kadoppe/pefleet/blob/main/docs/EXTENSIONS.md#shipped-extensions-in-rust). A copy of the old script in your `extensions/` goes on working.
+- pefleet has a second program for this, `extensions/pefleet-extensions`. Homebrew, the package, the archives and `cargo build --release` bring it. Only if you put an installation together by hand, you have to copy it too.
+- The checks `suite/ran` and `trunk/merged`, the conditions `gate/docs` and `gate/small`, and their helpers `changes/list` and `changes/protected` are programs in Rust now and no longer bash scripts. Names, settings, output and exit codes are the same. A copy of an old script in your `extensions/` goes on working.
+- The scripts of `suite/ran`, `trunk/merged` and `gate/docs` are [examples](https://github.com/kadoppe/pefleet/blob/main/docs/EXTENSIONS.md#examples-to-read) now, for people who write extensions of their own.
+- The checks `split/check` and `review/ran`, and `split/parts`, which a review asks for the parts of a goal, are programs in Rust now and no longer bash scripts. Names, settings, output and exit codes are the same, and they need no jq any more. A copy of an old script in your `extensions/` goes on working.
+- The watcher `github/ci` and the checks `github/pr` and `github/screenshots` are programs in Rust now and no longer bash scripts. Names, settings, output and exit codes are the same, and they need no jq any more. A goal that is under way goes on with its `prs.json`, and a copy of an old script in your `extensions/` goes on working.
+- The script of `github/screenshots` is an [example](https://github.com/kadoppe/pefleet/blob/main/docs/EXTENSIONS.md#examples-to-read) now, for people who write extensions of their own.
+- After an answer in `pefleet inbox`, the next entry that waits for you is chosen, so you can answer one after the other without moving. Before, the selection went along to YOU HAVE ANSWERED. `u` still takes the last answer back, also while another entry is chosen, and goes to its entry.
+- The example script for crit, `examples/crit-adapter.sh`, is gone, because `review/crit` now comes with pefleet. A copy that you have made goes on working. What was `--base REF` there is now an option of `pefleet review`. There is nothing in place of `--approve`: an approval in a review tool opens no gate, and `inbox` asks you instead.
+- The skill `operate` is less than half as long, so all of it is left after Claude Code has compacted a conversation. Before, an agent that had looked after a queue for hours could lose the rules about merging, cards and parked goals. These are in files next to the skill now, and it says when to read which, and to read it again after a compaction. No rule has changed. Claude Code may ask you before the agent reads one of these files. ["Skills for Claude Code"](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#skills-for-claude-code) has the line that allows it for good.
+- After a long gap, `pefleet wait` no longer tells everything that has happened since the last call. If there are more than 20 events and the oldest is more than a day old, it begins with the new event `left_out`, which says how many it leaves out, since when, and where the log is. Then it tells what waits for you now, as the first call does, and what else may still matter, such as a failed errand or an error. The same goes for `wait --json`, so a program that collects events such as `done` has to call it at least once a day. See [Letting an agent look after the queue](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#letting-an-agent-look-after-the-queue).
+
+### Fixed
+
+- `split/check` no longer sends the worker back if git itself has failed. It ends as broken then.
+- `review/ran` no longer overlooks a review, or that one has failed, if the text beside it in the transcript was cut in the middle of an emoji.
+- `github/ci`, `github/pr` and `github/screenshots` ask again later if a field is missing in an answer of GitHub. Until now, `github/ci` could take that for a commit without checks.
+- `github/pr` no longer tells the worker that a merge lacks commits if git failed to compare them. It ends as broken then.
+- A worker now reaches the pefleet that has sent it the request. If the `PATH` has another one, or none, the request names the path. Until now, a worker could call an older one that did not understand the card, and the gate had none. Workers get [the permission](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#writing-a-card) for it from pefleet.
+- If the worktree of a done goal is gone, its watchers do not run any more. Before, they ended with "it is broken", and `pefleet inbox` showed the goal as one that needs you until you removed it. Such notes from before are not shown any more either.
+- If the worktree of a goal at a gate is gone, you are notified once, with the command that puts it back. Before, each watcher said that it was broken.
+- `pefleet inbox` no longer says "a watcher has found something" if the watcher is broken or could not run. In `pefleet state`, `needs_person` has the new key `broken` for that.
+
 ## 0.15.0 - 2026-12-17
 
 ### What you have to do

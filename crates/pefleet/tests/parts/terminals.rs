@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::plain::Plain;
-use common::{Stage, info, pace, read, root, script, warn, write};
+use common::{Stage, info, pace, read, repository, root, run_git, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch, launch_again};
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::orca::Orca;
@@ -544,8 +544,23 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
     say("gone", &t.state(&at(&place)));
     say("to nobody", &give(t, &place));
     say("close", &t.close(place.workspace.as_ref().unwrap()));
-    let again = start(t, stage, &place).0.unwrap();
+    // The behaviors that need a repository
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    run_git(&repo, &["config", "user.name", "pefleet-test"]);
+    run_git(&repo, &["config", "user.email", "test@example.invalid"]);
+    let again = start_in(t, &repo, &place).0.unwrap();
     say("a new place", &(again != place));
+    for behavior in ["commit:sub/made.txt", "branch:part-1"] {
+        stage.behave(NAME, behavior);
+        say(behavior, &give(t, &again));
+        say("status", &status(t, &again));
+    }
+    say("committed", &read(&repo.join("sub/made.txt")));
+    let last = ["log", "-1", "--format=%s", "main", "--name-only"];
+    say("commit", &run_git(&repo, &last));
+    say("branch", &run_git(&repo, &["branch", "--show-current"]));
+    say("clean", &run_git(&repo, &["status", "--porcelain"]));
     say("notify", &t.notify("title", "body"));
     for (log, call) in [
         ("calls.log", "workspace create"),

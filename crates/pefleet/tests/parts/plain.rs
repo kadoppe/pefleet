@@ -18,7 +18,7 @@ use pefleet::drivers::{
 };
 use pefleet::settings::Settings;
 
-use crate::common::{read, write};
+use crate::common::{read, run_git, write};
 
 pub struct Plain {
     /// The directory `stub` of the stage
@@ -64,11 +64,17 @@ impl Plain {
                 "idle"
             }
             behavior => {
+                let pane = worker.place.pane.as_deref().unwrap();
+                let dir = PathBuf::from(read(&self.file("panes", pane)));
                 match behavior.split_once(':') {
-                    Some(("make", file)) => {
-                        let pane = worker.place.pane.as_deref().unwrap();
-                        let dir = read(&self.file("panes", pane));
-                        write(&PathBuf::from(dir).join(file), "made\n");
+                    Some(("make", file)) => write(&dir.join(file), "made\n"),
+                    Some(("commit", file)) => {
+                        write(&dir.join(file), &format!("made by {}\n", worker.name));
+                        run_git(&dir, &["add", "-A"]);
+                        run_git(&dir, &["commit", "-q", "-m", &format!("stub: {file}")]);
+                    }
+                    Some(("branch", name)) => {
+                        run_git(&dir, &["switch", "-q", "-c", name]);
                     }
                     _ => assert!(["", "done"].contains(&behavior), "unknown: {behavior}"),
                 }
