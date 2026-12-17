@@ -124,21 +124,8 @@ forget_requests() {
 }
 tokens() { grep -o "\`$1\` and \`[0-9a-f]*\`" "$STUB/out/pf-$1" | sort -u | wc -l | tr -d ' '; }
 
-# Write a made-up transcript for the worker of a goal. Its last record with a timestamp is <seconds> old.
-# Usage: transcript <id> <seconds> [file name] [token]
+# The directory in which Claude Code keeps the transcripts of the worker of a goal
 transcript_dir() { echo "$PEFLEET_TRANSCRIPT_ROOT/$(printf '%s' "$(field "$1" '.workdir // .cwd')" | sed 's/[^A-Za-z0-9]/-/g')"; }
-transcript() {
-  local id="$1" age="$2" name="${3:-session-$1}" tok="${4:-}" dir
-  [ -n "$tok" ] || tok=$(field "$id" .token)
-  dir=$(transcript_dir "$id"); mkdir -p "$dir"
-  # As in real transcripts, bookkeeping records without a timestamp come last
-  jq -cn --arg id "$id" --arg tok "$tok" --argjson age "$age" '
-    def ts($a): (now - $a | floor | todate | sub("Z$"; ".000Z"));
-    {type: "user", timestamp: ts($age + 30), message: {role: "user", content: "request `\($id)` and `\($tok)`"}},
-    {type: "assistant", timestamp: ts($age), message: {role: "assistant", content: "working on it"}},
-    {type: "last-prompt", sessionId: "fixture"},
-    {type: "mode", sessionId: "fixture"}' > "$dir/$name.jsonl"
-}
 # Write a made-up transcript whose last record is a tool call (as it looks while a long command runs).
 # Usage: transcript_tool <id> <seconds>
 transcript_tool() {

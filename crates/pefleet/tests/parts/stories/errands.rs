@@ -1,6 +1,7 @@
 //! Watching goals that wait, and the errands that a watcher finds for their workers
 //!
-//! What a daemon does with an errand when it stops, or when a second process sends one, is in `outside/errands.rs`.
+//! What a daemon does with an errand when it stops or is killed, and what happens when a second process sends one, is
+//! still tested in `tests/run.sh`. Errands that need a new worker are in `outside/errands.rs`.
 
 use std::fs;
 
@@ -46,6 +47,17 @@ fn at_watched_gate(s: &Scene, id: &str, work: &str, gate: &str, after: &str, mor
     s.to_gate(id);
 }
 
+/// The usual case of that: a gate with nothing more
+#[track_caller]
+fn watched(s: &Scene, id: &str) {
+    at_watched_gate(s, id, "", "", "", "");
+}
+
+/// A watcher that waits for [`Scene::during_check`], and then wants something fixed
+fn waiting_watcher(s: &Scene) {
+    ci(s, &format!("{WAITS}\nprintf 'k\\nFix it\\n'; exit 10"));
+}
+
 /// The same, and the worker is busy with an errand.
 #[track_caller]
 fn on_errand(s: &Scene, id: &str, gate: &str, after: &str) {
@@ -61,7 +73,7 @@ fn result(s: &Scene, id: &str) -> Value {
     s.goal(id)["errands"][0]["result"].clone()
 }
 
-/// How many notifications had this in their title
+/// How many notifications had this in their title. [`Scene::notices`] counts all.
 fn noticed(s: &Scene, text: &str) -> usize {
     let titles = read(&s.stage.stub.join("notify.log"));
     titles.lines().filter(|title| title.contains(text)).count()
@@ -155,7 +167,8 @@ test -e ok.txt || { echo "please create ok.txt"; exit 10; }"#;
 
         s.behave("a", "commit:ok.txt");
         s.run("tick");
-        assert!(s.last_request("a").contains("please create ok.txt"));
+        let request = s.last_request("a");
+        assert!(request.contains("please create ok.txt"), "{request}");
         assert!(!s.goal("a")["errand"].is_null());
         let seen = read(&s.home().join("goals/a/seen"));
         assert_eq!(seen.trim(), "review k");
@@ -219,7 +232,7 @@ fn a_watch_check_that_fails_ends_the_errand_or_warns() {
 #[test]
 fn the_same_finding_is_sent_once_and_reported_once() {
     story(|s| {
-        at_watched_gate(s, "a", "", "", "", "");
+        watched(s, "a");
         broken_build(s);
         for _ in 0..5 {
             s.run("tick");
@@ -298,7 +311,8 @@ fn verdicts_wait_for_the_errand_and_a_rejection_cancels_it() {
         s.run("tick");
         assert_eq!(result(s, "a"), "cancelled");
         assert_eq!(s.status("a"), "running");
-        assert!(s.last_request("a").contains("not like this"));
+        let request = s.last_request("a");
+        assert!(request.contains("not like this"), "{request}");
     });
 }
 
@@ -322,7 +336,7 @@ fn a_rejection_after_the_round_has_picked_the_goal_stands() {
         s.slow_check("exit 0");
         s.set("PEFLEET_TICK_SECS", "60");
         at_watched_gate(s, "a", "", r#", "watch_checks": ["slow"]"#, "", "");
-        at_watched_gate(s, "b", "", "", "", "");
+        watched(s, "b");
         broken_build(s);
         s.behave("a", "working");
         s.behave("b", "working");
@@ -331,6 +345,8 @@ fn a_rejection_after_the_round_has_picked_the_goal_stands() {
         s.finish("b");
         s.behave("b", "silent");
         s.during_check("tick", || s.run("reject b stop")).unwrap();
+        // The round has ended the errand of b before the check of a, and looked at b. That look is old now.
+        assert_eq!(result(s, "b"), "done");
         assert_eq!(
             s.step("b"),
             0,
@@ -345,10 +361,27 @@ fn a_rejection_after_the_round_has_picked_the_goal_stands() {
 fn an_approval_while_the_watcher_runs_stands() {
     story(|s| {
         at_watched_gate(s, "a", "", "", r#", {"name": "two", "prompt": "T"}"#, "");
-        ci(s, &format!("{WAITS}\nprintf 'k\\nFix it\\n'; exit 10"));
+        waiting_watcher(s);
         s.during_check("tick", || s.run("approve a")).unwrap();
         assert_eq!(s.status("a"), "waiting", "{}", s.log());
         assert!(s.goal("a")["errand"].is_null(), "{}", s.goal("a"));
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+/// The worktree goes while the watcher looks at it.
+#[test]
+fn clean_while_the_watcher_runs() {
+    story(|s| {
+        s.set("PEFLEET_TIDY", "0");
+        s.repository();
+        at_watched_gate(s, "a", "", "", "", "--cwd repo");
+        s.run("approve a");
+        let worktree = s.worktree("a");
+        waiting_watcher(s);
+        s.during_check("tick", || s.run("clean a")).unwrap();
+        assert!(!worktree.exists());
+        assert!(s.goal("a")["errands"].is_null(), "{}", s.goal("a"));
         assert_eq!(s.prompts("a"), 1);
     });
 }
@@ -359,7 +392,7 @@ fn an_approval_while_the_watcher_runs_stands() {
 #[test]
 fn a_goal_is_watched_only_while_its_worker_is_free() {
     story(|s| {
-        at_watched_gate(s, "a", "", "", "", "");
+        watched(s, "a");
         let n = looks(s, "a");
         for status in ["working", "blocked"] {
             s.stage.agent("pf-a", &format!("{status} 50"));
@@ -372,7 +405,7 @@ fn a_goal_is_watched_only_while_its_worker_is_free() {
         assert_eq!(opened(s), 1, "no worker is started to watch");
     });
     story(|s| {
-        at_watched_gate(s, "a", "", "", "", "");
+        watched(s, "a");
         let n = looks(s, "a");
         s.set("PEFLEET_IDLE_GRACE_SECS", "60");
         s.age("a", "started_at", 3000);
@@ -395,7 +428,7 @@ fn a_goal_is_watched_only_while_its_worker_is_free() {
         assert_eq!(looks(s, "a"), n + 1, "its agent runs in the background");
     });
     story(|s| {
-        at_watched_gate(s, "a", "", "", "", "");
+        watched(s, "a");
         let busy = s.stage.stub.join("agents/pf-a");
         let then = format!(
             "echo 'working 50' > '{}'\nprintf 'k\\nFix it\\n'; exit 10",
@@ -414,7 +447,7 @@ fn a_goal_is_watched_only_while_its_worker_is_free() {
 fn an_errand_that_fails_leaves_the_goal_at_its_gate() {
     for how in ["gone", "silent"] {
         story(|s| {
-            at_watched_gate(s, "a", "", "", "", "");
+            watched(s, "a");
             broken_build(s);
             s.behave("a", "working");
             if how == "silent" {
@@ -439,8 +472,11 @@ fn an_errand_that_fails_leaves_the_goal_at_its_gate() {
             assert_eq!(s.status("a"), "gate", "{how}");
             assert!(s.goal("a")["park_reason"].is_null(), "{how}");
             assert_eq!(noticed(s, "errand of a failed"), 1, "{how}");
-            let note = s.goal("a")["watching"]["ci"]["note"].to_string();
-            assert!(note.starts_with("\"its errand failed: "), "{how}: {note}");
+            let note = s.goal("a")["watching"]["ci"]["note"].clone();
+            let failed = note
+                .as_str()
+                .is_some_and(|note| note.starts_with("its errand failed: "));
+            assert!(failed, "{how}: {note}");
             s.stage.agent("pf-a", "idle 80");
             s.run("approve a");
         });
@@ -452,7 +488,7 @@ fn an_errand_that_fails_leaves_the_goal_at_its_gate() {
 #[test]
 fn a_watcher_that_never_knows_bothers_nobody() {
     story(|s| {
-        at_watched_gate(s, "a", "", "", "", "");
+        watched(s, "a");
         ci(s, r#"echo "GitHub does not answer"; exit 30"#);
         let n = looks(s, "a");
         for _ in 0..15 {
@@ -475,7 +511,7 @@ fn a_person_is_told_once_until_the_watcher_is_content() {
         r#"printf "\nno key\n"; exit 10"#,
     ] {
         story(|s| {
-            at_watched_gate(s, "a", "", "", "", "");
+            watched(s, "a");
             ci(s, answer);
             for _ in 0..3 {
                 s.run("tick");
@@ -495,7 +531,7 @@ fn a_person_is_told_once_until_the_watcher_is_content() {
 #[test]
 fn a_person_is_told_again_after_an_errand_and_at_another_stop() {
     story(|s| {
-        at_watched_gate(s, "a", "", "", "", "");
+        watched(s, "a");
         let look = r#"echo "look"; exit 20"#;
         ci(s, look);
         s.run("tick");
@@ -514,24 +550,7 @@ fn a_person_is_told_again_after_an_errand_and_at_another_stop() {
     });
 }
 
-// --- How many, and how long --------------------------------------------------------
-
-/// The worktree goes while the watcher looks at it.
-#[test]
-fn clean_while_the_watcher_runs() {
-    story(|s| {
-        s.set("PEFLEET_TIDY", "0");
-        s.repository();
-        at_watched_gate(s, "a", "", "", "", "--cwd repo");
-        s.run("approve a");
-        let worktree = s.worktree("a");
-        ci(s, &format!("{WAITS}\nprintf 'k\\nFix it\\n'; exit 10"));
-        s.during_check("tick", || s.run("clean a")).unwrap();
-        assert!(!worktree.exists());
-        assert!(s.goal("a")["errands"].is_null(), "{}", s.goal("a"));
-        assert_eq!(s.prompts("a"), 1);
-    });
-}
+// --- How many, how long, and until when -------------------------------------------
 
 /// The time of a round is counted in whole seconds, so each watcher takes one. The round may take half a second.
 #[test]
@@ -539,7 +558,7 @@ fn slow_watchers_leave_the_rest_to_the_next_round() {
     story(|s| {
         s.set("PEFLEET_MAX_PARALLEL", "3");
         for id in ["a", "b", "c"] {
-            at_watched_gate(s, id, "", "", "", "");
+            watched(s, id);
         }
         ci(s, "sleep 1; exit 30");
         for id in ["a", "b", "c"] {
@@ -565,8 +584,8 @@ fn an_errand_waits_for_the_limit() {
     story(|s| {
         s.set("PEFLEET_MAX_ERRANDS", "1");
         s.set("PEFLEET_TICK_SECS", "60");
-        at_watched_gate(s, "a", "", "", "", "");
-        at_watched_gate(s, "b", "", "", "", "");
+        watched(s, "a");
+        watched(s, "b");
         broken_build(s);
         s.behave("a", "working");
         s.behave("b", "working");
@@ -597,7 +616,8 @@ fn a_done_goal_is_watched_until_it_is_cleaned() {
         s.behave("a", "working");
         s.run("tick");
         assert_eq!(s.status("a"), "done");
-        assert!(s.last_request("a").contains("The goal is done"));
+        let request = s.last_request("a");
+        assert!(request.contains("The goal is done"), "{request}");
         assert!(!s.goal("a")["errand"].is_null());
 
         let worktree = s.worktree("a");
