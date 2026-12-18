@@ -73,19 +73,32 @@ Take screenshots of the running application and upload them into the description
 /// Where the branch has left the branch that it is meant for, as its pull requests show it, so that what a merge of that
 /// branch brings does not count. The local one and that of `origin` count, and the one that leaves the fewest commits wins.
 /// Neither counts if it has no history in common with the goal or comes before its start, as for a goal on top of another.
+/// A missing ref is skipped too, so git's failures only count where the goal started.
 fn fork(world: &World, start: &str, branch: &OsStr) -> Result<String, End> {
+    let git = Git::plain();
     let mut from = start.to_string();
     let Some(target) = world.target() else {
         return Ok(from);
     };
     let mut there = OsString::from("refs/remotes/origin/");
     there.push(&target);
+    let mut fewest = None;
     for trunk in [git::local(&target), there] {
-        let args = [OsStr::new("merge-base"), &trunk, branch];
-        let said = Git::plain().ask(&args)?;
+        let said = git.ask(&[OsStr::new("merge-base"), &trunk, branch])?;
         let fork = git::line(&said.out);
-        if said.succeeded() && Git::plain().is_ancestor(&from, &fork)? {
-            from = fork;
+        if !said.succeeded() || !git.is_ancestor(start, &fork)? {
+            continue;
+        }
+        let mut range = OsString::from(&fork);
+        range.push("..");
+        range.push(branch);
+        let count =
+            git::line(&git.read(&[OsStr::new("rev-list"), OsStr::new("--count"), &range])?);
+        let count: u64 = count
+            .parse()
+            .map_err(|_| End::Broken(format!("git counts {count:?} commits")))?;
+        if fewest.is_none_or(|fewest| count < fewest) {
+            (fewest, from) = (Some(count), fork);
         }
     }
     Ok(from)

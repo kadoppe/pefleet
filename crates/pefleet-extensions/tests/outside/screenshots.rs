@@ -132,6 +132,24 @@ fn github_screenshots_leaves_out_a_merge_of_the_target() {
     said.lacks("of-main").lacks("elsewhere");
 }
 
+/// The local branch has a commit that nobody has pushed, and that of origin has those of other pull requests. Both are
+/// merged, and the one that leaves the fewest commits counts.
+#[test]
+fn github_screenshots_when_the_local_target_has_parted() {
+    let goal = with_pull_request();
+    goal.anew();
+    goal.git(&["checkout", "-q", "-b", "elsewhere"]);
+    goal.commit("repo", "ui/other-pr");
+    goal.commit("repo", "ui/another-pr");
+    goal.git(&["checkout", "-q", "main"]);
+    goal.git(&["update-ref", "refs/remotes/origin/main", "elsewhere"]);
+    goal.commit("repo", "not-pushed");
+    goal.git_in("a", &["merge", "-q", "--no-edit", "main"]);
+    goal.git_in("a", &["merge", "-q", "--no-edit", "origin/main"]);
+    goal.commit("a", "docs.txt");
+    goal.run(SCREENSHOTS).answers(0, "");
+}
+
 /// A goal on top of another one has not left the target where it started, so all of its branch since then counts.
 #[test]
 fn github_screenshots_of_a_goal_on_top_of_another() {
