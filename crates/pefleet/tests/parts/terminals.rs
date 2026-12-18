@@ -1025,6 +1025,8 @@ fn herdr_that_hangs_is_not_waited_for() {
     let started = Instant::now();
     let found = herdr.handover().unwrap().find(NAME);
     assert_eq!(found, Err("no answer from Herdr".into()));
+    let renamed = herdr.handover().unwrap().rename(NAME, Some("pf-x"));
+    assert_eq!(renamed, Err("no answer from Herdr".into()));
     herdr.handover_limit = Duration::from_secs(60);
     herdr.stop = Some(&STOP);
     let found = herdr.handover().unwrap().find(NAME);

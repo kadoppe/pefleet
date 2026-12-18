@@ -28,3 +28,10 @@ pub enum End {
     /// 1: the extension cannot work, and this is for whoever repairs it. It is never a yes.
     Broken(String),
 }
+
+/// Say this on the standard error at once: something that went wrong, while the extension goes on. If nobody hears it,
+/// the answer stays the same.
+pub fn tell(why: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{why}");
+}

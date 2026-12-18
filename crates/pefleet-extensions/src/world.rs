@@ -95,6 +95,23 @@ impl World {
         seconds.ok_or_else(|| End::Broken(format!("{name} is no number of seconds")))
     }
 
+    /// The commit at which the branch of the goal started. pefleet always names it, if only as nothing.
+    pub fn started_at(&self) -> Result<String, End> {
+        Ok(known("PEFLEET_GOAL_BASE")?.to_string_lossy().into())
+    }
+
+    /// The key of the errand because of which this check runs, or nothing at the end of a step
+    pub fn errand_key(&self) -> String {
+        let key = set("PEFLEET_ERRAND_KEY").unwrap_or_default();
+        key.to_string_lossy().into()
+    }
+
+    /// The language that the person wants cards in, or nothing. This is a setting of pefleet, and none of an extension.
+    pub fn card_language(&self) -> String {
+        let language = set("PEFLEET_CARD_LANGUAGE").unwrap_or_default();
+        language.to_string_lossy().into()
+    }
+
     /// Does the worker have an errand, so that this check runs because of it, and not at the end of a step?
     pub fn is_errand(&self) -> bool {
         set("PEFLEET_ERRAND_KEY").is_some()

@@ -24,8 +24,8 @@ use crate::request::Requests;
 use crate::scratch::Scratch;
 use crate::settings::{ByName, Settings};
 use crate::{
-    allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, queue_check,
-    reviews, space, stop, tracker,
+    allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, pipelines,
+    queue_check, reviews, space, stop, tracker,
 };
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
@@ -603,8 +603,19 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
             note(step, &who);
         }
     }
-    for (name, steps) in files::own_pipelines(settings) {
-        for step in items(&steps) {
+    for (name, file, pipeline) in pipelines::own(settings) {
+        let pipeline = match pipeline {
+            Ok(pipeline) => pipeline,
+            Err(lines) => {
+                let (why, repair) = (lines.join("\n"), pipelines::repair(&file));
+                report.add(Scope::Later, Obstacle { why, repair });
+                continue;
+            }
+        };
+        report
+            .about
+            .extend(pipelines::told(settings, &name, &file, &pipeline));
+        for step in items(&pipeline.steps) {
             note(step, &|found| found.pipelines.extend([name.clone()]));
         }
     }

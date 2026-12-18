@@ -99,7 +99,7 @@ fn every_example_makes_a_queue_that_is_valid() {
         fs::write(stage.stub.join("gh-issues.json"), issues().to_string()).unwrap();
         let mut path = bin.into_os_string();
         path.push(":");
-        path.push(std::env::var_os("PATH").unwrap());
+        path.push(common::path());
 
         // Those that add or change goals or write files. The others need workers, and so does the daemon.
         let begin = blocks.iter().filter(|block| {

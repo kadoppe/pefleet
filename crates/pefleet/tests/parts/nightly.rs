@@ -76,7 +76,8 @@ impl Night {
                 None => command.env_remove(name),
             };
         }
-        let path = std::env::var("PATH").unwrap();
+        let path = common::path();
+        let path = path.to_str().unwrap();
         command
             .args(terminals)
             .env("AT", &*self.dir)

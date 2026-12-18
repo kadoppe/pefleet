@@ -214,7 +214,8 @@ impl Scene {
     fn run(&self, script: &str, words: &[&str], more: &[(&str, &str)]) -> Said {
         let _ = fs::remove_file(self.dir.join("summary"));
         let _ = fs::remove_file(self.dir.join("calls"));
-        let path = std::env::var("PATH").unwrap();
+        let path = common::path();
+        let path = path.to_str().unwrap();
         let mut command = Command::new(self.dir.join("mine/packaging").join(script));
         command
             .args(words)

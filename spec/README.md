@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, `issues.json` whether goals may be made from an issue, and `cards.json` what belongs in a [card](../docs/OPERATING.md#everything-that-needs-you-in-one-place).
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, `issues.json` whether goals may be made from an issue, `cards.json` what belongs in a [card](../docs/OPERATING.md#everything-that-needs-you-in-one-place), and `pipelines.json` how a pipeline [on top of a shipped one](../docs/PIPELINES.md#on-top-of-a-shipped-pipeline) is put together.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json` and `cards.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
 
 ```json
 {
@@ -71,6 +71,8 @@ the record goes away, and the log says so. Nothing else happens.
 `launch_failed` says with `may_pass` whether the same start can work in a moment. Then the goal stays as it is and gets `failed_start`, with the `token` that it had, `why`, and `again_at`, when `start` launches it again. That takes `again_at` away, and the next failure is the last one. As long as `again_at` is there, nobody is at the launch. `launch.json` has the cases about it.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
+`pause` carries no `seen` either, only `on`, and from `inbox` a `stop` like a verdict. It writes `paused` with `at` and the `gate_since` of the stop, and ending it adds `ended_at`. A record counts only for the stop that it names. While a goal is paused, no watcher is due, an answer of a watcher that was running is `stale`, the follower is not asked about it, and only a person can ask its worker something. `pause.json` has the cases about it.
 
 `focus` is about no goal. It carries `themes`, the names of those whose goals go first, and the key `focus` of the queue keeps them. `themes.json` has the cases about it, and about the key `theme` of a goal. How the line looks with a focus is in `views.json`.
 
@@ -260,6 +262,16 @@ This file is about the cards that say what a person has to decide. `text` is wha
 | `answers` | Whether a person can give this `answer` to a `card`. `refuse` is how the refusal begins, and is missing if there is none |
 | `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
 | `asks` | What follows for a gate with `only_if_asked` from the file where the card would be. `card` says what differs from the card at the top, and `kept` has what is there instead of one |
+
+## `pipelines.json`
+
+How a pipeline of a person is put together with the shipped pipeline that it names as its `base`. `base` at the top has the steps of that base, and each case has the content of the person's file in `file`. Then either `refused` has the lines of the refusal, or the case says what comes out:
+
+| Key | Meaning |
+|---|---|
+| `steps` | For each step of the base that changes, by name, its keys with their new values. `null` means that the key is gone. Steps that are not named are as in the base, and an inserted step is as in `file` |
+| `parts` | Each step of the result: its name alone if it comes from the base unchanged, `name: what changed; ...` if it was changed, and `name: after STEP` if it was inserted |
+| `left_out` | What the file adds that the base has already |
 
 ## Do the cases notice a broken rule?
 

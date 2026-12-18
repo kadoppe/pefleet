@@ -45,6 +45,15 @@ pub fn run(world: &World) -> Result<Answer, End> {
     Ok(Answer::Says(json::as_jq_writes(&comments)))
 }
 
+/// The world in which another extension asks this one, with the settings of this one
+pub fn world() -> World {
+    World {
+        needs: &["gh"],
+        changes: None,
+        settings: SETTINGS,
+    }
+}
+
 /// What `github/open-comments` prints about the pull request at this URL
 pub fn read(world: &World, url: &str) -> Result<Value, End> {
     let host = host(url).ok_or_else(|| End::Broken("usage: open-comments URL".into()))?;

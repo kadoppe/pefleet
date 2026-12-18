@@ -550,6 +550,7 @@ pub fn in_words(settings: &Settings, queue: &Queue, goal: &Goal, needs: &ForPers
     });
     json!({"why": why, "since": needs.since, "text": text, "gate": name, "commit": commit,
         "quick_decision": gate.is_some_and(|gate| gate.quick),
+        "paused_since": gate.and_then(|gate| gate.paused),
         "broken": needs.why == ForWhat::Watch && goal.watchers_only_failed()})
 }
 

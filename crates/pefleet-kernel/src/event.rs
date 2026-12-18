@@ -334,6 +334,14 @@ pub enum Event {
         goal: String,
         on: bool,
     },
+    /// Pause a goal at its gate, or end the pause. No watcher runs and no errand is sent meanwhile. Only a command of a person
+    /// leads to this, so no program can pause a goal. With `stop`, it counts only if the goal is still at that stop.
+    Pause {
+        goal: String,
+        on: bool,
+        #[serde(default)]
+        stop: Option<Stop>,
+    },
     /// Which themes go first, in this order. This replaces the whole list, and without any, the order of the queue counts.
     /// Only a command of a person leads to this. It is about no goal, so it has no stamp.
     Focus {
@@ -460,6 +468,7 @@ impl Event {
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Pause { .. }
             | Event::Focus { .. }
             | Event::Add { .. }
             | Event::Change { .. }
@@ -778,6 +787,7 @@ impl Event {
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Pause { .. }
             | Event::Focus { .. }
             | Event::Change { .. }
             | Event::Add { .. }

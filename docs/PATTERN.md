@@ -1228,6 +1228,25 @@ it is decided whether the goal is done (that was the last step), stops (the next
 continues (the resources of the next step are free) or waits (they are not). If the lock were
 released in between, another goal could take a resource that had just been found free.
 
+### A pipeline on top of a shipped one
+
+A copy of a shipped pipeline does not get what later releases change in the original, and nobody is told. So a pipeline of
+the person's own can name a shipped one as its base and say only what differs: checks and other entries added to a step,
+settings of a step changed, and steps inserted after others. It is one file with one name, as before, so nothing has to say
+which of two files wins.
+
+The base is read when the steps are read, by `add` and the other commands that take a pipeline. A goal still gets a copy of
+the steps, so the steps of a goal under way never change under it. A release reaches new goals, and those in the queue
+through `change --pipeline`, as any other edit of a pipeline does.
+
+Nothing can be taken away. A difference that removes something would keep a release from adding it back, unseen. And if the
+base changes so much that a difference has nothing to apply to, the pipeline is refused as a whole, with what is missing,
+because half of it could leave out the check that somebody relies on. Added checks can name the check that they go before,
+because checks run in order and the last one may land the work.
+
+Only the person's own pipelines can have a base. A project's pipeline is allowed as it is, and with a base, what everybody
+runs would change with each person's pefleet.
+
 ### Resources per step
 
 Resources can be declared on a goal and on a step. Those on the goal are held for as long as the
@@ -2013,6 +2032,28 @@ points above hold for a question as well, with these differences:
 
 Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
 it is that and no errand of its own. An errand would save one run of that step, but leave a commit at the gate that fewer checks have seen.
+
+### Letting a goal rest at its gate
+
+Goals that wait for the review of somebody else can wait for a week, and their watchers go on sending errands for work
+that nobody looks at. Sending the goal back loses its place at the gate, and removing it loses more. So a person can
+pause a goal at its gate.
+
+- **A key, and no status.** The goal stays at its gate. Every rule about gates (approving, rejecting, verdicts, reviews,
+  cards, the line) would otherwise need a second case, and the status is promised to programs.
+- **For one stop.** The record names the stop, as the answer of the follower does. A goal that leaves the gate in any
+  way, and comes back after a rejection, is watched again, without anybody having to remember to delete something.
+- **Everything that acts by itself stops:** watchers, the follower, which could open the gate after a merge, and
+  questions of programs. A person who pauses a goal does not expect it to move on. What a person asks for still
+  happens.
+- **An errand under way ends as usual.** Cancelling it could leave half a repair, and refusing the pause would make the
+  person wait for what they want to stop. A watcher that runs at the moment of the pause sends nothing: its answer is
+  dropped, and no key is used up. The stamp of the goal does not change for this, because answers carry it, and every
+  answer under way would count for nothing.
+- **Resources are given up** at a gate that keeps them, because resting for days with what other goals need is the waste
+  that a pause is for.
+- **Only a person.** The command and `inbox` change the queue at once. A pause is no verdict file, because other
+  programs write those.
 
 ### Who has the next move
 

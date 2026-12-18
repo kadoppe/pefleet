@@ -40,9 +40,9 @@ fn pefleet(stage: &Stage, command: &str, backend: &str, more: &[(&str, &str)]) -
     let word = command;
     let mut command = stage.command(executable(), backend);
     let repo = stage.dir.join("repo");
-    let path = std::env::var("PATH").unwrap();
-    let (bin, agents) = (stage.dir.join("bin"), stage.agents());
-    let path = format!("{}:{}:{path}", bin.display(), agents.display());
+    let mut path = stage.dir.join("bin").into_os_string();
+    path.push(":");
+    path.push(stage.path());
     command
         .env("PATH", path)
         .current_dir(&repo)
@@ -1422,4 +1422,38 @@ fn the_repository_of_the_queue_does_not_answer() {
         text.contains("- git did not answer within 1s in "),
         "{text}"
     );
+}
+
+/// A pipeline of one's own on top of a shipped one: doctor shows how it is put together, the programs that the steps
+/// of the base need, and says when it no longer fits. That stops no goal in the queue, which has its own copy.
+#[test]
+fn a_pipeline_on_top_of_a_shipped_one() {
+    let stage = scene();
+    let gh = root().join("tests/fake-gh").display().to_string();
+    let gh = [("PEFLEET_GH", &*gh)];
+    write(&stage.stub.join("gh-logged-out"), "");
+    let mine = stage.home().join("pipelines/mine.json");
+    let difference = json!({"base": "quick-pr", "change": {"impl": {"timeout_min": 240}},
+        "insert": [{"after": "impl", "step": {"name": "deny", "prompt": "Run cargo deny."}}]});
+    write(&mine, &difference.to_string());
+    let text = says(&stage, 0, &gh);
+    let shown = "mine is pipelines/mine.json, yours, on top of pipelines/quick-pr.json of pefleet:
+  impl          pefleet's, with yours: timeout_min 240
+  deny          yours, after impl
+  pr            pefleet's
+  await-review  pefleet's
+";
+    assert!(text.contains(shown), "{text}");
+    // These come from the base.
+    assert!(
+        later(&text)
+            .contains("(needed by github/ci, github/conflicts, github/pr in your pipelines: mine)"),
+        "{text}"
+    );
+
+    let difference = json!({"base": "quick-pr", "change": {"verify": {"timeout_min": 240}}});
+    write(&mine, &difference.to_string());
+    let text = says(&stage, 0, &gh);
+    let repair = "- pipelines/mine.json, yours: pefleet's quick-pr has no step verify (it has: impl, pr, await-review)\n  Repair: change DIR/home/pipelines/mine.json, or write out all of its steps there in place of the base";
+    assert!(later(&text).contains(repair), "{text}");
 }

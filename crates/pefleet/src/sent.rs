@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
 use crate::engine::{Engine, Failure, say};
-use crate::options::{Done, Options, need_queue, read_pipeline, told};
+use crate::options::{Done, Options, need_queue, open_pipeline, told};
 use crate::place::logical;
 use crate::request::{Layer, Part, Requests};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::shown::{folded, width};
-use crate::{files, launch, stop};
+use crate::{files, launch, pipelines, stop};
 
 const USAGE: &str = "usage: preview <id> [--step STEP]
        preview --pipeline NAME [--step STEP]";
@@ -66,13 +66,13 @@ impl<'a> Wish<'a> {
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let wish = Wish::read(words)?;
     let settings = &engine.settings;
-    let queue = match wish.pipeline {
+    let (queue, mut composed) = match wish.pipeline {
         Some(name) => made_up(settings, name)?,
         None => {
             need_queue(engine)?;
             let queue = engine.store.read()?;
             queue.check_usable()?;
-            queue
+            (queue, Vec::new())
         }
     };
     let id = wish.id.unwrap_or(TRY);
@@ -112,10 +112,14 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let file = step.as_ref().map(|step| text_of(step, "prompt_file"));
     let file = file.unwrap_or_default();
 
-    let mut lines = vec![
+    let mut lines = composed.split_off(0);
+    if !lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines.extend([
         heading(&goal, what),
         "Only the indented lines are sent. Those with # say whose words follow.".into(),
-    ];
+    ]);
     lines.append(&mut notes);
     let is_empty = what == What::Step && !parts.iter().any(|part| part.layer == Layer::Step);
     if let Some(path) = files::find(settings, "prompts", &file).filter(|_| is_empty) {
@@ -143,9 +147,12 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 
 // --- What it is about ----------------------------------------------------------------
 
-/// A queue with one goal that has not started. It is like one that `add` would make here.
-fn made_up(settings: &Settings, pipeline: &str) -> Result<Queue, Failure> {
-    let steps = read_pipeline(settings, pipeline)?;
+/// A queue with one goal that has not started. It is like one that `add` would make here. With it come the lines that
+/// say where the steps of the pipeline come from, if it has a base.
+fn made_up(settings: &Settings, pipeline: &str) -> Result<(Queue, Vec<String>), Failure> {
+    let (file, read) = open_pipeline(settings, pipeline)?;
+    let composed = pipelines::told(settings, pipeline, &file, &read);
+    let steps = read.steps;
     let cwd = settings.goal_dir("")?;
     let queue = json!({"version": 1, "goals": [{
         "id": TRY, "prompt": PROMPT, "cwd": cwd.to_string_lossy(), "status": "pending", "steps": steps,
@@ -154,7 +161,7 @@ fn made_up(settings: &Settings, pipeline: &str) -> Result<Queue, Failure> {
     if !wrong.is_empty() {
         return Err(Failure::Lines(wrong.join("\n")));
     }
-    Ok(Queue::from_json(queue)?)
+    Ok((Queue::from_json(queue)?, composed))
 }
 
 /// The step that the person names, or the one for which a worker gets a request next
