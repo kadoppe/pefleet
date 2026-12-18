@@ -17,5 +17,6 @@ Only if the person wants pull requests merged. If `pefleet extension run github/
    - `30`: go on with the others, and come back to it once, with the same value.
 5. If pull requests build on each other, only the lowest one can be merged. Say what is left to do for the next one, and ask again for it.
 6. **Report:** what was merged, with addresses. What was left out, and why. What the person has to do now, from `after-merge.md` and the notes. Which goals can be approved, because everything is merged.
+7. The branch of a goal that was added with `--pr` belongs to the pull request of somebody else. Cleaning up and `clean` leave it, and so do you.
 
 "Merging what you have allowed" in the documentation has the conditions and the settings.

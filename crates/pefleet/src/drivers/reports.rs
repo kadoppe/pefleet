@@ -64,10 +64,10 @@ pub struct Reports {
 
 /// What is wrong with an agent, if anything is. Goes on a sentence that begins with the workers.
 pub fn unsuitable(launch: &LaunchSpec) -> Option<String> {
-    if Path::new(&launch.kind).file_name() != Some(OsStr::new("claude")) {
+    if !launch.reports {
         let kind = &launch.kind;
         return Some(format!(
-            "need Claude Code (PEFLEET_AGENT_KIND=claude), not {kind}. Use another terminal for other agents"
+            "need Claude Code, which tells pefleet what it does, and not {kind}. Use Herdr or Rex for other agents"
         ));
     }
     has_settings(&launch.args).then(|| {

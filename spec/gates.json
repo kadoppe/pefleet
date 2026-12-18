@@ -657,7 +657,8 @@
         "set": {
           "status": "done",
           "done_at": 10000,
-          "approvals": [{"gate": "x"}, {"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+          "approvals": [{"gate": "x"}, {"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"look": {"at": 10000, "commit": "abc"}}
         },
         "unset": ["gate_since"]
       }

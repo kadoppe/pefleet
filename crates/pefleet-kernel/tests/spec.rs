@@ -179,6 +179,7 @@ fn rule_data() {
             "insights.json",
             "issues.json",
             "cards.json",
+            "pipelines.json",
         ]
         .contains(&name.as_str())
         {
@@ -975,6 +976,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "finish",
         "reset",
         "urgent",
+        "pause",
         "focus",
         "add",
         "change",
@@ -1070,7 +1072,13 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         ));
     }
     if let Some(wanted) = &expected.moves {
-        let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
+        let moves = json!(times::moves(
+            &queue,
+            &decision.queue,
+            &event,
+            &case.config,
+            case.now
+        ));
         if !same(&moves, wanted) {
             return Err(format!("expected moves: {wanted}\nactual:         {moves}"));
         }
@@ -1136,6 +1144,7 @@ const EVENTS: &[&str] = &[
     "finish",
     "reset",
     "urgent",
+    "pause",
     "change",
     "remove",
     "clean",
@@ -1154,6 +1163,7 @@ const COMMANDS: &[&str] = &[
     "finish",
     "reset",
     "urgent",
+    "pause",
     "change",
     "remove",
     "clean",
@@ -1209,4 +1219,124 @@ fn check_coverage(covered: &BTreeSet<(String, String)>) {
         }
     }
     assert!(missing.is_empty(), "no case for: {}", missing.join(", "));
+}
+
+/// `pipelines.json`: a pipeline of a person on top of one that comes with pefleet
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pipelines {
+    base: Value,
+    cases: Vec<PipelineCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PipelineCase {
+    name: String,
+    file: Value,
+    /// For each step of the base that changes: the keys with their new values, `null` for one that is gone
+    #[serde(default)]
+    steps: Map<String, Value>,
+    #[serde(default)]
+    parts: Vec<String>,
+    #[serde(default)]
+    left_out: Vec<String>,
+    refused: Option<Vec<String>>,
+}
+
+#[test]
+fn pipeline_data() {
+    use pefleet_kernel::pipelines::{From, compose};
+    let text = std::fs::read_to_string(format!("{SPEC}/pipelines.json")).unwrap();
+    let file: Pipelines = serde_json::from_str(&text).expect("pipelines.json");
+    assert!(!file.cases.is_empty(), "pipelines.json has no cases");
+    let mut wrong = Vec::new();
+    for case in &file.cases {
+        let name = &case.name;
+        let composed = compose("quick-trunk", &file.base, &case.file);
+        let composed = match (composed, &case.refused) {
+            (Err(lines), Some(expected)) => {
+                if &lines != expected {
+                    wrong.push(format!(
+                        "{name}\nexpected: {expected:?}\nactual:   {lines:?}"
+                    ));
+                }
+                continue;
+            }
+            (Err(lines), None) => {
+                wrong.push(format!("{name}: refused: {lines:?}"));
+                continue;
+            }
+            (Ok(_), Some(_)) => {
+                wrong.push(format!("{name}: not refused"));
+                continue;
+            }
+            (Ok(composed), None) => composed,
+        };
+        let parts: Vec<String> = composed
+            .parts
+            .iter()
+            .map(|part| match &part.from {
+                From::Base => part.step.clone(),
+                From::Changed(said) => format!("{}: {}", part.step, said.join("; ")),
+                From::Inserted { after } => format!("{}: after {after}", part.step),
+            })
+            .collect();
+        if parts != case.parts {
+            wrong.push(format!(
+                "{name}: parts\nexpected: {:?}\nactual:   {parts:?}",
+                case.parts
+            ));
+        }
+        if composed.left_out != case.left_out {
+            let actual = &composed.left_out;
+            wrong.push(format!(
+                "{name}: left out\nexpected: {:?}\nactual:   {actual:?}",
+                case.left_out
+            ));
+        }
+        let inserted = case.file["insert"].as_array().cloned().unwrap_or_default();
+        let expected: Vec<Value> = composed
+            .parts
+            .iter()
+            .map(|part| {
+                let of_base = file
+                    .base
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|step| step["name"] == part.step.as_str());
+                if let Some(step) = of_base.filter(|_| !matches!(part.from, From::Inserted { .. }))
+                {
+                    let mut step = step.as_object().unwrap().clone();
+                    for (key, value) in case
+                        .steps
+                        .get(&part.step)
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if value.is_null() {
+                            step.shift_remove(key);
+                        } else {
+                            step.insert(key.clone(), value.clone());
+                        }
+                    }
+                    return Value::Object(step);
+                }
+                let entry = inserted
+                    .iter()
+                    .find(|entry| entry["step"]["name"] == part.step.as_str());
+                entry.map(|entry| entry["step"].clone()).unwrap_or_default()
+            })
+            .collect();
+        if !same(&composed.steps, &Value::Array(expected.clone())) {
+            let actual = &composed.steps;
+            wrong.push(format!(
+                "{name}: steps\nexpected: {}\nactual:   {actual}",
+                Value::Array(expected)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "pipelines.json:\n{}", wrong.join("\n\n"));
 }

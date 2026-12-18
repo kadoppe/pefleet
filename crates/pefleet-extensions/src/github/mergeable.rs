@@ -267,7 +267,8 @@ fn question(world: &World, repo: &str, branch: &str, target: &str) -> Vec<u8> {
         .ok()
         .map(|state| state.to_string_lossy().into_owned());
     let goal = json!({"goal": text(world.goal()), "gate": text(world.step()), "since": 0, "branch": branch,
-        "target": target, "repo": repo, "worktree": text(world.worktree()), "state": state});
+        "target": target, "repo": repo, "worktree": text(world.worktree()), "state": state,
+        "pull_request": world.pull_request()});
     json!({ "goals": [goal] }).to_string().into_bytes()
 }
 

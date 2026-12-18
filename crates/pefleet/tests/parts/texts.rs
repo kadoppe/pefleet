@@ -650,6 +650,7 @@ fn what_insights_says() {
             "0.7.0",
             limit,
             &BTreeMap::new(),
+            false,
         ));
     }
     write(
@@ -792,9 +793,9 @@ fn what_insights_says_about_two_periods() {
     let before = read(&stage.queue());
     let noon = at("2026-12-12 12:00:00");
     let three = at("2026-12-12 15:00:00");
-    let mut lines = vec![history::run(noon, 1, "0.12.0", 2, &BTreeMap::new())];
+    let mut lines = vec![history::run(noon, 1, "0.12.0", 2, &BTreeMap::new(), false)];
     lines.extend(steady_hours(noon, "a", 12, 180, None));
-    lines.push(history::run(three, 2, "0.13.0", 4, &BTreeMap::new()));
+    lines.push(history::run(three, 2, "0.13.0", 4, &BTreeMap::new(), false));
     lines.extend(steady_hours(three, "b", 10, 70, Some(1)));
     history::append(&stage.home(), &lines).unwrap();
 
@@ -894,7 +895,7 @@ fn what_insights_says_about_few_goals() {
     };
     let starting = Some("starting");
     let lines = [
-        history::run(begin, 1, "0.10.0", 1, &BTreeMap::new()),
+        history::run(begin, 1, "0.10.0", 1, &BTreeMap::new(), false),
         line(0, "launch", "a", None, (0, starting)),
         line(
             60,
@@ -1246,7 +1247,19 @@ fn what_add_says_and_writes() {
         &["add", "g", "x", "--ahead-of", "nobody"],
         &["add", "g", "x", "--ahead-of", "b"],
     ];
-    let text = session(&stage, "herdr", commands);
+    let mut text = session(&stage, "herdr", commands);
+    file(
+        "home/policy.md",
+        "# Where we go\n\n- Only the new importer.\n",
+    );
+    text += &session(
+        &stage,
+        "herdr",
+        &[
+            &["add", "h", "x"],
+            &["add", "h", "x", "--fits", " for the importer\n"],
+        ],
+    );
     expect("add.txt", &(text + &left(&stage, "queue.json")));
 }
 
@@ -1880,6 +1893,14 @@ fn what_a_worker_is_sent() {
             "And then\nthis\n",
         ),
         ("any branch", scene.goal(json!({"step": 2})), What::Step, ""),
+        (
+            "a goal that works on a pull request",
+            scene.goal(
+                json!({"pull_request": "https://h.invalid/o/r/pull/12", "branch": "feature/x"}),
+            ),
+            What::Step,
+            "",
+        ),
         (
             "a gate with a note comes next, and nothing after it",
             before_gate,
@@ -2659,6 +2680,7 @@ fn what_an_extension_learns_about_its_goal() {
         "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
         "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
         "target": "main", "reached": {"one": {"at": 5, "commit": "def"}},
+        "pull_request": "https://h.invalid/o/r/pull/12",
         "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77,
         "rejected_bases": [{"goal": "c", "commit": "fed", "at": 70}]});
     let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,

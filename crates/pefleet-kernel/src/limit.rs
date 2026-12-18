@@ -103,10 +103,12 @@ impl UsageLimit {
     }
 }
 
-/// Was a person told this about the kind of agent that the goal has met the limit with?
-fn is_about(told: &Value, goal: &Goal, limit: &UsageLimit) -> bool {
-    get(told, "agent") == &limit.agent
-        && get(told, "agent_args").as_str().unwrap_or_default() == goal.agent_args()
+/// Was a person told this about the kind of agent that the goal has met the limit with? `kind` is that of a goal
+/// without its own.
+fn is_about(told: &Value, goal: &Goal, limit: &UsageLimit, kind: &str) -> bool {
+    let text = |key| get(told, key).as_str().unwrap_or_default();
+    let told_kind = get(told, "agent_kind").as_str().unwrap_or(kind);
+    get(told, "agent") == &limit.agent && (told_kind, text("agent_args")) == goal.agent_with(kind)
 }
 
 impl Goal {
@@ -138,14 +140,18 @@ impl Goal {
         self.del(&["nudged_at", "idle_since", "dialog_since", "command_wait"]);
     }
 
-    fn agent_args(&self) -> &str {
-        self.text("agent_args").unwrap_or_default()
+    /// The kind of agent and its arguments, with `kind` for a goal without one of its own. A launch writes the kind down,
+    /// so only goals that have never been started, or were started by an older version, lack it.
+    fn agent_with<'a>(&'a self, kind: &'a str) -> (&'a str, &'a str) {
+        let kind = self.text("agent_kind").unwrap_or(kind);
+        (kind, self.text("agent_args").unwrap_or_default())
     }
 
     /// Would a worker that starts now for `other` meet the limit of this goal? Only if it is the same program with the
-    /// same arguments: some limits are for one model.
-    fn shares_limit(&self, limit: &UsageLimit, agent: &str, other: &Goal) -> bool {
-        limit.agent == agent && self.agent_args() == other.agent_args()
+    /// same arguments: some limits are for one model. `kind` is what a goal without a kind of its own gets.
+    fn shares_limit(&self, limit: &UsageLimit, config: &Config, other: &Goal) -> bool {
+        let kind = &config.agent_kind;
+        limit.agent == config.agent && self.agent_with(kind) == other.agent_with(kind)
     }
 }
 
@@ -155,7 +161,7 @@ impl Queue {
         let others = self.goals().iter().filter(|g| g.id() != goal.id());
         let limits = others.filter_map(|g| {
             let limit = g.usage_limit().filter(|limit| !limit.over)?;
-            g.shares_limit(&limit, &config.agent, goal).then_some(limit)
+            g.shares_limit(&limit, config, goal).then_some(limit)
         });
         limits.max_by_key(|limit| limit.again_at)
     }
@@ -167,11 +173,20 @@ impl Queue {
     }
 
     /// The other goals that wait for the same limit as this one
-    pub(crate) fn behind_limit(&self, goal: &Goal, limit: &UsageLimit) -> Vec<String> {
+    pub(crate) fn behind_limit(
+        &self,
+        goal: &Goal,
+        limit: &UsageLimit,
+        config: &Config,
+    ) -> Vec<String> {
         let others = self.goals().iter().filter(|g| g.id() != goal.id());
+        let config = Config {
+            agent: limit.agent.clone(),
+            ..config.clone()
+        };
         let same = others.filter(|g| {
             let own = g.usage_limit();
-            own.is_some_and(|own| g.shares_limit(&own, &limit.agent, goal))
+            own.is_some_and(|own| g.shares_limit(&own, &config, goal))
         });
         same.map(|g| g.id().to_string()).collect()
     }
@@ -179,9 +194,15 @@ impl Queue {
     /// Does a person have to hear of this limit? If so, that is written down. They hear of each kind of agent once, and
     /// again if it lasts longer than they know. Without an end, only once two tries have failed, because it can be over
     /// in a moment, and then once a day.
-    pub(crate) fn tell_of_limit(&mut self, goal: &Goal, limit: &UsageLimit, now: Time) -> bool {
+    pub(crate) fn tell_of_limit(
+        &mut self,
+        goal: &Goal,
+        limit: &UsageLimit,
+        now: Time,
+        kind: &str,
+    ) -> bool {
         let known = items(get(self.top(KEY), "told"));
-        let same = |told: &&Value| is_about(told, goal, limit);
+        let same = |told: &&Value| is_about(told, goal, limit, kind);
         let last = known.iter().find(same);
         let news = match (last, limit.end(now)) {
             (None, Some(_)) => true,
@@ -200,17 +221,23 @@ impl Queue {
         let recent = |told: &&Value| now - int(get(told, "at")) <= LONGEST_SECS;
         let others = known.iter().filter(|told| !same(told)).filter(recent);
         let mut told: Vec<Value> = others.cloned().collect();
-        told.push(json!({
-            "agent": limit.agent, "agent_args": goal.agent_args(), "at": now, "until": limit.end(now)
-        }));
+        let (kind, args) = goal.agent_with(kind);
+        let mut record =
+            json!({"agent": limit.agent, "agent_args": args, "at": now, "until": limit.end(now)});
+        if !kind.is_empty() {
+            record["agent_kind"] = json!(kind);
+        }
+        told.push(record);
         self.set_top(KEY, Some(json!({"told": told})));
         true
     }
 
     /// This limit is over, so a person has to hear of the next one.
-    pub(crate) fn forget_told(&mut self, goal: &Goal, limit: &UsageLimit) {
+    pub(crate) fn forget_told(&mut self, goal: &Goal, limit: &UsageLimit, kind: &str) {
         let known = items(get(self.top(KEY), "told"));
-        let others = known.iter().filter(|told| !is_about(told, goal, limit));
+        let others = known
+            .iter()
+            .filter(|told| !is_about(told, goal, limit, kind));
         let others: Vec<Value> = others.cloned().collect();
         if others.len() < known.len() {
             let left = (!others.is_empty()).then(|| json!({"told": others}));
@@ -219,9 +246,9 @@ impl Queue {
     }
 
     /// Does another goal with the same arguments wait for the end of a limit?
-    pub(crate) fn waits_behind_limit(&self, goal: &Goal) -> bool {
+    pub(crate) fn waits_behind_limit(&self, goal: &Goal, kind: &str) -> bool {
         let mut others = self.goals().iter().filter(|g| g.id() != goal.id());
-        others.any(|g| g.waits_for_reset().is_some() && g.agent_args() == goal.agent_args())
+        others.any(|g| g.waits_for_reset().is_some() && g.agent_with(kind) == goal.agent_with(kind))
     }
 
     /// Forget the limits of requests that are over.

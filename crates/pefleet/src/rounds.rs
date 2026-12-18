@@ -5,12 +5,14 @@ use std::collections::BTreeSet;
 use std::panic;
 use std::path::PathBuf;
 use std::process;
+use std::sync::atomic::Ordering;
 
 use pefleet_kernel::cards;
 use pefleet_kernel::follow::Turn;
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
 use pefleet_kernel::text::one_line;
+use pefleet_kernel::times;
 use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Reading, Stamp, Status, What};
 
 use crate::chain::{Chain, contain, said};
@@ -24,6 +26,16 @@ use crate::tidy::{self, Pass, Staying};
 use crate::{daemon, facts, files, history, queues, space, stop, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
+
+/// What a round does with the checks that are due
+#[derive(Clone, Copy)]
+enum Checks {
+    /// Run each, and wait for it
+    Wait,
+    /// Let each run beside the rounds
+    Beside,
+}
+
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
 const OVERTIME_SECS: u64 = 60;
 
@@ -45,11 +57,20 @@ fn has_running_check(goal: &Goal) -> bool {
 }
 
 impl Engine {
-    /// One round. What happens to one goal, even a crash, does not keep the others from their turn.
+    /// One round. What happens to one goal, even a crash, does not keep the others from their turn. Its checks
+    /// run one after the other, and the round waits for each.
     ///
     /// True if cleaning up took so long that the rest has to wait for the next round.
     pub fn tick(&self) -> bool {
+        self.round(Checks::Wait)
+    }
+
+    fn round(&self, checks: Checks) -> bool {
         self.look_at_outage();
+        // Also while the queue cannot be used: an answer waits for that by itself, and `done` can make it count.
+        if let Checks::Beside = checks {
+            self.land_checks();
+        }
         if self.look().is_none() {
             return false;
         }
@@ -73,7 +94,10 @@ impl Engine {
         self.each(has_running_check, "recovering the check", |id| {
             self.recover_check(id)
         });
-        self.run_checks();
+        match checks {
+            Checks::Wait => self.run_checks(),
+            Checks::Beside => self.checks_beside(),
+        }
         // Approvals that waited for an errand come before anything that could start another one.
         if errands {
             verdicts::apply(self);
@@ -176,7 +200,7 @@ impl Engine {
     /// Does the program of a check still run? If it has lost its pefleet, wait for its end, because it may still
     /// change the worktree. Then the check begins again, or its record goes away if nobody wants the answer.
     ///
-    /// This process waits for each check that it starts, so none of its own runs now.
+    /// A check that runs beside the rounds of this process is left to [`Engine::land_check`].
     pub fn recover_check(&self, id: &str) -> Chain<()> {
         let now = now();
         self.write_sleep();
@@ -184,6 +208,9 @@ impl Engine {
         let Some(check) = queue.goal(id).and_then(Goal::running_check) else {
             return Ok(());
         };
+        if self.beside.owns(&check.run) {
+            return Ok(());
+        }
         let (locks, run) = (Locks::new(&self.settings.home), &check.run);
         let held = locks.is_held(run);
         let held = held.map_err(|error| {
@@ -221,6 +248,51 @@ impl Engine {
             if crashed && self.is_still_due(id) {
                 return;
             }
+        }
+    }
+
+    /// Write the answers of the checks whose programs have ended beside the rounds, then let those that are due
+    /// begin.
+    fn checks_beside(&self) {
+        self.land_checks();
+        while !self.is_over() {
+            let queue = self.look();
+            let Some(id) = queue.as_ref().and_then(Queue::next_check).map(Goal::id) else {
+                return;
+            };
+            let what = format!("{id}: beginning the check");
+            let crashed = self.end(&what, contain(|| self.begin_beside(id)));
+            if crashed && self.is_still_due(id) {
+                return;
+            }
+        }
+    }
+
+    fn land_checks(&self) {
+        for landed in self.beside.take_finished() {
+            let what = format!("{}: answering the check", landed.id);
+            self.end(&what, contain(|| self.land_check(landed)));
+        }
+    }
+
+    /// Before the daemon ends: cut off the programs of the checks that run beside, and wait for them. Each check is
+    /// due again for the next daemon, without counting as lost.
+    fn end_checks(&self) {
+        if self.beside.is_empty() {
+            return;
+        }
+        // Also if the daemon ends for another reason than being told to, such as a home that has gone
+        if let Some(stop) = self.settings.stop {
+            stop.store(true, Ordering::Relaxed);
+        }
+        let landed = self.beside.take_all();
+        // Its queue and its log belong to nobody or to another home now. The lock files go with the old one.
+        if self.has_lost_its_home() {
+            return;
+        }
+        for landed in landed {
+            let what = format!("{}: stopping the check", landed.id);
+            self.end(&what, contain(|| self.land_check(landed)));
         }
     }
 
@@ -477,7 +549,23 @@ impl Engine {
         let config = &self.settings.kernel;
         let (limit, places) = (config.max_parallel, &config.places);
         let version = env!("CARGO_PKG_VERSION");
-        self.remember(&[history::run(now(), pid, version, limit, places)]);
+        let at = now();
+        let mut lines = vec![history::run(
+            at,
+            pid,
+            version,
+            limit,
+            places,
+            config.follows,
+        )];
+        // What the follower says counts again from here, also after a daemon without one.
+        if config.follows
+            && let Ok(queue) = self.store.read()
+        {
+            let words = times::words(&queue, config, at);
+            lines.extend(words.iter().map(|line| serde_json::json!(line)));
+        }
+        self.remember(&lines);
         if let Err(why) = queues::note(&self.settings) {
             self.log(&format!(
                 "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"
@@ -520,6 +608,13 @@ impl Engine {
     }
 
     fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
+        let ended = self.rounds_beside(post);
+        // Whatever the way out was. After a stop, they have ended already.
+        self.end_checks();
+        ended
+    }
+
+    fn rounds_beside(&self, post: &daemon::Post) -> Result<(), Failure> {
         let mut recovered = self.recover_launches();
         let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
         let seconds = seconds.map(|text| text.to_string_lossy());
@@ -548,7 +643,7 @@ impl Engine {
                     continue;
                 }
                 recovered = recovered || self.recover_launches();
-                cut = self.tick();
+                cut = self.round(Checks::Beside);
                 if post.is_lost() {
                     continue;
                 }
@@ -556,6 +651,7 @@ impl Engine {
             if self.settings.stopped() {
                 self.tell_refusal();
                 self.give_up_waiting_errands();
+                self.end_checks();
                 return self.interrupted();
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
@@ -615,9 +711,10 @@ impl Engine {
                     }
                 }
             }
-            // The next round, but not after a signal
-            if !self.pause(self.settings.tick) {
+            // The next round, but not after a signal. A check that has ended has its answer written at once.
+            if !self.pause_unless(self.settings.tick, || self.beside.any_finished()) {
                 self.give_up_waiting_errands();
+                self.end_checks();
                 return self.interrupted();
             }
         }

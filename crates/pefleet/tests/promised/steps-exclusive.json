@@ -1,0 +1,5 @@
+[
+  { "name": "build", "prompt": "Build it", "checks": [{ "run": "after", "exclusive": "suite" }, "hint"] },
+  { "name": "look", "type": "gate", "watch": ["watcher"],
+    "watch_checks": [{ "run": "after", "on_fail": "warn", "exclusive": "suite" }] }
+]

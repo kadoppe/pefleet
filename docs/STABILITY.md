@@ -11,7 +11,7 @@ pefleet changes fast, and most of it can change with any version. This page is t
 | [Checks and watchers](EXTENSIONS.md#checks) | The answers `0`, `10`, `20` and `30`, and that everything else means "broken". That the standard output is the message, and that the first line of it is the key if a watcher ends with `10`. The names in the table of [variables](EXTENSIONS.md#variables), and what they stand for, except that the values of `PEFLEET_STEP_APPROVED_BY` can change with the [conditions](#not-yet). The lines [`pefleet-needs:` and `pefleet-changes:`](EXTENSIONS.md#lines-about-the-extension-itself). That an extension runs without standard input, and at the top of the goal's worktree if it has one |
 | [Verdict files](GATES.md#gate-verdicts-from-other-tools) | The directory `verdicts/`, the keys `goal`, `gate`, `since`, `commit`, `verdict`, `feedback`, `to` and `source`, and that a file for another stop changes nothing |
 | Output for programs | The keys of [`gates`](GATES.md#the-keys-of-gates), of [`wait --json`](OPERATING.md#letting-an-agent-look-after-the-queue), of [`times --json`](REPORTS.md#where-the-time-goes), and of [`state`](REPORTS.md#the-whole-queue-for-other-programs). A key that is listed there is always there, and keeps its meaning and its type. The exceptions are in [Output that can still change](#output-that-can-still-change) |
-| [Steps](PIPELINES.md#steps-and-gates) | The keys `name`, `type`, `prompt`, `prompt_file`, `done_when.artifacts`, `resources`, `past_limit`, `checks` (a name, or `run` with `on_fail`), `timeout_min`, `push`, `any_branch`, `hold`, `note`, `watch` and `watch_checks`, and the [placeholders](PIPELINES.md#prompt-files-and-rules) `{{id}}`, `{{branch}}`, `{{base}}`, `{{target}}` and `{{state}}` |
+| [Steps](PIPELINES.md#steps-and-gates) | The keys `name`, `type`, `prompt`, `prompt_file`, `done_when.artifacts`, `resources`, `past_limit`, `checks` (a name, or `run` with `on_fail` and `exclusive`), `timeout_min`, `push`, `any_branch`, `hold`, `note`, `watch` and `watch_checks`, and the [placeholders](PIPELINES.md#prompt-files-and-rules) `{{id}}`, `{{branch}}`, `{{base}}`, `{{target}}` and `{{state}}` |
 | Files of your own | That they are in `prompts/`, `rules/`, `pipelines/` and `extensions/` in [`$PEFLEET_HOME`](REFERENCE.md#where-the-state-is), that prompts, pipelines and extensions win over the shipped ones of the same name, and that your [rules](PIPELINES.md#prompt-files-and-rules) are added to the requests |
 | [Shipped pipelines](PIPELINES.md#shipped-pipelines-and-checks) | The names `full-pr`, `full-trunk`, `quick-pr` and `quick-trunk`. That `full` begins with a design and `quick` with the implementation, that `pr` ends in pull requests and `trunk` on the branch that the work is meant for, and that nothing lands before its gate was approved. Their steps and requests can change. Copy one if you need it as it is |
 | Commands | The ones [below](#commands), with exit code `0` if they did it, and another one if they refused it or failed |
@@ -27,7 +27,7 @@ Each takes the ID of one goal, where it is about a goal.
 | Command | What it goes on doing |
 |---|---|
 | `init` | Creates an empty queue, and never overwrites one |
-| `add` | Puts a goal into the queue, with its prompt or `--prompt-file`, and with the options `--after`, `--resources`, `--steps-file`, `--pipeline`, `--artifact`, `--timeout-min`, `--cwd`, `--base`, `--branch`, `--agent-args`, `--copy`, `--setup` and `--backend` |
+| `add` | Puts a goal into the queue, with its prompt or `--prompt-file`, and with the options `--after`, `--resources`, `--steps-file`, `--pipeline`, `--artifact`, `--timeout-min`, `--cwd`, `--base`, `--branch`, `--agent-args`, `--copy`, `--setup` and `--backend`, and in versions after 0.16.0 `--agent-kind`, `--pr` and `--fits` |
 | `approve`, `reject` with `--to` | Open a gate, or send the goal back with your feedback |
 | `continue`, `accept` | Let the worker of a parked goal go on, with a text from you if you give one, or take its work as it is if it meets the conditions |
 | `done`, `reset`, `rm` | End a goal, begin it again, or take it out of the queue |
@@ -60,9 +60,11 @@ So the number in the middle goes up often, and that alone does not mean that you
 These can still change. They get the promise once they have proved themselves.
 
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, and the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`
+- [Pipelines on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline): `base`, `change`, `insert` and the keys of a change
 - [Quick decisions](PIPELINES.md#quick-decisions): the key `quick_decision` of a gate in a pipeline
 - [Gates for questions](GATES.md#gates-for-questions): the key `only_if_asked` of a gate in a pipeline, and `card --nothing-open`
 - [Asking the worker something](GATES.md#asking-the-worker-something): the command `ask` and what it prints, `?` in `inbox`, and `card --answer`. Also the files with which `inbox` passes on a question
+- [Pausing a goal at its gate](OPERATING.md#pausing-a-goal-at-its-gate): the command `pause`, `p` in `inbox`, and what stops while a goal is paused
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker)
@@ -93,6 +95,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `look`
   - the key `needs_review`
   - the key `next_move`
+  - the key `paused_since`
   - the key `quick_decision`
 - `insights`
   - all of its JSON
@@ -106,11 +109,13 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `focus_place` of a goal
   - the key `from` of a goal
   - the key `next_move` of a goal
+  - the key `paused_since` in `needs_person` of a goal
   - the key `quick_decision` in `needs_person` of a goal
   - the key `theme` of a goal
   - the key `usage_limit`
   - the key `usage_limit` of a goal
   - the kind `usage_limit` in `waits_for` of a goal
+  - the key `waits_elsewhere` of a goal
 - `times --tokens`
   - all of its JSON
 - `wait --json`
@@ -119,7 +124,9 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the event `left_out`
   - the event `next`
   - the event `opened`
+  - the event `paused`
   - the event `reply`
+  - the event `unpaused`
   - the event `updated`
   - the key `quick_decision`
 

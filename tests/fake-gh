@@ -290,6 +290,10 @@ graphql() {
   pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
   [ -n "$pr" ] || { echo '{"data":{"resource":null}}'; return; }
   case "$query" in
+    "query pull("*)
+      jq -c '{data: {resource: {url, state, isDraft, headRefOid, headRefName: .branch, baseRefName,
+        isCrossRepository: (.isCrossRepository // false),
+        headRepositoryOwner: (if has("headRepositoryOwner") then .headRepositoryOwner else {login: "o"} end)}}}' <<<"$pr" ;;
     *statusCheckRollup*)
       jq -c '(.url | split("/") | last | tonumber) as $n | .state as $state | .headRefOid as $oid
         | (if .checks then [.checks | range(0; [length, 1] | max; 2) as $i | {contexts: {nodes: .[$i:$i + 2]}}] else [null] end) as $pages

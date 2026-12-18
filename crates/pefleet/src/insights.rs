@@ -5,6 +5,7 @@ use std::path::Path;
 use pefleet_kernel::Time;
 use pefleet_kernel::card_times::Spread;
 use pefleet_kernel::compare::{Comparison, DONE_MIN, Number, Side, Unit, What, Why};
+use pefleet_kernel::follow::Next;
 use pefleet_kernel::insights::{
     AGAIN, CAUSE_SECS, GOALS_MIN, Holder, Insights, Kind, Period, Suggestion, WhyNot,
 };
@@ -77,6 +78,7 @@ pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     lines.push(person(found));
     lines.extend(quick(found));
     lines.extend(longest(found));
+    lines.extend(elsewhere(found));
     lines.extend(cards(found));
     lines.extend(again(found));
     lines.extend(themes(found));
@@ -252,7 +254,7 @@ fn person(found: &Insights) -> String {
     };
     let mut line = format!(
         "PERSON  {} at gates, {} parked. {because}",
-        fmt_secs(person.gate_secs),
+        fmt_secs(person.own_gate_secs()),
         fmt_secs(person.parked_secs)
     );
     if person.alone_secs >= CAUSE_SECS {
@@ -301,20 +303,62 @@ fn longest(found: &Insights) -> Vec<String> {
         .collect()
 }
 
+/// The time at gates where somebody else had the next move, as the follower said, and where goals waited longest for
+/// that. Nothing if there was none, as without a follower
+fn elsewhere(found: &Insights) -> Vec<String> {
+    let person = &found.person;
+    let mut parts = Vec::new();
+    if person.others_secs > 0 {
+        let secs = fmt_secs(person.others_secs);
+        parts.push(format!("{secs} at gates where others had the next move"));
+    }
+    if person.worker_secs > 0 {
+        let secs = fmt_secs(person.worker_secs);
+        parts.push(match parts.is_empty() {
+            true => format!("{secs} at gates where their worker had the next move"),
+            false => format!("{secs} where their worker had it"),
+        });
+    }
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let waits = person.elsewhere.iter().take(LONGEST);
+    let rows: Vec<Vec<String>> = waits
+        .map(|wait| {
+            let still = if wait.still { ", still there" } else { "" };
+            let who = match wait.next {
+                Next::Worker => "its worker",
+                _ => "others",
+            };
+            let place = format!("{} at the gate {}, {who}{still}", wait.goal, wait.step);
+            vec![fmt_secs(wait.secs), place]
+        })
+        .collect();
+    let mut lines = vec![format!("OTHERS  {}", parts.join(", "))];
+    let table = align(&rows);
+    lines.extend(table.lines().map(|line| format!("        {line}")));
+    lines
+}
+
 /// The table of the themes, if there are any
 fn themes(found: &Insights) -> Vec<String> {
     if found.themes.is_empty() {
         return Vec::new();
     }
-    let head = ["THEME", "GOALS", "DONE", "WORK", "WAITED", "PERSON"];
+    // Only with a follower that has said that others had the next move
+    let others = found.themes.iter().any(|sums| sums.others_secs > 0);
+    let mut head = vec!["THEME", "GOALS", "DONE", "WORK", "WAITED", "PERSON"];
+    head.extend(others.then_some("OTHERS"));
     let rows = found.themes.iter().map(|sums| {
         let secs = [sums.working_secs, sums.waited_secs, sums.person_secs];
         let [work, waited, person] = secs.map(fmt_secs);
         let theme = sums.theme.as_deref().unwrap_or("no theme");
         let (goals, done) = (sums.goals.to_string(), sums.done.to_string());
-        vec![theme.into(), goals, done, work, waited, person]
+        let mut row = vec![theme.into(), goals, done, work, waited, person];
+        row.extend(others.then(|| fmt_secs(sums.others_secs)));
+        row
     });
-    let rows: Vec<Vec<String>> = [head.map(String::from).to_vec()]
+    let rows: Vec<Vec<String>> = [head.into_iter().map(String::from).collect()]
         .into_iter()
         .chain(rows)
         .collect();
@@ -364,10 +408,18 @@ fn cards(found: &Insights) -> Vec<String> {
         let count = cards.waiting.len();
         let secs = fmt_secs(oldest.secs);
         let name = &oldest.name;
-        lines.push(match count {
+        let mut line = match count {
             1 => format!("1 had no answer at the end: {name}, for {secs}"),
             _ => format!("{count} had no answer at the end, the oldest for {secs}: {name}"),
-        });
+        };
+        line += &match (count, cards.unanswered_elsewhere) {
+            (_, 0) => String::new(),
+            (1, _) => ". It was at a gate where others or its worker had the next move".into(),
+            (_, elsewhere) => format!(
+                ". {elsewhere} of them at gates where others or their worker had the next move"
+            ),
+        };
+        lines.push(line);
     }
     if cards.taken > 0 {
         let answers = plural(cards.taken, "answer");

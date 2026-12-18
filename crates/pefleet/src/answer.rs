@@ -11,13 +11,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::{ANSWER, Answer, Card, Fit, Kind};
+use pefleet_kernel::effect::Effect;
+use pefleet_kernel::event::{Event, Stop};
 use pefleet_kernel::review::Reviews;
 use pefleet_kernel::{Goal, Status};
 use serde_json::{Value, json};
 
 use crate::cards::{Cards, Locked, id};
+use crate::chain::Halt;
 use crate::drivers::program::Program;
-use crate::engine::now;
+use crate::engine::{Engine, now};
 use crate::facts::{At, is_at, is_stopped_at};
 use crate::inbox::{given, given_at_gate};
 use crate::options::LONGEST;
@@ -85,6 +88,53 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         // It stands above what an agent has still to read.
         Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
         say => into_card(&places.cards, entry, say, via),
+    }
+}
+
+/// Pause the goal of an entry at its gate, or end the pause, and say what has come of it. Unlike a yes or no, this changes
+/// the queue at once and needs no daemon, because nothing has to be sent. It counts only for the stop on the screen.
+pub fn pause(places: &Places, entry: &Value, on: bool) -> Result<String, String> {
+    let shown = &entry["verdict"];
+    let home = shown["home"].as_str().unwrap_or_default();
+    let queue = places.queues.iter().find(|(other, _)| other == home);
+    let (_, settings) = queue.ok_or("This view does not know its queue.")?;
+    let goal = entry["goal"].as_str().unwrap_or_default();
+    let event = Event::Pause {
+        goal: goal.into(),
+        on,
+        stop: Some(Stop {
+            gate: shown["gate"].as_str().unwrap_or_default().into(),
+            since: shown["since"].clone(),
+            commit: None,
+        }),
+    };
+    let engine = Engine::new(Settings::clone(settings));
+    let mut settled = engine
+        .settle(&event, &mut |_| Ok(()))
+        .map_err(|refused| halt_in_words(Halt::from(refused)))?;
+    // The view has the terminal, so the reply is for its note and not for the standard output.
+    let mut said = Vec::new();
+    settled.effects.retain(|effect| match effect {
+        Effect::Reply(text) => {
+            said.push(text.clone());
+            false
+        }
+        _ => true,
+    });
+    let said = said.join(". ") + ".";
+    // The queue has the change already, so only the log or a notification may be missing.
+    engine
+        .follow(settled)
+        .map_err(|halt| format!("{said} But: {}", halt_in_words(halt)))?;
+    Ok(said)
+}
+
+fn halt_in_words(halt: Halt) -> String {
+    match halt {
+        Halt::Refused(refusal) => format!("{}. Nothing was changed.", refusal.text),
+        Halt::NoQueue(fault) => format!("The queue cannot be used: {}", fault.why),
+        Halt::Overtaken(why) | Halt::Crash(why) => why,
+        Halt::Stopped => "pefleet has to end.".into(),
     }
 }
 

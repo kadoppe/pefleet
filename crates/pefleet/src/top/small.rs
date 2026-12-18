@@ -11,7 +11,7 @@ use super::heads;
 use super::object::{
     Steps, at_dialog, at_work, call, goals, is_damaged, list, number, text, under_way, words,
 };
-use super::panels::{Need, needs, quiet, stillness, word};
+use super::panels::{Need, elsewhere, needs, quiet, stillness, word};
 use super::rows::{Piece, Place, Row, cut, keys, piece, put};
 use crate::screen::{Color, Grid, Style, columns};
 
@@ -330,11 +330,20 @@ impl View<'_> {
 
     fn needs(&self, width: usize, most: usize) -> Vec<Row> {
         let needs = &self.parts.needs;
+        let title = match needs.is_empty() {
+            true => piece(1, "NOTHING NEEDS YOU", Style::bold(GREEN)),
+            false => piece(1, format!("NEEDS YOU {}", needs.len()), Style::bold(PINK)),
+        };
+        // Gates where somebody else has the next move
+        let others = elsewhere(self.parts.object);
+        let others =
+            (others > 0).then(|| piece(title.end() + 2, format!("+{others} elsewhere"), DIM));
         if needs.is_empty() {
-            return vec![vec![piece(1, "NOTHING NEEDS YOU", Style::bold(GREEN))]];
+            return vec![[title].into_iter().chain(others).collect()];
         }
         let hidden = (most == 0).then_some(Part::Needs);
         let mut rows = vec![self.heading(("NEEDS YOU", PINK), needs.len(), hidden)];
+        rows[0].extend(others);
         for need in needs.iter().take(most) {
             let Some(goal) = need.goal else {
                 rows.push(vec![piece(2, need.in_words(), need.color)]);

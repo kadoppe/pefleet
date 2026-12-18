@@ -533,3 +533,39 @@ fn a_next_step_whose_setup_fails_parks_the_goal() {
         "setup failed (exit code 1",
     );
 }
+
+/// A goal that names a pull request works on its branch, which is somebody's work: it starts at its tip, and it stays.
+#[test]
+fn a_goal_on_a_pull_request_starts_at_its_tip_and_keeps_its_branch() {
+    story(|s| {
+        let repo = s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.git(&["switch", "-q", "-c", "feature/x"]);
+        let tip = commit(&repo, "theirs.txt");
+        s.git(&["switch", "-q", "main"]);
+        s.git(&["branch", "gone"]);
+        let pr = "--pr https://github.invalid/pull/12";
+        s.run(&format!("add a A --cwd repo --branch feature/x {pr}"));
+        s.run(&format!("add b B --cwd repo --branch gone {pr}3"));
+        s.git(&["branch", "-q", "-D", "gone"]);
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        assert_eq!(s.goal("a")["base_commit"], *tip, "{}", s.log());
+        assert!(s.goal("a")["base_ref"].is_null());
+        assert_eq!(s.goal("a")["target"], "main");
+        let why = s.reason("b");
+        assert!(
+            why.contains("the branch gone of this goal does not exist here"),
+            "{why}"
+        );
+        assert!(!s.git(&["branch", "--list", "gone"]).contains("gone"));
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        s.git(&["merge", "-q", "--no-edit", "feature/x"]);
+        s.run("tick");
+        let kept = "the branch feature/x is kept: pefleet did not create it";
+        assert!(s.log().contains(kept), "{}", s.log());
+        assert!(!s.git(&["branch", "--list", "feature/x"]).is_empty());
+    });
+}

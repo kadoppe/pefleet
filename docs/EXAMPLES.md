@@ -1,20 +1,20 @@
 # Examples
 
-Five ways of working that come up often, each with the commands, what you see, and what you have to decide:
+Seven ways of working that come up often, each with the commands, what you see, and what you have to decide:
 
 - [Small fixes overnight](#small-fixes-overnight)
 - [A feature whose design you approve](#a-feature-whose-design-you-approve)
 - [A change that other goals wait for](#a-change-that-other-goals-wait-for)
 - [Your tests as a check](#your-tests-as-a-check)
+- [Goals from your issues](#goals-from-your-issues)
+- [A team in which everybody has a queue](#a-team-in-which-everybody-has-a-queue)
 - [Reviewing a pull request of somebody else](#reviewing-a-pull-request-of-somebody-else)
-
-If several people work on the repository, each with a queue of their own, read [Sharing pefleet with a team](TEAM.md).
 
 **Before you copy one,** [set up your repository](INSTALL.md#in-a-repository-of-your-own), and run `pefleet doctor`. Nobody answers when a worker asks for a permission at night, so [allow what it needs](../README.md#before-you-run-it) beforehand. Run the commands at the top of your main checkout, because some of them write files in `.pefleet` there. If the daemon runs already, leave out `pefleet start`.
 
-**What pefleet prints here is real, but the agents were not.** It comes from a small program that keeps bookmarks, with the [stand-ins of the tests](TERMINALS.md#what-has-been-tested) in place of the terminal, the workers and GitHub. A script wrote the code, the design, the review and the question of the worker. Minutes and hours are seconds here. Only the paths are shortened.
+**What pefleet prints here is real, but the agents were not.** It comes from a small program that keeps bookmarks, with the [stand-ins of the tests](TERMINALS.md#what-has-been-tested) in place of the terminal, the workers and GitHub. A script wrote the code, the design, the review and the question of the worker. Minutes and hours are seconds here. Only the paths are shortened, and the commands that pefleet suggests are shown without the [sandbox](REFERENCE.md#trying-things-in-a-sandbox) in which they ran.
 
-The first four end on your local branch, here `main`, and the last one changes no branch. Nothing is pushed. If you work with pull requests, the pipelines that end in `-pr` [do that instead](PIPELINES.md#shipped-pipelines-and-checks).
+All but the last one end on your local branch, here `main`, and the last one changes no branch. pefleet pushes nothing. If you work with pull requests, the pipelines that end in `-pr` [do that instead](PIPELINES.md#shipped-pipelines-and-checks).
 
 ## Small fixes overnight
 
@@ -284,6 +284,204 @@ The worker got the output of the tests, and its next try passed. If the tests fa
 
   That is right for this goal. In another one, it could hide a mistake. The same goes for the files that your command uses, such as the `Makefile`.
 - **Are your tests fast enough for this?** The check runs them after the worker has, and again before the work lands. [Everything else in the queue waits](EXTENSIONS.md#while-a-check-runs) meanwhile. If they take long, let the check run only the most important ones.
+
+## Goals from your issues
+
+**The situation:** your team writes down work as issues on GitHub, and you mark those that are ready with a label. You want goals from them, and no goal from a text that somebody else changed after you had looked.
+
+**Once,** say where the issues are, and whose issues count: yours and those of your colleagues. [Goals from issues](ISSUES.md#switching-it-on) says how to find the IDs, and what else you can set. A project cannot set these, so [in a team](#a-team-in-which-everybody-has-a-queue) everybody does it in their own `pefleet.conf`:
+
+```bash
+cat >> .pefleet/pefleet.conf <<'END'
+PEFLEET_TRACKER=tracker/github
+PEFLEET_TRACKER_PEOPLE="github:1001 github:1002"
+PEFLEET_GITHUB_ISSUES=team/bookmarks
+END
+pefleet issues
+```
+
+**What you see:** the issues with the label `accepted`. You are ada, and bob is the colleague. The first issue is from bob, and the other two are from eve, whom you do not know. You have set the label on all three. eve has changed the last one since then, so it does not count:
+
+```text
+https://github.com/team/bookmarks/issues/12  accepted by ada  Import addresses from a file
+https://github.com/team/bookmarks/issues/14  accepted by ada  Sort the list by the time of adding
+https://github.com/team/bookmarks/issues/15  not accepted     eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
+```
+
+pefleet copies nothing from the issue into a goal. You, or an agent that you talk to, write the prompt from it. The issue 14 is only one sentence, so its prompt also says what the worker would otherwise have to guess: when the work is done. `--from` notes where a goal comes from:
+
+```bash
+mkdir -p .pefleet/briefs
+cat > .pefleet/briefs/import.md <<'END'
+Add a command `bookmarks import FILE`. It adds each line of FILE that is not in the list yet, in the order of the file.
+Done when: a test imports a file with one new and one known address, and the list has each address once.
+Not part of it: the files that browsers export, such as HTML.
+END
+cat > .pefleet/briefs/sort.md <<'END'
+The command list shows the newest addresses first.
+Done when: a test adds two addresses, and list prints the second one first.
+Not part of it: an option for the old order.
+END
+pefleet add import --prompt-file .pefleet/briefs/import.md --pipeline quick-trunk --from https://github.com/team/bookmarks/issues/12
+pefleet add sort --prompt-file .pefleet/briefs/sort.md --pipeline quick-trunk --from https://github.com/team/bookmarks/issues/14
+```
+
+For the second goal, pefleet says what the issue lacks. It does not read your prompt for that:
+
+```text
+Added import, from https://github.com/team/bookmarks/issues/12
+Added sort, from https://github.com/team/bookmarks/issues/14
+The issue lacks something that a worker needs (issue/form):
+  Done when: how somebody can check that the work is done
+  Out of scope: what is near, and not part of it
+  Already decided: what is settled, and why
+If the prompt does not say it either, give the goal a better one before it starts: pefleet change sort --prompt-file FILE
+```
+
+`pefleet list` names the issue of each goal:
+
+```text
+ID      STATUS   STEP      QUIET  WAITING-ON  NOTE
+import  pending  1/4 impl  -      (ready)     from https://github.com/team/bookmarks/issues/12
+sort    pending  1/4 impl  -      (ready)     from https://github.com/team/bookmarks/issues/14
+No daemon is running, so nothing goes on here. Start it with: pefleet start
+```
+
+Then `pefleet start`, and from there on they go [as all others](#small-fixes-overnight).
+
+**What you decide:**
+
+- **Does the prompt say what the issue lacks?** pefleet looks at the issue only when you add the goal, and never compares it with your prompt. What the prompt leaves out, the worker does not know: its request names the issue, but says that the request counts and not the page. `pefleet change`, as the hint says, works only until the goal starts, and with a daemon that runs, that can be at once. So write the whole prompt before `add`.
+- **Is the changed issue still right?** Read what eve has changed. If you agree, remove the label, and set it again, at least 10 minutes after the last change. Until then, `add --from` refuses it:
+
+  ```text
+  pefleet: no goal can be made from https://github.com/team/bookmarks/issues/15: eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
+  ```
+
+- **When is the issue over?** pefleet does not close it, so do that yourself once the work is on `main`. As long as it is open, `pefleet issues` lists it as taken:
+
+  ```text
+  https://github.com/team/bookmarks/issues/12  taken by import (pending)  Import addresses from a file
+  https://github.com/team/bookmarks/issues/14  taken by sort (pending)    Sort the list by the time of adding
+  https://github.com/team/bookmarks/issues/15  not accepted               eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
+  ```
+
+  A second goal from an issue is refused, also after the first one has left the queue. Use `--again` if the first one was given up.
+
+## A team in which everybody has a queue
+
+**The situation:** you and bob work on the same repository, each with pefleet on your own machine. The workers of both of you should follow the same rules and pass the same tests, and both of you take goals from the same issues.
+
+**One of you** puts what everybody needs into `.pefleet-project`: here the rules for all steps, [the check from above](#your-tests-as-a-check) that runs the tests, and the time it needs. Commit it, and push it or merge it as every other change:
+
+```bash
+mkdir -p .pefleet-project/rules .pefleet-project/extensions/suite
+cat > .pefleet-project/rules/all.md <<'END'
+- Keep the program one bash script, and add no dependencies.
+- Every command needs a test in tests/.
+END
+cat > .pefleet-project/settings.conf <<'END'
+PEFLEET_EXTENSION_TIMEOUT_SECS=600
+END
+cat > .pefleet-project/extensions/suite/ran <<'END'
+#!/usr/bin/env bash
+out=$(make test 2>&1) && exit 0
+echo "The tests fail. Repair the cause, and commit:"
+tail -30 <<<"$out"
+exit 10
+END
+chmod +x .pefleet-project/extensions/suite/ran
+git add .pefleet-project
+git commit -m "Share the rules and the tests for pefleet"
+```
+
+**What you see:** from then on, pefleet uses none of it before you have looked at it. Until then, `add`, `start` and the other commands that start work stop, on both of your machines. Only while a daemon runs, they warn and go on, and the daemon goes on with what it had when it started:
+
+```text
+pefleet: this project has settings, rules or programs for pefleet that you have not allowed. Look at them with: pefleet allow
+To work without them: PEFLEET_PROJECT=0 in /home/me/app/.pefleet/pefleet.conf
+```
+
+**Each of you** stops the daemon, so that no goal starts without the files, pulls, looks at the files, and allows them. Without a daemon, `pefleet stop` only says so:
+
+```bash
+pefleet stop
+git pull
+pefleet allow
+```
+
+```text
+=== new: extensions/suite/ran (executable)
++#!/usr/bin/env bash
++out=$(make test 2>&1) && exit 0
++echo "The tests fail. Repair the cause, and commit:"
++tail -30 <<<"$out"
++exit 10
+
+=== new: rules/all.md
++- Keep the program one bash script, and add no dependencies.
++- Every command needs a test in tests/.
+
+=== new: settings.conf
++PEFLEET_EXTENSION_TIMEOUT_SECS=600
+
+.pefleet-project of HEAD at fd58d52, "Share the rules and the tests for pefleet"
+Settings:
+  PEFLEET_EXTENSION_TIMEOUT_SECS  600
+Instructions for the agents:
+  new      rules/all.md, 2 lines
+Runs on this machine, with your permissions:
+  new      extensions/suite/ran (executable), 5 lines, instead of pefleet's
+Allow this version (3ed87bde268499caf79950a5a9d490358fdd29e8)? [y/N] y
+Allowed .pefleet-project of HEAD at fd58d52 (version 3ed87bde268499caf79950a5a9d490358fdd29e8)
+```
+
+Then goals get the rules and the check:
+
+```bash
+pefleet add help "The help does not mention the command list" --pipeline quick-trunk
+pefleet start
+```
+
+When somebody changes the files later, pefleet goes on with the version that you have allowed, and says so, here before the output of `pefleet list`:
+
+```text
+pefleet: .pefleet-project has changed on HEAD. Still using the version of 2026-12-17. See what is new: pefleet allow
+ID    STATUS   STEP      QUIET  WAITING-ON  NOTE
+help  pending  1/4 impl  -      (ready)     -
+No daemon is running, so nothing goes on here. Start it with: pefleet start
+```
+
+Then `pefleet allow` shows only what is new:
+
+```text
+=== changed: rules/all.md
+ - Keep the program one bash script, and add no dependencies.
+ - Every command needs a test in tests/.
++- Write the help of each command in its own function.
+
+.pefleet-project of HEAD at b72ac3d, "Ask for help texts in functions"
+Instructions for the agents:
+  changed  rules/all.md, 3 lines
+Allow this version (06d6f6a4c9e6817d850be49d0c10f7c5478295d6)? [y/N] y
+Allowed .pefleet-project of HEAD at b72ac3d (version 06d6f6a4c9e6817d850be49d0c10f7c5478295d6)
+```
+
+**What you decide:**
+
+- **Do you allow it?** The check is a program that runs on your machine with your permissions, and the rules are instructions to your workers. So read it as you read code that you run, also when a colleague whom you trust has written it. Nothing of it counts before you agree, also not after a pull.
+- **Who takes which issue?** The note that an issue is taken is in your queue only. After you have made the goal `import` from issue 12, bob's `pefleet issues` still offers it to him:
+
+  ```text
+  https://github.com/team/bookmarks/issues/12  accepted by ada  Import addresses from a file
+  https://github.com/team/bookmarks/issues/14  accepted by ada  Sort the list by the time of adding
+  https://github.com/team/bookmarks/issues/15  not accepted     eve (github:1003) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again
+  ```
+
+  So agree on it, for example by assigning an issue to yourself on GitHub before you make a goal from it. pefleet does not look at that.
+- **What is only yours?** Settings for your machine, such as the tracker, the terminal or `PEFLEET_PARK_HOLDS`, stay in your `pefleet.conf`. A file of your own with the name of one in the project [takes its place](TEAM.md#what-wins) on your machine, and `pefleet check` lists those. What has to hold for everybody belongs into CI as well.
+
+[Sharing pefleet with a team](TEAM.md) has the rest: what a project can set, and what `allow` does not cover.
 
 ## Reviewing a pull request of somebody else
 

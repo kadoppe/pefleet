@@ -1,7 +1,7 @@
 //! The command `orchestrate`: the session in which a person talks to an agent about the queue. It has a name by
 //! which it can be found, and there is one for each queue.
 
-use crate::drivers::{Conversation, Harness};
+use crate::drivers::Conversation;
 use crate::engine::{Engine, complain};
 use crate::options::{Done, need_queue, told};
 use crate::settings::Settings;
@@ -10,7 +10,7 @@ use crate::settings::Settings;
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let settings = &engine.settings;
-    let (harness, name) = (settings.harness(), settings.session_name());
+    let (harness, name) = (settings.for_person(), settings.session_name());
     let resume = match harness.running() {
         Ok(running) => {
             if let Some(session) = running.iter().find(|session| session.name == name) {

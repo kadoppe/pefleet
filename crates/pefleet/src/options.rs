@@ -14,9 +14,10 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::delivery::SHORTEN;
 use crate::drivers::program::quoted;
 use crate::drivers::terminals;
-use crate::engine::{Engine, Failure, Fault};
+use crate::engine::{Engine, Failure, Fault, complain, now};
+use crate::pipelines::{self, Pipeline};
 use crate::settings::Settings;
-use crate::{files, stop, store};
+use crate::{files, policy, stop, store};
 
 pub type Done = Result<(), Failure>;
 
@@ -52,6 +53,55 @@ pub fn explained(settings: &Settings, failure: Failure, after: &[String]) -> Fai
         }
     }
     Failure::Lines(lines)
+}
+
+/// Why a new goal fits the policy
+pub struct Fit {
+    pub reason: String,
+    /// Was a policy in force?
+    pub policy: bool,
+}
+
+/// The reason why a new goal fits the policy, trimmed. Without a policy, a goal needs none, but keeps one that it gets.
+/// `command` is what the person would type again, with `--fits` at its end, and `not_done` says that nothing was done.
+pub fn need_fit(
+    settings: &Settings,
+    given: Option<&str>,
+    command: &str,
+    not_done: &str,
+) -> Result<Option<Fit>, Failure> {
+    let given = given.map(str::trim);
+    if given == Some("") {
+        return told("--fits is empty");
+    }
+    let policy = policy::read(settings)?;
+    match (given, policy) {
+        (Some(reason), policy) => Ok(Some(Fit {
+            reason: reason.to_string(),
+            policy: policy.is_some(),
+        })),
+        (None, None) => Ok(None),
+        (None, Some(policy)) => {
+            let text = policy.text.trim_end_matches(['\n', '\r']);
+            let text = if text.trim().is_empty() {
+                "(the file is empty)"
+            } else {
+                text
+            };
+            let again = settings.command(&format!("{command} --fits \"REASON\""));
+            Err(Failure::Lines(format!(
+                "The policy for new goals, from {}:\n\n{text}\n\n{not_done} Say why this goal fits it: {again}",
+                policy.path.display()
+            )))
+        }
+    }
+}
+
+/// Keep the reason of a goal that is in the queue now. If that fails, the goal still has it, so this only says so.
+pub fn keep_fit(settings: &Settings, id: &str, fit: &Fit, command: &str) {
+    if let Err(why) = policy::keep(settings, id, &fit.reason, fit.policy, command, now()) {
+        complain(&why);
+    }
 }
 
 pub fn need_queue(engine: &Engine) -> Done {
@@ -358,15 +408,30 @@ pub fn read_steps(
     what: &str,
     shown: &str,
 ) -> Result<Value, Failure> {
+    let steps = read_document(file, what, shown)?;
+    if pefleet_kernel::pipelines::has_base(&steps) {
+        return told(format!(
+            "{shown}: the {what} have to be a list of steps. Only a pipeline of your own can name a base"
+        ));
+    }
+    refuse_unknown(settings, file, shown, &steps)?;
+    Ok(steps)
+}
+
+fn read_document(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
     let Some(mut documents) = files::documents(file) else {
         return told(format!("cannot read the {what}: {shown}"));
     };
-    let (Some(steps), true) = (documents.pop(), documents.is_empty()) else {
-        return told(CANNOT_PARSE);
-    };
-    let unknown = unknown_keys(&steps);
+    match (documents.pop(), documents.is_empty()) {
+        (Some(steps), true) => Ok(steps),
+        _ => told(CANNOT_PARSE),
+    }
+}
+
+fn refuse_unknown(settings: &Settings, file: &Path, shown: &str, steps: &Value) -> Done {
+    let unknown = unknown_keys(steps);
     if unknown.is_empty() {
-        return Ok(steps);
+        return Ok(());
     }
     let mut lines: String = unknown
         .iter()
@@ -384,17 +449,29 @@ pub fn pipeline_file(settings: &Settings, name: &str) -> Option<PathBuf> {
     files::find(settings, "pipelines", &format!("{name}.json"))
 }
 
-pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
+/// The pipeline that goes by this name here, with its file, put together with its base if it has one
+pub fn open_pipeline(settings: &Settings, name: &str) -> Result<(PathBuf, Pipeline), Failure> {
     if !files::is_pipeline_name(name) {
         return told(format!("malformed pipeline name: {name}"));
     }
-    match pipeline_file(settings, name) {
-        Some(file) => read_steps(settings, &file, "pipeline", &file.to_string_lossy()),
-        None => {
-            let there = files::pipelines(settings).join(", ");
-            told(format!("no such pipeline: {name} (there are: {there})"))
-        }
+    let Some(file) = pipeline_file(settings, name) else {
+        let there = files::pipelines(settings).join(", ");
+        return told(format!("no such pipeline: {name} (there are: {there})"));
+    };
+    let shown = file.to_string_lossy().into_owned();
+    let content = read_document(&file, "pipeline", &shown)?;
+    let pipeline = pipelines::put_together(settings, &file, content).map_err(|lines| {
+        let repair = pipelines::repair(&file);
+        Failure::Lines(format!("{}\nRepair: {repair}", lines.join("\n")))
+    })?;
+    if pipeline.base.is_none() {
+        refuse_unknown(settings, &file, &shown, &pipeline.steps)?;
     }
+    Ok((file, pipeline))
+}
+
+pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
+    open_pipeline(settings, name).map(|(_, pipeline)| pipeline.steps)
 }
 
 pub fn separated(names: &str) -> Vec<&str> {

@@ -793,7 +793,7 @@ rex_test_backend_is_fixed_at_launch() {
 
 tmux_test_takes_only_claude_code() {
   local out; export PEFLEET_BACKEND=herdr PEFLEET_AGENT_KIND=codex
-  out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex"
+  out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code, which tells pefleet what it does, and not codex"
   eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")" "nothing is written"
   ok quiet p add a "A" --backend herdr
   export PEFLEET_AGENT_KIND=claude

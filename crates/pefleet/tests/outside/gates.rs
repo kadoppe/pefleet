@@ -632,3 +632,65 @@ fn a_worker_that_does_not_say_whether_it_asks_something_hears_of_it_once() {
         assert_eq!(s.step("a"), "3/3 impl", "{}", s.log());
     });
 }
+
+#[test]
+fn a_person_pauses_a_goal_at_its_gate_and_every_view_says_so() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "D"},
+            {"name": "look", "type": "gate"},
+            {"name": "impl", "prompt": "I"},
+        ]));
+        s.set("PEFLEET_TICK_SECS", "60"); // Nobody misses a daemon here.
+        s.run("add a A --steps-file steps.json");
+        s.run("add b B");
+        let refused = s.refused("pause b");
+        assert!(refused.contains("b is not at a gate"), "{refused}");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+
+        let said = s.run("pause a");
+        assert!(said.contains("a is paused at look"), "{said}");
+        let list = s.run("list");
+        let row = list.lines().find(|line| line.starts_with("a ")).unwrap();
+        assert!(row.contains("paused for "), "{list}");
+        let wait = s.run("wait --json --timeout-min 0");
+        let event = wait
+            .lines()
+            .find(|line| line.contains("\"goal\":\"a\""))
+            .unwrap();
+        let event: Value = serde_json::from_str(event).unwrap();
+        assert_eq!(event["event"], "paused", "{wait}");
+        assert!(
+            event["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("paused at 2/3 look since ")
+        );
+        let inbox = s.run("inbox");
+        assert!(inbox.contains("1 paused"), "{inbox}");
+        let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+        let goal = state["goals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["goal"] == "a")
+            .unwrap();
+        assert!(goal["needs_person"]["paused_since"].is_number(), "{goal}");
+
+        let said = s.run("card --ask --all");
+        assert!(
+            said.contains("left out 1 goal that a person has paused"),
+            "{said}"
+        );
+        assert!(!said.contains("asked for"), "{said}");
+        let said = s.run("pause a --off");
+        assert!(said.contains("a is no longer paused at look"), "{said}");
+        assert!(!s.run("list").contains("paused for "));
+        s.run("pause a");
+        s.run("approve a");
+        assert_eq!(s.step("a"), "3/3 impl");
+        s.run("rm b");
+    });
+}

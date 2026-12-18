@@ -59,9 +59,37 @@ fn found(queue: &Value) -> Result<Vec<String>, String> {
         }
         Ok(())
     })?);
+    // A goal that names the pull request it works on works on that pull request's branch, and on no other.
+    out.extend(all(&|goal, id, out| {
+        if !has(goal, "pull_request") {
+            return Ok(());
+        }
+        let address = get(goal, "pull_request").as_str().unwrap_or_default();
+        if address.is_empty() || address.chars().any(char::is_whitespace) {
+            out.push(format!("{id}: pull_request must be one address on one line"));
+        }
+        if get(goal, "branch").is_null() {
+            out.push(format!(
+                "{id}: pull_request needs branch, the branch of that pull request"
+            ));
+        }
+        for step in get(goal, "steps").as_array().into_iter().flatten() {
+            if get(step, "any_branch") == &Value::Bool(true) {
+                let name = text(get(step, "name"));
+                out.push(format!(
+                    "{id}: a goal with pull_request works on that branch only, so step {name} cannot have any_branch"
+                ));
+            }
+        }
+        Ok(())
+    })?);
     out.extend(all(&|goal, id, out| {
         if has(goal, "agent_args") && !get(goal, "agent_args").is_string() {
             out.push(format!("{id}: agent_args must be a string"));
+        }
+        let kind = get(goal, "agent_kind");
+        if has(goal, "agent_kind") && kind.as_str().is_none_or(|kind| kind.trim().is_empty()) {
+            out.push(format!("{id}: agent_kind must be the name of an agent"));
         }
         Ok(())
     })?);
@@ -365,7 +393,7 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
 }
 
 /// Everything that a step can have. A new key has to be added here, or nobody can use it.
-pub(crate) const KNOWN_KEYS: &[&str] = &[
+pub const KNOWN_KEYS: &[&str] = &[
     "name",
     "type",
     "prompt",
@@ -407,7 +435,11 @@ pub fn unknown_keys(steps: &Value) -> Vec<String> {
         look(get(step, "done_when"), &["artifacts"], " in done_when");
         for key in ["checks", "watch_checks"] {
             for check in items(get(step, key)) {
-                look(check, &["run", "on_fail"], &format!(" in {key}"));
+                look(
+                    check,
+                    &["run", "on_fail", "exclusive"],
+                    &format!(" in {key}"),
+                );
             }
         }
     }
@@ -526,7 +558,11 @@ fn bad_checks(checks: &Value) -> Result<Vec<String>, String> {
             get(check, "run")
         };
         let on_fail = get(check, "on_fail");
-        !is_extension(name) || !(!truthy(on_fail) || on_fail == "park" || on_fail == "warn")
+        let exclusive = get(check, "exclusive");
+        let exclusive_ok = exclusive.is_null() || exclusive.as_str().is_some_and(|s| !s.is_empty());
+        !is_extension(name)
+            || !(!truthy(on_fail) || on_fail == "park" || on_fail == "warn")
+            || !exclusive_ok
     };
     Ok(each(checks)?
         .into_iter()

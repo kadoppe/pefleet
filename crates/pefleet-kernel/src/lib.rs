@@ -25,6 +25,7 @@ pub mod json;
 pub mod limit;
 mod line;
 pub mod past;
+pub mod pipelines;
 pub mod problems;
 pub mod queue;
 pub mod review;
