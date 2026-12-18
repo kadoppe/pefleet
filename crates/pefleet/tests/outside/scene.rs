@@ -207,6 +207,12 @@ impl Scene {
         self.program = under_test();
     }
 
+    /// Where the files that come with the pefleet of this scene are: those of the repository for a build, and those of
+    /// the archive for an unpacked release. A test that expects pefleet's own files takes them from here, not from [`root`].
+    pub fn shipped(&self) -> PathBuf {
+        files::shipped(&self.program)
+    }
+
     /// Run a command that has to succeed, such as `reject a 'go with plan B'`, and give back what it says.
     /// Single quotes hold words together. Paths start at [`Scene::dir`].
     #[track_caller]

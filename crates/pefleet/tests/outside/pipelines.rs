@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::common::{read, root, write};
+use crate::common::{read, write};
 use crate::scene::{Scene, play_on_one_terminal};
 
 /// An own `quick-pr` that adds a check, a step and a watcher to the shipped one
@@ -30,7 +30,7 @@ fn a_goal_gets_the_shipped_steps_with_what_differs() {
         quick_pr(s);
         s.run("add a A --pipeline quick-pr");
         let shipped: Value =
-            serde_json::from_str(&read(&root().join("pipelines/quick-pr.json"))).unwrap();
+            serde_json::from_str(&read(&s.shipped().join("pipelines/quick-pr.json"))).unwrap();
         let mut expected = shipped.as_array().unwrap().clone();
         expected[0]["timeout_min"] = json!(240);
         expected[0]["checks"]
@@ -114,8 +114,8 @@ fn change_names_the_base_too() {
         quick_pr(s);
         s.run("add a A");
         let said = s.run("change a --pipeline quick-pr");
-        let base = root().join("pipelines/quick-pr.json");
-        let base = base.canonicalize().unwrap();
+        // The base that pefleet has read: in the repository for a build, next to the executable for a release
+        let base = s.shipped().join("pipelines/quick-pr.json");
         assert!(
             said.contains(&format!(
                 ", on top of pefleet's quick-pr ({})",
