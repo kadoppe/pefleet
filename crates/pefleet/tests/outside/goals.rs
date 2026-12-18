@@ -791,6 +791,46 @@ fn an_agent_that_stops_at_a_dialog_as_it_starts_is_not_started_again() {
     });
 }
 
+#[test]
+fn an_agent_that_asks_whether_to_trust_the_folder_says_what_to_do() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "start-trust");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let asked = "the agent asks whether to trust the folder and its repository. Claude Code asks that once for each repository";
+        let what = "Answer it in the worker's terminal";
+        let list = s.run("list");
+        assert!(list.contains(asked) && list.contains(what), "{list}");
+        assert!(list.contains("and then use continue"), "{list}");
+        // What inbox and top show
+        let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+        let need = state["goals"][0]["needs_person"]["text"].to_string();
+        assert!(need.contains(asked) && need.contains(what), "{need}");
+        assert_eq!((s.starts("a"), s.prompts("a")), (1, 0), "{}", s.log());
+    });
+}
+
+/// Its agent may not trust that repository yet. Goals that have left the queue are not known.
+#[test]
+fn the_first_goal_in_another_repository_is_told_that_its_agent_may_ask() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let warning = "is the first goal of this queue in";
+        assert!(!s.run("add a A").contains(warning));
+        s.git("clone -q . ../other");
+        let said = s.run("add b B --cwd ../other");
+        assert!(said.contains(&format!("b {warning} ")), "{said}");
+        assert!(
+            said.contains("other. If its agent does not trust that folder yet"),
+            "{said}"
+        );
+        assert_eq!(s.status("b"), "pending", "it is added all the same");
+        let said = s.run("add c C --cwd ../other");
+        assert!(!said.contains(warning), "{said}");
+    });
+}
+
 /// The tokens that the worker of a goal has got
 fn tokens(s: &Scene, id: &str) -> BTreeSet<String> {
     let screen = s.screen(id);

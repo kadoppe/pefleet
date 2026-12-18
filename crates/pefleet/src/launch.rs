@@ -12,7 +12,7 @@ use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout, NotStarted};
 use crate::drivers::{
     self, Build, Harness, NoAnswer, Opening, Permit, Place, Predecessor, Presence, Probe, Reached,
-    StartError, WorkspaceSpec,
+    StartError, Terminal, WorkspaceSpec,
 };
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
@@ -255,7 +255,14 @@ impl Engine {
                 // Without another attempt, the goal is parked, and the next launch would open another place.
                 let unused = place.filter(|_| !may_pass && error.left_nothing());
                 let may_run = error.may_run();
-                let why = error.why();
+                let asked = match error {
+                    // The agent stays at its question, so its place is not closed.
+                    StartError::Final(_) => {
+                        self.question_at_start(&queue, id, &*terminal, &*harness)?
+                    }
+                    _ => None,
+                };
+                let why = asked.unwrap_or_else(|| error.why());
                 let why = match (may_run, may_pass) {
                     // A person who takes the goal back now would get a second agent beside it.
                     (true, true) => format!("{why} (the agent may still be coming)"),
@@ -275,6 +282,29 @@ impl Engine {
             self.log(&format!("INFO {id}: to look at the worker: {command}"));
         }
         Ok((queue, failure))
+    }
+
+    /// What the agent of a goal that did not start asks on its screen, with what a person does about it, if its kind of agent
+    /// is known to ask that. Nothing else would tell them that one answer is all that is missing.
+    fn question_at_start(
+        &self,
+        queue: &Queue,
+        id: &str,
+        terminal: &dyn Terminal,
+        harness: &dyn Harness,
+    ) -> Chain<Option<String>> {
+        let handle = Handle::of(goal_in(queue, id)?);
+        let screen = terminal.read(&handle.worker()).unwrap_or_default();
+        let Some(asked) = harness.question_at_start(&screen) else {
+            return Ok(None);
+        };
+        let there = match terminal.how_to_look(&handle.place) {
+            Some(command) => format!("the worker's terminal ({command})"),
+            None => "the worker's terminal".into(),
+        };
+        Ok(Some(format!(
+            "{asked}. Answer it in {there}, and then use continue"
+        )))
     }
 
     /// Close the place in which the agent of a goal did not start, before the goal is parked. Nothing runs there, and
