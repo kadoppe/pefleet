@@ -330,9 +330,13 @@ impl Engine {
     /// Write the answer of a check whose program has ended beside the rounds, and follow what comes of it.
     pub fn land_check(&self, landed: Landed) -> Chain<()> {
         let Landed { id, begun, ended } = landed;
-        if self.settings.stopped() {
-            // The program has been cut off. If this cannot be written, the next round finds the lock free.
-            return self.check_over(&id, &begun.run, Over::Stopped);
+        // It may have run for long, and what follows can use other files, such as the prompt of the next step. This
+        // also tells whether pefleet has to end, for example because the check has made the home part of a repository.
+        match self.need_own_home() {
+            Ok(()) => {}
+            // The program may have been cut off. If this cannot be written, the next round finds the lock free.
+            Err(Halt::Stopped) => return self.check_over(&id, &begun.run, Over::Stopped),
+            Err(halt) => return Err(halt),
         }
         let answer = match ended {
             Ok(answer) => answer,
@@ -346,8 +350,6 @@ impl Engine {
                 return lost.and(Err(Halt::Crash(why)));
             }
         };
-        // It may have run for long, and what follows can use other files, such as the prompt of the next step.
-        self.need_own_home()?;
         self.answer_check(&id, begun, answer)
     }
 
