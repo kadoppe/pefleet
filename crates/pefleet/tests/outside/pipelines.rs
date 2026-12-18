@@ -116,6 +116,7 @@ fn change_names_the_base_too() {
         let said = s.run("change a --pipeline quick-pr");
         // The base that pefleet has read: in the repository for a build, next to the executable for a release
         let base = s.shipped().join("pipelines/quick-pr.json");
+        assert!(base.is_file(), "{}", base.display());
         assert!(
             said.contains(&format!(
                 ", on top of pefleet's quick-pr ({})",

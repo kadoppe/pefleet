@@ -209,6 +209,7 @@ impl Scene {
 
     /// Where the files that come with the pefleet of this scene are: those of the repository for a build, and those of
     /// the archive for an unpacked release. A test that expects pefleet's own files takes them from here, not from [`root`].
+    /// While a daemon runs, commands use the copy that it has kept in the home instead.
     pub fn shipped(&self) -> PathBuf {
         files::shipped(&self.program)
     }
