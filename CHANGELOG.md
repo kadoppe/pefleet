@@ -4,6 +4,71 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-18
+
+### What you have to do
+
+- Checks of different goals can now run at the same time. Give a check that must not run beside another one, such as a test suite that uses a fixed port, an exclusive name: `{ "run": "tests", "exclusive": "suite" }`. An older pefleet warns about the key and ignores it.
+- The package for Debian and Ubuntu and the formula for Homebrew no longer bring jq, because no extension that comes with pefleet needs it any more. If you have jq only because pefleet brought it, `sudo apt autoremove` or `brew autoremove` can remove it. If extensions of your own use jq, install it yourself: `sudo apt install jq` or `brew install jq`. `pefleet doctor` says if an extension needs it and it is missing.
+- If `$PEFLEET_HOME/policy.md` exists, `add` and `adopt` now refuse a goal without `--fits REASON`. Move the file away
+  if it is not meant as a policy for new goals, and give `--fits` in scripts that add goals there.
+- A worker of Codex CLI gets no permission from pefleet, and its sandbox lets no commit, card or note through in a worktree. Give it `--approve-for-me` in `--agent-args`, or rules of your own. "What pefleet allows a worker" in docs/OPERATING.md has the details.
+
+### Added
+
+- The key `exclusive` of a check in `checks` and `watch_checks`. Of the checks with the same exclusive name, only one runs at a time, whichever goal it belongs to.
+- A goal can repair or continue a pull request that exists already: `pefleet add ID --branch BRANCH --pr URL` with the branch and the address of that pull request. The worker pushes to that branch and opens no other pull request. `github/pr` asks GitHub about exactly that address and parks the goal if it does not exist, is closed, comes from another branch or a fork that is no remote here, or goes into another branch than the target. The watchers, the follower and `github/merge` follow only that pull request, whatever a worker writes into `prs.json`. The work of such a goal starts at the tip of the branch, and cleaning up never deletes the branch. Checks and watchers get the address in `PEFLEET_GOAL_PULL_REQUEST`, and a follower in the key `pull_request` of each goal. See "Working on a pull request that exists" in docs/WORKTREES.md.
+- `pefleet pause ID` lets a goal rest at its gate, for example while its reviewer is away: no watcher runs for it, no errand is sent, and its follower is not asked, until `pefleet pause ID --off`. Approving, rejecting and removing it work as before. At a gate with `hold`, the pause gives up the resources of the goal for other goals. `list`, `inbox`, `state`, `gates` and `wait` say that it is paused, and `card --ask --all` leaves it out. A daemon that was started before the update does not know pauses: stop it and start it again before you use one.
+- `p` in `inbox` pauses the chosen gate, or ends its pause. Paused gates are counted in the top line and shown with `h`.
+- `docs/EXAMPLES.md` shows two more ways of working: [goals from your issues on GitHub](https://github.com/kadoppe/pefleet/blob/main/docs/EXAMPLES.md#goals-from-your-issues), and [a team in which everybody has a queue](https://github.com/kadoppe/pefleet/blob/main/docs/EXAMPLES.md#a-team-in-which-everybody-has-a-queue) and shares rules and checks in `.pefleet-project`.
+- A parked goal whose work is finished can be reviewed in your review tool, with `r` in `pefleet inbox` and with `pefleet review ID`, as at a gate. Comments send it back to the work step before, at once. After a review without comments, `y` in `inbox` accepts it as `pefleet accept` does. A parked goal that has committed nothing offers no review.
+- A pipeline of your own in `$PEFLEET_HOME/pipelines/` can name a shipped pipeline as its `base` and say only what
+  differs: checks and watchers added to a step, settings of a step changed, and steps inserted after others. The rest
+  comes from the pefleet that is installed, so a new release reaches the goals that are added after it. `preview
+  --pipeline` and `doctor` show where each step comes from, and a difference that no longer fits its base is refused
+  with what is missing. Older versions of pefleet refuse such a file. See "On top of a shipped pipeline" in
+  docs/PIPELINES.md.
+- A policy for new goals: with `$PEFLEET_HOME/policy.md`, `add` and `adopt` print it and refuse a goal without a reason
+  why it fits, given with `--fits REASON`. The goal keeps the reason in the key `fits`, which `state` and `gates` show,
+  and `fits.jsonl` keeps a line for each reason. `check` says when a policy is in force.
+- A goal can have its own agent: `add --agent-kind codex` (and `adopt --agent-kind`) starts Codex CLI for it in Herdr or Rex. pefleet reads the records of Codex for stalls, slow commands, usage limits, tokens and `review/ran`, and `doctor` looks at its version and login. `add` refuses Codex in tmux and Orca, with the reason. The table "Agents" in docs/TERMINALS.md says what works with each agent.
+- The setting `PEFLEET_CODEX_HOME` says where Codex keeps its records. It defaults to `CODEX_HOME` or `~/.codex`.
+
+### Changed
+
+- A check runs beside the rounds of the daemon: while it runs, the daemon goes on with the other goals, so a slow check, such as a test suite, no longer holds up their gates, launches and errands. `pefleet tick` and `accept` still wait for the checks that they run.
+- A worker that asks for a human decision while its check runs has its goal parked at once, and no longer after the check.
+- The review tool `review/crit` is a program in Rust now and no longer a bash script. Its name, input, output and exit codes stay the same, and it needs no jq any more.
+- The follower `follow/github` is a program in Rust now and no longer a bash script. Its name, input, output and exit codes stay the same, and it needs no jq any more.
+- If GitHub describes one pull request in a form that `follow/github` does not expect, only the goals of that pull request are left out. Until now, the follower could fail as a whole, or drop the other pull requests that it had asked about together with that one.
+- `github/mergeable` and `github/merge` are programs in Rust now and no longer bash scripts. Their names, settings, output and exit codes stay the same, and they need no jq any more. `github/mergeable` asks the follower as a part of itself, and no longer starts `follow/github`.
+- The tracker `tracker/github` and the check `issue/form` are programs in Rust now and no longer bash scripts. Names, settings, output and exit codes are the same, and issues on GitHub need no jq any more. A copy of an old script in your `extensions/` goes on working.
+- The script of `issue/form` is an [example](https://github.com/kadoppe/pefleet/blob/main/examples/extensions/issue/form) now. For other headings, copy it from there and change the list at its top, as before.
+- The watcher `github/ask-again` and the helpers `github/open-comments` and `github/covers` are programs in Rust now and no longer bash scripts. Names, settings, output, exit codes and the file `ask-again.json` stay the same, so a question that waits in `pefleet inbox` goes on after the update, and nobody who was asked is asked again. They need no jq any more.
+- The watcher `github/comments`, the check `github/answers` and the helper `github/proposal` are programs in Rust now and no longer bash scripts. Names, settings, output, exit codes, the keys of errands and the files in `proposals/` stay the same, so a card that waits in `pefleet inbox` and an errand that a worker has goes on after the update, and nothing is posted twice on GitHub. They need no jq any more.
+- `pefleet add --from` refuses another goal from an issue if an earlier goal from it only planned the work: it reached
+  its last step, a gate, without a commit of its own. One goal with a gate after the design does both. `--again
+  --after-plan` adds it all the same.
+- pefleet stays a beta: the first number of the version stays at 0, and no 1.0 is planned. [What stays stable](https://github.com/kadoppe/pefleet/blob/main/docs/STABILITY.md#what-you-can-rely-on) holds as before, in every version before 2.0.
+- `PEFLEET_AGENT_ARGS` goes only to goals with the agent of `PEFLEET_AGENT_KIND`. Until now every goal had that agent, so nothing changes for a queue without `--agent-kind`.
+- A goal that waits behind a usage limit waits only for goals with the same agent. The kind of agent is written to a goal when its worker starts, as the terminal is.
+- The request of the step `impl` asks for a review by a fresh subagent, without naming the tool of Claude Code.
+- With a follower, the first call of `pefleet wait`, and the call after a long gap, leave out the gates where others or their worker have the next move, as `inbox` does, and say on the standard error how many. Its event `timeout` names them apart after those that wait for a person.
+- With a follower, NEEDS YOU in `pefleet top` leaves out these gates too, and counts them in a dim line, or with `+N elsewhere` in the small view. `pefleet state` has the new key `waits_elsewhere` of each goal.
+- With a follower, `pefleet list` says `others` or `its worker` under WAITING-ON only where `inbox` hides the gate too. Where a watcher asks for you, or the worker has got no errand for long, it says `you`.
+- With a follower, `pefleet insights` counts the time at gates where others or the worker had the next move on a line OTHERS, and in a column OTHERS of THEME, and no longer under PERSON. The line about cards without an answer says how many of them were at such gates. `insights --json` has `others_secs`, `worker_secs` and `elsewhere` in `person`, `others_secs` in each theme and `unanswered_elsewhere` in `cards`. `gate_secs` is still all of the time at gates.
+- `history.jsonl` records what the follower says at gates, with a key `next` on lines at a gate, a new line `turn` when only that changes, and a key `follows` on the line `run`, after which a daemon with a follower writes what it says at each gate. An older pefleet passes over all of it.
+
+### Fixed
+
+- pefleet reads a record of a Claude Code transcript whose text was cut after the first half of an emoji, and no longer misses, for example, that the worker has reached its usage limit. Such a half stands for an unknown character.
+- `review/crit` ends the server that crit has started for a review whichever way the review ends: also when crit is killed or cannot list the comments, when crit itself does not end after it is told to, and when the server does not end after it is told to. Before, a server could stay behind, and the next review could find its port taken. A server that ran before the review is still left alone.
+- `follow/github` leaves a goal out if a field is missing in the answer of GitHub about one of its pull requests. Until now, it could take a missing field for one without a value, for example checks for none.
+- `github/mergeable` says no, or asks again later, if a field is missing in the answer of GitHub, or does not have the form that GitHub promises. Until now, a missing state of the checks could count as no checks, and with `PEFLEET_GITHUB_MERGE_UNCHECKED=1` such a pull request could be merged. A missing review decision could count as no review being required.
+- `tracker/github` asks again later if an answer of GitHub lacks a field or makes no sense. Until now, it could take a missing time of the last edit for none, or stop at a broken page of accepted issues and leave out the rest.
+- When the agent of a new worker ends at once or cannot be started, and the goal is parked, pefleet closes the place that it has opened for that worker. `continue` no longer leaves an empty second place in the terminal, such as a Herdr workspace with the same label. A place in which the agent stopped at a dialog, or may still be coming, stays open.
+- On Linux, the review with crit no longer waits in vain for its server to end when nothing has reaped that server yet, and no longer says then that the server does not end.
+
 ## 0.16.0 - 2026-12-17
 
 ### What you have to do
