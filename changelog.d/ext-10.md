@@ -8,4 +8,4 @@
 
 ### Fixed
 
-- `review/crit` ends the server that crit has started for a review whichever way the review ends: also when crit is killed or cannot list the comments, when crit itself does not end after it is told to, and after SIGINT or SIGHUP. Before, a server could stay behind, and the next review could find its port taken. A server that ran before the review is still left alone.
+- `review/crit` ends the server that crit has started for a review whichever way the review ends: also when crit is killed or cannot list the comments, when crit itself does not end after it is told to, and when the server does not end after it is told to. Before, a server could stay behind, and the next review could find its port taken. A server that ran before the review is still left alone.

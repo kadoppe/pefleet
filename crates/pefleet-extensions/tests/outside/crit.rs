@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -303,7 +304,12 @@ fn review_in_crit_ends_a_server_that_crit_leaves_behind() {
 #[test]
 fn review_in_crit_leaves_a_server_alone_that_ran_before() {
     let goal = goal();
-    let mut before = Command::new("sleep").arg("60").spawn().unwrap();
+    // In a group of its own, as a server of crit is. A process that has ended is still there until the test has reaped it.
+    let mut before = Command::new("sleep")
+        .arg("60")
+        .process_group(0)
+        .spawn()
+        .unwrap();
     let pid = before.id().to_string();
     fs::write(goal.stub("crit-server"), &pid).unwrap();
     let tip = goal.tip("pefleet/a");
@@ -327,8 +333,8 @@ fn review_in_crit_leaves_a_server_alone_that_ran_before() {
     signal(&review.id().to_string(), "TERM");
     no_result(Said::of_child(review), "ended before you finished");
     thread::sleep(Duration::from_millis(300));
-    let still = runs(&pid);
-    before.kill().unwrap();
+    let still = before.try_wait().unwrap().is_none();
+    let _ = before.kill();
     before.wait().unwrap();
     assert!(still, "the server that ran before was ended");
 }
@@ -572,27 +578,22 @@ mode change 100644 => 100755 one.txt
     assert!(said.err.contains(told), "{}", said.err);
 }
 
-/// The server that a story has started does not end. The review goes on with it.
+/// The server that a story has started does not end when it is told to. It is killed, and the review has a server of its own.
 #[test]
 fn review_in_crit_after_a_story_whose_server_does_not_end() {
     let goal = goal();
     story(&goal, goal.base(), &goal.tip("pefleet/a"), &prologue());
     crit_is(
         &goal,
-        "[ \"$1\" != story ] || trap '' TERM\nexec \"$CRIT\" \"$@\"",
+        "if [ \"$1\" = story ]; then
+  trap '' TERM; \"$CRIT\" \"$@\"; said=$?; cp \"$STUB/crit-server\" \"$STUB/story-server\"; exit $said
+fi
+exec \"$CRIT\" \"$@\"",
     );
     let said = nothing(review(&goal, "echo finish"));
-    let pid = server(&goal);
-    let still = runs(&pid);
-    signal(&pid, "KILL");
-    let told = format!(
-        "The server {pid} of crit does not end. If the review does not open, start it again."
-    );
-    assert!(said.err.contains(&told), "{}", said.err);
-    assert!(
-        said.err.contains("Connected to crit daemon at"),
-        "{}",
-        said.err
-    );
-    assert!(still);
+    let story = fs::read_to_string(goal.stub("story-server")).unwrap();
+    assert!(!runs(story.trim()), "the server of the story still runs");
+    assert!(!said.err.contains("does not end"), "{}", said.err);
+    assert!(!said.err.contains("Connected to"), "{}", said.err);
+    has_ended(&goal);
 }

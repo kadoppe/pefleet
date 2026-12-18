@@ -17,7 +17,7 @@ You also need:
 - git 2.33 or later, and bash 3.2 or later. The bash that comes with macOS is enough. Workers on Herdr also need `ps` and `stty`, which only very small Linux systems lack.
 - The [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](PIPELINES.md#shipped-pipelines-and-checks) that end in a pull request. You do not need it if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
 - git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash and tmux are new enough there, and all three are in Ubuntu 24.04 and Debian 13.
-- jq only for [extensions of your own](EXTENSIONS.md) that use it, and for the skill `give-feedback`. No extension that comes with pefleet needs it.
+- jq 1.6 or later only for [extensions of your own](EXTENSIONS.md) that use it, and for the skill `give-feedback`. No extension that comes with pefleet needs it.
 - macOS or Linux. On Ubuntu 24.04 (arm64), pefleet 0.7.0 has run in tmux 3.4 [with a stand-in for the agent](TERMINALS.md#what-has-been-tested). Nobody has used it on Linux with a real agent, or with Herdr or Rex.
 
 Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Orca 1.4.309, Claude Code 2.1.346.

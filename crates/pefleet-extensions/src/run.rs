@@ -233,20 +233,29 @@ pub fn listen() -> &'static AtomicBool {
     &TOLD_TO_END
 }
 
-/// Tell the process with this ID to end, which is no child of this one, and wait until it has ended, at most for this time.
-/// Has it ended? 0 and what is no ID are never told, since `kill` would take them for a whole group.
-pub fn end(pid: u32, patience: Duration) -> bool {
+/// End a server with this ID, which is no child of this one and leads a process group of its own: tell it to end, and kill
+/// it if it has not ended after this time. Has it ended?
+///
+/// The server may have ended by itself a moment ago, and its ID may belong to another process by now. One that leads no
+/// group of its own is therefore taken for gone, and so are 0 and what is no ID, which `kill` would take for a whole group.
+pub fn end_server(pid: u32, patience: Duration) -> bool {
     let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
         return true;
     };
-    // SAFETY: kill touches no memory.
-    unsafe { libc::kill(pid, libc::SIGTERM) };
-    let until = Instant::now() + patience;
-    let runs = || runs(&pid.to_string());
-    while runs() && Instant::now() < until {
-        thread::sleep(Duration::from_millis(50));
+    // SAFETY: getpgid and kill touch no memory.
+    let is_there = || unsafe { libc::getpgid(pid) == pid };
+    for (signal, patience) in [(libc::SIGTERM, patience), (libc::SIGKILL, LAST_WORDS)] {
+        if !is_there() {
+            return true;
+        }
+        // SAFETY: kill touches no memory.
+        unsafe { libc::kill(pid, signal) };
+        let until = Instant::now() + patience;
+        while is_there() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
     }
-    !runs()
+    !is_there()
 }
 
 /// Several programs at the same time, without input. One that has not ended after `ticks` waits as long as `tick` says is
@@ -484,13 +493,26 @@ mod tests {
     }
 
     #[test]
-    fn a_process_that_is_no_child_is_ended() {
-        let left = sh("sleep 30 >/dev/null 2>&1 & echo $!");
-        let pid = String::from_utf8(left.out).unwrap();
-        let pid = pid.trim();
-        assert!(runs(pid));
-        assert!(end(pid.parse().unwrap(), Duration::from_secs(5)));
-        assert!(!runs(pid));
+    fn a_server_that_is_no_child_is_ended() {
+        let left = |text: &str| {
+            let left = sh(&format!("{text} >/dev/null 2>&1 & echo $!"));
+            String::from_utf8(left.out).unwrap().trim().to_string()
+        };
+        let pid = left("set -m; sleep 30");
+        assert!(runs(&pid));
+        assert!(end_server(pid.parse().unwrap(), Duration::from_secs(5)));
+        assert!(!runs(&pid));
+        // Also one that does not want to end
+        let pid = left("set -m; trap '' TERM; sleep 30");
+        let begin = Instant::now();
+        assert!(end_server(pid.parse().unwrap(), Duration::from_millis(200)));
+        assert!(!runs(&pid) && begin.elapsed() < Duration::from_secs(2));
+        // One that leads no group of its own is no server: its number may have been given to another process.
+        let pid = left("sleep 30");
+        assert!(end_server(pid.parse().unwrap(), Duration::from_millis(200)));
+        let is_left = runs(&pid);
+        let _ = Command::new("kill").arg(&pid).status();
+        assert!(is_left);
     }
 
     #[test]

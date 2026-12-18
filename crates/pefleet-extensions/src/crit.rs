@@ -26,8 +26,8 @@ use crate::world::World;
 const CRIT: &str = "crit";
 /// How long crit has to end after it was told to, before it is killed
 const CRIT_PATIENCE: Duration = Duration::from_millis(1500);
-/// How long its server has to end after it was told to
-const SERVER_PATIENCE: Duration = Duration::from_secs(2);
+/// How long its server has to end after it was told to, before it is killed
+const SERVER_PATIENCE: Duration = Duration::from_millis(1500);
 /// The server that a story has started has longer, unless the review was ended meanwhile.
 const STORY_SERVER_PATIENCE: Duration = Duration::from_secs(5);
 /// How often it looks whether crit has said more, or has ended
@@ -154,7 +154,7 @@ struct Server(Option<u32>);
 impl Server {
     fn end(&mut self) {
         if let Some(pid) = self.0.take()
-            && !run::end(pid, SERVER_PATIENCE)
+            && !run::end_server(pid, SERVER_PATIENCE)
         {
             tell(&format!("The server {pid} of crit does not end."));
         }
@@ -249,7 +249,7 @@ fn give_story(world: &World, from: &str, to: &str, stopped: &AtomicBool) -> Resu
         true => SERVER_PATIENCE,
         false => STORY_SERVER_PATIENCE,
     };
-    if !run::end(pid, patience) {
+    if !run::end_server(pid, patience) {
         tell(&format!(
             "The server {pid} of crit does not end. If the review does not open, start it again."
         ));
