@@ -63,6 +63,8 @@ pub struct May {
     pub method: &'static str,
     /// Why, the reasons to hesitate, and the address, one in each line
     pub text: String,
+    /// Is it in a stack on GitHub? Then only the asynchronous merge takes it.
+    pub stacked: bool,
 }
 
 impl May {
@@ -90,16 +92,32 @@ pub fn answer(world: &World, json: bool) -> Result<Answer, End> {
         (Looked::Over, true) => {
             json::as_jq_writes(&json!({"key": null, "text": "everything is merged"}))
         }
-        (Looked::May(may), false) => format!("may-merge: {}\n{}", may.key(), may.text).into_bytes(),
-        (Looked::May(may), true) => json::as_jq_writes(&Said {
-            key: may.key(),
-            url: &may.url,
-            id: &may.id,
-            number: may.number,
-            commit: &may.commit,
-            method: may.method,
-            text: &may.text,
-        }),
+        (Looked::May(may), json) => {
+            let above = above(world, &may.url);
+            let mut text = may.text.clone();
+            if let Some(keys) = above.as_ref().filter(|keys| !keys.is_empty()) {
+                // Before the address, which stays the last line
+                let (why, address) = text.rsplit_once('\n').unwrap_or((&text, ""));
+                let line = format!(
+                    "Above it, to be merged after it at these commits: {}",
+                    keys.join(", ")
+                );
+                text = format!("{why}\n{line}\n{address}");
+            }
+            match json {
+                false => format!("may-merge: {}\n{text}", may.key()).into_bytes(),
+                true => json::as_jq_writes(&Said {
+                    key: may.key(),
+                    url: &may.url,
+                    id: &may.id,
+                    number: may.number,
+                    commit: &may.commit,
+                    method: may.method,
+                    text: &text,
+                    above,
+                }),
+            }
+        }
     };
     Ok(Answer::Says(out))
 }
@@ -114,6 +132,41 @@ struct Said<'a> {
     commit: &'a str,
     method: &'a str,
     text: &'a str,
+    /// The pull requests above it that are open, as the permissions for them would be. `null` if GitHub did not say
+    above: Option<Vec<String>>,
+}
+
+/// One that is open above the pull request that is next
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Above {
+    number: u64,
+    state: gh::State,
+    head_ref_oid: Oid,
+}
+
+const ABOVE: &str = "query above($url: URI!) { resource(url: $url) { ... on PullRequest { number state headRefOid } } }";
+
+/// The pull requests of the goal above the one at this address that are still open, each as the permission for it would
+/// be, lowest first. They are merged after it, one by one, and each only at this commit. `None` if GitHub does not say
+/// it for each: this is only shown, and changes nothing about the one that is next.
+fn above(world: &World, url: &str) -> Option<Vec<String>> {
+    let all = state::pull_requests(world).ok()??;
+    let at = all.iter().position(|one| one.url == url)?;
+    let mut keys = vec![];
+    for one in &all[at + 1..] {
+        let said = gh::graphql_output(world, &one.url, ABOVE, &[("url", &one.url)]);
+        let answer: Value = serde_json::from_slice(&said.out).ok()?;
+        if !answer.get("errors").unwrap_or(&Value::Null).is_null() {
+            return None;
+        }
+        let pull = answer.get("data")?.get("resource")?.clone();
+        let pull = serde_json::from_value::<Object<Above>>(pull).ok()?.0;
+        if pull.state == gh::State::Open {
+            keys.push(format!("{}@{}", pull.number, pull.head_ref_oid.0));
+        }
+    }
+    Some(keys)
 }
 
 /// May a pull request of the goal be merged now?
@@ -167,9 +220,12 @@ pub fn look(world: &World) -> Result<Looked, End> {
 
     let git = Git::of(&repo);
     let here = compare(&git, &pull)?;
-    let yes = judge(&pull, here, stacked, &target, &rules)?;
+    let yes = judge(&pull, here, &target, &rules)?;
     let head = &pull.head_ref_oid.0;
     let mut text = yes.text;
+    if stacked {
+        text += "\nIt is in a stack on GitHub, so GitHub merges it in the background.";
+    }
     if let Some((login, commit)) = yes.approval {
         text += "\n";
         text += &since(&git, login, commit, head);
@@ -202,6 +258,7 @@ pub fn look(world: &World) -> Result<Looked, End> {
         commit: head.clone(),
         method: yes.method,
         text,
+        stacked,
     }))
 }
 
@@ -637,13 +694,7 @@ struct Yes<'a> {
 }
 
 /// The first condition that fits decides. Without one, it may be merged.
-fn judge<'a>(
-    pull: &'a Pull,
-    here: Here,
-    stacked: bool,
-    target: &str,
-    rules: &Rules,
-) -> Result<Yes<'a>, End> {
+fn judge<'a>(pull: &'a Pull, here: Here, target: &str, rules: &Rules) -> Result<Yes<'a>, End> {
     let n = format!("#{}", pull.number);
     let (branch, base) = (&*pull.head_ref_name, &*pull.base_ref_name);
     let head = &*pull.head_ref_oid.0;
@@ -726,11 +777,6 @@ fn judge<'a>(
     if pull.is_merge_queue_enabled {
         return person(format!(
             "{n} goes through a merge queue. Add it there yourself"
-        ));
-    }
-    if stacked {
-        return person(format!(
-            "{n} is in a stack on GitHub, which would rewrite the branches above it"
         ));
     }
     if total != 0 {
@@ -884,8 +930,8 @@ mod tests {
     }
 
     /// What the decision is for this pull request: 0 and the text, or the code and the reason
-    fn judged(pull: &Pull, here: Here, stacked: bool, rules: &Rules) -> (i32, String) {
-        match judge(pull, here, stacked, "main", rules) {
+    fn judged(pull: &Pull, here: Here, rules: &Rules) -> (i32, String) {
+        match judge(pull, here, "main", rules) {
             Ok(yes) => (0, format!("{} {}", yes.method, yes.text)),
             Err(End::Person(text)) => (20, String::from_utf8(text).unwrap()),
             Err(End::Later(text)) => (30, text),
@@ -895,7 +941,7 @@ mod tests {
 
     #[test]
     fn a_pull_request_that_is_approved_and_checked_may_be_merged() {
-        let said = judged(&pull(|_| {}), Here::All, false, &rules(&[], None, false));
+        let said = judged(&pull(|_| {}), Here::All, &rules(&[], None, false));
         let text =
             "SQUASH #12 can be merged into main (squash). Approved by alice. All checks passed.";
         assert_eq!(said, (0, text.into()));
@@ -904,95 +950,76 @@ mod tests {
     #[test]
     fn the_first_condition_that_fits_decides() {
         let none = rules(&[], None, false);
-        for (change, here, stacked, code, text) in [
+        for (change, here, code, text) in [
             (
                 json!({"viewerDidAuthor": false, "isDraft": true}),
                 Here::All,
-                false,
                 30,
                 "#12 is changing at this moment. Ask again",
             ),
             (
                 json!({"viewerDidAuthor": false}),
                 Here::Gone,
-                true,
                 20,
                 "#12 is not yours",
             ),
             (
                 json!({"isMergeQueueEnabled": true}),
                 Here::Gone,
-                true,
                 20,
                 "pefleet/a is not here any more, so nobody can tell whether #12 has all of it",
             ),
             (
                 json!({"isMergeQueueEnabled": true}),
                 Here::Unknown,
-                false,
                 20,
                 "#12 has commits that are not here. Fetch them, and ask again",
             ),
             (
                 json!({"isMergeQueueEnabled": true}),
                 Here::Ahead,
-                false,
                 20,
                 "#12 lacks commits of pefleet/a",
             ),
             (
                 json!({"isMergeQueueEnabled": true}),
                 Here::All,
-                true,
                 20,
                 "#12 goes through a merge queue. Add it there yourself",
             ),
             (
-                json!({"reviewRequests": {"totalCount": 1, "nodes": []}}),
-                Here::All,
-                true,
-                20,
-                "#12 is in a stack on GitHub, which would rewrite the branches above it",
-            ),
-            (
                 json!({"reviewDecision": "CHANGES_REQUESTED", "reviewRequests": {"totalCount": 4, "nodes": [{"requestedReviewer": {"login": "bob"}}]}}),
                 Here::All,
-                false,
                 20,
                 "#12: bob and 3 others were asked and have not answered",
             ),
             (
                 json!({"reviewDecision": "REVIEW_REQUIRED", "mergeStateStatus": "DIRTY"}),
                 Here::All,
-                false,
                 20,
                 "#12 is not approved",
             ),
             (
                 json!({"mergeStateStatus": "DIRTY", "commits": {"nodes": [{"commit": {"oid": "a".repeat(40), "statusCheckRollup": null}}]}}),
                 Here::All,
-                false,
                 20,
                 "#12 has no checks",
             ),
             (
                 json!({"mergeStateStatus": "DRAFT-1é"}),
                 Here::All,
-                false,
                 20,
                 "GitHub does not let #12 be merged (draft)",
             ),
             (
                 json!({"baseRepository": {"mergeCommitAllowed": false, "squashMergeAllowed": false, "rebaseMergeAllowed": false}}),
                 Here::All,
-                false,
                 20,
                 "main allows no way to merge that is known here",
             ),
             (
                 json!({"baseRepository": {"mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true}}),
                 Here::All,
-                false,
                 20,
                 "main allows merge, squash and rebase. Choose with PEFLEET_GITHUB_MERGE_METHOD",
             ),
@@ -1003,7 +1030,7 @@ mod tests {
                 }
             });
             assert_eq!(
-                judged(&pull, here, stacked, &none),
+                judged(&pull, here, &none),
                 (code, text.to_string()),
                 "{change}"
             );
@@ -1016,27 +1043,17 @@ mod tests {
             pull["latestOpinionatedReviews"]["nodes"][0]["author"] =
                 json!({"__typename": "Bot", "login": "Claude[bot]"});
         };
-        let said = judged(&pull(bot), Here::All, false, &rules(&[], None, false));
+        let said = judged(&pull(bot), Here::All, &rules(&[], None, false));
         let text =
             "#12: only Claude[bot] has approved, and PEFLEET_GITHUB_MERGE_BOTS does not name it";
         assert_eq!(said, (20, text.into()));
-        let said = judged(
-            &pull(bot),
-            Here::All,
-            false,
-            &rules(&["CLAUDE"], None, false),
-        );
+        let said = judged(&pull(bot), Here::All, &rules(&["CLAUDE"], None, false));
         assert_eq!(said.0, 0, "{said:?}");
         let other = |pull: &mut Value| {
             pull["latestOpinionatedReviews"]["nodes"][0]["author"]["__typename"] =
                 json!("EnterpriseUserAccount");
         };
-        let said = judged(
-            &pull(other),
-            Here::All,
-            false,
-            &rules(&["alice"], None, false),
-        );
+        let said = judged(&pull(other), Here::All, &rules(&["alice"], None, false));
         assert_eq!(said, (20, "nobody has approved #12".into()));
     }
 
@@ -1048,7 +1065,6 @@ mod tests {
         let said = judged(
             &pull(unchecked),
             Here::All,
-            false,
             &rules(&[], Some("squash"), true),
         );
         let text =
@@ -1058,7 +1074,7 @@ mod tests {
             let pending = |pull: &mut Value| {
                 pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = json!(state);
             };
-            let said = judged(&pull(pending), Here::All, false, &rules(&[], None, true));
+            let said = judged(&pull(pending), Here::All, &rules(&[], None, true));
             assert_eq!(said, (30, "checks run on #12".into()));
         }
     }
@@ -1076,11 +1092,11 @@ mod tests {
             }
         }
         let pull = pull(approvals(["b", "c", "d"]));
-        let yes = judge(&pull, Here::All, false, "main", &rules(&[], None, false)).unwrap();
+        let yes = judge(&pull, Here::All, "main", &rules(&[], None, false)).unwrap();
         assert_eq!(yes.approval, Some(("carol", "d")));
         let head = "a".repeat(40);
         let pull = super::tests::pull(approvals([&head, "c", "d"]));
-        let yes = judge(&pull, Here::All, false, "main", &rules(&[], None, false)).unwrap();
+        let yes = judge(&pull, Here::All, "main", &rules(&[], None, false)).unwrap();
         assert_eq!(yes.approval, None);
     }
 

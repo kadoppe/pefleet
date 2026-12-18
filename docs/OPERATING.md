@@ -732,7 +732,7 @@ https://github.com/owner/repository/pull/12
 
 **The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them. The watcher [`github/ask-again`](EXTENSIONS.md#asking-for-another-review) can ask these people for another review. Until they have answered, nothing can be merged here.
 
-`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
+`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. With `--json`, `github/mergeable` prints an object with `key`, `url`, `id`, `number`, `commit`, `method`, `text` and `above`, which is explained below, for pull requests that build on each other. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
 
 | Exit code | `github/mergeable` | `github/merge` |
 |---|---|---|
@@ -750,7 +750,7 @@ https://github.com/owner/repository/pull/12
 - All checks passed, also those that are not required. `PEFLEET_GITHUB_CI_IGNORE` does not count here.
 - GitHub itself would let it be merged. A login with the rights of an administrator gets no further.
 - It is clear how to merge.
-- It is neither in a repository with a merge queue nor in a stack that is linked on GitHub. Merge those yourself.
+- It is not in a repository with a merge queue. Merge those yourself.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -762,7 +762,11 @@ Set them in `pefleet.conf`. A project [cannot set](TEAM.md#settings-of-a-project
 
 **What a person has to do** is something that no program can know, such as a key that has to be in production first. So the request for the step `pr` tells the worker to write it into two files in the directory of the goal. `before-merge.md` stops both programs, for all pull requests of the goal, until you have removed it. If a line is only about a later one of several, keep it somewhere else before you remove the file. `after-merge.md` is for afterwards, and `github/merge` reminds you of it. If a file is missing, the worker has noted nothing. That does not mean that there is nothing, so look at the description too.
 
-**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. For the last one, `github/mergeable` says if the branch of the goal has other files. If GitHub does not change the base of the next one, because the branch below is still there, do that yourself.
+**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. `github/mergeable` lists the open ones above it, each with the permission that it would need at its commit now, such as `Above it, to be merged after it at these commits: 13@4b1c..., 14@9e0d...`. With `--json`, they are in `above`, which is `null` if GitHub did not say it for each of them. These lines change nothing about the one that is next. For the last one, `github/mergeable` says if the branch of the goal has other files.
+
+GitHub treats such a chain as a stack, and then merges a pull request of it only in the background. `github/mergeable` says so in a line of its own, and `github/merge` asks GitHub for that merge and waits until the pull request is merged. Then it says whether GitHub has moved the base of the next one to the target already, which GitHub does by itself. If the merge takes longer than about 50 seconds, `github/merge` ends with `30`. Call it again with the same permission: if the pull request was merged meanwhile, it says so with `0`, also when another one is next by then. Nothing deletes a branch before the pull request is merged. A branch that is gone too early makes GitHub close the pull request and the one above it.
+
+Without a stack on GitHub, if it does not change the base of the next one, because the branch below is still there, do that yourself. We have tried the merge in a stack only with a stand-in for GitHub, so far.
 
 **An agent can do this for you.** The skill `operate` shows you a list, and merges the goals that you name. [This is an agreement and not a lock](#what-an-agent-may-change): pefleet cannot tell whether you have said yes. If you want to be asked each time, have the settings of your agent ask for `pefleet extension run github/merge`. A worker with your login for GitHub can also merge without any of this.
 

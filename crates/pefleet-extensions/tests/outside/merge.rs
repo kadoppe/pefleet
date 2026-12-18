@@ -116,6 +116,21 @@ impl Merging {
     fn unstub(&self, name: &str) {
         fs::remove_file(self.goal.stub(name)).unwrap();
     }
+
+    /// The same stack as `stack`, which GitHub treats as one: only the asynchronous merge takes them.
+    fn github_stack() -> Self {
+        let m = Merging::stack();
+        for n in 11..=13 {
+            m.goal
+                .change_pull(n, "stack", json!({"__typename": "Stack"}));
+        }
+        m
+    }
+
+    /// How many merges in the background were asked for
+    fn backgrounds(&self) -> usize {
+        self.goal.gh_calls("--method PUT")
+    }
 }
 
 fn reviews(reviews: &[Value]) -> Value {
@@ -172,7 +187,7 @@ fn github_mergeable_says_what_would_be_merged() {
     assert_eq!(
         said.out,
         format!(
-            r#"{{"key":"12@{head}","url":"{}","id":"PR_12","number":12,"commit":"{head}","method":"SQUASH","text":"{text}"}}"#,
+            r#"{{"key":"12@{head}","url":"{}","id":"PR_12","number":12,"commit":"{head}","method":"SQUASH","text":"{text}","above":[]}}"#,
             url(12)
         ) + "\n"
     );
@@ -482,14 +497,18 @@ fn github_mergeable_compares_the_pull_request_with_what_is_here() {
 }
 
 #[test]
-fn github_mergeable_leaves_a_stack_on_github_alone() {
+fn github_mergeable_lets_a_stack_on_github_be_merged() {
     let mut m = Merging::new();
     m.goal
         .change_pull(12, "stack", json!({"__typename": "Stack"}));
-    m.mergeable().answers(20, "#12 is in a stack on GitHub");
+    m.mergeable()
+        .answers(0, "may-merge")
+        .has("It is in a stack on GitHub, so GitHub merges it in the background.");
     // An older GitHub Enterprise has no such field. Any other error is no answer
     m.stub("gh-no-stack", "");
-    m.mergeable().answers(0, "may-merge");
+    m.mergeable()
+        .answers(0, "may-merge")
+        .lacks("in a stack on GitHub");
     for bad in [
         "",
         "{}",
@@ -639,6 +658,7 @@ fn github_merge_merges_what_was_allowed() {
     assert!(mutation.unwrap().contains(&names), "{calls}");
     assert_eq!(m.goal.on_github(12)["state"], "MERGED");
     assert_eq!(m.goal.git(&["for-each-ref"]), before);
+    assert_eq!(m.goal.gh_calls("merge-async"), 0);
     // Once more
     let said = m.merge(&allowed).answers(0, "everything is merged");
     said.has("after-merge.md");
@@ -781,12 +801,15 @@ fn github_merge_takes_only_the_lowest_of_a_stack() {
         .map(|n| m.goal.on_github(n)["state"].clone())
         .collect();
     assert_eq!(states, ["MERGED", "OPEN", "OPEN"]);
-    m.merge(&allowed)
+    // Asked again, it says that the one that was allowed is merged, whatever is next now
+    m.merge(&allowed).answers(0, "#11 is merged into main");
+    m.mergeable()
         .answers(20, "#12 can be merged, but that would not bring it to main");
     // GitHub has changed the base, because the branch is gone there
     m.goal.change_pull(12, "baseRefName", json!("main"));
-    m.merge(&allowed)
-        .answers(20, "#12 is next now, and #11 was allowed");
+    m.merge(&allowed).answers(0, "#11 is merged into main");
+    m.merge(&format!("13@{head}"))
+        .answers(20, "#12 is next now, and #13 was allowed");
     assert_eq!(m.mutations(), 1);
     let said = m.mergeable();
     assert_eq!(said.key(), format!("may-merge: 12@{head}"));
@@ -965,4 +988,151 @@ fn github_merge_looks_once_after_a_refusal() {
     m.stub("gh-merge", "refuse");
     m.merge(&allowed).answers(20, "#12 is still open");
     assert_eq!(m.goal.gh_calls("query merged("), 1);
+}
+
+/// The case of the issue: three pull requests that GitHub treats as a stack, all approved, are merged one by one, the lowest
+/// first. Each ends merged, and nothing deletes a branch or closes a pull request.
+#[test]
+fn github_merge_merges_a_stack_on_github_bottom_first() {
+    let mut m = Merging::github_stack();
+    let head = m.head.clone();
+    let said = m.mergeable().answers(0, "");
+    assert_eq!(said.key(), format!("may-merge: 11@{head}"));
+    said.has(&format!(
+        "\nAbove it, to be merged after it at these commits: 12@{head}, 13@{head}\n{}\n",
+        url(11)
+    ));
+    let said = m.run(MERGEABLE, &[], &["--json"]).answers(0, "");
+    said.has(&format!(r#""above":["12@{head}","13@{head}"]}}"#));
+    // GitHub does not say it for one of them: nothing is shown
+    m.stub("gh-answer-above", "{}");
+    m.mergeable().answers(0, "may-merge: 11@").lacks("Above it");
+    let said = m.run(MERGEABLE, &[], &["--json"]).answers(0, "");
+    said.has(r#""above":null}"#);
+    m.unstub("gh-answer-above");
+
+    for n in 11..=13 {
+        let key = format!("{n}@{head}");
+        assert_eq!(
+            m.mergeable().answers(0, "").key(),
+            format!("may-merge: {key}")
+        );
+        let said = m
+            .merge(&key)
+            .answers(0, &format!("#{n} is merged into main as "));
+        if n < 13 {
+            said.has(&format!("\n#{} goes into main now.\n", n + 1));
+        } else {
+            said.lacks("goes into");
+        }
+    }
+    let states: Vec<Value> = (11..=13)
+        .map(|n| m.goal.on_github(n)["state"].clone())
+        .collect();
+    assert_eq!(states, ["MERGED", "MERGED", "MERGED"]);
+    let calls = fs::read_to_string(m.goal.stub("gh-calls.log")).unwrap();
+    let puts: Vec<&str> = calls
+        .lines()
+        .filter(|call| call.contains("--method PUT"))
+        .collect();
+    assert_eq!(puts.len(), 3, "{calls}");
+    for (put, n) in puts.iter().zip(11..) {
+        let asked = format!(
+            "--method PUT repos/o/r/pulls/{n}/merge-async -f merge_method=squash -f merge_action=direct_merge -f sha={head}"
+        );
+        assert!(put.contains(&asked), "{put}");
+    }
+    assert_eq!(m.mutations(), 0);
+    for never in ["DELETE", "git/refs", "pr close", "updatePullRequest"] {
+        assert_eq!(m.goal.gh_calls(never), 0, "{never}: {calls}");
+    }
+    m.mergeable().answers(0, "everything is merged");
+}
+
+/// GitHub merges in the background, and only the pull request says when it is done.
+#[test]
+fn github_merge_waits_for_github_to_merge_in_the_background() {
+    let mut m = Merging::github_stack();
+    let head = m.head.clone();
+    let allowed = format!("11@{head}");
+    m.stub("gh-merge-async", "slow");
+    m.merge(&allowed).answers(
+        30,
+        "GitHub is still merging #11 in the background (status: queued). Ask again with the same permission",
+    );
+    assert_eq!(m.goal.on_github(11)["state"], "OPEN");
+    assert_eq!(m.backgrounds(), 1);
+    // It is merged before the next call, and GitHub has not moved the base of the next one yet
+    m.goal.change_pull(11, "state", json!("MERGED"));
+    m.merge(&allowed).answers(0, "#11 is merged into main");
+    assert_eq!(m.backgrounds(), 1);
+
+    m.goal.change_pull(11, "state", json!("OPEN"));
+    m.stub("gh-merge-async", "refuse");
+    let said = m.merge(&allowed).answers(20, "");
+    assert_eq!(
+        said.out,
+        "#11 is still open: gh: Pull request is not mergeable by fake-gh (HTTP 422)\n"
+    );
+    m.stub("gh-merge-async", "fail");
+    m.merge(&allowed).answers(
+        30,
+        "GitHub is still merging #11 in the background (status: failed)",
+    );
+    assert_eq!(m.goal.on_github(11)["state"], "OPEN");
+    // GitHub gives no answer about the pull request, or the answer to the merge gets lost: only the pull request counts
+    m.stub("gh-answer-merged", r#"{"data":{"resource":null}}"#);
+    m.stub("gh-merge-async", "slow");
+    m.merge(&allowed)
+        .answers(30, "nobody knows whether #11 was merged. Ask again");
+    m.unstub("gh-answer-merged");
+    m.stub("gh-merge-async", "lost");
+    m.merge(&allowed).answers(0, "#11 is merged into main");
+    assert_eq!(m.goal.on_github(11)["state"], "MERGED");
+    assert_eq!(m.goal.on_github(12)["baseRefName"], "main");
+    assert_eq!(m.goal.on_github(11)["async"]["status"], "merged");
+}
+
+/// Somebody pushes between the look and the merge: GitHub compares the commit, and nothing is merged.
+#[test]
+fn github_merge_in_the_background_merges_only_the_commit_that_was_allowed() {
+    let mut m = Merging::new();
+    m.goal
+        .change_pull(12, "stack", json!({"__typename": "Stack"}));
+    let head = m.head.clone();
+    // The look still sees the commit that was allowed
+    m.stub("gh-answer-mergeable", &answer_of(&head).to_string());
+    m.goal.change_pull(12, "headRefOid", json!(zeros_and_one()));
+    let said = m.merge(&m.allowed()).answers(20, "");
+    assert_eq!(
+        said.out,
+        "#12 is still open: gh: Head branch was modified. Review and try the merge again. (HTTP 409)\n"
+    );
+    assert_eq!(m.goal.on_github(12)["state"], "OPEN");
+}
+
+/// GitHub answers `stack: null` and still refuses the merge as part of a stack.
+#[test]
+fn github_merge_takes_the_background_when_github_says_it_is_a_stack() {
+    let mut m = Merging::new();
+    m.stub("gh-stack-refuses", "");
+    let allowed = m.allowed();
+    m.merge(&allowed).answers(0, "#12 is merged into main");
+    assert_eq!((m.mutations(), m.backgrounds()), (1, 1));
+    assert_eq!(m.goal.on_github(12)["state"], "MERGED");
+}
+
+#[test]
+fn github_merge_says_whether_the_next_one_goes_into_the_target() {
+    let mut m = Merging::github_stack();
+    let head = m.head.clone();
+    m.stub("gh-base-late", "");
+    let said = m.merge(&format!("11@{head}")).answers(0, "");
+    assert_eq!(
+        said.out,
+        format!(
+            "#11 is merged into main as {}\nGitHub has not said yet that #12 goes into main. Look again in a minute.\n",
+            "7".repeat(40)
+        )
+    );
 }
