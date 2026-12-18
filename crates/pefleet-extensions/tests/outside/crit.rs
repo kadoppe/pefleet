@@ -438,6 +438,8 @@ fn review_in_crit_passes_on_comments_as_crit_has_them() {
         json!([{"scope": "file", "path": 1, "body": "b"}]),
         json!([line(json!({"replies": [{"body": null}]}))]),
         json!(["x"]),
+        // A good one beside it is not enough.
+        json!([line(json!({})), line(json!({"body": 1}))]),
     ] {
         self::comments(&goal, &comments);
         let said = review(&goal, "echo finish");
