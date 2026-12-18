@@ -338,7 +338,7 @@ fn the_card_of_a_worker_does_not_come_back_after_a_rejection() {
     });
 }
 
-/// `search` at its gate `look`, with a card that the person has answered
+/// `search` at its gate `look`, with a card that the person has answered, and nobody has read that yet
 fn answered_card_at_gate(s: &mut Scene) {
     goal_at_gate(s);
     write_card(s, TITLE);
@@ -347,10 +347,20 @@ fn answered_card_at_gate(s: &mut Scene) {
     answer_in_the_file(s);
 }
 
+/// Is a card about this goal open?
+fn is_open(s: &Scene, goal: &str) -> bool {
+    cards_in(&s.stage.dir.join("state/cards"))
+        .iter()
+        .any(|card| card["goal"] == goal)
+}
+
 /// The cards that were closed, and the reports on them
 fn closed_cards(s: &Scene) -> Vec<Value> {
-    let closed = s.stage.dir.join("state/cards/closed");
-    let files = fs::read_dir(closed).into_iter().flatten().flatten();
+    cards_in(&s.stage.dir.join("state/cards/closed"))
+}
+
+fn cards_in(dir: &Path) -> Vec<Value> {
+    let files = fs::read_dir(dir).into_iter().flatten().flatten();
     let files = files.filter(|file| file.path().extension().is_some_and(|end| end == "json"));
     files
         .map(|file| serde_json::from_str(&read(&file.path())).unwrap())
@@ -362,6 +372,7 @@ fn closed_cards(s: &Scene) -> Vec<Value> {
 fn an_answered_card_is_closed_with_a_report_once_its_goal_is_done() {
     play_on_one_terminal(|s| {
         answered_card_at_gate(s);
+        s.run("card --take --goal search");
         // The goal is still in the queue, so the card stays, although it is not about the gate of the goal any more.
         s.run("approve search");
         s.run("tick");
@@ -372,7 +383,7 @@ fn an_answered_card_is_closed_with_a_report_once_its_goal_is_done() {
         s.run("approve search");
         assert_eq!(s.status("search"), "done");
         s.run("tick");
-        assert!(!s.stage.dir.join("state/cards/search.json").exists());
+        assert!(!is_open(s, "search"));
         let closed = closed_cards(s);
         assert_eq!(closed.len(), 1, "{closed:?}");
         assert_eq!(closed[0]["answers"][0]["text"], "Why?");
@@ -388,7 +399,15 @@ fn an_answered_card_is_closed_with_a_report_once_its_goal_is_taken_out() {
     play_on_one_terminal(|s| {
         answered_card_at_gate(s);
         s.run("rm search");
+        // As with `card --close`, an answer that nobody has read does not go away with its card.
         s.run("tick");
+        assert_eq!(the_card(s).1["name"], "search");
+        assert!(closed_cards(s).is_empty());
+
+        s.run("card --take --goal search");
+        // Writing another card tidies too.
+        s.run("card release card.json");
+        assert!(!is_open(s, "search"));
         let closed = closed_cards(s);
         assert_eq!(closed.len(), 1, "{closed:?}");
         assert_eq!(closed[0]["answers"][0]["text"], "Why?");

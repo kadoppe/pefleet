@@ -406,13 +406,18 @@ impl Locked<'_> {
             .map_err(|error| format!("cannot move {}: {error}", self.cards.path(key).display()))
     }
 
-    /// Close the cards with an answer whose goal has ended, each with a report that says how. Nothing about them is open any
-    /// more, but whoever reads them later still finds the answer, and what came of it. `queue` is the one of this place, as
-    /// it is while this is locked. This is only tidying, so nothing depends on whether it works.
+    /// Close the cards with an answer whose goal has ended, each with a report that says how. The card is over, but whoever
+    /// reads it later still finds the answer, and what came of it. An answer that nobody has read stays, as with `card
+    /// --close`. `queue` is the one of this place, as it is while this is locked. This is only tidying, so nothing depends
+    /// on whether it works.
     pub fn close_ended(&self, place: &Place, queue: Option<&Queue>, now: Time) {
-        for card in self.cards.all() {
-            let end = place.end(&card, queue).filter(|_| !card.answers.is_empty());
-            if let Some(end) = end {
+        for card in self
+            .cards
+            .all()
+            .into_iter()
+            .filter(|card| place.may_end(card))
+        {
+            if let Some(end) = place.end(&card, queue) {
                 let _ = self.close(&card, Some(&ending(&card, end)), now);
             }
         }
@@ -462,9 +467,9 @@ impl Locked<'_> {
 fn ending(card: &Card, end: End) -> String {
     let goal: String = harmless(card.goal.as_deref().unwrap_or_default()).collect();
     match end {
-        End::Done => format!("{goal} is done, so nothing of this is open any more."),
+        End::Done => format!("{goal} is done, so this card is over."),
         End::Left => format!(
-            "{goal} has left the queue, so nothing of this is open any more. It was taken out, or cleaned up after it was done."
+            "{goal} has left the queue, so this card is over. It was taken out, or cleaned up after it was done."
         ),
     }
 }
@@ -578,6 +583,14 @@ impl Place {
         };
         let goal = card.about().and_then(|id| queue.goal(id));
         card.fit(goal, None, None) == Fit::Over
+    }
+
+    /// Can a card of this place go once its goal has ended? It has to have an answer that somebody has read.
+    pub fn may_end(&self, card: &Card) -> bool {
+        self.has(card)
+            && card.goal.is_some()
+            && !card.answers.is_empty()
+            && card.waiting_answer().is_none()
     }
 
     /// How the goal of a card has ended, if this place has its queue and it has

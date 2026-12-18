@@ -128,7 +128,7 @@ impl Engine {
             return;
         };
         // Locking would make the directories, and most rounds have nothing to do.
-        if !cards.all().iter().any(|card| !card.answers.is_empty()) {
+        if !cards.all().iter().any(|card| place.may_end(card)) {
             return;
         }
         let Ok(locked) = cards.lock(|| true) else {
