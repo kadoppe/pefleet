@@ -124,7 +124,7 @@ fn no_suggestions() -> Value {
 
 /// Does the screen show the question whether to trust the folder? 2.1.352 heads it with "Quick safety check: Is this a project
 /// you created or one you trust?" and offers "Yes, I trust this folder and its repository". Older versions asked "Do you
-/// trust the files in this folder?". A terminal may break the lines anywhere.
+/// trust the files in this folder?". A terminal may break the lines at any blank.
 fn asks_trust(screen: &str) -> bool {
     let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
     let words = words.to_lowercase();

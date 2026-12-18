@@ -799,7 +799,7 @@ fn an_agent_that_asks_whether_to_trust_the_folder_says_what_to_do() {
         s.run("tick");
         assert_eq!(s.status("a"), "park");
         let asked = "the agent asks whether to trust the folder and its repository. Claude Code asks that once for each repository";
-        let what = "Answer it in the worker's terminal";
+        let what = "If you trust it, say so in the worker's terminal";
         let list = s.run("list");
         assert!(list.contains(asked) && list.contains(what), "{list}");
         assert!(list.contains("and then use continue"), "{list}");

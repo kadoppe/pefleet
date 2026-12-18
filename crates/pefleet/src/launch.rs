@@ -300,10 +300,11 @@ impl Engine {
         };
         let there = match terminal.how_to_look(&handle.place) {
             Some(command) => format!("the worker's terminal ({command})"),
-            None => "the worker's terminal".into(),
+            // Herdr and Rex show it by this name.
+            None => format!("the worker's terminal, pefleet:{id}"),
         };
         Ok(Some(format!(
-            "{asked}. Answer it in {there}, and then use continue"
+            "{asked}. If you trust it, say so in {there}, and then use continue"
         )))
     }
 

@@ -844,11 +844,13 @@ fn first_in_repository(settings: &Settings, queue: &Queue, id: &str) -> Option<S
     let here = repository(Path::new(queue.goal(id)?.text("cwd")?))?;
     let others = queue.goals().iter().filter(|other| other.id() != id);
     let mut dirs = others.filter_map(|other| other.text("cwd"));
-    let known = repository(Path::new("")).as_ref() == Some(&here)
+    // The queue's own repository is where its home is. A home outside of one belongs to where pefleet works.
+    let own = repository(&settings.home).or_else(|| repository(&settings.cwd));
+    let known = own.as_ref() == Some(&here)
         || dirs.any(|dir| repository(Path::new(dir)).as_ref() == Some(&here));
     (!known).then(|| {
         format!(
-            "{id} is the first goal of this queue in {}. If its agent does not trust that folder yet, it stops at that question as it starts, and {id} is parked. Answer it once in the worker's terminal and use continue, or start the agent there once by hand before",
+            "{id} is the first goal of this queue in {}. If its agent does not trust that folder yet, it stops at that question as it starts, and {id} is parked. Trust it there once in the worker's terminal if you do, and use continue, or start the agent there once by hand before",
             here.display()
         )
     })
