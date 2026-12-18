@@ -574,6 +574,11 @@ fn a_daemon_that_waits_picks_up_what_a_person_decides() {
         sleep(Duration::from_secs(1));
         assert!(daemon.is_running());
         assert_eq!(at(s), ["gate", "gate", "gate", "park"]);
+        assert_eq!(
+            s.status("b"),
+            "pending",
+            "a goal at a gate does not release the goals after it"
+        );
         let log = s.log();
         let stop = format!("Stop with: {} stop", pefleet_here(s));
         assert!(log.contains(&stop), "{log}");
@@ -768,7 +773,7 @@ fn a_goal_and_its_daemon_find_the_queue_from_anywhere_in_the_repository() {
         s.set("PEFLEET_WAIT_HUMAN", "1");
         s.run("add b B");
         s.behave("b", "human");
-        let mut daemon = s.daemon();
+        let mut daemon = s.daemon_in(&s.dir().join("sub"));
         s.wait_until("run waits", || read(&log).contains("RUN waiting"));
         assert!(
             read(&log).contains("Stop with: pefleet stop\n"),

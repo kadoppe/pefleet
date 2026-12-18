@@ -390,8 +390,8 @@ fn an_errand_that_does_not_arrive_fails_and_leaves_the_goal_at_its_gate() {
     });
 }
 
-/// The errand of `a` was sent by a daemon that was stopped, and by one that was killed. The next one waits for the
-/// answer and sends nothing again, and none of them ends while the errand is out.
+/// The daemon that sent the errand of `a` is killed, and the next one is stopped while it waits for the answer. The
+/// one after that sends nothing again, and none of them ends while the errand is out.
 #[test]
 fn an_errand_survives_daemons_that_are_stopped_or_killed() {
     play_on_one_terminal(|s| {
@@ -402,15 +402,15 @@ fn an_errand_survives_daemons_that_are_stopped_or_killed() {
         s.wait_until("the errand is sent", || {
             s.goal("a")["errand"]["sent_at"].is_number()
         });
-        daemon.signal(libc::SIGTERM);
-        daemon.ends();
+        daemon.signal(libc::SIGKILL);
+        assert_eq!(daemon.ends(), None);
 
-        let mut daemon = s.daemon();
+        let mut daemon = s.daemon_with_usual_signals();
         // There is a round every 0.2 seconds.
         sleep(Duration::from_secs(1));
         assert!(daemon.is_running(), "{}", s.log());
-        daemon.signal(libc::SIGKILL);
-        assert_eq!(daemon.ends(), None);
+        daemon.signal(libc::SIGTERM);
+        daemon.ends();
 
         s.extension("ci", "exit 0\n");
         let mut daemon = s.daemon();

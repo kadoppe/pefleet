@@ -72,7 +72,7 @@ setup() {
   # The disk of whoever runs the tests can be nearly full
   export PEFLEET_MIN_FREE_GB=0
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
-  # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
+  # Staying up while goals wait for a person is the real default. Tests in crates/pefleet/tests/outside check it with PEFLEET_WAIT_HUMAN=1
   export PEFLEET_WAIT_HUMAN=0
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"

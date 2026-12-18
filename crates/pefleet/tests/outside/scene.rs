@@ -238,6 +238,14 @@ impl Scene {
         Daemon(start(command, &said))
     }
 
+    /// The same in another directory, as somebody who has gone there
+    #[track_caller]
+    pub fn daemon_in(&self, dir: &Path) -> Daemon {
+        let (mut command, said) = self.run_in_background();
+        command.current_dir(dir).env("PWD", dir);
+        Daemon(start(command, &said))
+    }
+
     /// Start `wait`. It ends with the test at the latest.
     #[track_caller]
     pub fn wait_in_background(&self) -> Daemon {

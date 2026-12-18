@@ -53,6 +53,21 @@ fn daemons_started(s: &Scene) -> usize {
     s.log().matches("RUN started").count()
 }
 
+/// Each event has the keys that are promised, a text, and the time when it happened, since `start`.
+#[track_caller]
+fn is_told_well(said: &str, start: i64) {
+    let keys = ["at", "event", "goal", "quick_decision", "text"];
+    for line in lines(said) {
+        let event: Value = serde_json::from_str(line).unwrap();
+        let mut found: Vec<&String> = event.as_object().unwrap().keys().collect();
+        found.sort();
+        assert_eq!(found, keys, "{event}");
+        let at = event["at"].as_i64().unwrap();
+        assert!((start..=now()).contains(&at), "{event}");
+        assert_ne!(event["text"], "", "{event}");
+    }
+}
+
 /// A goal with three steps: design, review (a gate), implementation
 fn add_gated(s: &Scene, id: &str) {
     s.steps(&json!([
@@ -92,16 +107,7 @@ fn wait_tells_what_happened_between_two_calls() {
             ["gate a", "park b"],
             "not all that has ever happened"
         );
-        let keys = ["at", "event", "goal", "quick_decision", "text"];
-        for line in lines(&said) {
-            let event: Value = serde_json::from_str(line).unwrap();
-            let mut found: Vec<&String> = event.as_object().unwrap().keys().collect();
-            found.sort();
-            assert_eq!(found, keys, "{event}");
-            let at = event["at"].as_i64().unwrap();
-            assert!((start..=now()).contains(&at), "{event}");
-            assert_ne!(event["text"], "", "{event}");
-        }
+        is_told_well(&said, start);
         assert_eq!(news(s), "timeout -", "nothing is told twice");
         assert!(
             files(s) == before,
@@ -118,8 +124,12 @@ fn wait_tells_what_happened_between_two_calls() {
         s.run("done b");
         s.run("rm b");
         s.verdict_file("v", "nonsense");
+        let start = now();
         s.run("tick");
-        assert_eq!(news(s), "done b,verdict_ignored -");
+        let said = s.run("wait --json --timeout-min 0");
+        assert_eq!(events(&said), ["done b", "verdict_ignored -"]);
+        // These come from the log.
+        is_told_well(&said, start);
         s.refused("wait --timeout-min soon");
         s.refused("wait a");
 
@@ -249,9 +259,11 @@ fn wait_reports_a_daemon_that_is_gone_but_no_restart() {
 
         // One who waits all the time sees that the next daemon has gone, three rounds of a second later.
         s.forget("PEFLEET_TICK_SECS");
-        let (mut waits, said) = s.in_background_to("wait --json", "waits");
         let mut daemon = s.daemon();
         s.wait_until("the daemon has started", || daemons_started(s) == 3);
+        let (mut waits, said) = s.in_background_to("wait --json", "waits");
+        // It looks once a second, and has to have seen the daemon.
+        sleep(Duration::from_millis(1500));
         s.run("stop");
         daemon.ends();
         assert_eq!(waits.ends(), Some(0));
