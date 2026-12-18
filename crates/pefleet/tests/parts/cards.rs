@@ -365,7 +365,9 @@ fn a_card_that_waits_for_another_command_ends_when_it_is_told_to() {
     flock(&lock, libc::LOCK_EX).unwrap();
     let mut command = scene.command("web", &["card", "two", "../card.json"]);
     let mut card = common::start_with_usual_signals(&mut command);
-    std::thread::sleep(Duration::from_millis(500));
+    // Time to get to the lock. Under the load of the whole suite, half a second was not always enough to start
+    // listening for signals, and the signal then ended it before it could say so.
+    std::thread::sleep(Duration::from_secs(2));
     assert!(card.0.try_wait().unwrap().is_none(), "it does not wait");
     // SAFETY: kill touches no memory.
     unsafe { libc::kill(card.0.id() as i32, libc::SIGTERM) };

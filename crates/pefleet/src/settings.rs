@@ -523,12 +523,12 @@ pub enum Setup {
 pub type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
 
 /// A queue that a process looks at which was called for another one
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Elsewhere {
     caller_names_home: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Settings {
     /// `PEFLEET_HOME`
     pub home: PathBuf,

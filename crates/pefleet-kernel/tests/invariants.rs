@@ -568,7 +568,7 @@ impl Witness {
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
-        let lines = times::moves(&turn.before, queue, event, player.now, &player.config);
+        let lines = times::moves(&turn.before, queue, event, config, player.now);
         let has_place = matches!(event, Event::Change { steps: None, .. } | Event::Add { .. });
         assert!(!has_place || lines.is_empty(), "another place is no move");
         self.note_lines(lines);

@@ -48,6 +48,7 @@ const CLOSED: u8 = 4;
 /// Those of gates at which the person has nothing to do now. The view leaves out what has one of these.
 const FOR_OTHERS: u8 = 5;
 const FOR_WORKER: u8 = 6;
+const PAUSED: u8 = 7;
 
 /// How the work of a goal is, as far as anybody can tell
 struct Work {
@@ -401,6 +402,7 @@ fn of_queue(
             "first_line": first_line,
             "can_have_card": Stop::of(goal).is_some() && needs["why"] != "dialog" && elsewhere.is_none(),
             "rank": match elsewhere {
+                _ if needs["paused_since"].is_number() => PAUSED,
                 Some(Turn::Worker) => FOR_WORKER,
                 Some(_) => FOR_OTHERS,
                 None => cards::rank(goal, !holds_up.is_empty()),

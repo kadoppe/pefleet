@@ -46,6 +46,10 @@ pub struct AtGate {
     pub since: Option<Time>,
     /// See [`Goal::needs_quick_decision`]
     pub quick: bool,
+    /// Since when a person has paused it there. The person can still decide, so it needs them all the same. The views
+    /// choose where to show it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<Time>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -76,6 +80,7 @@ impl Goal {
                 name: self.cur_step().map(|gate| gate.name()),
                 since,
                 quick: self.needs_quick_decision(),
+                paused: self.paused_since(),
             }),
             _ => None,
         };

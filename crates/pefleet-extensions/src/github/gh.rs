@@ -81,6 +81,11 @@ pub fn pages<T: DeserializeOwned>(world: &World, url: &str, query: &str) -> Resu
     pages.ok_or_else(|| unexpected(url))
 }
 
+/// What gh prints for a query about what is at this URL, as it is. With anything else than success, this is over until later.
+pub fn graphql_call(world: &World, url: &str, query: &str) -> Result<Vec<u8>, End> {
+    graphql(world, url, query, &[])
+}
+
 fn graphql(world: &World, url: &str, query: &str, options: &[&str]) -> Result<Vec<u8>, End> {
     let (query, at) = (format!("query={query}"), format!("url={url}"));
     let host = ["api", "graphql", "--hostname", host(url)];

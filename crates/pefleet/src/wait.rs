@@ -25,7 +25,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::Card;
-use pefleet_kernel::follow::Next;
+use pefleet_kernel::follow::{Next, Turn};
 use pefleet_kernel::text::{
     AT_DIALOG, FOLLOWER_BROKEN, NO_ANSWER, NO_CARD, QUICK_DECISION, SHORT_OF_SPACE, fmt_secs,
     one_line,
@@ -91,18 +91,20 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         _ => Vec::new(),
     };
     if is_first {
-        let mut events = as_at_first(&queue, now());
+        let (mut events, elsewhere) = as_at_first(&queue, &engine.settings.kernel, now());
         events.extend(answers(&mut position));
         if !events.is_empty() {
             print(&events, json)?;
             position.save(&file)?;
             // Only now is it true. It is for whoever looks at the output, so it is not among the events.
             complain(FIRST);
+            left_elsewhere(engine, &elsewhere);
             name_notes(engine, json);
             return Ok(());
         }
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
+        left_elsewhere(engine, &elsewhere);
     }
     // What comes while this waits is told as it comes.
     let mut may_be_late = !is_first;
@@ -142,7 +144,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
             }
         }
         if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
-            let text = nothing_new(&engine.store.read()?, daemon, now());
+            let config = &engine.settings.kernel;
+            let text = nothing_new(&engine.store.read()?, config, daemon, now());
             events.push(Event::new("timeout", None, now(), text));
         }
         if !events.is_empty() {
@@ -478,7 +481,9 @@ impl Position {
             engine.settings.log.display()
         );
         let mut events = vec![Event::new("left_out", None, since, text)];
-        events.extend(as_at_first(queue, now()));
+        let (waiting, elsewhere) = as_at_first(queue, &engine.settings.kernel, now());
+        left_elsewhere(engine, &elsewhere);
+        events.extend(waiting);
         events.extend(kept);
         events
     }
@@ -507,7 +512,7 @@ fn still_matters(event: &Event, has_ended: bool, queue: &Queue, config: &Config)
     };
     match event.event {
         // Either it is among what waits now, or it is over.
-        "gate" | "opened" | "dialog" | "ready" | "done" => false,
+        "gate" | "opened" | "dialog" | "ready" | "done" | "paused" | "unpaused" => false,
         // So is this, unless the goal was parked for a check that does not end, and has gone on without it.
         "park" => goal.has_stuck_check() && !matches!(goal.status(), Status::Park { .. }),
         "watch" => goal.watchers_with_word().any(|name| is_from(name, text)),
@@ -685,6 +690,9 @@ impl Event {
             "DONE" => "done",
             // Who has the next move at a gate, if it is that of a person. Not yet promised
             "NEXT" => "next",
+            // A person has paused a goal at its gate, or ended that. Not yet promised
+            "PAUSE" if text.starts_with("no longer paused") => "unpaused",
+            "PAUSE" => "paused",
             // A person has taken it over in this state.
             "ADOPT" if adopted(" (gate)") || adopted(ADOPTED_QUICK) => "gate",
             "ADOPT" if adopted(" (park)") => "park",
@@ -746,18 +754,56 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
         .map_err(|error| format!("cannot print what is new: {error}"))
 }
 
-/// What the queue says to somebody who does not know the past
-fn as_at_first(queue: &Queue, now: Time) -> Vec<Event> {
-    let mut events = waiting(queue, now);
+/// What the queue says to somebody who does not know the past, and the gates that are left out of it, because somebody
+/// else has the next move there
+fn as_at_first(queue: &Queue, config: &Config, now: Time) -> (Vec<Event>, Vec<Elsewhere>) {
+    let (mut events, elsewhere) = waiting(queue, config, now);
     events.extend(shortage(queue));
     events.extend(usage_limit(queue, now));
-    events
+    (events, elsewhere)
 }
 
-/// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first.
-fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
-    let event = |goal: &Goal| {
+/// A goal at a gate where others or its worker have the next move, as the follower says. It does not wait for a person.
+#[derive(Debug, PartialEq)]
+struct Elsewhere {
+    goal: String,
+    worker: bool,
+    since: Time,
+}
+
+/// Say on the standard error how many gates the first look leaves out, because somebody else has the next move there.
+fn left_elsewhere(engine: &Engine, elsewhere: &[Elsewhere]) {
+    let list = engine.settings.command("list");
+    match elsewhere.len() {
+        0 => {}
+        1 => complain(&format!(
+            "1 goal at a gate waits for others or its worker, and is left out: {list} shows it."
+        )),
+        count => complain(&format!(
+            "{count} goals at gates wait for others or their worker, and are left out: {list} shows them."
+        )),
+    }
+}
+
+/// The goals that wait for a person now, as if they had just begun to. Those for a quick decision come first. Gates where
+/// somebody else has the next move come apart.
+fn waiting(queue: &Queue, config: &Config, now: Time) -> (Vec<Event>, Vec<Elsewhere>) {
+    let mut elsewhere = Vec::new();
+    let mut event = |goal: &Goal| {
         let needs = goal.for_person()?;
+        let since = needs.since.filter(|at| *at > 0).unwrap_or(now);
+        if needs.why == ForWhat::Gate
+            && let Some(turn) = goal.waits_elsewhere(config, now)
+        {
+            // Since when the follower has said so, and not since when the goal is at the gate
+            let said = goal.next_move(config).map(|known| known.since);
+            elsewhere.push(Elsewhere {
+                goal: goal.id().into(),
+                worker: turn == Turn::Worker,
+                since: said.filter(|at| *at > 0).unwrap_or(since),
+            });
+            return None;
+        }
         let (event, text) = match needs.why {
             // No event tells the end of an errand, so this has to say what comes after it.
             ForWhat::Dialog if needs.gate.is_some() => {
@@ -768,6 +814,27 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
                 ("dialog", text)
             }
             ForWhat::Dialog => ("dialog", AT_DIALOG.into()),
+            // The person has decided to leave it for now, so it is no gate that waits for them.
+            ForWhat::Gate
+                if needs
+                    .gate
+                    .as_ref()
+                    .is_some_and(|gate| gate.paused.is_some()) =>
+            {
+                let paused = needs.gate.as_ref().and_then(|gate| gate.paused);
+                let what = goal.gate_waits_for();
+                let at = local_time(paused.unwrap_or(now));
+                let text = format!(
+                    "paused at {} since {at} (waiting for {what})",
+                    goal.step_label()
+                );
+                return Some(Event::new(
+                    "paused",
+                    Some(goal.id()),
+                    paused.unwrap_or(now),
+                    text,
+                ));
+            }
             // Also during an errand, for the same reason
             ForWhat::Gate => {
                 let what = goal.gate_waits_for();
@@ -781,15 +848,14 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
             // The first call is about goals at a gate, parked or at a dialog. The log has told of these when they began.
             ForWhat::Watch | ForWhat::Check => return None,
         };
-        let at = needs.since.filter(|at| *at > 0).unwrap_or(now);
         Some(Event {
             quick: needs.why == ForWhat::Gate && needs.gate.is_some_and(|gate| gate.quick),
-            ..Event::new(event, Some(goal.id()), at, text)
+            ..Event::new(event, Some(goal.id()), since, text)
         })
     };
-    let mut events: Vec<Event> = queue.goals().iter().filter_map(event).collect();
+    let mut events: Vec<Event> = queue.goals().iter().filter_map(&mut event).collect();
     events.sort_by_key(|event| !event.quick);
-    events
+    (events, elsewhere)
 }
 
 /// The same for what keeps goals from starting until a person makes room
@@ -811,9 +877,9 @@ fn usage_limit(queue: &Queue, now: Time) -> Option<Event> {
 }
 
 /// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
-fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
+fn nothing_new(queue: &Queue, config: &Config, daemon: bool, now: Time) -> String {
     let daemon = if daemon { "the" } else { "no" };
-    let waiting = waiting(queue, now);
+    let (waiting, elsewhere) = waiting(queue, config, now);
     let waiting = waiting.iter().map(|event| {
         let goal = event.goal.as_deref().unwrap_or_default();
         let since = fmt_secs((now - event.at).max(0));
@@ -826,6 +892,18 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     } else {
         waiting.join(", ")
     };
+    let mut others = String::new();
+    for (worker, said) in [(false, "others"), (true, "their worker")] {
+        let goals = elsewhere.iter().filter(|goal| goal.worker == worker);
+        let goals = goals.map(|goal| {
+            let since = fmt_secs((now - goal.since).max(0));
+            format!("{} (for {since})", goal.goal)
+        });
+        let goals: Vec<String> = goals.collect();
+        if !goals.is_empty() {
+            others += &format!("; waiting for {said}: {}", goals.join(", "));
+        }
+    }
     let short = queue.shortage();
     let short = short.map_or(String::new(), |short| format!(", and {}", short.in_words()));
     let limit = queue.longest_limit();
@@ -833,7 +911,7 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
         format!(", and {}", limit.in_words(now))
     });
     format!(
-        "nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}{limit}"
+        "nothing new, {daemon} daemon is running, waiting for a person: {waiting}{others}{short}{limit}"
     )
 }
 
@@ -1000,5 +1078,46 @@ DONE b
             ("DONE c".into(), None),
         ];
         assert_eq!(found, expected);
+    }
+
+    /// Goals at the gate `review`: one that waits for a person, one where others have the next move, and one where they
+    /// have it, but a watcher asks for the person.
+    fn at_gates() -> Queue {
+        let goal = |id: &str, next: &str| {
+            json!({"id": id, "prompt": "do it", "status": "gate", "step": 1, "gate_since": 9000,
+                "steps": [{"name": "impl", "prompt": "I", "push": true}, {"name": "review", "type": "gate", "watch": ["w/ci"]}],
+                "next_move": {"next": next, "text": "t", "url": null, "since": 9100, "at": 9900, "told": [], "gate_since": 9000}})
+        };
+        let mut noted = goal("noted", "others");
+        noted["watching"] = json!({"w/ci": {"note": "look"}});
+        let goals = [goal("yours", "you"), goal("tags", "others"), noted];
+        Queue::from_json(json!({ "goals": goals })).unwrap()
+    }
+
+    #[test]
+    fn the_first_look_leaves_out_gates_where_others_have_the_next_move() {
+        let config = Config {
+            follows: true,
+            ..Config::default()
+        };
+        let (events, elsewhere) = waiting(&at_gates(), &config, 10000);
+        let goals: Vec<_> = events.iter().map(|event| event.goal.as_deref()).collect();
+        assert_eq!(goals, [Some("yours"), Some("noted")]);
+        let tags = Elsewhere {
+            goal: "tags".into(),
+            worker: false,
+            since: 9100,
+        };
+        assert_eq!(elsewhere, [tags]);
+        let text = nothing_new(&at_gates(), &config, true, 10000);
+        assert!(
+            text.ends_with(
+                "waiting for a person: yours (gate for 16m40s), noted (gate for 16m40s); waiting for others: tags (for 15m00s)"
+            ),
+            "{text}"
+        );
+        // Without a follower, nobody else has the next move.
+        let (events, elsewhere) = waiting(&at_gates(), &Config::default(), 10000);
+        assert_eq!((events.len(), elsewhere.len()), (3, 0));
     }
 }

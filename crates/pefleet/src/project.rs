@@ -40,7 +40,7 @@ pub fn copies(home: &Path) -> PathBuf {
 }
 
 /// The files of the project, as far as this process uses them
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct InUse {
     /// `PEFLEET_PROJECT`. If it is off, the project does not count at all.
     pub on: bool,

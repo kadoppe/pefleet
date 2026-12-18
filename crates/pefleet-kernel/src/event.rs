@@ -334,6 +334,14 @@ pub enum Event {
         goal: String,
         on: bool,
     },
+    /// Pause a goal at its gate, or end the pause. No watcher runs and no errand is sent meanwhile. Only a command of a person
+    /// leads to this, so no program can pause a goal. With `stop`, it counts only if the goal is still at that stop.
+    Pause {
+        goal: String,
+        on: bool,
+        #[serde(default)]
+        stop: Option<Stop>,
+    },
     /// Which themes go first, in this order. This replaces the whole list, and without any, the order of the queue counts.
     /// Only a command of a person leads to this. It is about no goal, so it has no stamp.
     Focus {
@@ -349,6 +357,9 @@ pub enum Event {
         /// Make another goal from an issue that was taken before.
         #[serde(default)]
         again: bool,
+        /// Also if an earlier goal from it only planned the work
+        #[serde(default)]
+        after_plan: bool,
     },
     /// A person changes a goal that is in the queue, all of it or nothing. It has no stamp: whoever gets the lock first
     /// wins, so a goal that is being launched by then refuses what comes too late.
@@ -460,6 +471,7 @@ impl Event {
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Pause { .. }
             | Event::Focus { .. }
             | Event::Add { .. }
             | Event::Change { .. }
@@ -781,6 +793,7 @@ impl Event {
             | Event::Finish { .. }
             | Event::Reset { .. }
             | Event::Urgent { .. }
+            | Event::Pause { .. }
             | Event::Focus { .. }
             | Event::Change { .. }
             | Event::Add { .. }
@@ -880,4 +893,13 @@ pub struct AdoptedAgent {
     pub workdir: String,
     #[serde(default)]
     pub old_name: Option<String>,
+}
+
+/// What a person allows for a goal from an issue that was taken before
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Again {
+    /// Another goal from it
+    pub again: bool,
+    /// Also if an earlier goal from it only planned the work
+    pub after_plan: bool,
 }

@@ -370,6 +370,7 @@ fn environment(
         ("ID", goal.id().into()),
         ("STATE", state.into()),
         ("BRANCH", own(goal.get("branch"))),
+        ("PULL_REQUEST", own(goal.get("pull_request"))),
         ("REPO", own(goal.get("repo"))),
         ("WORKTREE", own(goal.get("worktree"))),
         ("WORKDIR", own(goal.get("workdir"))),

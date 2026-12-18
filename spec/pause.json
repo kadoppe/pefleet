@@ -1,0 +1,1496 @@
+[
+  {
+    "name": "a person pauses a goal at its gate. An errand that waited for a resource is not sent later",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "errand_wait": true
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000
+          }
+        },
+        "unset": [
+          "errand_wait"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before"
+      }
+    ],
+    "own": true
+  },
+  {
+    "name": "at a gate with hold, the pause gives up the resources, and says so",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ],
+              "hold": true
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "released": true,
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000,
+            "released": true
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before. It gives up its resources db, so that other goals can have them. They are not taken back when the pause ends"
+      }
+    ]
+  },
+  {
+    "name": "at a gate with hold that the goal reached without its resources, there is nothing to give up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ],
+              "hold": true
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "released": true
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before"
+      }
+    ]
+  },
+  {
+    "name": "pausing it again changes nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "do": [
+      {
+        "reply": "a is paused already, for 16m40s"
+      }
+    ]
+  },
+  {
+    "name": "the pause ends. The record stays for the stop, so that the view knows what it has given up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": false
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000,
+            "ended_at": 10000
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: no longer paused at look (after 16m40s)"
+      },
+      {
+        "reply": "a is no longer paused at look (it was for 16m40s). The next round looks after it again"
+      }
+    ],
+    "own": true
+  },
+  {
+    "name": "a pause that has ended can begin again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 100,
+            "gate_since": 1000,
+            "ended_at": 200
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before"
+      }
+    ]
+  },
+  {
+    "name": "pausing again at a gate with hold keeps what the first pause gave up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ],
+              "hold": true
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "released": true,
+          "paused": {
+            "at": 100,
+            "gate_since": 1000,
+            "ended_at": 200,
+            "released": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000,
+            "released": true
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before"
+      }
+    ]
+  },
+  {
+    "name": "a card that was asked for before the pause is not sent, and the person hears so",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "card_wish": {
+            "at": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "paused": {
+            "at": 10000,
+            "gate_since": 1000
+          },
+          "card_failed": {
+            "at": 10000,
+            "why": "the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway"
+          }
+        },
+        "unset": [
+          "card_wish"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "ERRAND a: failed: no card: the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway"
+      },
+      {
+        "notify": {
+          "title": "pefleet: no card for a",
+          "body": "the goal was paused before its worker got the errand. Ask again by its ID if you want it anyway"
+        }
+      },
+      {
+        "log": "PAUSE a: paused by a person at look"
+      },
+      {
+        "reply": "a is paused at look. No watcher runs and no errand is sent until: pause a --off. Approve, reject and rm work as before. The card that was asked for is not sent now"
+      }
+    ]
+  },
+  {
+    "name": "asking for the cards of all goals leaves out a paused one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "ask_card",
+      "goal": "a",
+      "again": false
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a is paused, so its card is asked for only by its ID"
+    }
+  },
+  {
+    "name": "asking for its card by its ID works",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "ask_card",
+      "goal": "a",
+      "again": true
+    },
+    "change": {
+      "a": {
+        "set": {
+          "card_wish": {
+            "at": 10000,
+            "again": true
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: a card was asked for"
+      }
+    ]
+  },
+  {
+    "name": "a record of an earlier stop at the same gate is no pause",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 100,
+            "gate_since": 50
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": false
+    },
+    "do": [
+      {
+        "reply": "a is not paused"
+      }
+    ]
+  },
+  {
+    "name": "from inbox, it counts only for the stop that was on the screen",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "a",
+      "on": true,
+      "stop": {
+        "gate": "look",
+        "since": 900
+      }
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "outdated verdict (not for the current stop of a)"
+    }
+  },
+  {
+    "name": "an unknown goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5
+        }
+      ]
+    },
+    "event": {
+      "type": "pause",
+      "goal": "b",
+      "on": true
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "no such goal: b"
+    }
+  },
+  {
+    "name": "no watcher runs for a paused goal, although it is due",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "look",
+      "goal": "a",
+      "facts": {
+        "dir": true
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "once the pause has ended, the watchers are due at once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 100,
+            "gate_since": 1000,
+            "ended_at": 9990
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "look",
+      "goal": "a",
+      "facts": {
+        "dir": true
+      }
+    },
+    "refuse": {
+      "kind": "need",
+      "fact": "worker"
+    }
+  },
+  {
+    "name": "a watcher that was running when the goal was paused sends nothing, and uses up no key",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k1\nfix it",
+      "facts": {
+        "dir": true,
+        "worker": "idle",
+        "record": "none"
+      },
+      "token": "t2",
+      "sender": 77
+    },
+    "refuse": {
+      "kind": "stale"
+    }
+  },
+  {
+    "name": "approving a paused goal ends the pause with the stop",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {
+        "source": "human",
+        "via": "cli"
+      },
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "human",
+              "via": "cli"
+            }
+          ],
+          "reached": {
+            "two": {
+              "at": 10000,
+              "commit": "abc"
+            }
+          }
+        },
+        "unset": [
+          "gate_since",
+          "watched_at",
+          "paused"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "APPROVE a: approved 2/3 look"
+      },
+      {
+        "reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"
+      }
+    ]
+  },
+  {
+    "name": "approving a paused goal at its last gate: it is done, and not paused",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {
+        "source": "human",
+        "via": "cli"
+      },
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "human",
+              "via": "cli"
+            }
+          ],
+          "reached": {
+            "look": {
+              "at": 10000,
+              "commit": "abc"
+            }
+          }
+        },
+        "unset": [
+          "gate_since",
+          "paused"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "APPROVE a: approved 2/2 look"
+      },
+      {
+        "log": "DONE a"
+      }
+    ]
+  },
+  {
+    "name": "rejecting a paused goal ends the pause, so that it is watched when it comes back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {
+        "source": "human",
+        "via": "cli"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [
+            {
+              "step": "one",
+              "from": "look",
+              "text": "again",
+              "at": 10000,
+              "source": "human",
+              "via": "cli"
+            }
+          ]
+        },
+        "unset": [
+          "gate_since",
+          "watched_at",
+          "paused"
+        ]
+      }
+    },
+    "do": [
+      {
+        "log": "REJECT a: sent back to step 1/3 one"
+      },
+      {
+        "reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"
+      }
+    ]
+  },
+  {
+    "name": "a program cannot ask the worker of a paused goal something",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "ask_worker",
+      "goal": "a",
+      "text": "why?",
+      "by": {
+        "source": "bot",
+        "via": "verdict:x.json"
+      },
+      "stop": {
+        "gate": "look",
+        "since": 1000
+      }
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a is paused, so only a person can ask its worker something"
+    }
+  },
+  {
+    "name": "a person can, also in inbox",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "do one",
+              "resources": [
+                "db"
+              ]
+            },
+            {
+              "name": "look",
+              "type": "gate",
+              "watch": [
+                "w/x"
+              ]
+            },
+            {
+              "name": "two",
+              "prompt": "do two"
+            }
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {
+            "one": 1
+          },
+          "watched_at": 5,
+          "paused": {
+            "at": 9000,
+            "gate_since": 1000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "ask_worker",
+      "goal": "a",
+      "text": "why?",
+      "by": {
+        "source": "inbox",
+        "via": "verdict:x.json"
+      },
+      "stop": {
+        "gate": "look",
+        "since": 1000
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "question_wish": {
+            "text": "why?",
+            "at": 10000
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: its worker was asked: why?"
+      }
+    ]
+  },
+  {
+    "name": "the follower is not asked about a paused goal",
+    "config": {
+      "follows": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it"
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "paused": {
+            "at": 9500,
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "follow"
+    },
+    "do": []
+  },
+  {
+    "name": "nor does its answer count, if the goal was paused while the follower was asked",
+    "config": {
+      "follows": true,
+      "follow_approves": true
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "steps": [
+            {
+              "name": "impl",
+              "prompt": "do it"
+            },
+            {
+              "name": "review",
+              "type": "gate"
+            }
+          ],
+          "paused": {
+            "at": 9500,
+            "gate_since": 9000
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "followed",
+      "asked": [
+        {
+          "goal": "a",
+          "since": 9000
+        }
+      ],
+      "goals": [
+        {
+          "goal": "a",
+          "next": "over",
+          "text": "merged",
+          "url": "https://h/o/r/pull/12",
+          "news": [
+            "merged:12"
+          ],
+          "commit": "abc"
+        }
+      ],
+      "tips": {
+        "a": "abc"
+      }
+    },
+    "do": []
+  }
+]

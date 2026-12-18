@@ -452,6 +452,7 @@ pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf
         may_stray: goal.may_stray(),
         other_branches: goal.other_branches().collect(),
         adopted: !goal.get("adopted").is_null(),
+        existing_branch: !goal.get("pull_request").is_null(),
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),
         after: after.collect(),

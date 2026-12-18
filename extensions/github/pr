@@ -1,7 +1,8 @@
 #!/bin/sh
 # Check: every branch of a goal has a pull request, and that one is up to date. The branches are those in
 # segments.json in the state directory, or the branch of the goal if there is no such file. Writes the pull
-# requests to prs.json there. During an errand (watch_checks), one that a person has closed is fine.
+# requests to prs.json there. During an errand (watch_checks), one that a person has closed is fine. If the goal names
+# its pull request (PEFLEET_GOAL_PULL_REQUEST), only that one counts, and it has to exist and be open.
 # pefleet-needs: gh
 # pefleet-changes: closes old draft pull requests if PEFLEET_GITHUB_CLOSE_STALE is 1
 #   PEFLEET_GITHUB_CLOSE_STALE   1: close draft pull requests of this goal that a new split left behind (default: 0)

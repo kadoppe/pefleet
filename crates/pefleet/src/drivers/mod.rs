@@ -1064,6 +1064,8 @@ pub struct WorkspaceSpec {
     pub other_branches: Vec<String>,
     /// The branch was there before the goal, so it is never created.
     pub adopted: bool,
+    /// The branch is somebody's work that exists already: never create it, and the goal's work starts at its tip.
+    pub existing_branch: bool,
     pub base: Option<String>,
     /// The starting commit is settled already.
     pub base_known: bool,
