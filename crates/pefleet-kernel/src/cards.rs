@@ -473,6 +473,15 @@ pub enum Fit {
     Over,
 }
 
+/// How the goal of a card has ended
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum End {
+    Done,
+    /// It was taken out of the queue, or cleaned up after it was done.
+    Left,
+}
+
 impl Card {
     /// Has the worker asked this at the gate for questions after the step of the goal, in this turn of it? If the goal is
     /// parked then, nobody sees the card for now, but the questions are still open.
@@ -508,6 +517,17 @@ impl Card {
             return Fit::Changed;
         }
         Fit::Now
+    }
+
+    /// Has the goal of this card ended? `goal` is the one of [`Card::goal`] in its queue now. A question that belongs to no
+    /// goal ends with none, also if it waits for one.
+    pub fn end(&self, goal: Option<&Goal>) -> Option<End> {
+        self.goal.as_ref()?;
+        match goal.map(Goal::status) {
+            None => Some(End::Left),
+            Some(Status::Done { .. }) => Some(End::Done),
+            Some(_) => None,
+        }
     }
 
     /// The answer that nobody has taken yet

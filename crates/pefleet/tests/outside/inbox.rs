@@ -338,6 +338,65 @@ fn the_card_of_a_worker_does_not_come_back_after_a_rejection() {
     });
 }
 
+/// `search` at its gate `look`, with a card that the person has answered
+fn answered_card_at_gate(s: &mut Scene) {
+    goal_at_gate(s);
+    write_card(s, TITLE);
+    let tip = s.tip("pefleet/search").trim().to_string();
+    s.run(&format!("card --goal search --commit {tip} card.json"));
+    answer_in_the_file(s);
+}
+
+/// The cards that were closed, and the reports on them
+fn closed_cards(s: &Scene) -> Vec<Value> {
+    let closed = s.stage.dir.join("state/cards/closed");
+    let files = fs::read_dir(closed).into_iter().flatten().flatten();
+    let files = files.filter(|file| file.path().extension().is_some_and(|end| end == "json"));
+    files
+        .map(|file| serde_json::from_str(&read(&file.path())).unwrap())
+        .collect()
+}
+
+/// Nothing of such a card is open any more, but whoever reads it later finds the answer and how the goal has ended.
+#[test]
+fn an_answered_card_is_closed_with_a_report_once_its_goal_is_done() {
+    play_on_one_terminal(|s| {
+        answered_card_at_gate(s);
+        // The goal is still in the queue, so the card stays, although it is not about the gate of the goal any more.
+        s.run("approve search");
+        s.run("tick");
+        assert_eq!(s.step("search"), "3/3 again");
+        assert_eq!(the_card(s).1["name"], "search");
+        assert!(closed_cards(s).is_empty());
+
+        s.run("approve search");
+        assert_eq!(s.status("search"), "done");
+        s.run("tick");
+        assert!(!s.stage.dir.join("state/cards/search.json").exists());
+        let closed = closed_cards(s);
+        assert_eq!(closed.len(), 1, "{closed:?}");
+        assert_eq!(closed[0]["answers"][0]["text"], "Why?");
+        let report = closed[0]["report"].as_str().unwrap_or_default();
+        assert!(report.starts_with("search is done,"), "{report}");
+        let shown = inbox(s);
+        assert!(shown.contains(TITLE), "{shown}");
+    });
+}
+
+#[test]
+fn an_answered_card_is_closed_with_a_report_once_its_goal_is_taken_out() {
+    play_on_one_terminal(|s| {
+        answered_card_at_gate(s);
+        s.run("rm search");
+        s.run("tick");
+        let closed = closed_cards(s);
+        assert_eq!(closed.len(), 1, "{closed:?}");
+        assert_eq!(closed[0]["answers"][0]["text"], "Why?");
+        let report = closed[0]["report"].as_str().unwrap_or_default();
+        assert!(report.starts_with("search has left the queue,"), "{report}");
+    });
+}
+
 /// A goal can be in the list for another reason while its worker is at the step before the gate.
 #[test]
 fn a_card_for_the_gate_to_come_says_nothing_about_something_else() {
