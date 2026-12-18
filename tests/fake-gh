@@ -33,7 +33,9 @@
 # PUT .../pulls/N/merge-async merges in the background, as GitHub does in a stack, if the commit is the head: by default at
 # the first GET .../merge-async/UUID, which says the status. The open pull requests whose base was its branch then get its
 # base, unless $STUB/gh-base-late exists. What $STUB/gh-merge-async says: refuse (HTTP 422), now (merged before the answer),
-# lost (the same, and the answer does not arrive), slow (it stays queued), fail (its status becomes failed, and it stays open).
+# lost (the same, and the answer does not arrive), slow (it stays queued), fail (its status becomes failed, and it stays open),
+# limit (HTTP 429). A second PUT while one is queued is refused (HTTP 422), and a queued one also goes on when the query
+# `merged` asks about it.
 #
 # The mutation `again` asks the user for a review whose ID is that of a user in $STUB/gh-users.json, [{id, login}]. What
 # $STUB/gh-again says: the ID of one whom GitHub refuses, lost (they are asked, and the answer does not arrive), odd (GitHub has
@@ -127,7 +129,10 @@ merging() {
       else out=$(jq -c '{data: {resource: {stack}}}' <<<"$pr"); fi ;;
     above) out=$(jq -c '{data: {resource: {number: (.url | split("/") | last | tonumber), title: "EVIL title", state, headRefOid}}}' <<<"$pr") ;;
     merged) out=$(jq -c '{data: {resource: {title: "EVIL title", state, headRefOid, baseRefName, mergeCommit: (if .state == "MERGED" then {oid: ("7" * 40)} else null end)}}}' <<<"$pr")
-      [ "$(cat "$STUB/gh-merge" 2>/dev/null)" != late ] || change "$url" '.state = "MERGED"' ;;
+      [ "$(cat "$STUB/gh-merge" 2>/dev/null)" != late ] || change "$url" '.state = "MERGED"'
+      # A merge in the background goes on whoever asks
+      case "$(cat "$STUB/gh-merge-async" 2>/dev/null)" in slow|fail) ;; *)
+        [ "$(jq -r '.async.status // ""' <<<"$pr")" != queued ] || merge_now "$url" ;; esac ;;
     merge)
       arg=$(cat "$STUB/gh-merge" 2>/dev/null)
       if [ "$arg" = refuse ]; then out='{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}'; echo "gh: refused by fake-gh" >&2
@@ -354,6 +359,10 @@ merge_async() {
   async_url "$host" "$path"
   pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
   how=$(cat "$STUB/gh-merge-async" 2>/dev/null)
+  [ "$how" != limit ] || { echo '{"message":"API rate limit exceeded"}'; echo "gh: API rate limit exceeded (HTTP 429)" >&2; exit 1; }
+  if [ "$(jq -r '.async.status // ""' <<<"$pr")" = queued ]; then
+    echo '{"message":"Unprocessable Entity"}'; echo "gh: A merge is already in progress (HTTP 422)" >&2; exit 1
+  fi
   if [ "$how" = refuse ] || [ "$(jq -r .state <<<"$pr")" != OPEN ]; then
     echo '{"message":"Unprocessable Entity"}'; echo "gh: Pull request is not mergeable by fake-gh (HTTP 422)" >&2; exit 1
   fi

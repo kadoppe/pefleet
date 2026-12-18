@@ -1067,7 +1067,14 @@ fn github_merge_waits_for_github_to_merge_in_the_background() {
     m.merge(&allowed).answers(0, "#11 is merged into main");
     assert_eq!(m.backgrounds(), 1);
 
-    m.goal.change_pull(11, "state", json!("OPEN"));
+    // Nothing runs in the background any more
+    let anew = |m: &Merging| {
+        m.goal.edit_pull(11, |pull| {
+            pull["state"] = json!("OPEN");
+            pull.as_object_mut().unwrap().remove("async");
+        })
+    };
+    anew(&m);
     m.stub("gh-merge-async", "refuse");
     let said = m.merge(&allowed).answers(20, "");
     assert_eq!(
@@ -1075,22 +1082,46 @@ fn github_merge_waits_for_github_to_merge_in_the_background() {
         "#11 is still open: gh: Pull request is not mergeable by fake-gh (HTTP 422)\n"
     );
     m.stub("gh-merge-async", "fail");
-    m.merge(&allowed).answers(
-        30,
-        "GitHub is still merging #11 in the background (status: failed)",
+    let said = m.merge(&allowed).answers(20, "");
+    assert_eq!(
+        said.out,
+        "#11 is still open: GitHub's merge in the background says failed\n"
     );
     assert_eq!(m.goal.on_github(11)["state"], "OPEN");
+    // Too many calls are no refusal
+    anew(&m);
+    m.stub("gh-merge-async", "limit");
+    m.merge(&allowed).answers(
+        30,
+        "GitHub is still merging #11 in the background (status: unknown)",
+    );
     // GitHub gives no answer about the pull request, or the answer to the merge gets lost: only the pull request counts
     m.stub("gh-answer-merged", r#"{"data":{"resource":null}}"#);
     m.stub("gh-merge-async", "slow");
     m.merge(&allowed)
         .answers(30, "nobody knows whether #11 was merged. Ask again");
     m.unstub("gh-answer-merged");
+    anew(&m);
     m.stub("gh-merge-async", "lost");
     m.merge(&allowed).answers(0, "#11 is merged into main");
     assert_eq!(m.goal.on_github(11)["state"], "MERGED");
     assert_eq!(m.goal.on_github(12)["baseRefName"], "main");
     assert_eq!(m.goal.on_github(11)["async"]["status"], "merged");
+}
+
+/// A call comes back while the merge that the call before has asked for still runs. GitHub refuses a second one, and the
+/// first one ends with a merge.
+#[test]
+fn github_merge_again_while_github_merges_in_the_background() {
+    let mut m = Merging::github_stack();
+    let allowed = format!("11@{}", m.head);
+    m.stub("gh-merge-async", "slow");
+    m.merge(&allowed)
+        .answers(30, "GitHub is still merging #11 in the background");
+    m.unstub("gh-merge-async");
+    m.merge(&allowed).answers(0, "#11 is merged into main");
+    assert_eq!(m.backgrounds(), 2);
+    assert_eq!(m.goal.on_github(11)["state"], "MERGED");
 }
 
 /// Somebody pushes between the look and the merge: GitHub compares the commit, and nothing is merged.

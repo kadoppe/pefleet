@@ -46,6 +46,9 @@ const NO_WAIT_AFTER: Duration = Duration::from_secs(50);
 /// And how often it asks at most, so that a short `PEFLEET_GITHUB_RETRY_SECS` does not ask GitHub without end
 const TRIES_ASYNC: u32 = 20;
 
+/// Statuses of a merge in the background that is over without a merge, as far as one can guess: only `merged` is known
+const FAILED: &[&str] = &["failed", "error", "errored", "canceled", "cancelled"];
+
 /// What GitHub says when only the asynchronous merge takes a pull request
 const STACK_REFUSAL: &str = "part of a stack";
 
@@ -132,9 +135,11 @@ fn merge_in_background(world: &World, may: &May, start: Instant) -> Result<Answe
     ];
     let said = gh::rest_output(world, &may.url, Some("PUT"), &path, &fields);
     let why = gh::said_why(&said.err).map(String::from);
-    // Only a status of GitHub that says that the question was wrong is a refusal. Without one, GitHub can be at it.
+    // Only a status of GitHub that says that the question was wrong is a refusal. Without one, GitHub can be at it. Too many
+    // calls are no refusal either.
     let status = why.as_deref().and_then(gh::http_status);
-    let refused = !said.succeeded() && status.is_some_and(|status| (400..500).contains(&status));
+    let is_refusal = |status: u16| (400..500).contains(&status) && status != 429;
+    let refused = !said.succeeded() && status.is_some_and(is_refusal);
     let uuid = match refused {
         true => None,
         false => read_word(&said.out, "uuid"),
@@ -148,9 +153,13 @@ fn merge_in_background(world: &World, may: &May, start: Instant) -> Result<Answe
             let said = gh::rest_output(world, &may.url, None, &format!("{path}/{uuid}"), &[]);
             last = read_word(&said.out, "status").or(last);
         }
-        // What the merge in the background says is shown, and never trusted alone: only the pull request decides.
+        // What the merge in the background says is shown, and never trusted alone: only the pull request decides. Even after
+        // a refusal it is asked until the end: a merge that an earlier call has asked for can still be running.
         let seen = merged_now(world, may)?;
-        if &*seen.state != "OPEN" || refused || is_over(tries) {
+        let has_failed = last
+            .as_deref()
+            .is_some_and(|status| FAILED.contains(&status));
+        if &*seen.state != "OPEN" || has_failed || is_over(tries) {
             break seen;
         }
         tries += 1;
@@ -161,11 +170,17 @@ fn merge_in_background(world: &World, may: &May, start: Instant) -> Result<Answe
         "GitHub is still merging #{number} in the background (status: {status}). Ask again with the same permission"
     );
     let next = |world: &World| next_moved(world, may, &is_over, tries);
+    let refused = match FAILED.contains(&status) {
+        true => Some(Some(format!(
+            "GitHub's merge in the background says {status}"
+        ))),
+        false => refused.then_some(why),
+    };
     end(
         world,
         may,
         seen,
-        refused.then_some(why),
+        refused,
         still,
         Some(&next as &dyn Fn(&World) -> String),
     )

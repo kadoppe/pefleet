@@ -738,7 +738,7 @@ https://github.com/owner/repository/pull/12
 |---|---|---|
 | `0` | It may be merged, or everything is merged | It is merged, or everything was already |
 | `20` | You have to do something first | It was not merged as you have allowed it. The text says why |
-| `30` | Not yet, such as while checks run, or GitHub gives no answer | The same, or nobody knows whether it was merged. Calling it again is safe |
+| `30` | Not yet, such as while checks run, or GitHub gives no answer | The same, or nobody knows whether it was merged, or GitHub is still merging it in the background. Calling it again is safe |
 
 **A pull request may be merged only if all of this is true:**
 
@@ -762,7 +762,7 @@ Set them in `pefleet.conf`. A project [cannot set](TEAM.md#settings-of-a-project
 
 **What a person has to do** is something that no program can know, such as a key that has to be in production first. So the request for the step `pr` tells the worker to write it into two files in the directory of the goal. `before-merge.md` stops both programs, for all pull requests of the goal, until you have removed it. If a line is only about a later one of several, keep it somewhere else before you remove the file. `after-merge.md` is for afterwards, and `github/merge` reminds you of it. If a file is missing, the worker has noted nothing. That does not mean that there is nothing, so look at the description too.
 
-**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. `github/mergeable` lists the open ones above it, each with the permission that it would need at its commit now, such as `Above it, to be merged after it at these commits: 13@4b1c..., 14@9e0d...`. With `--json`, they are in `above`, which is `null` if GitHub did not say it for each of them. These lines change nothing about the one that is next. For the last one, `github/mergeable` says if the branch of the goal has other files.
+**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. `github/mergeable` lists the open ones above it, each with the permission that it would need at its commit now, such as `Above it, to be merged after it at these commits: 13@4b1c..., 14@9e0d...`. With `--json`, they are in `above`, which is `null` if GitHub did not say it for each of them, or if one of them was closed. These lines change nothing about the one that is next. For the last one, `github/mergeable` says if the branch of the goal has other files.
 
 GitHub treats such a chain as a stack, and then merges a pull request of it only in the background. `github/mergeable` says so in a line of its own, and `github/merge` asks GitHub for that merge and waits until the pull request is merged. Then it says whether GitHub has moved the base of the next one to the target already, which GitHub does by itself. If the merge takes longer than about 50 seconds, `github/merge` ends with `30`. Call it again with the same permission: if the pull request was merged meanwhile, it says so with `0`, also when another one is next by then. Nothing deletes a branch before the pull request is merged. A branch that is gone too early makes GitHub close the pull request and the one above it.
 

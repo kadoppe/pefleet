@@ -162,8 +162,11 @@ fn above(world: &World, url: &str) -> Option<Vec<String>> {
         }
         let pull = answer.get("data")?.get("resource")?.clone();
         let pull = serde_json::from_value::<Object<Above>>(pull).ok()?.0;
-        if pull.state == gh::State::Open {
-            keys.push(format!("{}@{}", pull.number, pull.head_ref_oid.0));
+        match pull.state {
+            gh::State::Open => keys.push(format!("{}@{}", pull.number, pull.head_ref_oid.0)),
+            gh::State::Merged => {}
+            // Its work would be missing, and the list would not show it. The follower says so before this, as things are.
+            gh::State::Closed => return None,
         }
     }
     Some(keys)
