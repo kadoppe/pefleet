@@ -407,9 +407,9 @@ impl Locked<'_> {
     }
 
     /// Close the cards with an answer whose goal has ended, each with a report that says how. The card is over, but whoever
-    /// reads it later still finds the answer, and what came of it. An answer that nobody has read stays, as with `card
-    /// --close`. `queue` is the one of this place, as it is while this is locked. This is only tidying, so nothing depends
-    /// on whether it works.
+    /// reads it later still finds the answer, and what came of it, also one that nobody has read: `card --close` keeps such a
+    /// card for an agent, but nothing can come of an answer about a goal that has ended. `queue` is the one of this place,
+    /// as it is while this is locked. This is only tidying, so nothing depends on whether it works.
     pub fn close_ended(&self, place: &Place, queue: Option<&Queue>, now: Time) {
         for card in self
             .cards
@@ -585,12 +585,9 @@ impl Place {
         card.fit(goal, None, None) == Fit::Over
     }
 
-    /// Can a card of this place go once its goal has ended? It has to have an answer that somebody has read.
+    /// Can a card of this place go once its goal has ended? Without an answer, tidying closes it anyway.
     pub fn may_end(&self, card: &Card) -> bool {
-        self.has(card)
-            && card.goal.is_some()
-            && !card.answers.is_empty()
-            && card.waiting_answer().is_none()
+        self.has(card) && card.goal.is_some() && !card.answers.is_empty()
     }
 
     /// How the goal of a card has ended, if this place has its queue and it has

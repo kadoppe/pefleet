@@ -372,7 +372,6 @@ fn cards_in(dir: &Path) -> Vec<Value> {
 fn an_answered_card_is_closed_with_a_report_once_its_goal_is_done() {
     play_on_one_terminal(|s| {
         answered_card_at_gate(s);
-        s.run("card --take --goal search");
         // The goal is still in the queue, so the card stays, although it is not about the gate of the goal any more.
         s.run("approve search");
         s.run("tick");
@@ -399,13 +398,7 @@ fn an_answered_card_is_closed_with_a_report_once_its_goal_is_taken_out() {
     play_on_one_terminal(|s| {
         answered_card_at_gate(s);
         s.run("rm search");
-        // As with `card --close`, an answer that nobody has read does not go away with its card.
-        s.run("tick");
-        assert_eq!(the_card(s).1["name"], "search");
-        assert!(closed_cards(s).is_empty());
-
-        s.run("card --take --goal search");
-        // Writing another card tidies too.
+        // Writing another card tidies too, without a round.
         s.run("card release card.json");
         assert!(!is_open(s, "search"));
         let closed = closed_cards(s);
