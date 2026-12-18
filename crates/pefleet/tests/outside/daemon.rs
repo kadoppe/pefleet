@@ -730,7 +730,7 @@ fn a_goal_and_its_daemon_find_the_queue_from_anywhere_in_the_repository() {
         s.git("commit -qm ignore");
         let linked = dir.join("linked");
         s.git(&format!("worktree add -q -b linked {}", linked.display()));
-        s.set("PEFLEET_HOME", "");
+        s.unset("PEFLEET_HOME");
         s.run("init");
         let home = s.dir().join(".pefleet");
         let (setup, check) = (dir.join("setup"), dir.join("check"));

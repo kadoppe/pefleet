@@ -145,6 +145,8 @@ pub struct Scene {
     /// The pefleet that commands run
     program: PathBuf,
     settings: Vec<(String, String)>,
+    /// Variables that commands do not get at all
+    unset: Vec<String>,
 }
 
 impl Scene {
@@ -154,6 +156,7 @@ impl Scene {
             terminal,
             program: program.to_path_buf(),
             settings: vec![],
+            unset: vec![],
         };
         for (name, value) in [
             ("PEFLEET_WORKTREE", "0"),
@@ -185,6 +188,12 @@ impl Scene {
     /// Leave out a setting of the test from now on, so that the one of the stage counts again.
     pub fn forget(&mut self, name: &str) {
         self.settings.retain(|(set, _)| set != name);
+    }
+
+    /// From now on, commands do not get this variable at all, also not from the stage, as for somebody who has never set it.
+    pub fn unset(&mut self, name: &str) {
+        self.forget(name);
+        self.unset.push(name.into());
     }
 
     /// From now on, commands call pefleet by this path, such as a link to it.
@@ -452,6 +461,9 @@ impl Scene {
         let dir = self.dir();
         command.current_dir(&dir).env("PWD", dir);
         command.envs(self.settings.iter().cloned());
+        for name in &self.unset {
+            command.env_remove(name);
+        }
         command
     }
 
