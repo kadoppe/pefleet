@@ -136,7 +136,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `jq.rs` | What jq does otherwise than `serde_json` and Rust: what is missing is `null`, the order of values, numbers in texts, lengths in characters, and the classes of characters of its regular expressions. For files that old scripts write and read too | `json` |
 | `time.rs` | Times as other programs write them | Nothing |
 | `world.rs` | The variables and the settings of an extension. Nothing else reads the environment | `answer` |
-| `run.rs` | Other programs, also several at once with a time limit, and whether a process still runs. Nothing else starts one | Nothing |
+| `run.rs` | Other programs, also several at once with a time limit, one in the background, and both outputs of one together. Whether a process still runs, ending a server that is no child, and the signals that end a review. Nothing else starts a program | Nothing |
 | `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
 | `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form. Also the files in `proposals/` and their lock, which stay values of JSON, because copies of the old scripts change them as well | `answer`, `json`, `run`, `world` |
@@ -145,6 +145,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
 | `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
 | `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
+| `crit.rs` | `review/crit`: shows the change in crit, gives it the story of the worker, and reads the comments as jq read them. Only it knows crit. The server that crit starts ends with every end of the review, also after a signal, and one that ran before is left alone | `answer`, `git`, `jq`, `json`, `run`, `world` |
 | `issue.rs` | What an issue lacks: `issue/form`. It never says what is in the issue | `answer`, `json`, `world` |
 | `card.rs` | Questions to the person through `$PEFLEET_PROGRAM card`: writing one, how it stands, taking the answer, closing it. What may be in a card is up to pefleet | `run` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |

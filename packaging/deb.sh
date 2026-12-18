@@ -39,7 +39,6 @@ Architecture: $arch
 Maintainer: pefleet <https://github.com/kadoppe/pefleet/issues>
 Installed-Size: $(du -sk "$tree/usr" | cut -f1)
 Depends: git, procps
-Recommends: jq
 Suggests: gh, tmux (>= 3.2)
 Section: devel
 Priority: optional

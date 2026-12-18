@@ -47,8 +47,7 @@ jobs:
         run: packaging/promised.sh
 
   # The shipped scripts are programs of their own, but a script can call an extension that is in Rust, so that program has
-  # to be there. ubuntu-22.04 is there for jq 1.6, the oldest one that docs/INSTALL.md promises. GitHub removes this image on 2027-04-17, and lets its jobs fail on some
-  # days from 2027-03-23 on.
+  # to be there.
   extensions:
     name: Extensions (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -56,19 +55,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, ubuntu-22.04]
+        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
-      - name: Check that jq is 1.6
-        if: matrix.os == 'ubuntu-22.04'
-        run: |
-          version=$(jq --version)
-          echo "$version"
-          [[ "$version" == jq-1.6* ]]
       - run: cargo build --locked -p pefleet-extensions
       - run: tests/extensions.sh
 

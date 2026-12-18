@@ -7,6 +7,7 @@ mod ci;
 mod comments;
 mod conflicts;
 mod covers;
+mod crit;
 mod follow;
 mod form;
 mod gate;

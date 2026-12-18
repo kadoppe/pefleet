@@ -32,7 +32,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 
 ## Install
 
-You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex), [tmux](https://github.com/tmux/tmux) and, on macOS, [Orca](docs/TERMINALS.md#workers-in-orca). The pipelines that come with pefleet also need jq, and those that end in a pull request the [GitHub CLI](https://cli.github.com/). On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
+You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex), [tmux](https://github.com/tmux/tmux) and, on macOS, [Orca](docs/TERMINALS.md#workers-in-orca). The pipelines that come with pefleet and end in a pull request also need the [GitHub CLI](https://cli.github.com/). jq is only needed for extensions of your own that use it. On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
 
 On Ubuntu and Debian, [install the package](docs/INSTALL.md#install). On Apple silicon, and on other Linux systems, use Homebrew:
 

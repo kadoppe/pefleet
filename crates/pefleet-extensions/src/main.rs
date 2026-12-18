@@ -6,6 +6,7 @@
 mod answer;
 mod card;
 mod changes;
+mod crit;
 mod follow;
 mod gate;
 mod git;
@@ -171,6 +172,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: &[],
         run: issue::form,
+    },
+    Extension {
+        name: "review/crit",
+        needs: &["crit"],
+        changes: None,
+        settings: &[],
+        run: crit::run,
     },
     Extension {
         name: "review/ran",

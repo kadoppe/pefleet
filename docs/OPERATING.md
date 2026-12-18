@@ -771,7 +771,7 @@ Set them in `pefleet.conf`. A project [cannot set](TEAM.md#settings-of-a-project
 ```bash
 #!/usr/bin/env bash
 # .pefleet/extensions/github/merge: nothing is merged on a Friday afternoon
-# pefleet-needs: jq gh
+# pefleet-needs: gh
 # pefleet-changes: merges a pull request on GitHub
 [ "$(date +%u)" != 5 ] || [ "$(date +%H)" -lt 12 ] || { echo "It is Friday afternoon"; exit 20; }
 exec "$PEFLEET_DIR/extensions/github/merge"

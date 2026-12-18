@@ -1,11 +1,14 @@
 //! Other programs. Nothing else in this crate starts one.
 //!
 //! What they print comes through pipes, so nothing is left behind if pefleet ends this program in the middle. It tells the
-//! whole process group to end, and so these programs too.
+//! whole process group to end, and so these programs too. The one exception is a server that a program starts in a group
+//! of its own, as crit does: whoever has learnt its ID ends it with [`end`], and [`listen`] lets this program do that after
+//! a signal.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -99,6 +102,173 @@ pub fn output_without(
         out,
         err: String::from_utf8_lossy(&err).into(),
         has_read_all,
+    })
+}
+
+/// Run a program to its end, without input and without some of the variables of this program, and give what it prints on
+/// both of its outputs together, in the order in which it printed it, as `2>&1` does. That is in `out`.
+pub fn output_together(
+    program: &OsStr,
+    args: &[impl AsRef<OsStr>],
+    unset: &[&str],
+    set: &[(&str, OsString)],
+) -> io::Result<Output> {
+    let (mut reader, writer) = io::pipe()?;
+    let mut command = Command::new(program);
+    for name in unset {
+        command.env_remove(name);
+    }
+    command.args(args).envs(set.iter().cloned());
+    command.stdin(Stdio::null());
+    command.stdout(writer.try_clone()?).stderr(writer);
+    let mut child = command.spawn()?;
+    // Otherwise the end of the pipe that writes would stay open here, and the reading would never end.
+    drop(command);
+    let mut out = Vec::new();
+    reader.read_to_end(&mut out)?;
+    let code = child.wait()?.code();
+    Ok(Output {
+        code,
+        out,
+        err: String::new(),
+        has_read_all: true,
+    })
+}
+
+/// A program that goes on in the background, while this one reads what it says on its standard error. Its standard output
+/// goes nowhere.
+pub struct Background {
+    child: Child,
+    parts: Receiver<Vec<u8>>,
+    said: Vec<u8>,
+    ended: bool,
+}
+
+/// Start a program in the background, without input.
+pub fn background(program: &OsStr, args: &[impl AsRef<OsStr>]) -> io::Result<Background> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    let mut child = command.stderr(Stdio::piped()).spawn()?;
+    let parts = parts_of(child.stderr.take());
+    Ok(Background {
+        child,
+        parts,
+        said: vec![],
+        ended: false,
+    })
+}
+
+impl Background {
+    /// What it has said on its standard error until now
+    pub fn said(&mut self) -> &[u8] {
+        while let Ok(part) = self.parts.try_recv() {
+            self.said.extend(part);
+        }
+        &self.said
+    }
+
+    pub fn has_ended(&mut self) -> bool {
+        if !self.ended {
+            self.ended = self.child.try_wait().ok().flatten().is_some();
+        }
+        self.ended
+    }
+
+    /// Tell it to end, and kill it if it has not ended after this time.
+    pub fn end(&mut self, patience: Duration) {
+        if self.has_ended() {
+            return;
+        }
+        let Ok(pid) = libc::pid_t::try_from(self.child.id()) else {
+            return;
+        };
+        // SAFETY: kill touches no memory. The child has not been reaped, so the number is still its own.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        let until = Instant::now() + patience;
+        while !self.has_ended() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+        if !self.has_ended() {
+            let _ = self.child.kill();
+            // That cannot be refused, but takes a moment.
+            self.ended = self.child.wait().is_ok();
+        }
+    }
+
+    /// Wait until it has ended, and give all that it has said. Something that it has left behind can keep its standard
+    /// error open, so only its last words count after its end.
+    pub fn finish(mut self) -> Vec<u8> {
+        let _ = self.child.wait();
+        self.said();
+        self.said.extend(last_words(&self.parts));
+        self.said
+    }
+}
+
+static TOLD_TO_END: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note(_: libc::c_int) {
+    TOLD_TO_END.store(true, Ordering::Relaxed);
+}
+
+/// From now on, SIGTERM, SIGINT and SIGHUP do not end this program, but set the flag that this returns. Whoever has started
+/// something that would stay behind looks at it, and ends that. This also holds for a signal that was ignored at the start:
+/// it means that the review is over, and the server has to end with it.
+pub fn listen() -> &'static AtomicBool {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: sigaction is a plain C structure, for which all zeros is a valid value.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = note as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
+        // SAFETY: the pointer is valid for the time of the calls. The handler only stores to an atomic, which is allowed at
+        // any moment.
+        unsafe {
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+    &TOLD_TO_END
+}
+
+/// End a server with this ID, which is no child of this one and leads a process group of its own: tell it to end, and kill
+/// it if it has not ended after this time. Has it ended?
+///
+/// The server may have ended by itself a moment ago, and its ID may belong to another process by now. One that leads no
+/// group of its own is therefore taken for gone, and so are 0 and what is no ID, which `kill` would take for a whole group.
+/// One that has ended counts as ended, also while nobody has reaped it yet.
+pub fn end_server(pid: u32, patience: Duration) -> bool {
+    let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return true;
+    };
+    // SAFETY: getpgid and kill touch no memory.
+    let is_there = || unsafe { libc::getpgid(pid) == pid } && !is_zombie(pid);
+    for (signal, patience) in [(libc::SIGTERM, patience), (libc::SIGKILL, LAST_WORDS)] {
+        if !is_there() {
+            return true;
+        }
+        // SAFETY: kill touches no memory.
+        unsafe { libc::kill(pid, signal) };
+        let until = Instant::now() + patience;
+        while is_there() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    !is_there()
+}
+
+/// Has the process with this ID ended without being reaped yet? Linux still tells the group of such a process, macOS does
+/// not, so only Linux is asked.
+fn is_zombie(pid: libc::pid_t) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    // The name of the program comes in brackets before the state, and may itself hold brackets or spaces.
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
     })
 }
 
@@ -227,6 +397,7 @@ pub fn sleep(time: &OsStr) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::CommandExt;
 
     fn sh(text: &str) -> Output {
         output(OsStr::new("sh"), &["-c", text]).unwrap()
@@ -312,6 +483,77 @@ mod tests {
             1,
         );
         assert!(none[0].is_err());
+    }
+
+    #[test]
+    fn both_outputs_can_come_together_in_their_order() {
+        let text = "echo 1; echo 2 >&2; echo ${HOME-none} $ONE";
+        let set = [("ONE", OsString::from("x"))];
+        let said = output_together(OsStr::new("sh"), &["-c", text], &["HOME"], &set).unwrap();
+        assert_eq!((said.code, &*said.out), (Some(0), &b"1\n2\nnone x\n"[..]));
+    }
+
+    #[test]
+    fn a_program_in_the_background_is_killed_if_it_does_not_end() {
+        let text = "trap '' TERM; echo begun >&2; while :; do sleep 0.1; done";
+        let mut running = background(OsStr::new("sh"), &["-c", text]).unwrap();
+        let begin = Instant::now();
+        while !running.said().ends_with(b"\n") && begin.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!running.has_ended());
+        running.end(Duration::from_millis(300));
+        assert!(running.has_ended());
+        assert_eq!(running.finish(), b"begun\n");
+    }
+
+    #[test]
+    fn a_server_that_is_no_child_is_ended() {
+        // bash, since a shell such as dash turns job control off without a terminal, so that `set -m` would give the
+        // server no group of its own.
+        let left = |text: &str| {
+            let text = format!("{text} >/dev/null 2>&1 & echo $!");
+            let left = output(OsStr::new("bash"), &["-c", &text]).unwrap();
+            String::from_utf8(left.out).unwrap().trim().to_string()
+        };
+        // Whoever has inherited the server may not have reaped it yet, so a zombie counts as ended here too.
+        let has_ended = |pid: &str| {
+            let said = output(OsStr::new("ps"), &["-o", "stat=", "-p", pid])
+                .unwrap()
+                .out;
+            let said = String::from_utf8(said).unwrap();
+            said.trim().is_empty() || said.trim().starts_with('Z')
+        };
+        let pid = left("set -m; sleep 30");
+        assert!(runs(&pid));
+        assert!(end_server(pid.parse().unwrap(), Duration::from_secs(5)));
+        assert!(has_ended(&pid));
+        // Also one that does not want to end
+        let pid = left("set -m; trap '' TERM; sleep 30");
+        let begin = Instant::now();
+        assert!(end_server(pid.parse().unwrap(), Duration::from_millis(200)));
+        assert!(has_ended(&pid) && begin.elapsed() < Duration::from_secs(2));
+        // One that leads no group of its own is no server: its number may have been given to another process.
+        let pid = left("sleep 30");
+        assert!(end_server(pid.parse().unwrap(), Duration::from_millis(200)));
+        let is_left = runs(&pid);
+        let _ = Command::new("kill").arg(&pid).status();
+        assert!(is_left);
+    }
+
+    #[test]
+    fn a_server_that_has_ended_counts_as_ended_before_it_is_reaped() {
+        let mut server = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let begin = Instant::now();
+        // As a child of this test, it stays a zombie until the test reaps it.
+        let ended = end_server(server.id(), Duration::from_secs(5));
+        let took = begin.elapsed();
+        let _ = server.wait();
+        assert!(ended && took < Duration::from_secs(2), "{took:?}");
     }
 
     #[test]

@@ -138,6 +138,12 @@ impl World {
         Ok(set(name).ok_or_else(|| is_missing(name))?.into())
     }
 
+    /// What a review tool shows, as `PEFLEET_SHOW_FROM`, `PEFLEET_SHOW_TO`, `PEFLEET_SHOW_FILES` or `PEFLEET_SHOW_ADDRESS`
+    /// says. pefleet names all four, if only as nothing.
+    pub fn show(&self, what: &str) -> Result<OsString, End> {
+        known(&format!("PEFLEET_SHOW_{what}"))
+    }
+
     /// The arguments after the name of the extension
     pub fn args(&self) -> Vec<OsString> {
         std::env::args_os().skip(2).collect()
