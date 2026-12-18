@@ -1228,6 +1228,25 @@ it is decided whether the goal is done (that was the last step), stops (the next
 continues (the resources of the next step are free) or waits (they are not). If the lock were
 released in between, another goal could take a resource that had just been found free.
 
+### A pipeline on top of a shipped one
+
+A copy of a shipped pipeline does not get what later releases change in the original, and nobody is told. So a pipeline of
+the person's own can name a shipped one as its base and say only what differs: checks and other entries added to a step,
+settings of a step changed, and steps inserted after others. It is one file with one name, as before, so nothing has to say
+which of two files wins.
+
+The base is read when the steps are read, by `add` and the other commands that take a pipeline. A goal still gets a copy of
+the steps, so the steps of a goal under way never change under it. A release reaches new goals, and those in the queue
+through `change --pipeline`, as any other edit of a pipeline does.
+
+Nothing can be taken away. A difference that removes something would keep a release from adding it back, unseen. And if the
+base changes so much that a difference has nothing to apply to, the pipeline is refused as a whole, with what is missing,
+because half of it could leave out the check that somebody relies on. Added checks can name the check that they go before,
+because checks run in order and the last one may land the work.
+
+Only the person's own pipelines can have a base. A project's pipeline is allowed as it is, and with a base, what everybody
+runs would change with each person's pefleet.
+
 ### Resources per step
 
 Resources can be declared on a goal and on a step. Those on the goal are held for as long as the
@@ -2014,6 +2033,28 @@ points above hold for a question as well, with these differences:
 Something small to be changed is different: it is work, and goes through checks. `reject` goes back to the last work step only, so
 it is that and no errand of its own. An errand would save one run of that step, but leave a commit at the gate that fewer checks have seen.
 
+### Letting a goal rest at its gate
+
+Goals that wait for the review of somebody else can wait for a week, and their watchers go on sending errands for work
+that nobody looks at. Sending the goal back loses its place at the gate, and removing it loses more. So a person can
+pause a goal at its gate.
+
+- **A key, and no status.** The goal stays at its gate. Every rule about gates (approving, rejecting, verdicts, reviews,
+  cards, the line) would otherwise need a second case, and the status is promised to programs.
+- **For one stop.** The record names the stop, as the answer of the follower does. A goal that leaves the gate in any
+  way, and comes back after a rejection, is watched again, without anybody having to remember to delete something.
+- **Everything that acts by itself stops:** watchers, the follower, which could open the gate after a merge, and
+  questions of programs. A person who pauses a goal does not expect it to move on. What a person asks for still
+  happens.
+- **An errand under way ends as usual.** Cancelling it could leave half a repair, and refusing the pause would make the
+  person wait for what they want to stop. A watcher that runs at the moment of the pause sends nothing: its answer is
+  dropped, and no key is used up. The stamp of the goal does not change for this, because answers carry it, and every
+  answer under way would count for nothing.
+- **Resources are given up** at a gate that keeps them, because resting for days with what other goals need is the waste
+  that a pause is for.
+- **Only a person.** The command and `inbox` change the queue at once. A pause is no verdict file, because other
+  programs write those.
+
 ### Who has the next move
 
 At a gate that waits for days, the move is often not that of the person: a reviewer has to look, CI runs, or only
@@ -2030,6 +2071,12 @@ sends nothing. After that, each piece of news is told once, and only if the move
 the move of the worker, unless no watcher would send it there or the worker is gone, because otherwise it would stay
 for days without a word in just the goals that this is for. `needs_person` of `state` does not change: the
 person can open the gate in any case.
+
+What the views count as the person's follows from the same answer, through one rule of the kernel,
+`waits_elsewhere`. It says `others` or `worker` only if pefleet itself has nothing for the person there: no watcher
+asks for them, no errand has failed, nothing has to be looked at again, and the worker can still get an errand. So
+`inbox`, `list`, `top` and the first call of `wait` agree, and none of them has a second way to guess. `state` has the
+result as a key of its own beside `needs_person`, because `top` only reads `state`.
 
 Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
 whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,
@@ -2085,6 +2132,16 @@ those that were taken over. A number that is known to be too small is more usefu
 wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
+
+The history also knows what a follower said at a gate, so that `insights` can tell the time of the person from the
+time of others. It records the word of the follower, the fact, and not the result of `waits_elsewhere`. That
+result also changes with the clock and with watchers, without any decision, so no line could be written at the
+moment when it changes. A line at a gate carries the word, and a short line `turn` says when only the word has
+changed. That one has no step on purpose, so that an older pefleet cannot read it as a move, and does not end a stay
+there. The line of a daemon that starts without a follower ends every word, because otherwise "others" would count
+until the next move of each goal. A daemon that starts with one writes what it says at each gate, because a word that
+has not changed since makes no line `turn`. `insights` therefore differs from `inbox` where `inbox` decides by itself: a watcher
+that asks for the person, or a worker that has got no errand for long, makes the gate the person's sooner there.
 
 ### What holds up the others
 
@@ -2255,6 +2312,31 @@ worker, but not a terminal that a person has opened, where other work may be run
 was taken over is not created again after it is gone, because a new one under the name of an open
 pull request would look like the old one. Setup does not run in a worktree that somebody else has
 prepared.
+
+### Working on a pull request that exists
+
+A goal can be meant to repair a pull request that is open already. It names that pull request when it is added, together
+with its branch, and works on that branch. One goal names one pull request. Much of the orchestrator assumes that the work
+of a goal is on its own branch: completion, the starting point that checks compare with, the card, cleaning up, and the
+follower, whose word that a goal is over names the tip of that branch. A worktree on a branch of its own that pushed to
+other branches would leave each of these with nothing or the wrong thing. Two pull requests are two goals, with a
+dependency if one is stacked on the other.
+
+The work starts at the tip of the branch when the worktree is made, and not where the branch has left the target. Otherwise
+checks, reviews and cards would judge the whole pull request of somebody else, and not what this goal added. A merge of the
+base counts as its work, as it does for every goal.
+
+The orchestrator itself does not ask GitHub, so `add` checks only what it can know without it: that the branch is here, and
+where its remote-tracking branch was at the last fetch. Whether the pull request exists, is open and belongs to that branch,
+the check of the pull request step finds out, and it stops the goal with the reason. A typo in the number is caught there
+too, because the branch of another pull request is not the goal's.
+
+What pefleet follows and may merge is what a person named. The worker writes the list of pull requests that the watchers
+read, and could add any address to it. So every reader of that list keeps only the named one, and the follower and the merge
+get the address from the queue, which only `add` writes. That covers the watchers too and not only the merge, because the
+comments on a pull request and the requests for reviews go out with the login of the person. A worker can still use the
+GitHub CLI by itself. Nothing prevents that, but pefleet does nothing on GitHub and follows nothing that the person did not
+name.
 
 ## The files that a daemon started with
 

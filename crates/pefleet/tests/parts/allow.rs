@@ -295,8 +295,10 @@ fn git_is_asked_once_whether_the_project_brings_something() {
     let bin = s.stage.dir.join("counts");
     let (_, file) = git_that_counts(&bin);
     let list = |stage: &Stage, mut command: Command| {
-        let path = std::env::var("PATH").unwrap();
-        command.env("PATH", format!("{}:{path}", bin.display()));
+        let mut path = bin.clone().into_os_string();
+        path.push(":");
+        path.push(common::path());
+        command.env("PATH", path);
         assert_eq!(outcome(stage, command, "").code, Some(0));
         let mut questions = asked(&file);
         // Where the queue is, and whether it is the person's own
@@ -528,6 +530,7 @@ fn a_version_that_would_do_something_else_is_refused() {
             "pipelines/keys.json",
             r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}]"#,
         ),
+        ("pipelines/based.json", r#"{"base": "quick-pr"}"#),
     ]);
     refused(&[
         "settings.conf, line 1: a project cannot set PEFLEET_AGENT_ARGS",
@@ -538,6 +541,7 @@ fn a_version_that_would_do_something_else_is_refused() {
         "pipelines/c.json: it cannot be read as JSON",
         "pipelines/D.JSON: the name of a pipeline",
         "pipelines/keys.json: step one: unknown key \"chekcs\". Such a key is misspelled, or needs a newer pefleet",
+        "pipelines/based.json: only a pipeline of your own can have a base",
     ]);
 
     s.project(&[("rules/all.md", "x"), ("setup/x", "x")]);

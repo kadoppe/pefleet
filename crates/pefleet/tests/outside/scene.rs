@@ -197,6 +197,16 @@ impl Scene {
         said
     }
 
+    /// The same in another directory, as somebody who has gone there
+    #[track_caller]
+    pub fn run_in(&self, dir: &Path, line: &str) -> String {
+        let mut command = self.pefleet(line);
+        command.current_dir(dir).env("PWD", dir);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "pefleet {line} in {}: {said}", dir.display());
+        said
+    }
+
     /// Run a command that pefleet has to refuse, and give back what it says.
     #[track_caller]
     pub fn refused(&self, line: &str) -> String {
@@ -223,6 +233,20 @@ impl Scene {
     pub fn wait_in_background(&self) -> Daemon {
         let said = File::create(self.stage.stub.join("wait.said")).unwrap();
         Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start another command in the background, for a test that sends it signals or runs two at once. It ends with the
+    /// test at the latest, and [`Daemon::ends`] gives its exit code.
+    #[track_caller]
+    pub fn in_background(&self, line: &str) -> Daemon {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let said = File::create(self.stage.stub.join(format!("background.{n}"))).unwrap();
+        let mut command = self.pefleet(line);
+        let copy = || said.try_clone().unwrap();
+        Daemon(spawn_with_usual_signals(
+            command.stdout(copy()).stderr(copy()),
+        ))
     }
 
     /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
@@ -797,6 +821,39 @@ exec git \"$@\"",
     /// How many places of workers were closed. A request that the terminal has refused does not count.
     pub fn closed(&self) -> usize {
         self.stage.calls("closed.log").len()
+    }
+
+    /// How many places of workers are open in the terminal, also those whose agent has ended. In Orca, a terminal ends
+    /// with its agent, unless a test keeps its shell.
+    pub fn places_open(&self) -> usize {
+        let stub = &self.stage.stub;
+        let entries = |dir: &str| -> Vec<String> {
+            let Ok(entries) = fs::read_dir(stub.join(dir)) else {
+                return vec![];
+            };
+            let names = entries.map(|entry| entry.unwrap().file_name());
+            names
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect()
+        };
+        match self.terminal {
+            "herdr" => entries("open")
+                .iter()
+                .filter(|name| name.starts_with('w'))
+                .count(),
+            "rex" => entries("blocks").len(),
+            "tmux" => entries("tmux").len(),
+            "orca" => entries("orca")
+                .iter()
+                .filter(|handle| {
+                    let agent = fs::read_to_string(stub.join("orca").join(handle).join("agent"));
+                    let runs =
+                        agent.is_ok_and(|name| stub.join("agents").join(name.trim()).is_file());
+                    runs || stub.join("shell").join(handle).is_file()
+                })
+                .count(),
+            other => panic!("no stand-in for {other}"),
+        }
     }
 
     /// How often the terminal was asked to close the place of a worker, also if it has refused. In Herdr, the repository

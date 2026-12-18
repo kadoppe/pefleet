@@ -9,6 +9,7 @@
 //!
 //! Each file here has the stories about one subject.
 
+mod adopt;
 mod checks;
 mod errands;
 mod gates;

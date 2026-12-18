@@ -176,6 +176,12 @@ impl StartError {
     pub fn may_run(&self) -> bool {
         matches!(self, StartError::Passing { may_run: true, .. })
     }
+
+    /// Is nothing of the agent left in its place, so that nobody needs the place for it? After a dialog, the agent may
+    /// still be there, and after a time limit it may still be coming.
+    pub fn left_nothing(&self) -> bool {
+        matches!(self, StartError::Retry(_) | StartError::Ended { .. })
+    }
 }
 
 /// Most of what keeps a place from being opened does not pass by itself.
@@ -1066,6 +1072,8 @@ pub struct WorkspaceSpec {
     pub other_branches: Vec<String>,
     /// The branch was there before the goal, so it is never created.
     pub adopted: bool,
+    /// The branch is somebody's work that exists already: never create it, and the goal's work starts at its tip.
+    pub existing_branch: bool,
     pub base: Option<String>,
     /// The starting commit is settled already.
     pub base_known: bool,

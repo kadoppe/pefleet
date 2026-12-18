@@ -227,3 +227,38 @@ fn names(dir: &Path) -> Vec<String> {
     names.sort();
     names
 }
+
+/// A pipeline of the person's own that names a shipped one as its base gets the steps of the version that is installed,
+/// and is refused once that version no longer has what it changes.
+#[test]
+fn a_pipeline_on_top_of_a_shipped_one_gets_the_steps_of_the_new_version() {
+    let s = Cellar::new();
+    let mine = s.0.home().join("pipelines/mine.json");
+    let change = json!({"base": "trial", "change": {"of-1": {"timeout_min": 5}}});
+    write(&mine, &change.to_string());
+    s.run(&["add", "a", "do it", "--pipeline", "mine"]);
+    let steps = &s.goal("a")["steps"];
+    assert_eq!(steps[0]["name"], "of-1", "{steps}");
+    assert_eq!(steps[0]["timeout_min"], 5, "{steps}");
+    assert_eq!(steps[0]["checks"], json!(["trial"]), "{steps}");
+
+    fs::remove_dir_all(s.keg("1")).unwrap();
+    s.install("2");
+    let output = s
+        .command(&["add", "b", "do it", "--pipeline", "mine"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr) + String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("pefleet's trial has no step of-1 (it has: of-2)"),
+        "{said}"
+    );
+    let queue: Value = serde_json::from_str(&read(&s.0.queue())).unwrap();
+    assert_eq!(queue["goals"].as_array().unwrap().len(), 1, "{queue}");
+
+    let change = json!({"base": "trial", "change": {"of-2": {"timeout_min": 5}}});
+    write(&mine, &change.to_string());
+    s.run(&["add", "c", "do it", "--pipeline", "mine"]);
+    assert_eq!(s.goal("c")["steps"][0]["name"], "of-2");
+}

@@ -9,11 +9,13 @@
 //!
 //! [`moves`] tells about the same changes one by one, for a history outside of the queue.
 
+use crate::config::Config;
 use crate::event::Event;
+use crate::follow::Next;
 use crate::json::{Map, get, int, items};
 use crate::queue::{Goal, Queue, object_at};
 use crate::status::{Status, Time};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// What a goal does with its time
@@ -282,11 +284,47 @@ pub struct Move {
     /// The check that has asked for a fix
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
+    /// At a gate: who has the next move, as the follower has said it at this stop. None without a follower, before its
+    /// first answer, and for a goal that is not followed. An older pefleet did not say it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "word"
+    )]
+    pub next: Option<Next>,
+}
+
+/// A word of the follower in the history. One that is not known here is none, so that the line still counts.
+fn word<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Next>, D::Error> {
+    let value = Value::deserialize(from)?;
+    Ok(value.as_str().and_then(Next::of))
+}
+
+/// The follower has said something else about a goal at a gate, which has not moved. This is a line of `history.jsonl`
+/// with the event `turn`. It has no `step` on purpose: an older pefleet then cannot read it as a [`Move`], and passes
+/// over it instead of ending the stay of the goal there.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Turn {
+    pub at: Time,
+    /// Always `turn`
+    pub event: &'static str,
+    pub goal: String,
+    /// None if the follower no longer says anything about the goal
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Next>,
 }
 
 impl Move {
-    fn new(event: &str, was: Option<&Goal>, goal: &Goal, to: Option<Place>, now: Time) -> Move {
+    fn new(
+        event: &str,
+        was: Option<&Goal>,
+        goal: &Goal,
+        to: Option<Place>,
+        config: &Config,
+        now: Time,
+    ) -> Move {
         let place = was.and_then(Place::of);
+        let at_gate = to.as_ref().is_some_and(|to| to.state == State::Gate);
         let on_errand = to.as_ref().is_some_and(|to| to.state == State::Errand);
         // The errand of a done goal counts for its last gate.
         let gate = to.as_ref().filter(|_| on_errand);
@@ -305,8 +343,7 @@ impl Move {
             index,
             of: goal.step_count(),
             gate: goal.step(index).is_some_and(|step| step.is_gate()),
-            quick_decision: to.as_ref().is_some_and(|to| to.state == State::Gate)
-                && goal.needs_quick_decision(),
+            quick_decision: at_gate && goal.needs_quick_decision(),
             resources: match on_errand {
                 // It takes none if it only reads, so it has only what its gate keeps.
                 true if goal.only_reads() && !goal.keeps_at_gate() => Vec::new(),
@@ -317,14 +354,29 @@ impl Move {
             commit: arrival(was, goal, now),
             ready: None,
             check: None,
+            next: at_gate.then(|| goal.next_word(config)).flatten(),
         }
     }
 }
 
+impl Goal {
+    /// What the follower says at this stop, for the history
+    fn next_word(&self, config: &Config) -> Option<Next> {
+        self.next_move(config).and_then(|known| known.next)
+    }
+}
+
 /// Where a goal is, in the form of a line of the history. `since` is about this place. None if it is not under way
-pub fn present(goal: &Goal, now: Time) -> Option<Move> {
+pub fn present(goal: &Goal, config: &Config, now: Time) -> Option<Move> {
     let place = Place::of(goal)?;
-    Some(Move::new("present", Some(goal), goal, Some(place), now))
+    Some(Move::new(
+        "present",
+        Some(goal),
+        goal,
+        Some(place),
+        config,
+        now,
+    ))
 }
 
 /// The commit at which a goal has come to another step just now. A rejection leaves the record of an earlier arrival.
@@ -354,11 +406,17 @@ fn asked_for_fix(was: Option<&Goal>, goal: &Goal, event: &Event) -> Option<Strin
 
 /// What a decision has done to the goals: first those that are gone, then the others, each in the order of their queue.
 /// Another place in the queue is no move, so whoever is looked for is found by the ID.
-pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Move> {
+pub fn moves(
+    before: &Queue,
+    after: &Queue,
+    event: &Event,
+    config: &Config,
+    now: Time,
+) -> Vec<Move> {
     let old = after.pairs(before);
     let stays = |was: &Goal| old.iter().flatten().any(|old| std::ptr::eq(*old, was));
     let gone = before.goals().iter().filter(|was| !stays(was));
-    let gone = gone.map(|was| Move::new("remove", Some(was), was, None, now));
+    let gone = gone.map(|was| Move::new("remove", Some(was), was, None, config, now));
     let mut moves: Vec<Move> = gone.collect();
     for (goal, &was) in after.goals().iter().zip(&old) {
         // `reset` of a done goal, and `done` of one that has not started
@@ -366,11 +424,11 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
         if marked || has_moved(was, goal) {
             let to = Place::of(goal);
             let name = name_of(was, goal, to.as_ref(), event);
-            moves.push(Move::new(name, was, goal, to, now));
+            moves.push(Move::new(name, was, goal, to, config, now));
         } else if let Some(check) = asked_for_fix(was, goal, event) {
             moves.push(Move {
                 check: Some(check),
-                ..Move::new("fix", was, goal, Place::of(goal), now)
+                ..Move::new("fix", was, goal, Place::of(goal), config, now)
             });
         }
     }
@@ -379,6 +437,46 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
         line.ready = ready;
     }
     moves
+}
+
+/// The goals at a gate for which a decision has changed only what the follower says. Those that have moved are in
+/// [`moves`], whose lines say it.
+pub fn turns(before: &Queue, after: &Queue, config: &Config, now: Time) -> Vec<Turn> {
+    let old = after.pairs(before);
+    let at_gate = |goal: &Goal| Place::of(goal).is_some_and(|place| place.state == State::Gate);
+    let pairs = after.goals().iter().zip(&old);
+    let pairs = pairs.filter_map(|(goal, was)| Some((goal, (*was)?)));
+    let turned = pairs.filter(|(goal, was)| {
+        let marked = was.get("status") != goal.get("status");
+        at_gate(goal)
+            && at_gate(was)
+            && !marked
+            && !has_moved(Some(was), goal)
+            && was.next_word(config) != goal.next_word(config)
+    });
+    let turns = turned.map(|(goal, _)| Turn {
+        at: now,
+        event: "turn",
+        goal: goal.id().into(),
+        next: goal.next_word(config),
+    });
+    turns.collect()
+}
+
+/// What the follower says now about each goal at a gate, as lines `turn`. A daemon that starts with a follower writes
+/// these, because one without a follower before it has ended every word in the history, and [`turns`] only tells a
+/// change.
+pub fn words(queue: &Queue, config: &Config, now: Time) -> Vec<Turn> {
+    let at_gate = |goal: &&Goal| Place::of(goal).is_some_and(|place| place.state == State::Gate);
+    let said = queue.goals().iter().filter(at_gate);
+    let said = said.filter_map(|goal| Some((goal, goal.next_word(config)?)));
+    let turns = said.map(|(goal, next)| Turn {
+        at: now,
+        event: "turn",
+        goal: goal.id().into(),
+        next: Some(next),
+    });
+    turns.collect()
 }
 
 impl Queue {
@@ -529,7 +627,8 @@ mod tests {
             Queue::from_json(json!({"goals": goals})).unwrap()
         };
         let lines = |before: &[&str], after: &[&str]| -> Vec<(String, String)> {
-            let moves = moves(&queue(before), &queue(after), &Event::Start {}, 9);
+            let config = Config::default();
+            let moves = moves(&queue(before), &queue(after), &Event::Start {}, &config, 9);
             let lines = moves.into_iter().map(|line| (line.event, line.goal));
             lines.collect()
         };
@@ -540,5 +639,83 @@ mod tests {
             let found = lines(&["a", "b", "c", "d"], &left);
             assert_eq!(found, [("remove".to_string(), gone.to_string())]);
         }
+    }
+
+    /// A goal at the gate `review`, with what the follower has said there last, and when
+    fn at_gate(next: Option<&str>, at: Time) -> Value {
+        let mut goal = json!({"id": "a", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000,
+            "steps": [{"name": "impl", "prompt": "I"}, {"name": "review", "type": "gate"}],
+            "times": {"since": 1, "at": 9000, "step": "review", "state": "gate", "steps": {}}});
+        if let Some(next) = next {
+            goal["next_move"] = json!({"next": next, "text": "t", "url": null, "since": at, "at": at, "told": [],
+                "gate_since": 9000});
+        }
+        goal
+    }
+
+    fn queue(goal: Value) -> Queue {
+        Queue::from_json(json!({"goals": [goal]})).unwrap()
+    }
+
+    fn follows() -> Config {
+        Config {
+            follows: true,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn only_another_word_of_the_follower_is_a_turn() {
+        let turns = |before: Option<&str>, after: Option<&str>, config: &Config| {
+            let (before, after) = (queue(at_gate(before, 9100)), queue(at_gate(after, 9200)));
+            let turns = turns(&before, &after, config, 9200);
+            let turns = turns.into_iter().map(|turn| json!(turn));
+            turns.collect::<Vec<Value>>()
+        };
+        let line = json!({"at": 9200, "event": "turn", "goal": "a", "next": "others"});
+        assert_eq!(
+            turns(Some("you"), Some("others"), &follows()),
+            std::slice::from_ref(&line)
+        );
+        assert_eq!(turns(None, Some("others"), &follows()), [line]);
+        let gone = json!({"at": 9200, "event": "turn", "goal": "a"});
+        assert_eq!(turns(Some("others"), None, &follows()), [gone]);
+        // Only a new `at`
+        assert!(turns(Some("others"), Some("others"), &follows()).is_empty());
+        assert!(turns(Some("you"), Some("others"), &Config::default()).is_empty());
+    }
+
+    #[test]
+    fn a_daemon_with_a_follower_tells_what_it_says_at_each_gate() {
+        let said = |next: Option<&str>, config: &Config| {
+            let words = words(&queue(at_gate(next, 9100)), config, 9200);
+            words
+                .into_iter()
+                .map(|turn| json!(turn))
+                .collect::<Vec<Value>>()
+        };
+        let line = json!({"at": 9200, "event": "turn", "goal": "a", "next": "others"});
+        assert_eq!(said(Some("others"), &follows()), [line]);
+        assert!(said(None, &follows()).is_empty());
+        assert!(said(Some("others"), &Config::default()).is_empty());
+    }
+
+    #[test]
+    fn a_line_at_a_gate_says_what_the_follower_says_there() {
+        let mut was = at_gate(Some("others"), 9100);
+        was["errand"] =
+            json!({"key": "k", "watcher": "w/x", "text": "fix", "at": 9300, "sent_at": 9301});
+        let goal = at_gate(Some("others"), 9100);
+        let (before, after) = (queue(was), queue(goal.clone()));
+        let lines = moves(&before, &after, &Event::Start {}, &follows(), 9400);
+        let lines: Vec<(String, Option<Next>)> = lines
+            .into_iter()
+            .map(|line| (line.event, line.next))
+            .collect();
+        assert_eq!(lines, [("return".to_string(), Some(Next::Others))]);
+        let goal = &after.goals()[0];
+        let here = present(goal, &follows(), 9400).unwrap();
+        assert_eq!(here.next, Some(Next::Others));
+        assert_eq!(present(goal, &Config::default(), 9400).unwrap().next, None);
     }
 }

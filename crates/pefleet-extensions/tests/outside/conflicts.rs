@@ -234,3 +234,16 @@ fn github_conflicts_goes_on_if_it_cannot_wait() {
     goal.set = vec![("PEFLEET_GITHUB_RETRY_SECS", "soon".into())];
     assert_eq!(goal.run(CONFLICTS).code, Some(10));
 }
+
+/// What a worker has added to `prs.json` is not followed for a goal whose pull request a person has named.
+#[test]
+fn github_conflicts_follows_only_the_named_pull_request() {
+    let mut goal = Goal::with_stack_of_three();
+    goal.change_pull(2, "mergeable", json!("CONFLICTING"));
+    goal.run(CONFLICTS).answers(10, "pull/2 conflicts");
+    goal.set = vec![(
+        "PEFLEET_GOAL_PULL_REQUEST",
+        "https://github.invalid/pull/1".into(),
+    )];
+    goal.run(CONFLICTS).answers(0, "");
+}

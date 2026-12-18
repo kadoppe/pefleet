@@ -705,6 +705,41 @@ fn follow_github_chooses_one_pull_request_for_a_branch() {
     says(&look(&goal, &a), "over", "over:12", "#12 is merged");
 }
 
+/// Ask about the goal a, whose pull request a person has named
+fn look_at_named(goal: &Goal, named: &str) -> Said {
+    let question = json!({"goals": [{"goal": "a", "gate": "await-review", "since": 1, "branch": "pefleet/a",
+        "target": "main", "repo": goal.repo(), "worktree": null, "state": state_of(goal, "a"), "pull_request": named}]});
+    ask(goal, &question.to_string())
+}
+
+/// What a worker has opened or written beside the named pull request does not count.
+#[test]
+fn follow_github_follows_only_the_named_pull_request() {
+    let goal = followed(json!({}));
+    follow_pull(&goal, "pefleet/a", 13, json!({"isDraft": true}));
+    goal.write_prs();
+    says(&look(&goal, &["a"]), "you", "draft:13", "#13 is a draft");
+    says(
+        &look_at_named(&goal, &url(12)),
+        "merge",
+        "merge:12",
+        "#12 can be merged",
+    );
+    // Segments are none of its business.
+    goal.segments(&[["one", "pefleet/a-1", "main"]]);
+    says(
+        &look_at_named(&goal, &url(12)),
+        "merge",
+        "merge:12",
+        "#12 can be merged",
+    );
+    // Until github/pr has written it, there is nothing to follow.
+    let nothing = only(&look_at_named(&goal, &url(14)));
+    assert!(nothing["next"].is_null(), "{nothing}");
+    let broken = look_at_named(&goal, "");
+    assert_eq!(broken.code, Some(1), "{}", broken.out);
+}
+
 /// The branch of a goal can be merged in a fork, and then it is not where it belongs.
 #[test]
 fn follow_github_takes_no_merge_into_a_fork_for_the_end() {

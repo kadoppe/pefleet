@@ -350,7 +350,7 @@ impl Player {
                 if self.mishap(40) {
                     // The launch goes on after this, with the stamp from its beginning.
                     self.todo.push((effect, seen));
-                    let fact = match self.rng.below(3) {
+                    let fact = match self.rng.below(4) {
                         0 => Fact::Worktree {
                             worktree: format!("/w/{goal}"),
                             branch: format!("pefleet/{goal}"),
@@ -361,8 +361,11 @@ impl Player {
                             workdir: format!("/w/{goal}"),
                             backend: "herdr".into(),
                         },
-                        _ => Fact::Opened {
+                        2 => Fact::Opened {
                             pane: "p".into(),
+                            workspace: "w".into(),
+                        },
+                        _ => Fact::Closed {
                             workspace: "w".into(),
                         },
                     };

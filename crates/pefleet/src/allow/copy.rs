@@ -168,6 +168,12 @@ impl Copy {
         let [steps] = &documents[..] else {
             return vec![format!("{path}: it cannot be read as JSON")];
         };
+        if steps.is_object() {
+            // Its steps would change with the pefleet of each person, without another allow.
+            return vec![format!(
+                "{path}: only a pipeline of your own can have a base. One of the project has to be a list of all of its steps"
+            )];
+        }
         if !steps.is_array() {
             return vec![format!("{path}: it has to be a list of steps")];
         }

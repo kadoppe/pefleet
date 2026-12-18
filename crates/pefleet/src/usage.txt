@@ -23,6 +23,8 @@ Usage: pefleet <command> [arguments]
                              --again             another goal from an issue that was taken before
                              --after-plan        with --again, also if an earlier goal from it only planned the work:
                                                  it reached its last step, a gate, without a commit
+                             --pr URL            the goal works on this pull request, on the branch of --branch,
+                                                 and opens none
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -138,6 +140,9 @@ Usage: pefleet <command> [arguments]
                            stays at its gate. Needs a daemon
   ask <id>                 show what was asked and answered at the gate where the goal is
   accept <id>              accept a parked goal that has met its conditions since, and move on
+  pause <id>... [--off]    pause goals at their gates, or no longer: no watcher runs and no errand is sent meanwhile.
+                           Approve, reject and rm work as before. Only a person decides that: an agent uses it
+                           only when its person asks for it
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
   focus [THEME,THEME...]   let the goals of these themes go first, in this order, or with --off, of none. The list takes

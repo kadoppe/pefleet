@@ -151,6 +151,7 @@ fn extensions_still_get_every_variable() {
     }
     // Shipped extensions read their settings by themselves.
     let extensions = texts(&root().join("extensions"));
+    let world = read(&root().join("crates/pefleet-extensions/src/world.rs"));
     for name in names("settings") {
         let start = format!("${{{name}");
         let mut places = extensions.split(&start).skip(1);
@@ -158,6 +159,8 @@ fn extensions_still_get_every_variable() {
         // One that is written in Rust has its settings in the small file that starts it. That the program knows the same
         // ones is tested in crates/pefleet-extensions.
         read |= extensions.contains(&format!("\n#   {name} "));
+        // A setting of pefleet that the program reads, such as PEFLEET_GH, is read in world.rs.
+        read |= world.contains(&format!("\"{name}\""));
         assert!(seen.contains(&*name) || read, "nothing knows {name}");
     }
 }
@@ -487,7 +490,7 @@ fn state_keeps_its_keys() {
             "step": "look", "index": 1, "of": 2, "gate": true, "resources": [], "state": state})
     };
     let lines = [
-        history::run(DAY + 8000, 42, "1.2.3", 2, &BTreeMap::new()),
+        history::run(DAY + 8000, 42, "1.2.3", 2, &BTreeMap::new(), false),
         moved(9000, "arrive", Some("impl/working"), Some("gate")),
         moved(9100, "done", Some("look/gate"), None),
     ];

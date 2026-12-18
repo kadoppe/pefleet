@@ -1,0 +1,120 @@
+{
+  "base": [
+    { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
+    { "name": "suite", "prompt_file": "suite.md", "resources": ["suite"], "done_when": { "artifacts": ["{{state}}/suite.md"] }, "checks": ["suite/ran"] },
+    { "name": "await-review", "type": "gate", "note": "review the changes" },
+    { "name": "land", "prompt_file": "land.md", "resources": ["suite", "land"], "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
+  ],
+  "cases": [
+    {
+      "name": "nothing but the base",
+      "file": { "base": "quick-trunk" },
+      "parts": ["impl", "suite", "await-review", "land"]
+    },
+    {
+      "name": "a check added to a step goes at the end of its checks",
+      "file": { "base": "quick-trunk", "change": { "impl": { "add_checks": ["deny", { "run": "docs/links", "on_fail": "warn" }] } } },
+      "steps": { "impl": { "checks": ["review/ran", "deny", { "run": "docs/links", "on_fail": "warn" }] } },
+      "parts": ["impl: checks + deny, docs/links", "suite", "await-review", "land"]
+    },
+    {
+      "name": "a check added before one of the base, so that it runs before the work lands",
+      "file": { "base": "quick-trunk", "change": { "land": { "add_checks": ["local/public"], "checks_before": "trunk/land" } } },
+      "steps": { "land": { "checks": ["trunk/merged", "suite/ran", "local/public", "trunk/land"] } },
+      "parts": ["impl", "suite", "await-review", "land: checks + local/public before trunk/land"]
+    },
+    {
+      "name": "a watcher and a condition added to a gate that has none",
+      "file": { "base": "quick-trunk", "change": { "await-review": { "add_watch": ["github/ci"], "add_approve_if": ["gate/docs"] } } },
+      "steps": { "await-review": { "watch": ["github/ci"], "approve_if": ["gate/docs"] } },
+      "parts": ["impl", "suite", "await-review: watch + github/ci; approve_if + gate/docs", "land"]
+    },
+    {
+      "name": "settings of a step changed",
+      "file": { "base": "quick-trunk", "change": { "land": { "gate_again_min": 10 }, "await-review": { "note": "read the diff" } } },
+      "steps": { "land": { "gate_again_min": 10 }, "await-review": { "note": "read the diff" } },
+      "parts": ["impl", "suite", "await-review: note set", "land: gate_again_min 10"]
+    },
+    {
+      "name": "a prompt in place of the prompt file of the base",
+      "file": { "base": "quick-trunk", "change": { "impl": { "prompt": "Do it." } } },
+      "steps": { "impl": { "prompt": "Do it.", "prompt_file": null } },
+      "parts": ["impl: prompt set", "suite", "await-review", "land"]
+    },
+    {
+      "name": "resources and artifacts added",
+      "file": { "base": "quick-trunk", "change": { "impl": { "add_resources": ["db"], "add_artifacts": ["out.txt"] }, "suite": { "add_artifacts": ["more.txt"] } } },
+      "steps": { "impl": { "resources": ["db"], "done_when": { "artifacts": ["out.txt"] } }, "suite": { "done_when": { "artifacts": ["{{state}}/suite.md", "more.txt"] } } },
+      "parts": ["impl: resources + db; artifacts + out.txt", "suite: artifacts + more.txt", "await-review", "land"]
+    },
+    {
+      "name": "a check that the base has already is left out",
+      "file": { "base": "quick-trunk", "change": { "impl": { "add_checks": ["review/ran", "deny"] }, "suite": { "add_checks": ["suite/ran"], "add_watch": [] } } },
+      "steps": { "impl": { "checks": ["review/ran", "deny"] } },
+      "parts": ["impl: checks + deny", "suite", "await-review", "land"],
+      "left_out": ["impl: checks: review/ran", "suite: checks: suite/ran"]
+    },
+    {
+      "name": "a check that the base has with other settings, or one that is added twice",
+      "file": { "base": "quick-trunk", "change": { "suite": { "add_checks": [{ "run": "suite/ran", "on_fail": "warn" }] }, "impl": { "add_checks": ["deny", "deny"] } } },
+      "refused": [
+        "change of suite: checks has suite/ran already, but not as in \"add_checks\". Take it out of \"add_checks\", or copy the whole pipeline",
+        "change of impl: \"add_checks\" has deny twice"
+      ]
+    },
+    {
+      "name": "a change of a step of one's own",
+      "file": { "base": "quick-trunk", "change": { "deny": { "timeout_min": 5 } }, "insert": [{ "after": "impl", "step": { "name": "deny", "prompt": "Run cargo deny." } }] },
+      "refused": ["change of deny: it is a step of your own, so write it whole under insert"]
+    },
+    {
+      "name": "steps inserted after a step of the base keep their order, and one can follow an inserted one",
+      "file": { "base": "quick-trunk", "insert": [
+        { "after": "impl", "step": { "name": "deny", "prompt": "Run cargo deny." } },
+        { "after": "deny", "step": { "name": "lint", "prompt": "Lint." } },
+        { "after": "impl", "step": { "name": "docs", "prompt": "Write the docs." } }
+      ] },
+      "parts": ["impl", "deny: after impl", "lint: after deny", "docs: after impl", "suite", "await-review", "land"]
+    },
+    {
+      "name": "a step that the base no longer has",
+      "file": { "base": "quick-trunk", "change": { "verify": { "timeout_min": 10 } } },
+      "refused": ["pefleet's quick-trunk has no step verify (it has: impl, suite, await-review, land)"]
+    },
+    {
+      "name": "a check to go before that the step no longer has",
+      "file": { "base": "quick-trunk", "change": { "land": { "add_checks": ["x"], "checks_before": "trunk/push" } } },
+      "refused": ["change of land: checks_before: the step has no check trunk/push (it has: trunk/merged, suite/ran, trunk/land)"]
+    },
+    {
+      "name": "a place for checks without any",
+      "file": { "base": "quick-trunk", "change": { "land": { "checks_before": "trunk/land" } } },
+      "refused": ["change of land: checks_before is only for add_checks"]
+    },
+    {
+      "name": "nothing can be taken away or replaced",
+      "file": { "base": "quick-trunk", "change": { "impl": { "checks": ["x"], "name": "build", "timeout_min": null, "done_when": {} } } },
+      "refused": [
+        "change of impl: \"checks\" cannot be changed. Use add_checks to add to it. To take something away, copy the whole pipeline",
+        "change of impl: \"name\" cannot be changed. To take something away, copy the whole pipeline",
+        "change of impl: \"timeout_min\" is null. Nothing can be taken away from the base: copy the whole pipeline for that",
+        "change of impl: \"done_when\" cannot be changed. To take something away, copy the whole pipeline"
+      ]
+    },
+    {
+      "name": "keys that nothing knows",
+      "file": { "base": "quick-trunk", "chnage": {}, "change": { "impl": { "add_chekcs": ["x"] } } },
+      "refused": ["unknown key \"chnage\"", "change of impl: unknown key \"add_chekcs\""]
+    },
+    {
+      "name": "an inserted step whose name the base has now too",
+      "file": { "base": "quick-trunk", "insert": [{ "after": "impl", "step": { "name": "suite", "prompt": "Mine." } }] },
+      "refused": ["insert 1: the pipeline has a step suite already. If pefleet's quick-trunk has it now, rename yours"]
+    },
+    {
+      "name": "an inserted step after one that is gone",
+      "file": { "base": "quick-trunk", "insert": [{ "after": "verify", "step": { "name": "deny", "prompt": "Run cargo deny." } }] },
+      "refused": ["insert 1: there is no step verify to insert it after (there are: impl, suite, await-review, land)"]
+    }
+  ]
+}

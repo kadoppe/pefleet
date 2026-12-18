@@ -216,6 +216,28 @@ fn github_mergeable_passes_on_what_the_follower_says() {
     assert_eq!(m.goal.gh_calls("query mergeable("), 0);
 }
 
+/// A pull request that a worker has opened and written into `prs.json` is never merged if a person has named another one.
+#[test]
+fn github_mergeable_looks_only_at_the_named_pull_request() {
+    let mut m = Merging::new();
+    follow_pull(&m.goal, "pefleet/a", 13, json!({}));
+    m.goal.write_prs();
+    let named = url(12);
+    let set = [("PEFLEET_GOAL_PULL_REQUEST", named.as_str())];
+    let head = m.head.clone();
+    m.run(MERGEABLE, &set, &[])
+        .answers(0, &format!("may-merge: 12@{head}\n"));
+    m.goal.change_pull(12, "moves", json!({"isDraft": true}));
+    m.run(MERGEABLE, &set, &[]).answers(20, "#12 is a draft");
+    m.run(
+        MERGE,
+        &[set[0], ("PEFLEET_MERGE_ALLOWED", &format!("13@{head}"))],
+        &[],
+    )
+    .answers(20, "#12 is a draft");
+    assert_eq!(m.mutations(), 0);
+}
+
 #[test]
 fn github_mergeable_waits_for_the_person_who_has_to_do_something_first() {
     let mut m = Merging::new();

@@ -68,7 +68,7 @@ fn start_in(t: &dyn Terminal, dir: &Path, old: &Place) -> (Result<Place, String>
     };
     let mut facts = Vec::new();
     let place = launch(t, &opening, None, &pace(), &mut |fact| facts.push(fact));
-    (place.map_err(StartError::why), facts)
+    (place.map_err(|failed| failed.error.why()), facts)
 }
 
 /// Try once more after a start that has left the worker in this place.
@@ -90,7 +90,7 @@ fn start_again(
     };
     let mut facts = Vec::new();
     let place = launch_again(t, &opening, None, &pace(), &mut |fact| facts.push(fact));
-    (place, facts)
+    (place.map_err(|failed| failed.error), facts)
 }
 
 fn at(place: &Place) -> Worker<'_> {
@@ -1025,6 +1025,8 @@ fn herdr_that_hangs_is_not_waited_for() {
     let started = Instant::now();
     let found = herdr.handover().unwrap().find(NAME);
     assert_eq!(found, Err("no answer from Herdr".into()));
+    let renamed = herdr.handover().unwrap().rename(NAME, Some("pf-x"));
+    assert_eq!(renamed, Err("no answer from Herdr".into()));
     herdr.handover_limit = Duration::from_secs(60);
     herdr.stop = Some(&STOP);
     let found = herdr.handover().unwrap().find(NAME);

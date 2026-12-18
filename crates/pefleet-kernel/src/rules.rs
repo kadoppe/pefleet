@@ -760,12 +760,18 @@ impl Goal {
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
-        self.del(&["urgent_at"]);
+        self.del(&["urgent_at", "paused"]);
     }
 
     /// What the watchers found is about one stop.
     pub(crate) fn leave_stop(&mut self) {
-        self.del(&["watching", "watched_at", "errand_wait", "next_move"]);
+        self.del(&[
+            "watching",
+            "watched_at",
+            "errand_wait",
+            "next_move",
+            "paused",
+        ]);
         self.forget_readings();
     }
 
@@ -992,6 +998,7 @@ impl Queue {
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
             && !goal.asks_conditions()
+            && goal.paused_since().is_none()
             && (!goal.watchers().is_empty() || matches!(goal.status(), Status::Gate { .. }))
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
@@ -1139,7 +1146,14 @@ impl Queue {
                 approval[key] = value.clone();
             }
             g.push("approvals", approval);
-            g.del(&["gate_since", "released", "conditions", "look", "next_move"]);
+            g.del(&[
+                "gate_since",
+                "released",
+                "conditions",
+                "look",
+                "next_move",
+                "paused",
+            ]);
             g.del_in("adopted", "note");
             g.forget_readings();
             if g.step_idx() + 1 >= g.step_count() {
@@ -1171,6 +1185,7 @@ impl Queue {
             }
             g.del(&[
                 "prompted_step",
+                "paused",
                 "park_reason",
                 "parked_at",
                 "parked_by",

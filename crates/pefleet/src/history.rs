@@ -16,15 +16,16 @@ use pefleet_kernel::past::Past;
 use serde_json::{Value, json};
 
 /// The line for the start of a daemon. The settings may have another limit of goals at once by now, and other numbers of
-/// places.
+/// places. `follows` says whether a follower is set. Without one, what an earlier one said is over.
 pub fn run(
     at: Time,
     pid: u32,
     version: &str,
     limit: usize,
     places: &BTreeMap<String, NonZeroUsize>,
+    follows: bool,
 ) -> Value {
-    json!({"at": at, "event": "run", "pid": pid, "version": version, "limit": limit, "places": places})
+    json!({"at": at, "event": "run", "pid": pid, "version": version, "limit": limit, "places": places, "follows": follows})
 }
 
 /// The line for its end. One that is killed leaves none.

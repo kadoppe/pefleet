@@ -264,6 +264,11 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("kind", Type::Text),
     ("commit", Type::Text),
 ];
+const PAUSED_KEYS: &[(&str, Type)] = &[
+    ("at", Type::Number),
+    ("gate_since", Type::Number),
+    ("ended_at", Type::Number),
+];
 const CARD_WISH_KEYS: &[(&str, Type)] = &[("at", Type::Number), ("tried_at", Type::Number)];
 const CARD_FAILED_KEYS: &[(&str, Type)] = &[
     ("at", Type::Number),
@@ -408,6 +413,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
     ),
     ("urgent_at", Type::Number),
+    ("paused", Type::Keys(PAUSED_KEYS)),
     ("theme", Type::Text),
     ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     ("other_branches", Type::Texts),
@@ -622,6 +628,28 @@ impl Goal {
     /// Has a person put it first?
     pub fn is_urgent(&self) -> bool {
         self.time("urgent_at").is_some()
+    }
+
+    /// The record of a pause at the current stop. One of another stop says nothing, also if somebody forgot to delete it.
+    pub fn pause_record(&self) -> Option<&Value> {
+        let record = self.get("paused");
+        let current = record.is_object()
+            && matches!(self.status(), Status::Gate { .. })
+            && json::same(get(record, "gate_since"), self.get("gate_since"));
+        current.then_some(record)
+    }
+    /// Since when a person has paused the goal at its gate: no watcher runs, no errand is sent, and the follower is not
+    /// asked about it. `None` if it is not paused.
+    pub fn paused_since(&self) -> Option<Time> {
+        let record = self.pause_record()?;
+        get(record, "ended_at")
+            .is_null()
+            .then(|| int(get(record, "at")))
+    }
+    /// Has the pause at this stop given up the resources that the gate kept?
+    pub fn released_by_pause(&self) -> bool {
+        self.pause_record()
+            .is_some_and(|r| *get(r, "released") == true)
     }
 
     pub fn has_errand(&self) -> bool {

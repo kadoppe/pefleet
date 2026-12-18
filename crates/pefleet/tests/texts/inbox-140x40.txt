@@ -37,4 +37,4 @@
                                              │
                                              │
                                              │
- j/k choose   y yes   n no   a write   d diff   q quit
+ j/k choose   y yes   n no   a write   p pause   d diff   q quit

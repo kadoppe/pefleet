@@ -133,6 +133,53 @@ fn an_agent_that_refuses_its_arguments_is_not_started_again() {
     });
 }
 
+/// Nothing runs in that place, and `continue` would open a second one beside it.
+#[test]
+fn the_place_of_an_agent_that_did_not_start_is_closed_when_the_goal_is_parked() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "start-ends");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!((s.opened(), s.places_open()), (1, 0), "{}", s.log());
+        assert!(s.goal("a")["workspace"].is_null(), "{}", s.goal("a"));
+        s.behave("a", "working");
+        s.run("continue a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!((s.opened(), s.places_open()), (2, 1), "{}", s.log());
+    });
+}
+
+/// The other attempt may use it.
+#[test]
+fn the_place_of_an_agent_that_may_start_later_stays_until_the_goal_is_parked() {
+    play(|s| {
+        s.run("add a A");
+        s.agent_is_whole(false);
+        s.run("tick");
+        // Not on every terminal: some ask the program for its version before they open anything.
+        assert_eq!(s.places_open(), s.opened(), "{}", s.log());
+        s.minute_passes("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.places_open(), 0, "{}", s.log());
+    });
+}
+
+/// The agent is there, and a person may have to answer it. `continue` takes it then.
+#[test]
+fn the_place_of_an_agent_at_a_dialog_stays_when_the_goal_is_parked() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "start-blocked");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!((s.places_open(), s.asked_to_close()), (1, 0), "{}", s.log());
+        assert!(!s.goal("a")["workspace"].is_null());
+    });
+}
+
 /// Herdr has given up, but the agent is on its way. Another one would be the second in the same worktree.
 #[test]
 fn no_second_agent_starts_beside_one_that_is_slow() {
@@ -637,5 +684,48 @@ fn a_worker_may_write_the_file_for_notes_that_its_request_names() {
         };
         let calls = fs::read_to_string(s.stage.stub.join(log)).unwrap();
         assert!(calls.contains(&rule), "no {rule} in\n{calls}");
+    });
+}
+
+#[test]
+fn a_goal_can_name_the_pull_request_that_it_works_on() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let pr = "https://github.invalid/pull/12";
+        let refused = s.refused(&format!("add a A --pr {pr}"));
+        assert!(refused.contains("--pr needs --branch"), "{refused}");
+        let refused = s.refused("add a A --branch feature/x --pr ''");
+        assert!(refused.contains("--pr takes one address"), "{refused}");
+        let refused = s.refused(&format!("add a A --branch feature/x --pr {pr}"));
+        assert!(
+            refused.contains("the branch feature/x is not here. Fetch it first, for example: git fetch origin feature/x:feature/x"),
+            "{refused}"
+        );
+
+        s.git("branch feature/x");
+        s.git("remote add origin https://github.invalid/o/r.git");
+        s.git("commit -q --allow-empty -m newer");
+        s.git("update-ref refs/remotes/origin/feature/x HEAD");
+        s.git("branch -q -u origin/feature/x feature/x");
+        let refused = s.refused(&format!("add a A --branch feature/x --pr {pr}"));
+        assert!(
+            refused.contains("the branch feature/x is not where origin/feature/x is"),
+            "{refused}"
+        );
+        s.git("update-ref refs/remotes/origin/feature/x feature/x");
+        let refused = s.refused(&format!(
+            "add a A --branch feature/x --pr {pr} --pipeline full-pr"
+        ));
+        assert!(
+            refused.contains("a goal with pull_request works on that branch only, so step split cannot have any_branch"),
+            "{refused}"
+        );
+        let queue = fs::read_to_string(s.stage.queue()).unwrap();
+        assert!(!queue.contains("pull_request"), "{queue}");
+
+        s.run(&format!(
+            "add a A --branch feature/x --pr {pr} --pipeline quick-pr"
+        ));
+        assert_eq!(s.goal("a")["pull_request"], pr);
     });
 }

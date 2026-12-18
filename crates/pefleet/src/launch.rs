@@ -9,9 +9,9 @@ use pefleet_kernel::{Event, Fact, Goal, Queue, Stamp};
 use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt, contain, goal_in};
-use crate::drivers::delivery::{self, Checkout};
+use crate::drivers::delivery::{self, Checkout, NotStarted};
 use crate::drivers::{
-    self, Build, Harness, NoAnswer, Opening, Permit, Predecessor, Presence, Probe, Reached,
+    self, Build, Harness, NoAnswer, Opening, Permit, Place, Predecessor, Presence, Probe, Reached,
     StartError, WorkspaceSpec,
 };
 use crate::engine::Engine;
@@ -240,24 +240,74 @@ impl Engine {
                 false => delivery::launch_again(&*terminal, &opening, checkout, &pace, tell),
             }
         })?;
+        let (failure, unused) = match launched {
+            Ok(_) => (None, None),
+            Err(NotStarted { error, place }) => {
+                let may_pass = is_first && self.may_pass(&error, build.as_ref());
+                // Without another attempt, the goal is parked, and the next launch would open another place.
+                let unused = place.filter(|_| !may_pass && error.left_nothing());
+                let may_run = error.may_run();
+                let why = error.why();
+                let why = match (may_run, may_pass) {
+                    // A person who takes the goal back now would get a second agent beside it.
+                    (true, true) => format!("{why} (the agent may still be coming)"),
+                    (true, false) => drivers::may_run_after(&why),
+                    (false, _) => why,
+                };
+                (Some(Failed { why, may_pass }), unused)
+            }
+        };
+        let closed = match unused {
+            Some(place) => self.close_unused(&mut queue, id, seen, &place)?,
+            None => false,
+        };
         // Also after a failure: then a person may have to answer a dialog there.
         let place = Handle::of(goal_in(&queue, id)?).place;
-        if let Some(command) = terminal.how_to_look(&place) {
+        if let Some(command) = terminal.how_to_look(&place).filter(|_| !closed) {
             self.log(&format!("INFO {id}: to look at the worker: {command}"));
         }
-        let failure = launched.err().map(|error| {
-            let may_pass = is_first && self.may_pass(&error, build.as_ref());
-            let may_run = error.may_run();
-            let why = error.why();
-            let why = match (may_run, may_pass) {
-                // A person who takes the goal back now would get a second agent beside it.
-                (true, true) => format!("{why} (the agent may still be coming)"),
-                (true, false) => drivers::may_run_after(&why),
-                (false, _) => why,
-            };
-            Failed { why, may_pass }
-        });
         Ok((queue, failure))
+    }
+
+    /// Close the place in which the agent of a goal did not start, before the goal is parked. Nothing runs there, and
+    /// `continue` would open another one beside it. The goal is still launching, so nobody else acts on it. A place that
+    /// the queue does not name stays, as does one in which somebody else is at work. Tells whether it is gone.
+    ///
+    /// The other attempt can have used the place of the first one, or of the worker before, whose agent has ended. That
+    /// one is pefleet's too, and nothing runs in it any more.
+    fn close_unused(
+        &self,
+        queue: &mut Queue,
+        id: &str,
+        seen: &mut Stamp,
+        place: &Place,
+    ) -> Chain<bool> {
+        let goal = goal_in(queue, id)?;
+        let Some(workspace) = place.workspace.as_deref().filter(|name| !name.is_empty()) else {
+            return Ok(false);
+        };
+        if goal.text("workspace") != Some(workspace) {
+            return Ok(false);
+        }
+        match self.close(goal, workspace) {
+            Ok(true) => {
+                let text = format!(
+                    "INFO {id}: closed the place {workspace}, because its agent did not start"
+                );
+                self.log(&text);
+            }
+            // It is gone already.
+            Ok(false) => {}
+            Err(why) => {
+                self.log(&format!(
+                    "INFO {id}: its place {workspace} stays open: {why}"
+                ));
+                return Ok(false);
+            }
+        }
+        let workspace = workspace.into();
+        *queue = self.learn(id, seen, Fact::Closed { workspace })?;
+        Ok(true)
     }
 
     /// Can the same start work in a moment? `build` is the program of the agent from before.
@@ -392,6 +442,7 @@ pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf
         may_stray: goal.may_stray(),
         other_branches: goal.other_branches().collect(),
         adopted: !goal.get("adopted").is_null(),
+        existing_branch: !goal.get("pull_request").is_null(),
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),
         after: after.collect(),
