@@ -600,6 +600,14 @@ The last line goes to the standard error, and says why the follower is broken if
 
 `follow/github` needs the branch that the pull requests go into. It gets that as the requests do: the `target` that the goal got when its worktree was made, or else what `PEFLEET_BASE` (or `--base`) names, without the remote. So `origin/develop` stands for `develop`. If a pull request goes elsewhere, the follower says so.
 
+**A review of a pull request of somebody else,** such as one of the [example](EXAMPLES.md#reviewing-a-pull-request-of-somebody-else), has no pull request of its own. `follow/github` follows the one that it reviews if the goal names it in `reviewing.json` in its state, as `{"url": "https://github.com/o/r/pull/12"}`, and has no `prs.json`. It counts only what you and the author of the pull request have done there since the goal came to its gate:
+
+- Until you write a comment or submit a review there, the move is yours: the review is ready. A pending review counts only once you submit it.
+- After that, it is `others`, and the goal waits for the author.
+- When the author writes a comment or a review, also a reply in a thread, or the newest commit was made after what you wrote, the move is yours again, and you are told that the author has answered. Reject the goal then to let its worker look at its review again in the light of the answer. When it comes back to the gate, what you wrote before no longer counts.
+
+What others write changes nothing, and a merged or closed pull request is yours, to end the review. GitHub does not say when a commit was pushed, so a commit that was made before you wrote and pushed after it does not count until the author writes something. Such a gate never opens by itself. As for `prs.json`, only a pull request of a repository that is a remote here is asked about, because the worker writes the file.
+
 **A follower of your own** is a program in `extensions/` that is called as `NAME look`, at the top of the main checkout, with all settings in its environment and none about a goal. Its standard input is one object:
 
 ```json
