@@ -15,8 +15,18 @@ prs="$PEFLEET_GOAL_STATE/prs.json"
 jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.url | type) == "string"))' "$prs" >/dev/null \
   || { echo "$prs is not what github/pr writes" >&2; exit 1; }
 
+# Compare from where the branch has left its target, as its pull requests do, so that a merge of the target brings nothing.
+# Of the local one and that of origin, the one that leaves the fewest commits wins, if it is not before the goal's start.
+branch="refs/heads/$PEFLEET_GOAL_BRANCH" from=$PEFLEET_GOAL_BASE fewest=
+for trunk in ${PEFLEET_GOAL_TARGET:+"refs/heads/$PEFLEET_GOAL_TARGET" "refs/remotes/origin/$PEFLEET_GOAL_TARGET"}; do
+  fork=$(git merge-base "$trunk" "$branch" 2>/dev/null) || continue
+  git merge-base --is-ancestor "$PEFLEET_GOAL_BASE" "$fork"
+  case $? in 0) ;; 1) continue ;; *) exit 1 ;; esac
+  count=$(git rev-list --count "$fork..$branch") || exit 1
+  [ -n "$fewest" ] && [ "$count" -ge "$fewest" ] || { fewest=$count from=$fork; }
+done
 # Without this setting, git puts names with other than ASCII letters in quotes.
-files=$(git -c core.quotePath=false diff --name-only "$PEFLEET_GOAL_BASE...refs/heads/$PEFLEET_GOAL_BRANCH" --) || exit 1
+files=$(git -c core.quotePath=false diff --name-only "$from...$branch" --) || exit 1
 # grep fails with 1 if nothing matches, and with more if the expression is wrong.
 files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exit 1
 [ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files"); [ $? -le 1 ] || exit 1

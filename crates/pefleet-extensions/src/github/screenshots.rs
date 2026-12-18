@@ -1,6 +1,6 @@
 //! Check: a pull request of the goal shows a picture if the goal changes certain files.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 
 use serde::Deserialize;
 
@@ -28,7 +28,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
     if paths.is_empty() {
         return Ok(Answer::Fine);
     }
-    let Some(mut range) = world.start() else {
+    let Some(start) = world.start() else {
         return Err(End::Broken("the goal has no base commit".into()));
     };
     let Some(pulls) = state::pull_requests(world)? else {
@@ -37,8 +37,10 @@ pub fn run(world: &World) -> Result<Answer, End> {
         return Err(End::Broken(why));
     };
 
+    let branch = git::local(OsStr::new(&world.branch()?));
+    let mut range = OsString::from(fork(world, &start.to_string_lossy(), &branch)?);
     range.push("...");
-    range.push(git::local(OsStr::new(&world.branch()?)));
+    range.push(branch);
     // Without this setting, git puts names with other than ASCII letters in quotes.
     let names = ["-c", "core.quotePath=false", "diff", "--name-only"].map(OsStr::new);
     let files = Git::plain().read(&[&names[..], &[&range, OsStr::new("--")]].concat())?;
@@ -66,4 +68,38 @@ pub fn run(world: &World) -> Result<Answer, End> {
 Take screenshots of the running application and upload them into the description.",
         files.join("\n")
     )))
+}
+
+/// Where the branch has left the branch that it is meant for, as its pull requests show it, so that what a merge of that
+/// branch brings does not count. The local one and that of `origin` count, and the one that leaves the fewest commits wins.
+/// Neither counts if it has no history in common with the goal or comes before its start, as for a goal on top of another.
+/// A missing ref is skipped too, so git's failures only count where the goal started.
+fn fork(world: &World, start: &str, branch: &OsStr) -> Result<String, End> {
+    let git = Git::plain();
+    let mut from = start.to_string();
+    let Some(target) = world.target() else {
+        return Ok(from);
+    };
+    let mut there = OsString::from("refs/remotes/origin/");
+    there.push(&target);
+    let mut fewest = None;
+    for trunk in [git::local(&target), there] {
+        let said = git.ask(&[OsStr::new("merge-base"), &trunk, branch])?;
+        let fork = git::line(&said.out);
+        if !said.succeeded() || !git.is_ancestor(start, &fork)? {
+            continue;
+        }
+        let mut range = OsString::from(&fork);
+        range.push("..");
+        range.push(branch);
+        let count =
+            git::line(&git.read(&[OsStr::new("rev-list"), OsStr::new("--count"), &range])?);
+        let count: u64 = count
+            .parse()
+            .map_err(|_| End::Broken(format!("git counts {count:?} commits")))?;
+        if fewest.is_none_or(|fewest| count < fewest) {
+            (fewest, from) = (Some(count), fork);
+        }
+    }
+    Ok(from)
 }
