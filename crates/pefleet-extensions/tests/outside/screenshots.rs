@@ -108,6 +108,44 @@ fn github_screenshots_looks_at_the_branch() {
     goal.run(SCREENSHOTS).answers(10, "\nui/new\n");
 }
 
+/// What a merge of the branch that the goal is meant for brings is not a change of the goal, as on the page of its pull
+/// request. Its own changes still are.
+#[test]
+fn github_screenshots_leaves_out_a_merge_of_the_target() {
+    let goal = with_pull_request();
+    goal.anew();
+    goal.commit("repo", "ui/of-main");
+    goal.git_in("a", &["merge", "-q", "--no-edit", "main"]);
+    goal.commit("a", "docs.txt");
+    goal.run(SCREENSHOTS).answers(0, "");
+
+    // The local one is old, and the one of origin has what the worker has merged.
+    goal.git(&["checkout", "-q", "-b", "elsewhere"]);
+    goal.commit("repo", "ui/merged-elsewhere");
+    goal.git(&["checkout", "-q", "main"]);
+    goal.git(&["update-ref", "refs/remotes/origin/main", "elsewhere"]);
+    goal.git_in("a", &["merge", "-q", "--no-edit", "origin/main"]);
+    goal.run(SCREENSHOTS).answers(0, "");
+
+    goal.commit("a", "ui/own");
+    let said = goal.run(SCREENSHOTS).answers(10, "\nui/own\nTake");
+    said.lacks("of-main").lacks("elsewhere");
+}
+
+/// A goal on top of another one has not left the target where it started, so all of its branch since then counts.
+#[test]
+fn github_screenshots_of_a_goal_on_top_of_another() {
+    let mut goal = with_pull_request();
+    goal.git(&["checkout", "-q", "-b", "below"]);
+    goal.commit("repo", "ui/below");
+    goal.git(&["checkout", "-q", "main"]);
+    goal.git_in("a", &["reset", "-q", "--hard", "below"]);
+    goal.commit("a", "ui/own");
+    goal.set.push(("PEFLEET_GOAL_BASE", goal.tip("below")));
+    let said = goal.run(SCREENSHOTS).answers(10, "\nui/own\nTake");
+    said.lacks("below");
+}
+
 #[test]
 fn github_screenshots_that_cannot_look() {
     let mut goal = with_pull_request();
