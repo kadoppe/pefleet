@@ -1,0 +1,277 @@
+//! `pefleet wait`: what a person or an agent who looks after a queue hears of
+
+use std::fs;
+use std::thread::sleep;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::common::{now, read, write};
+use crate::scene::{Scene, play_on_one_terminal};
+
+/// Three rounds without a daemon are reported. For a test about something else, this is far away.
+fn no_daemon_needed(s: &mut Scene) {
+    s.set("PEFLEET_TICK_SECS", "60");
+}
+
+/// The lines with events in what `wait --json` has said. The others are for a person.
+fn lines(said: &str) -> impl Iterator<Item = &str> {
+    said.lines().filter(|line| line.starts_with('{'))
+}
+
+/// The events of what `wait --json` has said, each as `event goal`, or `event -` without a goal
+fn events(said: &str) -> Vec<String> {
+    let parse = |line: &str| serde_json::from_str::<Value>(line).unwrap();
+    let event = |event: Value| {
+        let goal = event["goal"].as_str().unwrap_or("-").to_string();
+        format!("{} {goal}", event["event"].as_str().unwrap())
+    };
+    lines(said).map(parse).map(event).collect()
+}
+
+/// What is new now, without waiting for more, separated by commas
+#[track_caller]
+fn news(s: &Scene) -> String {
+    events(&s.run("wait --json --timeout-min 0")).join(",")
+}
+
+/// As if the daemon had been gone for so many seconds more when the last call of `wait` ended. It fails if that call
+/// saw a daemon.
+#[track_caller]
+fn gone_longer(s: &Scene, secs: i64) {
+    let file = s.home().join("wait.json");
+    let mut position: Value = serde_json::from_str(&read(&file)).unwrap();
+    let Some(since) = position["gone_since"].as_i64() else {
+        panic!("wait has not seen that the daemon is gone: {position}");
+    };
+    position["gone_since"] = json!(since - secs);
+    write(&file, &position.to_string());
+}
+
+#[track_caller]
+fn daemons_started(s: &Scene) -> usize {
+    s.log().matches("RUN started").count()
+}
+
+/// A goal with three steps: design, review (a gate), implementation
+fn add_gated(s: &Scene, id: &str) {
+    s.steps(&json!([
+        {"name": "design", "prompt": "write a design note"},
+        {"name": "review", "type": "gate", "note": "check the design"},
+        {"name": "impl", "prompt": "implement it"},
+    ]));
+    s.run(&format!(
+        "add {id} 'build the search feature' --steps-file steps.json"
+    ));
+}
+
+/// The first call begins with what waits, and every later one tells what has happened since the one before. Waiting
+/// changes nothing.
+#[test]
+fn wait_tells_what_happened_between_two_calls() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        add_gated(s, "a");
+        s.run("add b B");
+        s.behave("b", "human");
+        s.run("add c C");
+        let start = now();
+        for _ in 0..3 {
+            s.run("tick");
+        }
+        let all = ["a", "b", "c"].map(|id| s.status(id));
+        assert_eq!(all, ["gate", "park", "done"]);
+
+        let files = |s: &Scene| (read(&s.stage.queue()), s.log());
+        let before = files(s);
+        let said = s.run("wait --json --timeout-min 0");
+        let mut first = events(&said);
+        first.sort();
+        assert_eq!(
+            first,
+            ["gate a", "park b"],
+            "not all that has ever happened"
+        );
+        let keys = ["at", "event", "goal", "quick_decision", "text"];
+        for line in lines(&said) {
+            let event: Value = serde_json::from_str(line).unwrap();
+            let mut found: Vec<&String> = event.as_object().unwrap().keys().collect();
+            found.sort();
+            assert_eq!(found, keys, "{event}");
+            let at = event["at"].as_i64().unwrap();
+            assert!((start..=now()).contains(&at), "{event}");
+            assert_ne!(event["text"], "", "{event}");
+        }
+        assert_eq!(news(s), "timeout -", "nothing is told twice");
+        assert!(
+            files(s) == before,
+            "waiting changes neither the queue nor the log"
+        );
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains("a (gate for "), "{said}");
+        assert!(
+            s.run("wait --timeout-min 0")
+                .contains("no daemon is running")
+        );
+
+        // The goal is gone from the queue, so only the log still knows. A refused verdict has never been in the queue.
+        s.run("done b");
+        s.run("rm b");
+        s.verdict_file("v", "nonsense");
+        s.run("tick");
+        assert_eq!(news(s), "done b,verdict_ignored -");
+        s.refused("wait --timeout-min soon");
+        s.refused("wait a");
+
+        // What waits from now on, also if no round has brought it there
+        s.repository();
+        let place = s.existing_work("feature/x");
+        s.steps(&json!([
+            {"name": "design", "prompt": "DESIGN"},
+            {"name": "review", "type": "gate"},
+            {"name": "impl", "prompt": "IMPL"},
+        ]));
+        let adopt = "adopt x X --steps-file steps.json --branch feature/x --at review";
+        s.run(&format!("{adopt} --worktree {place}"));
+        assert_eq!(news(s), "gate x");
+
+        // What tidying up has to keep
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.run("add k K");
+        s.behave("k", "commit:k.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("k"), "done", "{}", s.log());
+        s.run("wait --timeout-min 0");
+        s.git("merge -q --no-ff -m merge pefleet/k");
+        write(&s.worktree("k").join("draft"), "x\n");
+        s.run("tick");
+        assert_eq!(news(s), "kept k");
+    });
+}
+
+/// A start is nothing to act on, and the next round has something.
+#[test]
+fn wait_ends_when_something_happens_and_tells_everybody_who_waits() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("add a A");
+        s.behave("a", "human");
+        assert_eq!(news(s), "timeout -");
+        let (mut first, said_first) = s.in_background_to("wait --json", "first");
+        let (mut second, said_second) = s.in_background_to("wait --json", "second");
+        s.run("tick");
+        // Each looks once a second.
+        sleep(Duration::from_secs(2));
+        assert!(first.is_running(), "{}", read(&said_first));
+        assert!(second.is_running(), "{}", read(&said_second));
+
+        s.run("tick");
+        assert_eq!((first.ends(), second.ends()), (Some(0), Some(0)));
+        assert_eq!(events(&read(&said_first)), ["park a"]);
+        assert_eq!(read(&said_first), read(&said_second));
+        assert_eq!(news(s), "timeout -");
+    });
+}
+
+#[test]
+fn wait_loses_nothing_if_nobody_reads_it_or_the_log_is_new() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("add a A");
+        assert_eq!(news(s), "timeout -");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        assert_eq!(s.nobody_reads("wait"), Some(1));
+        assert_eq!(news(s), "done a", "what was not printed comes again");
+
+        // As after a rotation. The new log has the same length as the old one, so it has a line end at the same place.
+        let log = s.home().join("pefleet.log");
+        write(&log, "2026-12-13 10:00:00 PARK z: why\n");
+        assert_eq!(news(s), "park z");
+        write(&log, "2026-12-13 10:00:01 PARK y: why\n");
+        assert_eq!(news(s), "park y");
+        write(&log, "2026-12-13 10:00:02 DONE z\n");
+        assert_eq!(news(s), "done z");
+        let append = |text: &str| {
+            let mut all = read(&log);
+            all.push_str(text);
+            write(&log, &all);
+        };
+        append("2026-12-13 10:00:03 DO");
+        assert_eq!(news(s), "timeout -");
+        append("NE y\n");
+        assert_eq!(news(s), "done y", "a line that was being written");
+    });
+}
+
+/// Calls of `wait --timeout-min 0` are too short to tell a restart from an end, so they add up what they have seen.
+#[test]
+fn wait_reports_a_daemon_that_is_gone_but_no_restart() {
+    play_on_one_terminal(|s| {
+        // Three rounds are 45 s, which pass only with `gone_longer`. So a slow machine has 10 s to spare.
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.set("PEFLEET_TICK_SECS", "15");
+        s.run("add a A");
+        s.behave("a", "working");
+        assert_eq!(news(s), "timeout -");
+        gone_longer(s, 35);
+        assert_eq!(news(s), "timeout -", "a restart is not worth a message");
+        gone_longer(s, 40);
+        let mut daemon = s.daemon();
+        s.wait_until("the daemon has started", || daemons_started(s) == 1);
+        assert_eq!(news(s), "timeout -", "it is back");
+        s.run("stop");
+        daemon.ends();
+        assert_eq!(
+            news(s),
+            "timeout -",
+            "only the time since the last daemon counts"
+        );
+        gone_longer(s, 35);
+        assert_eq!(news(s), "timeout -");
+        gone_longer(s, 15);
+        assert_eq!(news(s), "no_daemon -", "short calls add up");
+        gone_longer(s, 70);
+        assert_eq!(news(s), "timeout -", "it is told once");
+        let mut daemon = s.daemon();
+        s.wait_until("the daemon has started", || daemons_started(s) == 2);
+        s.run("stop");
+        daemon.ends();
+        assert_eq!(news(s), "timeout -");
+        gone_longer(s, 70);
+        assert_eq!(
+            news(s),
+            "no_daemon -",
+            "the next daemon counts again, also if nobody has seen it"
+        );
+
+        // One who waits all the time sees that the next daemon has gone, three rounds of a second later.
+        s.forget("PEFLEET_TICK_SECS");
+        let (mut waits, said) = s.in_background_to("wait --json", "waits");
+        let mut daemon = s.daemon();
+        s.wait_until("the daemon has started", || daemons_started(s) == 3);
+        s.run("stop");
+        daemon.ends();
+        assert_eq!(waits.ends(), Some(0));
+        assert_eq!(events(&read(&said)), ["no_daemon -"]);
+    });
+}
+
+#[test]
+fn wait_tells_the_end_of_run_once() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        assert_eq!(news(s), "timeout -");
+        s.run("run");
+        assert_eq!(news(s), "done a,run_finished -");
+        gone_longer(s, 60);
+        assert_eq!(
+            news(s),
+            "timeout -",
+            "that the daemon is gone follows from its end"
+        );
+        assert!(!fs::exists(s.home().join("daemon.pid")).unwrap());
+    });
+}

@@ -4,7 +4,7 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::common::{read, root, write};
+use crate::common::{now, read, root, write};
 use crate::inbox::write_card;
 use crate::scene::{Scene, play_on_one_terminal};
 
@@ -692,5 +692,62 @@ fn a_person_pauses_a_goal_at_its_gate_and_every_view_says_so() {
         s.run("approve a");
         assert_eq!(s.step("a"), "3/3 impl");
         s.run("rm b");
+    });
+}
+
+/// `examples/verdict-adapter.sh` passes on what a made-up review tool has written, a rejection with its comments and an
+/// approval.
+#[test]
+fn the_sample_adapter_turns_review_results_into_verdicts() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "write a design note"},
+            {"name": "review", "type": "gate", "note": "check the design"},
+            {"name": "impl", "prompt": "implement it"},
+        ]));
+        s.run("add a 'build the search feature' --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        let reviews = s.stage.dir.join("reviews");
+        fs::create_dir(&reviews).unwrap();
+        let adapter = root().join("examples/verdict-adapter.sh");
+        let adapt = || {
+            s.run_script(
+                &format!("exec '{}' \"$@\"", adapter.display()),
+                &[reviews.to_str().unwrap()],
+            )
+        };
+        adapt();
+        let verdicts = s.home().join("verdicts");
+        assert!(
+            !verdicts.exists() || fs::read_dir(&verdicts).unwrap().next().is_none(),
+            "without a review result, nothing is put in place"
+        );
+
+        let result = reviews.join("a.review.review");
+        write(&result, "CHANGES_REQUESTED\ninclude notes in the search\n");
+        adapt();
+        s.behave("a", "working");
+        let since = s.goal("a")["gate_since"].as_i64();
+        s.run("tick");
+        assert_eq!(s.step("a"), "1/3 design");
+        assert!(s.screen("a").contains("include notes in the search"));
+        s.finish("a");
+        // A stop is known by its second, and the next one has to be another.
+        s.wait_until("a second has passed", || {
+            since.is_none_or(|since| now() > since)
+        });
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+
+        write(&result, "APPROVED\n");
+        adapt();
+        s.behave("a", "done");
+        for _ in 0..3 {
+            s.run("tick");
+        }
+        assert_eq!(s.status("a"), "done");
+        assert_eq!(s.goal("a")["approvals"][0]["source"], "example-review");
     });
 }

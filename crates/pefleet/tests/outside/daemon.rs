@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::common::{promised, read, root, script};
 use crate::scene::{Scene, play_on_one_terminal, play_outside_of_a_sandbox, play_with_fake_clock};
+use crate::scene::{play, under_test};
 
 #[test]
 fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
@@ -507,5 +508,365 @@ fn the_fake_clock_stays_in_pefleet() {
         s.run("tick");
         s.run("tick");
         assert_eq!(s.status("a"), "done", "{}", s.goal("a")["park_reason"]);
+    });
+}
+
+/// How pefleet tells a person to call it for this queue
+fn pefleet_here(s: &Scene) -> String {
+    let (sandbox, home) = (s.stage.dir.display(), s.home());
+    format!(
+        "PEFLEET_SANDBOX={sandbox} PEFLEET_HOME={} pefleet",
+        home.display()
+    )
+}
+
+/// A goal with three steps: design, review (a gate), implementation
+fn add_gated(s: &Scene, id: &str, more: &str) {
+    s.steps(&json!([
+        {"name": "design", "prompt": "write a design note"},
+        {"name": "review", "type": "gate", "note": "check the design"},
+        {"name": "impl", "prompt": "implement it"},
+    ]));
+    s.run(&format!(
+        "add {id} 'build the search feature' --steps-file steps.json {more}"
+    ));
+}
+
+#[test]
+fn run_ends_when_nothing_can_go_on_by_itself() {
+    play_on_one_terminal(|s| {
+        s.run("add a A --resources x");
+        s.run("add b B --resources x --after a");
+        s.run("add c C");
+        s.run("add d D --after c");
+        s.behave("c", "human");
+        add_gated(s, "e", "");
+        s.run("add f F --after e");
+        assert_eq!(s.try_run("run"), Some(0));
+        let all = ["a", "b", "c", "d", "e", "f"].map(|id| s.status(id));
+        let expected = ["done", "done", "park", "pending", "gate", "pending"];
+        assert_eq!(
+            all, expected,
+            "a goal that waits does not release the goals after it"
+        );
+        assert!(!s.home().join("daemon.pid").exists());
+    });
+}
+
+/// It stays while goals wait for a person, and the next round picks up what the person has decided.
+#[test]
+fn a_daemon_that_waits_picks_up_what_a_person_decides() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.set("PEFLEET_MAX_PARALLEL", "9");
+        add_gated(s, "a", "");
+        s.run("add b B --after a");
+        add_gated(s, "r", "");
+        add_gated(s, "v", "");
+        s.run("add c C");
+        s.behave("c", "human");
+        let mut daemon = s.daemon();
+        let at = |s: &Scene| ["a", "r", "v", "c"].map(|id| s.status(id));
+        s.wait_until("all wait", || {
+            at(s) == ["gate", "gate", "gate", "park"] && s.log().contains("RUN waiting")
+        });
+        // Nothing tells that it will not end, so give it some rounds.
+        sleep(Duration::from_secs(1));
+        assert!(daemon.is_running());
+        assert_eq!(at(s), ["gate", "gate", "gate", "park"]);
+        let log = s.log();
+        let stop = format!("Stop with: {} stop", pefleet_here(s));
+        assert!(log.contains(&stop), "{log}");
+        assert_eq!(
+            log.matches("RUN waiting").count(),
+            1,
+            "the start of the wait is logged once"
+        );
+
+        s.run("reject r 'go with plan B'");
+        s.wait_until("r is back at its gate", || {
+            s.prompts("r") == 2 && s.status("r") == "gate"
+        });
+        assert!(s.screen("r").contains("go with plan B"));
+        s.behave("c", "done");
+        s.run("continue c");
+        s.wait_until("c is done", || s.status("c") == "done");
+        s.verdict("v", "approve");
+        s.wait_until("v is done", || s.status("v") == "done");
+        s.run("approve r");
+        s.wait_until("r is done", || s.status("r") == "done");
+        assert!(daemon.is_running());
+
+        s.run("approve a");
+        assert_eq!(
+            daemon.ends(),
+            Some(0),
+            "it ends by itself when everything is done"
+        );
+        assert_eq!([s.status("a"), s.status("b")], ["done", "done"]);
+        assert!(!s.home().join("daemon.pid").exists());
+    });
+}
+
+/// Somebody installs a new pefleet while the daemon runs. Its next rounds use what it has, and only the hooks of some
+/// terminals call the new program, which every version answers.
+#[test]
+fn a_daemon_goes_on_when_its_program_is_replaced() {
+    play(|s| {
+        let installed = s.stage.dir.join("installed");
+        // Another process copies it: on Linux, a file that is open for writing cannot be run.
+        let mut cp = std::process::Command::new("cp");
+        let copied = cp.arg(under_test()).arg(&installed).status().unwrap();
+        assert!(copied.success());
+        s.call_by(&installed);
+        s.run("add a A");
+        s.run("add b B --after a");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("a has its request", || {
+            s.has_request("a") && hooks_have_told(s, "a")
+        });
+
+        let new = s.stage.dir.join("new");
+        let text = format!(
+            "#!/bin/sh\n[ \"$1\" != worker-event ] || exec '{}' \"$@\"\nexit 99",
+            under_test().display()
+        );
+        script(&new, &text);
+        fs::rename(new, &installed).unwrap();
+        assert_eq!(s.try_run("list"), Some(99));
+        s.finish("a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!([s.status("a"), s.status("b")], ["done", "done"]);
+    });
+}
+
+/// Under tmux and in Orca, the hooks of the worker have told of the request. Elsewhere there are none.
+fn hooks_have_told(s: &Scene, id: &str) -> bool {
+    let Ok(launches) = fs::read_dir(s.home().join("workers").join(id)) else {
+        return true;
+    };
+    launches.flatten().all(|launch| {
+        let events = launch.path().join("events.jsonl");
+        !events.exists() || read(&events).contains("UserPromptSubmit")
+    })
+}
+
+/// A goal that is done stays watched while its worker lives. While its terminal does not answer, nobody knows.
+#[test]
+fn run_stays_for_a_watched_done_goal_while_its_worker_lives() {
+    play(|s| {
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.extension("ci", "exit 0\n");
+        s.steps(&json!([
+            {"name": "impl", "prompt": "IMPL"},
+            {"name": "review", "type": "gate", "watch": ["ci"]},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        s.run("approve a");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let mut daemon = s.daemon();
+        s.wait_until("run waits", || s.log().contains("RUN waiting"));
+        // Nothing tells that it will not end, so give it some rounds.
+        sleep(Duration::from_secs(1));
+        assert!(daemon.is_running());
+
+        s.terminal_answers(false);
+        s.worker_exits("a");
+        let list = s.run("list");
+        assert!(
+            list.contains("not watched, because its terminal does not answer"),
+            "{list}"
+        );
+        sleep(Duration::from_secs(1));
+        assert!(daemon.is_running());
+
+        s.terminal_answers(true);
+        assert_eq!(daemon.ends(), Some(0));
+    });
+}
+
+#[test]
+fn a_daemon_notices_a_declaration_that_comes_after_its_goal_was_parked() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A --timeout-min 0");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("a is parked", || s.status("a") == "park");
+        s.finish("a");
+        s.wait_until("the declaration is noticed", || {
+            s.goal("a")["done_ready_at"].is_number()
+        });
+        assert_eq!(s.status("a"), "park");
+        assert!(daemon.is_running());
+        s.run("accept a");
+        assert_eq!(
+            daemon.ends(),
+            Some(0),
+            "it ends once everything is accepted and done"
+        );
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+/// Somebody who has not said where the queue is works in a linked worktree, or below the main checkout. The queue is
+/// in the main checkout, and so are relative paths in its settings.
+#[test]
+fn a_goal_and_its_daemon_find_the_queue_from_anywhere_in_the_repository() {
+    play_outside_of_a_sandbox(|s| {
+        s.repository();
+        let dir = s.stage.dir.to_path_buf();
+        fs::write(s.dir().join(".gitignore"), ".pefleet/\n").unwrap();
+        s.git("add .gitignore");
+        s.git("commit -qm ignore");
+        let linked = dir.join("linked");
+        s.git(&format!("worktree add -q -b linked {}", linked.display()));
+        s.set("PEFLEET_HOME", "");
+        s.run("init");
+        let home = s.dir().join(".pefleet");
+        let (setup, check) = (dir.join("setup"), dir.join("check"));
+        let conf = format!(
+            "PEFLEET_LOG=a.log\nPEFLEET_WORKTREE_ROOT=../places\nPEFLEET_WORKTREE_SETUP='echo \"$PEFLEET_HOME\" > \"{}\"'\n",
+            setup.display()
+        );
+        fs::write(home.join("pefleet.conf"), conf).unwrap();
+        let mine = format!(
+            "#!/bin/sh\necho \"$PEFLEET_HOME\" > '{}'\n",
+            check.display()
+        );
+        fs::create_dir_all(home.join("extensions")).unwrap();
+        script(&home.join("extensions/mine"), &mine);
+        let below = linked.join("sub");
+        let steps = json!([{"name": "one", "prompt": "x", "checks": ["mine"]}]);
+        fs::write(below.join("steps.json"), steps.to_string()).unwrap();
+
+        s.run_in(&below, "add a A --steps-file steps.json");
+        s.behave("a", "commit:made.txt");
+        s.run_in(&below, "tick");
+        s.run_in(&s.dir().join("sub"), "tick");
+        let queue: serde_json::Value =
+            serde_json::from_str(&read(&home.join("queue.json"))).unwrap();
+        let a = &queue["goals"][0];
+        assert_eq!(a["status"], "done");
+        let worktree = dir.join("places/a");
+        assert_eq!(
+            a["worktree"],
+            json!(worktree),
+            "a relative path starts at the main checkout"
+        );
+        let home_text = format!("{}\n", home.display());
+        assert_eq!([read(&setup), read(&check)], [home_text.clone(), home_text]);
+        let log = s.dir().join("a.log");
+        assert!(!read(&log).is_empty());
+        assert!(!below.join("a.log").exists() && !s.dir().join("sub/a.log").exists());
+
+        // The daemon of this queue, stopped from the linked worktree
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add b B");
+        s.behave("b", "human");
+        let mut daemon = s.daemon();
+        s.wait_until("run waits", || read(&log).contains("RUN waiting"));
+        assert!(
+            read(&log).contains("Stop with: pefleet stop\n"),
+            "{}",
+            read(&log)
+        );
+        let pid = read(&home.join("daemon.pid"));
+        let said = s.run_in(&linked, "stop");
+        assert!(
+            said.contains(&format!("Stopped the daemon (PID {})", pid.trim())),
+            "{said}"
+        );
+        daemon.ends();
+        assert!(!home.join("daemon.pid").exists());
+        assert!(!read(&log).contains("crashed"), "{}", read(&log));
+    });
+}
+
+/// A goal that is done and not merged yet, with a note
+#[track_caller]
+fn finished(s: &mut Scene, id: &str) {
+    s.repository();
+    // A round stops cleaning up after a tick. Here it has to get to the end also on a busy computer.
+    s.set("PEFLEET_WATCH_SECS", "0");
+    s.set("PEFLEET_TICK_SECS", "60");
+    s.run(&format!("add {id} 'goal {id}'"));
+    s.behave(id, &format!("commit:{id}.txt"));
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status(id), "done", "{}", s.log());
+    fs::create_dir_all(s.goal_dir(id)).unwrap();
+    fs::write(s.goal_dir(id).join("design.md"), "a note\n").unwrap();
+    s.forget("PEFLEET_TICK_SECS");
+}
+
+/// Nothing of the goal is left but its notes.
+#[track_caller]
+fn gone(s: &Scene, id: &str) {
+    assert!(s.has_left(id), "{}", s.log());
+    assert!(!s.worktree(id).exists());
+    assert!(!s.has_branch(&format!("pefleet/{id}")));
+    assert_eq!(read(&s.goal_dir(id).join("design.md")), "a note\n");
+    s.run("check");
+}
+
+/// Each reason is told once.
+#[test]
+fn run_stays_until_the_work_is_merged_and_while_git_does_not_answer() {
+    play_on_one_terminal(|s| {
+        finished(s, "a");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let (git, aside) = (s.dir().join(".git"), s.stage.dir.join("aside"));
+        fs::rename(&git, &aside).unwrap();
+        let mut daemon = s.daemon();
+        let pefleet = pefleet_here(s);
+        let silent = format!(
+            "cannot be cleaned up yet: a (git does not list the branches of {}). To take a goal out of the queue as it is: {pefleet} rm ID",
+            s.dir().display()
+        );
+        s.wait_until("git is silent", || s.log().contains(&silent));
+        // There is a round every 0.2 seconds.
+        sleep(Duration::from_secs(1));
+        assert_eq!(s.log().matches("cannot be cleaned up yet").count(), 1);
+
+        fs::rename(&aside, &git).unwrap();
+        let unmerged = format!(
+            "not in their target branch yet: a. If they were squashed or rebased: {pefleet} clean a"
+        );
+        s.wait_until("the work is not merged", || s.log().contains(&unmerged));
+        sleep(Duration::from_secs(1));
+        assert_eq!(s.log().matches("not in their target").count(), 1);
+        assert!(daemon.is_running());
+
+        s.git("merge -q --no-ff -m merge pefleet/a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert!(s.log().contains("RUN finished"));
+        gone(s, "a");
+    });
+}
+
+#[test]
+fn run_does_not_stay_for_work_that_was_pushed() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "pr", "prompt": "P", "push": true},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        // The step that pushes needs no commit of its own, so the worker may try again in vain.
+        s.behave("a", "commit:a.txt");
+        assert_eq!(s.daemon().ends(), Some(0));
+        assert_eq!(s.status("a"), "done");
+        let told = format!(
+            "TIDY not cleaned up, because pefleet does not see them in their target branch: a. If they are merged: {} clean a",
+            pefleet_here(s)
+        );
+        assert!(s.log().contains(&told), "{}", s.log());
     });
 }

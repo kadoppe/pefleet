@@ -1,11 +1,13 @@
 //! Errands that need a new worker, because the one of a goal at a gate is gone
 
 use std::fs;
+use std::thread::sleep;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::common::root;
-use crate::scene::{Daemon, Scene, play, play_on_one_terminal};
+use crate::common::{root, script};
+use crate::scene::{Daemon, Scene, play, play_on_one_terminal, play_only_on};
 
 const NEW_WORKER: &str = "PEFLEET_ERRAND_NEW_WORKER";
 
@@ -384,6 +386,76 @@ fn an_errand_that_does_not_arrive_fails_and_leaves_the_goal_at_its_gate() {
         assert_eq!(s.notices_about("errand of a failed"), 1);
         assert!(s.run("list").contains("its errand failed"));
         s.stage.agent("pf-a", "idle 80");
+        s.run("approve a");
+    });
+}
+
+/// The errand of `a` was sent by a daemon that was stopped, and by one that was killed. The next one waits for the
+/// answer and sends nothing again, and none of them ends while the errand is out.
+#[test]
+fn an_errand_survives_daemons_that_are_stopped_or_killed() {
+    play_on_one_terminal(|s| {
+        at_its_gate(s);
+        finds(s, "ci:1");
+        s.behave("a", "working");
+        let mut daemon = s.daemon_with_usual_signals();
+        s.wait_until("the errand is sent", || {
+            s.goal("a")["errand"]["sent_at"].is_number()
+        });
+        daemon.signal(libc::SIGTERM);
+        daemon.ends();
+
+        let mut daemon = s.daemon();
+        // There is a round every 0.2 seconds.
+        sleep(Duration::from_secs(1));
+        assert!(daemon.is_running(), "{}", s.log());
+        daemon.signal(libc::SIGKILL);
+        assert_eq!(daemon.ends(), None);
+
+        s.extension("ci", "exit 0\n");
+        let mut daemon = s.daemon();
+        sleep(Duration::from_secs(1));
+        assert!(daemon.is_running(), "{}", s.log());
+        s.finish("a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!(results(s), ["done"], "{}", s.log());
+        assert_eq!(s.prompts("a"), 2);
+    });
+}
+
+/// The process that sends an errand is killed with its whole group before the worker has it. The next round finds
+/// out that it has not arrived.
+#[test]
+fn an_errand_whose_sender_is_killed_while_it_sends_fails() {
+    play_only_on("herdr", |s| {
+        at_its_gate(s);
+        finds(s, "ci:1");
+        // It kills the group only if the round leads one, so that it cannot reach the tests.
+        let herdr = s.stage.dir.join("herdr");
+        let text = format!(
+            "#!/usr/bin/env bash
+if [ \"$1 $2\" = 'agent prompt' ]; then
+  group=$(/bin/ps -o pgid= -p \"$PPID\" | tr -d ' ')
+  [ \"$group\" != \"$PPID\" ] || kill -9 -- \"-$group\"
+  exit 1
+fi
+exec '{}' \"$@\"",
+            root().join("tests/fake-herdr").display()
+        );
+        script(&herdr, &text);
+        s.set("PEFLEET_HERDR", herdr.to_str().unwrap());
+        assert_eq!(s.try_run_in_a_group_of_its_own("tick"), None);
+        s.forget("PEFLEET_HERDR");
+        let errand = s.goal("a")["errand"].clone();
+        assert!(
+            errand.is_object() && errand["sent_at"].is_null(),
+            "{errand}"
+        );
+        s.refused("approve a");
+
+        s.run("tick");
+        assert_eq!(results(s), ["failed"], "the next round notices");
+        assert_eq!(s.prompts("a"), 1);
         s.run("approve a");
     });
 }

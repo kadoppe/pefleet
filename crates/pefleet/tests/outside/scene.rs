@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -257,6 +257,38 @@ impl Scene {
         Daemon(spawn_with_usual_signals(
             command.stdout(copy()).stderr(copy()),
         ))
+    }
+
+    /// The same, and what it prints goes to this file in the directory of the stand-ins, and what it complains about to
+    /// another one beside it. For a command whose output a test reads, such as `wait --json`.
+    #[track_caller]
+    pub fn in_background_to(&self, line: &str, name: &str) -> (Daemon, PathBuf) {
+        let said = self.stage.stub.join(name);
+        let complained = self.stage.stub.join(format!("{name}.complained"));
+        let mut command = self.pefleet(line);
+        command.stdout(File::create(&said).unwrap());
+        command.stderr(File::create(complained).unwrap());
+        (Daemon(spawn_with_usual_signals(&mut command)), said)
+    }
+
+    /// Run a command whose output nobody reads any more, and give back its exit code.
+    #[track_caller]
+    pub fn nobody_reads(&self, line: &str) -> Option<i32> {
+        let (reader, writer) = io::pipe().unwrap();
+        drop(reader);
+        let mut command = self.pefleet(line);
+        command.stdout(writer).stderr(Stdio::null());
+        let mut running = Daemon(command.spawn().unwrap());
+        running.ends()
+    }
+
+    /// Run a command as the leader of a process group of its own, which the test may end as a whole. Gives back its exit
+    /// code.
+    #[track_caller]
+    pub fn try_run_in_a_group_of_its_own(&self, line: &str) -> Option<i32> {
+        let mut command = self.pefleet(line);
+        command.process_group(0);
+        self.said(command).0
     }
 
     /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
@@ -578,6 +610,34 @@ exec git \"$@\"",
         let mut goals = queue["goals"].as_array_mut().unwrap().iter_mut();
         goals.find(|goal| goal["id"] == id).unwrap()[key] = value;
         write(&self.stage.queue(), &queue.to_string());
+    }
+
+    /// Put a file among the verdicts from outside, as a program does that writes it under another name first.
+    #[track_caller]
+    pub fn verdict_file(&self, name: &str, text: &str) {
+        let dir = self.home().join("verdicts");
+        fs::create_dir_all(&dir).unwrap();
+        let new = dir.join(format!("{name}.tmp"));
+        write(&new, text);
+        fs::rename(new, dir.join(format!("{name}.json"))).unwrap();
+    }
+
+    /// A verdict from outside, such as `approve`, for the stop at which a goal waits now. As an adapter does it, everything
+    /// about the stop comes from `gates`.
+    #[track_caller]
+    pub fn verdict(&self, id: &str, verdict: &str) {
+        let gates = self.run("gates");
+        let mut stops = gates
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let Some(stop) = stops.find(|stop| stop["goal"] == id) else {
+            panic!("{id} waits at no gate: {gates}");
+        };
+        let mut answer = json!({"verdict": verdict, "source": "example-review"});
+        for key in ["goal", "gate", "since"] {
+            answer[key] = stop[key].clone();
+        }
+        self.verdict_file(&format!("{id}.{}", stop["since"]), &answer.to_string());
     }
 
     // --- The workers ---

@@ -34,4 +34,5 @@ mod reviews;
 mod sent;
 mod top;
 mod update;
+mod wait;
 mod worktrees;
