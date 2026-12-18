@@ -9,7 +9,8 @@ did() { pefleet "$@" || fail "this has failed: pefleet $*"; }
 refused() { ! pefleet "$@" || fail "this was not refused: pefleet $*"; }
 
 did init
-did add one "Write a parser" --agent-kind claude --agent-args '--model opus' --backend "${PEFLEET_BACKEND:-herdr}"
+# Another agent than the default one, in a terminal that can run it
+did add one "Write a parser" --agent-kind codex --agent-args '--approve-for-me' --backend herdr
 refused add two "Something" --agent-kind ''
 did check
 echo "script-agent-kind.sh: all is well"
