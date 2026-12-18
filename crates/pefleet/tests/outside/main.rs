@@ -7,6 +7,8 @@ mod common;
 mod scene;
 mod space;
 
+mod adopt;
+mod agents;
 mod ask_again;
 mod card_errands;
 mod change;
@@ -22,6 +24,7 @@ mod issues;
 mod landing;
 mod limits;
 mod orca;
+mod pipelines;
 mod promised;
 mod questions;
 mod real_run;

@@ -59,6 +59,7 @@ fn start_in(t: &dyn Terminal, dir: &Path, old: &Place) -> (Result<Place, String>
         kind: "claude".into(),
         args: vec!["--model".into(), "opus".into()],
         settings: None,
+        reports: true,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -81,6 +82,7 @@ fn start_again(
         kind: "claude".into(),
         args: vec![],
         settings: None,
+        reports: true,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -892,6 +894,7 @@ fn the_agent_gets_the_settings_of_its_launch() {
         kind: "claude".into(),
         args: vec!["--model".into(), "opus".into()],
         settings: Some(settings.clone()),
+        reports: true,
     };
     for kind in [Kind::Herdr, Kind::Rex, Kind::Tmux, Kind::Orca] {
         let stage = Stage::new();
@@ -935,6 +938,7 @@ fn herdr_that_cannot_list_the_worktree_does_no_harm() {
         kind: "claude".into(),
         args: vec![],
         settings: None,
+        reports: true,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -985,6 +989,7 @@ fn herdr_agent(stage: &Stage) -> Place {
         kind: "claude".into(),
         args: vec![],
         settings: None,
+        reports: true,
     };
     let old = Worker {
         name: "helper",
@@ -1025,6 +1030,8 @@ fn herdr_that_hangs_is_not_waited_for() {
     let started = Instant::now();
     let found = herdr.handover().unwrap().find(NAME);
     assert_eq!(found, Err("no answer from Herdr".into()));
+    let renamed = herdr.handover().unwrap().rename(NAME, Some("pf-x"));
+    assert_eq!(renamed, Err("no answer from Herdr".into()));
     herdr.handover_limit = Duration::from_secs(60);
     herdr.stop = Some(&STOP);
     let found = herdr.handover().unwrap().find(NAME);
@@ -1422,10 +1429,11 @@ fn tmux_runs_only_claude_code_without_settings_of_its_own() {
             kind: kind.into(),
             args,
             settings: None,
+            reports: kind.ends_with("claude"),
         })
     };
     assert_eq!(refuses("/opt/claude", &["--model", "opus"]), None);
-    let why = "workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex. Use another terminal for other agents";
+    let why = "workers in tmux need Claude Code, which tells pefleet what it does, and not codex. Use Herdr or Rex for other agents";
     assert_eq!(refuses("codex", &[]).as_deref(), Some(why));
     for args in [&["--settings", "x"][..], &["--settings={}"]] {
         assert!(refuses("claude", args).unwrap().contains("--settings"));
@@ -1698,6 +1706,7 @@ fn tmux_gets_every_argument_as_it_is() {
         kind: "claude".into(),
         args: vec!["one;".into(), "a;b".into()],
         settings: None,
+        reports: true,
     };
     let opening = Opening {
         label: "pefleet:a",
@@ -1774,6 +1783,7 @@ fn open_in_orca(orca: &Orca, dir: &Path, args: &[&str]) -> Result<Place, String>
         kind: "claude".into(),
         args: args.iter().map(|arg| arg.to_string()).collect(),
         settings: None,
+        reports: true,
     };
     orca.open(&Opening {
         label: "pefleet:a",
@@ -1879,6 +1889,7 @@ fn orca_runs_only_claude_code_without_settings_of_its_own() {
             kind: kind.into(),
             args,
             settings: None,
+            reports: kind.ends_with("claude"),
         })
     };
     assert_eq!(refuses("/opt/claude", &["--model", "opus"]), None);

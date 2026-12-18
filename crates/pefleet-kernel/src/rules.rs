@@ -79,6 +79,42 @@ impl Goal {
         self.cur_step().is_some_and(|s| s.is_gate())
     }
 
+    /// Did the goal only plan the work? Its last step is a gate, and its branch had no commit of its own there: when it
+    /// arrived, after an errand there, and when the gate was approved. It waits at that gate now, or it is done because
+    /// the gate was approved. One goal with a gate after the design could have built it too. A design that was
+    /// committed, or a worker that merged its base, is not noticed. A goal that ended in another way, with `done` or
+    /// before its last gate, does not count: a person may have given it up.
+    pub fn only_planned(&self) -> bool {
+        let steps = items(self.get("steps"));
+        let Some(last) = steps.last().filter(|step| get(step, "type") == "gate") else {
+            return false;
+        };
+        let name = get(last, "name");
+        let base = self.get("base_commit");
+        let at_base = |commit: &Value| {
+            commit
+                .as_str()
+                .is_none_or(|c| c.is_empty() || commit == base)
+        };
+        let reached = get(get(self.get("reached"), &text(name)), "commit");
+        let arrived = reached.as_str().is_some_and(|commit| !commit.is_empty()) && reached == base;
+        match self.status() {
+            Status::Gate { .. } => arrived && self.step_idx() + 1 == steps.len(),
+            Status::Done { .. } => {
+                let approval = items(self.get("approvals")).last();
+                let approval = approval.filter(|approval| get(approval, "gate") == name);
+                approval.is_some_and(|approval| {
+                    let commits = [
+                        get(approval, "commit"),
+                        get(get(approval, "reviewed"), "commit"),
+                    ];
+                    arrived && commits.into_iter().all(at_base)
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Positions of the work steps before `i`. These are the steps a rejection can go back to.
     pub fn agent_idxs_before(&self, i: usize) -> Vec<usize> {
         let work = |i: &usize| self.step(*i).is_none_or(|s| s.is_work());
@@ -724,12 +760,18 @@ impl Goal {
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
-        self.del(&["urgent_at"]);
+        self.del(&["urgent_at", "paused"]);
     }
 
     /// What the watchers found is about one stop.
     pub(crate) fn leave_stop(&mut self) {
-        self.del(&["watching", "watched_at", "errand_wait", "next_move"]);
+        self.del(&[
+            "watching",
+            "watched_at",
+            "errand_wait",
+            "next_move",
+            "paused",
+        ]);
         self.forget_readings();
     }
 
@@ -956,6 +998,7 @@ impl Queue {
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
             && !goal.asks_conditions()
+            && goal.paused_since().is_none()
             && (!goal.watchers().is_empty() || matches!(goal.status(), Status::Gate { .. }))
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
@@ -1120,7 +1163,14 @@ impl Queue {
                 approval[key] = value.clone();
             }
             g.push("approvals", approval);
-            g.del(&["gate_since", "released", "conditions", "look", "next_move"]);
+            g.del(&[
+                "gate_since",
+                "released",
+                "conditions",
+                "look",
+                "next_move",
+                "paused",
+            ]);
             g.del_in("adopted", "note");
             g.forget_readings();
             if g.step_idx() + 1 >= g.step_count() {
@@ -1152,6 +1202,7 @@ impl Queue {
             }
             g.del(&[
                 "prompted_step",
+                "paused",
                 "park_reason",
                 "parked_at",
                 "parked_by",

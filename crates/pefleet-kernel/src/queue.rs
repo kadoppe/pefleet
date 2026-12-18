@@ -203,6 +203,28 @@ impl Queue {
         about.entry("at").or_insert(now.into());
     }
 
+    /// Note whether a goal from this issue only planned the work, as it leaves the queue. A goal with the same ID may
+    /// have left before. Nothing is noted if the record cannot be read, because then no goal can be made from an issue
+    /// anyway, or if it does not have the issue.
+    pub(crate) fn note_plan(&mut self, item: &str, goal: &str, planned: bool) {
+        if self.taken_record().is_err() {
+            return;
+        }
+        let taken = self.top.get_mut("taken").and_then(Value::as_object_mut);
+        let Some(about) = taken.and_then(|taken| taken.get_mut(item)?.as_object_mut()) else {
+            return;
+        };
+        let mut plans: Vec<Value> = items(about.get("plans").unwrap_or(&Value::Null)).to_vec();
+        plans.retain(|known| known != goal);
+        if planned {
+            plans.push(goal.into());
+        }
+        match plans.is_empty() {
+            true => about.shift_remove("plans"),
+            false => about.insert("plans".into(), plans.into()),
+        };
+    }
+
     /// Change a goal. If several have the id, this changes all of them.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals
@@ -241,6 +263,11 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("sender", Type::Number),
     ("kind", Type::Text),
     ("commit", Type::Text),
+];
+const PAUSED_KEYS: &[(&str, Type)] = &[
+    ("at", Type::Number),
+    ("gate_since", Type::Number),
+    ("ended_at", Type::Number),
 ];
 const CARD_WISH_KEYS: &[(&str, Type)] = &[("at", Type::Number), ("tried_at", Type::Number)];
 const CARD_FAILED_KEYS: &[(&str, Type)] = &[
@@ -319,6 +346,7 @@ const TAKEN: &[(&str, Type)] = &[(
     Type::Table(&[
         ("url", Type::Text),
         ("goals", Type::Texts),
+        ("plans", Type::Texts),
         ("at", Type::Number),
     ]),
 )];
@@ -385,6 +413,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
     ),
     ("urgent_at", Type::Number),
+    ("paused", Type::Keys(PAUSED_KEYS)),
     ("theme", Type::Text),
     ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     ("other_branches", Type::Texts),
@@ -599,6 +628,28 @@ impl Goal {
     /// Has a person put it first?
     pub fn is_urgent(&self) -> bool {
         self.time("urgent_at").is_some()
+    }
+
+    /// The record of a pause at the current stop. One of another stop says nothing, also if somebody forgot to delete it.
+    pub fn pause_record(&self) -> Option<&Value> {
+        let record = self.get("paused");
+        let current = record.is_object()
+            && matches!(self.status(), Status::Gate { .. })
+            && json::same(get(record, "gate_since"), self.get("gate_since"));
+        current.then_some(record)
+    }
+    /// Since when a person has paused the goal at its gate: no watcher runs, no errand is sent, and the follower is not
+    /// asked about it. `None` if it is not paused.
+    pub fn paused_since(&self) -> Option<Time> {
+        let record = self.pause_record()?;
+        get(record, "ended_at")
+            .is_null()
+            .then(|| int(get(record, "at")))
+    }
+    /// Has the pause at this stop given up the resources that the gate kept?
+    pub fn released_by_pause(&self) -> bool {
+        self.pause_record()
+            .is_some_and(|r| *get(r, "released") == true)
     }
 
     pub fn has_errand(&self) -> bool {

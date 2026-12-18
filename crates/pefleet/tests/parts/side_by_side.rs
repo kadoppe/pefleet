@@ -33,7 +33,8 @@ fn command(dir: &Temp, programs: &[(&str, &str)], build: &str, examples: &str) -
         "#!/bin/sh\necho \"$*\" >> '{top}/calls'\ncase \"$*\" in *--doc*) {examples} ;; esac\ncat '{top}/messages'\n{build}"
     );
     script(&dir.join("bin/cargo"), &cargo);
-    let path = std::env::var("PATH").unwrap();
+    let path = common::path();
+    let path = path.to_str().unwrap();
     let mut command = Command::new("bash");
     command
         .arg(root().join("tests/cargo.sh"))

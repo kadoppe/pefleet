@@ -265,28 +265,6 @@ pub fn declared(extension: &Path, what: &str) -> io::Result<Vec<String>> {
     Ok(lines.map(|line| line.trim().into()).collect())
 }
 
-/// The user's own pipelines: their names and steps. One that cannot be read is left out, `add` says why.
-pub fn own_pipelines(settings: &Settings) -> Vec<(String, Value)> {
-    let files = fs::read_dir(settings.home.join("pipelines"));
-    let mut files: Vec<PathBuf> = files
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|file| file.path())
-        .collect();
-    files.sort();
-    let files = files
-        .iter()
-        .filter(|file| file.extension().is_some_and(|it| it == "json"));
-    files
-        .filter_map(|file| {
-            let name = file.file_stem()?.to_string_lossy().into_owned();
-            let steps = serde_json::from_slice(store::without_mark(&fs::read(file).ok()?)).ok()?;
-            Some((name, steps))
-        })
-        .collect()
-}
-
 pub fn is_pipeline_name(name: &str) -> bool {
     let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     !name.is_empty() && name.bytes().all(good)
@@ -434,6 +412,11 @@ pub fn whose(settings: &Settings, kind: &str, path: &Path) -> &'static str {
         Some((Origin::Shipped, _)) => "pefleet's",
         Some((Origin::Own, _)) | None => "yours",
     }
+}
+
+/// Is this a file of the person's own, in `$PEFLEET_HOME`, and not of the project or of pefleet?
+pub fn is_own(settings: &Settings, kind: &str, path: &Path) -> bool {
+    matches!(origin(settings, kind, path), Some((Origin::Own, _)))
 }
 
 /// Where a person can correct a pipeline

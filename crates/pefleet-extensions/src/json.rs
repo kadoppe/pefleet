@@ -75,6 +75,19 @@ pub fn as_jq_writes(value: &impl Serialize) -> Vec<u8> {
     written
 }
 
+/// A value on several lines, as `jq` writes it without `-c`
+pub fn as_jq_writes_pretty(value: &impl Serialize) -> Vec<u8> {
+    let text = serde_json::to_vec_pretty(value).expect("a value of our own types can be written");
+    let mut written = Vec::with_capacity(text.len());
+    for byte in text {
+        match byte {
+            0x7f => written.extend(b"\\u007f"),
+            _ => written.push(byte),
+        }
+    }
+    written
+}
+
 /// The text with an unknown character for every escaped half of a surrogate pair that has lost its other half
 fn mended(text: &str) -> String {
     let half = |at: &str| {
@@ -141,6 +154,14 @@ mod tests {
             Some(json!(["a\u{fffd}"]))
         );
         assert_eq!(lossy(br#"["\ud83d"]"#), None);
+        let pretty = String::from_utf8(as_jq_writes_pretty(
+            &json!({"a": ["\u{7f}"], "b": {}, "c": []}),
+        ))
+        .unwrap();
+        assert_eq!(
+            pretty,
+            "{\n  \"a\": [\n    \"\\u007f\"\n  ],\n  \"b\": {},\n  \"c\": []\n}"
+        );
     }
 
     #[test]

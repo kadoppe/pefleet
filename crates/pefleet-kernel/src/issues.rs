@@ -4,7 +4,7 @@
 //! none can forget a rule.
 
 use crate::json::{get, items, text};
-use crate::queue::Queue;
+use crate::queue::{Goal, Queue};
 use crate::status::Time;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -114,6 +114,9 @@ pub struct TakenBy<'a> {
     pub goal: &'a str,
     /// `None` if the goal has left the queue
     pub status: Option<String>,
+    /// Did it only plan the work? See [`Goal::only_planned`](crate::queue::Goal::only_planned). A goal that has left the
+    /// queue counts if that was noted when it left.
+    pub planned: bool,
 }
 
 impl Taken<'_> {
@@ -132,10 +135,18 @@ impl Queue {
     pub fn taken(&self) -> Result<Vec<Taken<'_>>, String> {
         let record = self.taken_record()?.into_iter().flatten();
         let all = record.map(|(item, about)| {
+            let plans = items(get(about, "plans"));
             let goals = items(get(about, "goals")).iter().filter_map(Value::as_str);
-            let goals = goals.map(|goal| TakenBy {
-                goal,
-                status: self.status_of_taker(goal, item),
+            let goals = goals.map(|goal| {
+                let here = self.taker(goal, item);
+                TakenBy {
+                    goal,
+                    status: here.map(|g| text(g.get("status"))),
+                    planned: match here {
+                        Some(here) => here.only_planned(),
+                        None => plans.iter().any(|known| known == goal),
+                    },
+                }
             });
             Taken {
                 item,
@@ -145,9 +156,9 @@ impl Queue {
         Ok(all.collect())
     }
 
-    /// Another goal can have got the ID since.
-    fn status_of_taker(&self, id: &str, item: &str) -> Option<String> {
-        let goal = self.goal(id)?;
-        (get(goal.get("from"), "item") == item).then(|| text(goal.get("status")))
+    /// The goal in the queue that has taken the issue. Another goal can have got the ID since.
+    fn taker(&self, id: &str, item: &str) -> Option<&Goal> {
+        self.goal(id)
+            .filter(|goal| get(goal.get("from"), "item") == item)
     }
 }

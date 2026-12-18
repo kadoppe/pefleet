@@ -7,7 +7,7 @@
 | | Herdr | Rex | tmux | Orca |
 |---|---|---|---|---|
 | The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block | A session called `pf-<id>` on a tmux server of pefleet's own | A terminal under the worktree of the goal |
-| `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run | The command to run. It has to be `claude` | As in tmux |
+| `PEFLEET_AGENT_KIND` or `add --agent-kind` | Passed to `herdr agent start --kind` | The command to run | The command to run. It has to be `claude` | As in tmux |
 | Which agents can work | Those Herdr supports | Those that report their state to Rex | Claude Code only. `add` refuses others | As in tmux |
 | A request gets there | As an argument of `herdr agent prompt` | Through the standard input of `rex send` | Through the standard input of `tmux load-buffer` | As an argument of `orca terminal send` |
 | The longest request | Less than 128 KiB on Linux, and less than 1 MiB on macOS | Rex names no number. Its server has a limit for a message, which is at least 64 KiB | tmux has none | At most as with Herdr. Whether Orca has a limit of its own is not known |
@@ -18,6 +18,29 @@ None of them opens a new place in front of what you are looking at. For Orca, th
 On macOS, the 1 MiB for Herdr also has to hold the environment of pefleet, and line breaks and quotes count twice. The limits of Herdr, Rex and tmux come from their source or documentation and were not tried with the real programs. What happens to a request that is too long is in [When something is in the way](TROUBLESHOOTING.md#a-request-that-is-too-long).
 
 Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog). Claude Code is the only agent checked.
+
+## Agents
+
+`PEFLEET_AGENT_KIND` chooses the agent: `claude` (default), `codex`, or another one that the terminal can start. A goal can have its own, with `add --agent-kind codex` or `"agent_kind": "codex"` in `queue.json`. Like the terminal, it is written to the goal at launch. `PEFLEET_AGENT_ARGS` goes only to goals with the agent of `PEFLEET_AGENT_KIND`, because another agent would not understand those arguments. Give the others theirs with `--agent-args`.
+
+pefleet knows an agent by the name of its program, also in a path such as `/opt/bin/codex`. This table says what works with each:
+
+| | Claude Code (`claude`) | Codex CLI (`codex`) | Any other agent |
+|---|---|---|---|
+| Terminals | All four | Herdr and Rex. `add` refuses tmux and Orca, which learn the state of a worker from the hooks and the list of sessions of Claude Code | Herdr and Rex, if they can start it |
+| It gets a request, and declares completion | Yes | Yes. pefleet reads the declaration from the screen, as for every agent | Yes |
+| Works, waits at a dialog, has ended | From the terminal, or from its hooks and list of sessions in tmux and Orca | From the terminal | From the terminal |
+| Transcript: stalls, a slow command, tokens, `state --work` | Yes, from `~/.claude/projects` | Yes, from the records in `~/.codex/sessions` of the last eight days. Older ones are compressed, and that worker counts as one [without a transcript](PATTERN.md#without-a-transcript) | No: [without a transcript](PATTERN.md#without-a-transcript) |
+| Waiting for the model, and for commands and agents in the background | Yes | No: Codex does not record them. A worker that thinks for long can get a nudge | No |
+| A usage limit is no stall | Yes | Yes, with the end of the limit if Codex says it | No |
+| The card and the notes | pefleet allows them on its command line | pefleet cannot allow anything: Codex takes no permission on its command line, and its rules do not match the command of the card. See [what pefleet allows a worker](OPERATING.md#what-pefleet-allows-a-worker) | pefleet allows nothing |
+| Commits | As you allow it | Its sandbox lets no commit through in a worktree. Give it `--approve-for-me`, or rules of your own | As you allow it |
+| `review/ran` | A call of the tool `Agent` | A call of `spawn_agent` that has started an agent. `PEFLEET_REVIEW_AGENT` is compared with its `agent_type`, so it holds for all goals of the queue, also those with Claude Code | Cannot tell |
+| `doctor` | Version, login, trust | Version, and login with `codex login status` | Only whether there is such a program |
+| Which session ran a command of pefleet | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` | No |
+| `orchestrate` and the skills | Yes | No: the session of the person is always Claude Code | No |
+
+pefleet reads what Codex CLI 0.177.3 records, from its source. Codex promises none of it. If the form changes, its workers count as ones without a transcript, and nothing worse happens. `PEFLEET_CODEX_HOME` names another place than `~/.codex`, as `CODEX_HOME` does for Codex.
 
 To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. Let it end with 0 if all went well, because the log warns you about any other exit code. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 
@@ -107,6 +130,13 @@ pefleet depends on details of the terminals and of Claude Code, and each of them
 | Rex 1.0.1 | 2.1.347 | 0.13.0 | macOS | 2026-12-15 |
 | tmux 3.8a | 2.1.347 | 0.13.0 | macOS | 2026-12-15 |
 | Orca | not run yet | | | |
+
+With `tests/real-run.sh herdr --agent-kind codex`, the goal gets Codex CLI:
+
+| Terminal | Codex CLI | pefleet | System | Day |
+|---|---|---|---|---|
+| Herdr | not run yet | | | |
+| Rex | not run yet | | | |
 
 There is one row for each terminal, and a new run that went well takes the place of the old one. A run can be a little older than the version in its row: then it was made with the same program, before that got its new number. The history of this file has the earlier ones. Other versions may work just as well: nobody has tried them. What follows was tried by hand, and goes further than this script.
 

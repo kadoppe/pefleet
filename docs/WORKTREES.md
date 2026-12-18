@@ -188,6 +188,25 @@ pnpm install --frozen-lockfile
 
 Git has to ignore `.model-cache` without a slash at the end of the pattern, because a link is no directory. Use `.worktreeinclude` for files to copy, so that the script does not have to.
 
+## Working on a pull request that exists
+
+A goal can repair or continue a pull request that is open already, such as one of a colleague, or one whose tests fail after a change of `main`. Name it when you add the goal, with its branch:
+
+```bash
+git fetch origin feature/search:feature/search
+pefleet add fix-search "Merge main into this pull request and fix the failing tests there." \
+  --pipeline quick-pr --branch feature/search --pr https://github.com/o/r/pull/12
+```
+
+- The worktree is on that branch, and the worker commits and pushes there. pefleet never creates the branch, and [cleaning up](#cleaning-up) never deletes it.
+- The work of the goal starts at the tip of the branch, when the worktree is made. So checks, the review and the card see what the goal added, and not the whole pull request. What a merge of the base brings counts as its work.
+- The worker is told to open no other pull request, and to leave the description, the base and the draft state alone.
+- `github/pr` asks GitHub about exactly that address, and the watchers, the follower and `github/merge` follow only it. A worker cannot add another one. See [the checks](EXTENSIONS.md#shipped-watchers).
+- `add` refuses the goal if the branch is not here, or not where its remote-tracking branch was when you last fetched. It does not ask GitHub. Whether the pull request exists, is open, comes from that branch and goes into the target branch, the check `github/pr` finds out at the end of the step `pr`. It parks the goal if not. For a pull request into another branch than `PEFLEET_BASE`, add the goal with `--base origin/<that branch>`. A pull request from a fork that is not a remote here cannot be named.
+- One goal names one pull request. For two, add two goals. If one is stacked on the other, add the second with `--after`.
+- A pipeline whose steps work on [other branches](PIPELINES.md#steps-and-gates) (`any_branch`), such as `full-pr`, is refused. Use `quick-pr`, or steps of your own.
+- `change` cannot set or remove the pull request. To correct it, remove the goal with `rm` and add it again.
+
 ## Taking over existing work
 
 `adopt` puts work into the queue that was started without pefleet, or with another orchestrator. The goal begins at a later step, with a branch that exists already, and if you like with its worktree and the agent that works there.
@@ -223,7 +242,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
 | `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
 | `--asked WATCHER=KEY` | An [errand](EXTENSIONS.md#watching-goals-that-wait) that the worker has had before. It is not sent again. Repeatable |
-| `--resources`, `--timeout-min`, `--cwd`, `--agent-args`, `--backend` | As for `add` |
+| `--resources`, `--timeout-min`, `--cwd`, `--agent-kind`, `--agent-args`, `--backend` | As for `add` |
 | `--copy`, `--setup` | As for `add`, but only for a worktree that pefleet creates. Setup does not run in one that was taken over |
 
 Before you use it:

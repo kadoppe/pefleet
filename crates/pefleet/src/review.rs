@@ -279,7 +279,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         return told(USAGE);
     };
     let settings = &engine.settings;
-    if let Some(own) = engine.asker().and_then(|me| card::worker(engine, &me)) {
+    if let Some(own) = card::worker(engine) {
         return told(format!(
             "this is the session of the worker of {own}, and only the person or whoever looks after the queue opens a review"
         ));

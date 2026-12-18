@@ -49,7 +49,7 @@ pub fn run(engine: &Engine, words: &[&str], by: Origin) -> Done {
     let Some(goal) = queue.goal(id) else {
         return told(format!("no such goal: {id}"));
     };
-    if let Some(own) = engine.asker().and_then(|me| worker(engine, &me)) {
+    if let Some(own) = worker(engine) {
         // With this, a worker would give work to others.
         return told(format!(
             "this is the session of the worker of {own}, and only whoever looks after the queue asks workers something"

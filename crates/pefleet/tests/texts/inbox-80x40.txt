@@ -37,4 +37,4 @@
    web/filter, web/suggest, web/docs
 
  MORE
- j/k choose   y yes   n no   a write   space more   d diff   q quit
+ j/k choose   y yes   n no   a write   p pause   space more   d diff   q quit

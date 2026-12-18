@@ -22,7 +22,8 @@ files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exi
 [ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files"); [ $? -le 1 ] || exit 1
 [ -n "$files" ] || exit 0
 
-urls=$(jq -r '.[].url' "$prs") || exit 1
+# For a goal that names its pull request, only that one counts, whatever else is in the file.
+urls=$(jq -r --arg named "${PEFLEET_GOAL_PULL_REQUEST:-}" '.[] | select($named == "" or .url == $named) | .url' "$prs") || exit 1
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
 # The last line of an error is the reason. What gh prints from a line with "hint: " on is not part of it.
 reason() { sed '/^hint: /,$d' "$err" | grep . | tail -1 | grep . || echo "no answer"; }

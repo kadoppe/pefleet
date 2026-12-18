@@ -556,3 +556,18 @@ fn github_ci_notices_a_missing_field() {
         assert_eq!(said.out, format!("cannot ask GitHub: {why}\n"), "{place}");
     }
 }
+
+/// What a worker has added to `prs.json` is not followed for a goal whose pull request a person has named.
+#[test]
+fn github_ci_follows_only_the_named_pull_request() {
+    let mut goal = Goal::with_stack_of_three();
+    goal.checks(2, &[check_run("a", FAILURE)]);
+    goal.run(CI).answers(10, "");
+    goal.set = vec![(
+        "PEFLEET_GOAL_PULL_REQUEST",
+        "https://github.invalid/pull/1".into(),
+    )];
+    let calls = goal.gh_calls("");
+    goal.run(CI).answers(0, "");
+    assert_eq!(goal.gh_calls(""), calls + 1);
+}

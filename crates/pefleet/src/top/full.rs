@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use super::choice::{Choice, Picture, once};
 use super::object::{
-    Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way, words,
+    Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way, waits_elsewhere,
+    words,
 };
 use super::rows::chosen_or;
 use super::signs::Signs;
@@ -369,7 +370,9 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
         slots += &format!("  {} wait", list(jam, "goals").len());
     }
     let you = under_way(object);
-    let you = you.iter().filter(|goal| !goal["needs_person"].is_null());
+    let you = you
+        .iter()
+        .filter(|goal| !goal["needs_person"].is_null() && !waits_elsewhere(goal));
     let on_errand = goals(object, &["done"]);
     let you = you.count() + on_errand.iter().filter(|goal| at_dialog(goal)).count();
     let today = look.time(look.now);

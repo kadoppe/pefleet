@@ -34,10 +34,32 @@
           ]
         },
         {"id": "b", "after": ["a", "a@look", "a@two"], "backend": "rex", "steps": null},
-        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it", "backend": "tmux"}
+        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it", "backend": "tmux"},
+        {"id": "d", "branch": "feature/x", "pull_request": "https://github.com/o/r/pull/12", "steps": [{"name": "one", "prompt": "x", "any_branch": false}]}
       ]
     },
     "problems": []
+  },
+  {
+    "name": "a goal that names its pull request",
+    "queue": {
+      "goals": [
+        {"id": "empty", "branch": "x", "pull_request": ""},
+        {"id": "blank", "branch": "y", "pull_request": "https://github.com/o/r/pull/1 https://github.com/o/r/pull/2"},
+        {"id": "lines", "branch": "z", "pull_request": "https://github.com/o/r/pull/1\n"},
+        {"id": "number", "branch": "w", "pull_request": 12},
+        {"id": "nobranch", "pull_request": "https://github.com/o/r/pull/3"},
+        {"id": "split", "branch": "v", "pull_request": "https://github.com/o/r/pull/4", "steps": [{"name": "impl", "prompt": "x"}, {"name": "split", "prompt": "x", "any_branch": true}]}
+      ]
+    },
+    "problems": [
+      "empty: pull_request must be one address on one line",
+      "blank: pull_request must be one address on one line",
+      "lines: pull_request must be one address on one line",
+      "number: pull_request must be one address on one line",
+      "nobranch: pull_request needs branch, the branch of that pull request",
+      "split: a goal with pull_request works on that branch only, so step split cannot have any_branch"
+    ]
   },
   {
     "name": "a goal: its ID, branch, arguments, files, terminal and setup",

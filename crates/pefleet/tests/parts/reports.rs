@@ -90,6 +90,7 @@ fn hook_says_nothing_and_brings_nothing_back() {
     let call = |file: &Path, input: Stdio| {
         let mut command = Command::new(executable());
         command.arg("worker-event").arg(file).current_dir(&*dir);
+        command.env("PATH", common::path());
         // A broken setting is nothing to tell the agent about.
         command
             .env("PEFLEET_STALL_SECS", "nonsense")

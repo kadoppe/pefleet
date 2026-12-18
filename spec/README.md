@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, `issues.json` whether goals may be made from an issue, and `cards.json` what belongs in a [card](../docs/OPERATING.md#everything-that-needs-you-in-one-place).
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, `issues.json` whether goals may be made from an issue, `cards.json` what belongs in a [card](../docs/OPERATING.md#everything-that-needs-you-in-one-place), and `pipelines.json` how a pipeline [on top of a shipped one](../docs/PIPELINES.md#on-top-of-a-shipped-pipeline) is put together.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json` and `cards.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
 
 ```json
 {
@@ -72,6 +72,8 @@ the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
+`pause` carries no `seen` either, only `on`, and from `inbox` a `stop` like a verdict. It writes `paused` with `at` and the `gate_since` of the stop, and ending it adds `ended_at`. A record counts only for the stop that it names. While a goal is paused, no watcher is due, an answer of a watcher that was running is `stale`, the follower is not asked about it, and only a person can ask its worker something. `pause.json` has the cases about it.
+
 `focus` is about no goal. It carries `themes`, the names of those whose goals go first, and the key `focus` of the queue keeps them. `themes.json` has the cases about it, and about the key `theme` of a goal. How the line looks with a focus is in `views.json`.
 
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
@@ -81,7 +83,7 @@ and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
 
-A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}}`, or `{"limit": {"at": 1, "until": 2}}` if it has reached a usage limit. `until` is missing if the agent does not say when that ends. The goal then gets the key `usage_limit` and waits. `limit.json` has the cases about it. `agent` of `config` stands for the program with its arguments. Only goals with the same one and the same `agent_args` share a limit.
+A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}}`, or `{"limit": {"at": 1, "until": 2}}` if it has reached a usage limit. `until` is missing if the agent does not say when that ends. The goal then gets the key `usage_limit` and waits. `limit.json` has the cases about it. `agent` of `config` stands for the program with its arguments. Only goals with the same one, the same `agent_kind` and the same `agent_args` share a limit. A goal without `agent_kind` has `agent_kind` of `config`.
 
 `follow` and `followed` are about no goal either. `follow` asks the follower (`ask_follower`) if `follows` of `config` is set, a goal is at a gate whose conditions have answered and after which no step may push, and the key `follow` of the queue has no `at` that is `watch_secs` old. It writes `at` first. `followed` carries the goals that were `asked`, each with the `since` of its stop, the answer in `goals`, the goals whose worker is `gone`, or why the follower is `broken`. An entry counts only if its goal is still at that stop, and goes into `next_move` of the goal. With `follow_approves` of `config`, an entry with `over` opens the gate if its `commit` is the one that `tips` has for the goal, where its branch is now. `name` is the follower, for the record. If something speaks against it, `next_move` has the reason in `held`, and an entry without its goal in `tips` is skipped. The first answer at a stop tells nobody, and so does one during an errand. `follow.json` has the cases about it.
 
@@ -260,6 +262,16 @@ This file is about the cards that say what a person has to decide. `text` is wha
 | `answers` | Whether a person can give this `answer` to a `card`. `refuse` is how the refusal begins, and is missing if there is none |
 | `ranks` | What goes first. `holds_up` says that others wait for the goal. Without a `goal`, the case is about a `card` |
 | `asks` | What follows for a gate with `only_if_asked` from the file where the card would be. `card` says what differs from the card at the top, and `kept` has what is there instead of one |
+
+## `pipelines.json`
+
+How a pipeline of a person is put together with the shipped pipeline that it names as its `base`. `base` at the top has the steps of that base, and each case has the content of the person's file in `file`. Then either `refused` has the lines of the refusal, or the case says what comes out:
+
+| Key | Meaning |
+|---|---|
+| `steps` | For each step of the base that changes, by name, its keys with their new values. `null` means that the key is gone. Steps that are not named are as in the base, and an inserted step is as in `file` |
+| `parts` | Each step of the result: its name alone if it comes from the base unchanged, `name: what changed; ...` if it was changed, and `name: after STEP` if it was inserted |
+| `left_out` | What the file adds that the base has already |
 
 ## Do the cases notice a broken rule?
 
