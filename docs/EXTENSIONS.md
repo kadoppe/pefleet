@@ -336,6 +336,8 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 
 A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up) or its worktree is gone, with the last gate the goal passed. Some watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
+To stop the watchers of one goal for a while, a person [pauses](OPERATING.md#pausing-a-goal-at-its-gate) it with `pefleet pause ID`. A watcher that runs at that moment sends nothing.
+
 The [table above](#exit-codes) says what its exit codes mean.
 
 The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. NOTE in `list` then has the first line of the request, and `request` under [`watching`](REFERENCE.md#queuejson) in `queue.json` the whole text. The keys of all watchers of a goal share one list, so start them with what they are about.

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::text::fmt_secs;
-use pefleet_kernel::times::moves;
+use pefleet_kernel::times::{moves, turns};
 use pefleet_kernel::{Decision, Effect, Event, Kind, Queue, Refusal, Time, decide};
 use serde_json::{Value, json};
 
@@ -340,8 +340,11 @@ impl Engine {
             lock.replace(&queue)
                 .map_err(|why| Refused::NoQueue(Fault::write(why)))?;
             // Under the same lock, so that the lines are in the order of the decisions
-            let moves = moves(&before, &queue, event, now);
-            let lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
+            let config = &self.settings.kernel;
+            let moves = moves(&before, &queue, event, config, now);
+            let mut lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
+            let turns = turns(&before, &queue, config, now);
+            lines.extend(turns.iter().map(|line| json!(line)));
             self.remember(&lines);
         }
         Ok(Settled {

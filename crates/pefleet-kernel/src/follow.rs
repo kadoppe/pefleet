@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Who has the next move
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Next {
     /// Whoever runs the queue, for something other than the last step
@@ -37,7 +37,7 @@ impl Next {
         }
     }
 
-    fn of(word: &str) -> Option<Next> {
+    pub(crate) fn of(word: &str) -> Option<Next> {
         [
             Next::You,
             Next::Merge,
@@ -123,6 +123,10 @@ impl Goal {
     /// gate that is only for questions.
     pub fn is_followed(&self) -> bool {
         if !matches!(self.status(), Status::Gate { .. }) || self.asks_conditions() {
+            return false;
+        }
+        // A person has paused it: nothing tells news about it, and its gate does not open after a merge.
+        if self.paused_since().is_some() {
             return false;
         }
         if self.cur_step().is_some_and(|gate| gate.is_only_if_asked()) {

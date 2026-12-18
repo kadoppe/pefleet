@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::cards::{Card, Fit, Stop};
+use crate::follow::Next;
 use crate::insights::Period;
 use crate::past::{Past, Stay};
 use crate::queue::Queue;
@@ -46,6 +47,9 @@ pub struct CardInsights {
     pub unanswered: usize,
     /// The cards without an answer at the end of the period, the oldest first
     pub waiting: Vec<CardWait>,
+    /// How many of these were about a goal at a gate where the follower said then that others or the worker had the next
+    /// move
+    pub unanswered_elsewhere: usize,
     pub without_card: WithoutCard,
     /// How many answers an agent has taken from a card
     pub taken: usize,
@@ -92,6 +96,8 @@ pub(crate) struct Halt {
     state: State,
     /// When it was at the gate and on no errand
     at_gate: Vec<(Time, Option<Time>)>,
+    /// What the follower said there, as in [`Stay::turns`]
+    turns: Vec<(Time, Option<Next>)>,
 }
 
 /// `stays` are in the order in which they began.
@@ -115,6 +121,7 @@ pub(crate) fn halts(stays: &[Stay]) -> Vec<Halt> {
         if let Some(halt) = before.filter(goes_on) {
             (halt.to, halt.state) = (stay.to, stay.state);
             halt.at_gate.extend(part);
+            halt.turns.extend(stay.turns.iter().copied());
             continue;
         }
         last.insert(&stay.goal, halts.len());
@@ -126,6 +133,7 @@ pub(crate) fn halts(stays: &[Stay]) -> Vec<Halt> {
             to: stay.to,
             state: stay.state,
             at_gate: part.into_iter().collect(),
+            turns: stay.turns.clone(),
         });
     }
     halts
@@ -174,6 +182,12 @@ impl Halt {
             // `continue` is a `reset` if the worker is gone before the first step is over.
             event => ["continue", "accept", "reject", "reset", "done"].contains(&event),
         })
+    }
+
+    /// Did the follower say before a time that others or the worker have the next move?
+    fn waits_elsewhere(&self, time: Time) -> bool {
+        let said = self.turns.iter().rev().find(|(at, _)| *at < time);
+        matches!(said, Some((_, Some(Next::Others | Next::Worker))))
     }
 
     /// How long the goal was at the gate between two times
@@ -272,11 +286,16 @@ pub(crate) fn find(
             }
             End::Other(_) => found.unanswered += 1,
             End::Not if asked >= period.to => {}
-            End::Not => found.waiting.push(CardWait {
-                name: card.name.clone(),
-                goal: card.goal.clone(),
-                secs: period.to - asked,
-            }),
+            End::Not => {
+                let halt = at.map(|at| &halts[at]);
+                let elsewhere = halt.is_some_and(|halt| halt.waits_elsewhere(period.to));
+                found.unanswered_elsewhere += usize::from(elsewhere);
+                found.waiting.push(CardWait {
+                    name: card.name.clone(),
+                    goal: card.goal.clone(),
+                    secs: period.to - asked,
+                });
+            }
             End::Unknown => {}
         }
         for answer in card.answers.iter().filter(|answer| answer.at < period.to) {

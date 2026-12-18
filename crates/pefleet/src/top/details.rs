@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::choice::Page;
 use super::full::{AMBER, Area, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, panel};
 use super::object::{self, Steps, at_dialog, holds_up, list, number, text, words};
-use super::panels::{doing, needs, stillness};
+use super::panels::{doing, needs_of, stillness};
 use super::rows::{Place, Row, clear, keys, piece, put, wrap};
 use super::small::{DIFF, KEYS, mark};
 use crate::screen::{Color, Grid, Style, columns};
@@ -235,7 +235,7 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
     }
     first.push(clock);
 
-    let need = needs(object)
+    let need = needs_of(object, true)
         .into_iter()
         .find(|need| need.goal.is_some_and(|goal| text(goal, "goal") == name));
     let mut why = need.map_or(Vec::new(), |need| wrapped(&need.why));

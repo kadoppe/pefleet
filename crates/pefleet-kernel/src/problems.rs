@@ -389,7 +389,7 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
 }
 
 /// Everything that a step can have. A new key has to be added here, or nobody can use it.
-pub(crate) const KNOWN_KEYS: &[&str] = &[
+pub const KNOWN_KEYS: &[&str] = &[
     "name",
     "type",
     "prompt",

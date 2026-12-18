@@ -39,6 +39,7 @@ mod opened;
 mod options;
 mod orchestrate;
 mod own;
+pub mod pipelines;
 mod place;
 pub mod preview;
 mod project;

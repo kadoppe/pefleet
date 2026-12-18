@@ -53,6 +53,7 @@ const INSIGHTS_USAGE: &str = "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
+const PAUSE_USAGE: &str = "usage: pause <id>... [--off]";
 const WAIT_USAGE: &str =
     "usage: wait [--json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
 
@@ -194,6 +195,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             Event::Reset { goal, commit }
         }),
         "urgent" => urgent(engine, rest),
+        "pause" => pause(engine, rest),
         "focus" => focus::run(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
@@ -408,10 +410,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 review::Opened::NeedsTerminal => top::inbox::Opened::NeedsTerminal,
             })
         };
+        let pause = |entry: &Value, on: bool| answer::pause(&places, entry, on);
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
             give: &give,
             open: &open,
             edit: &edit,
+            pause: &pause,
         });
         let _open = answering.and_then(|_| places.cards.hold_open());
         return ended(top::inbox::run(
@@ -876,6 +880,7 @@ fn gates(engine: &Engine) -> Done {
             },
             "hold": *of_step("hold") == true,
             "quick_decision": goal.needs_quick_decision(),
+            "paused_since": goal.paused_since(),
             "needs_review": goal.needs_review(&engine.settings.kernel),
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
@@ -1369,6 +1374,42 @@ fn urgent(engine: &Engine, words: &[&str]) -> Done {
     }
     let goal = id.to_string();
     change(engine, &Event::Urgent { goal, on })
+}
+
+/// Pause goals at their gates, or end that. Nothing but this command and `inbox` leads to the event: it is up to a person.
+fn pause(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let on = !words.contains(&"--off");
+    let ids: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|word| *word != "--off")
+        .collect();
+    if ids.is_empty() || ids.iter().any(|id| id.is_empty() || id.starts_with('-')) {
+        return told(PAUSE_USAGE);
+    }
+    // One goal that is gone or not at a gate does not keep the others from resting.
+    let mut failed = false;
+    for id in ids {
+        let event = Event::Pause {
+            goal: id.into(),
+            on,
+            stop: None,
+        };
+        match change_and_warn(engine, id, &event) {
+            Ok(()) => {}
+            Err(Failure::Told(why) | Failure::Lines(why)) => {
+                complain(&why);
+                failed = true;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    if failed {
+        Err(Failure::Exit(1))
+    } else {
+        Ok(())
+    }
 }
 
 /// From now on, no gate of these goals opens by itself.

@@ -285,6 +285,7 @@ pub fn decide(
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal, commit } => work.reset(goal, commit)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
+        Event::Pause { goal, on, stop } => work.pause(goal, *on, stop.as_ref())?,
         Event::Focus { themes } => work.focus(themes)?,
         Event::Add { goal, place, again } => work.add(goal, place.as_ref(), *again)?,
         Event::Change {

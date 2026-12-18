@@ -140,6 +140,60 @@ fn an_errand_fixes_what_a_watcher_found() {
     });
 }
 
+/// A person pauses a goal at its gate: its watcher does not run and nothing is sent, until the pause ends.
+#[test]
+fn a_paused_goal_is_not_watched_until_the_pause_ends() {
+    story(|s| {
+        watched(s, "a");
+        let before = looks(s, "a");
+        broken_build(s);
+        s.run("pause a");
+        for _ in 0..3 {
+            s.run("tick");
+        }
+        assert_eq!(looks(s, "a"), before, "{}", s.log());
+        assert!(s.goal("a")["errand"].is_null(), "{}", s.log());
+        assert_eq!(s.prompts("a"), 1);
+        assert!(
+            s.log().contains("PAUSE a: paused by a person at review"),
+            "{}",
+            s.log()
+        );
+
+        s.run("pause a --off");
+        s.run("tick");
+        assert_eq!(looks(s, "a"), before + 1, "{}", s.log());
+        assert_eq!(s.goal("a")["errand"]["key"], "ci:1", "{}", s.log());
+    });
+}
+
+/// Approving works on a paused goal, and the pause ends with the stop.
+#[test]
+fn a_paused_goal_can_be_approved() {
+    story(|s| {
+        at_watched_gate(
+            s,
+            "a",
+            "",
+            "",
+            r#", {"name": "more", "type": "gate", "watch": ["ci"]}"#,
+            "",
+        );
+        s.run("pause a");
+        s.run("approve a");
+        assert_eq!(s.goal("a")["step"], 2, "{}", s.log());
+        assert!(s.goal("a")["paused"].is_null(), "{}", s.goal("a"));
+        let before = looks(s, "a");
+        s.run("tick");
+        assert_eq!(
+            looks(s, "a"),
+            before + 1,
+            "the next gate is watched: {}",
+            s.log()
+        );
+    });
+}
+
 /// It may also do what the earlier steps of the goal could, and no more.
 #[test]
 fn an_errand_has_its_own_checks_and_the_permissions_of_earlier_steps() {

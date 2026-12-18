@@ -32,6 +32,10 @@ fn stay(step: &str, state: State, from: i64, to: Option<i64>) -> Stay {
         state,
         from,
         to,
+        turns: match state {
+            State::Gate => vec![(from, None)],
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -192,7 +196,7 @@ fn a_daemon_says_how_many_places_there_are() {
     let places = BTreeMap::from([("db".to_string(), NonZeroUsize::new(2).unwrap())]);
     let lines = [
         json!({"at": 1, "event": "run", "pid": 1, "limit": 2}),
-        history::run(2, 2, "0.7.0", 2, &places),
+        history::run(2, 2, "0.7.0", 2, &places, false),
     ];
     let found = past(&lines, 0).runs.into_iter().map(|run| run.places);
     assert_eq!(found.collect::<Vec<_>>(), [None, Some(places)]);
@@ -202,13 +206,13 @@ fn a_daemon_says_how_many_places_there_are() {
 fn a_daemon_that_was_killed_ran_until_a_goal_last_went_on_by_itself() {
     let found = past(
         &[
-            history::run(100, 1, "0.7.0", 2, &BTreeMap::new()),
+            history::run(100, 1, "0.7.0", 2, &BTreeMap::new(), false),
             history::stop(200, 1),
-            history::run(300, 2, "0.7.0", 3, &BTreeMap::new()),
+            history::run(300, 2, "0.7.0", 3, &BTreeMap::new(), false),
             line(350, "launch", None, "one", Some("starting")),
             // A person
             line(450, "done", Some(("one/starting", 350)), "one", None),
-            history::run(500, 3, "0.7.0", 6, &BTreeMap::new()),
+            history::run(500, 3, "0.7.0", 6, &BTreeMap::new(), false),
             history::stop(600, 2),
         ],
         150,

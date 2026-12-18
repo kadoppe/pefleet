@@ -60,9 +60,11 @@ So the number in the middle goes up often, and that alone does not mean that you
 These can still change. They get the promise once they have proved themselves.
 
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, and the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`
+- [Pipelines on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline): `base`, `change`, `insert` and the keys of a change
 - [Quick decisions](PIPELINES.md#quick-decisions): the key `quick_decision` of a gate in a pipeline
 - [Gates for questions](GATES.md#gates-for-questions): the key `only_if_asked` of a gate in a pipeline, and `card --nothing-open`
 - [Asking the worker something](GATES.md#asking-the-worker-something): the command `ask` and what it prints, `?` in `inbox`, and `card --answer`. Also the files with which `inbox` passes on a question
+- [Pausing a goal at its gate](OPERATING.md#pausing-a-goal-at-its-gate): the command `pause`, `p` in `inbox`, and what stops while a goal is paused
 - When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker)
@@ -93,6 +95,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `look`
   - the key `needs_review`
   - the key `next_move`
+  - the key `paused_since`
   - the key `quick_decision`
 - `insights`
   - all of its JSON
@@ -106,11 +109,13 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `focus_place` of a goal
   - the key `from` of a goal
   - the key `next_move` of a goal
+  - the key `paused_since` in `needs_person` of a goal
   - the key `quick_decision` in `needs_person` of a goal
   - the key `theme` of a goal
   - the key `usage_limit`
   - the key `usage_limit` of a goal
   - the kind `usage_limit` in `waits_for` of a goal
+  - the key `waits_elsewhere` of a goal
 - `times --tokens`
   - all of its JSON
 - `wait --json`
@@ -119,7 +124,9 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the event `left_out`
   - the event `next`
   - the event `opened`
+  - the event `paused`
   - the event `reply`
+  - the event `unpaused`
   - the event `updated`
   - the key `quick_decision`
 
