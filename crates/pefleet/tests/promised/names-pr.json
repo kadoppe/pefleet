@@ -1,0 +1,6 @@
+{
+  "commands": {
+    "add": ["--pr"]
+  },
+  "variables": ["PEFLEET_GOAL_PULL_REQUEST"]
+}

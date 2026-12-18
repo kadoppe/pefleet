@@ -21,6 +21,7 @@ use pefleet_kernel::{
     Answer, Effect, Event, Facts, Goal, Kind, Need, Over, Queue, Refusal, Stamp, What, decide,
 };
 
+use crate::beside::{Begun, Landed};
 use crate::checks::{Held, Locks};
 use crate::drivers::delivery::{Delivery, Pace, deliver};
 use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
@@ -71,15 +72,6 @@ impl From<Refused> for Halt {
             Refused::Failure(other) => Halt::Crash(format!("{other:?}")),
         }
     }
-}
-
-/// A check that has begun, as the queue says. Its lock file goes away with this.
-struct Begun {
-    /// The queue right after that
-    queue: Queue,
-    run: String,
-    name: String,
-    held: io::Result<Held>,
 }
 
 /// What has been found out for one event
@@ -297,12 +289,77 @@ impl Engine {
         settled.map_or(Ok(()), |settled| self.follow(settled).map(drop))
     }
 
-    /// Run the check that a goal waits for, and follow what comes of its answer.
+    /// Run the check that a goal waits for, wait for it, and follow what comes of its answer.
     pub fn run_check(&self, id: &str) -> Chain<()> {
         let Some(begun) = self.begin_check(id, None)? else {
             return Ok(());
         };
-        let (answer, message) = self.wait_for_check(id, &begun)?;
+        let answer = self.wait_for_check(id, &begun)?;
+        self.answer_check(id, begun, answer)
+    }
+
+    /// Begin the check that a goal waits for, and let its program run beside the rounds. [`Engine::land_check`]
+    /// writes its answer.
+    pub fn begin_beside(&self, id: &str) -> Chain<()> {
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        let Some(begun) = self.begin_check(id, None)? else {
+            return Ok(());
+        };
+        let share = match &begun.held {
+            Ok(held) => held.share(),
+            Err(error) => {
+                let why = format!("cannot create its lock file: {error}");
+                return self.answer_check(id, begun, (Answer::Broken, why));
+            }
+        };
+        let goal = goal_in(&begun.queue, id)?;
+        let job = extension::prepare(&self.settings, goal, &begun.name, Some(share));
+        let stop = self.settings.stop.unwrap_or(&NEVER);
+        match self.beside.start(id, begun, job, stop) {
+            Ok(()) => Ok(()),
+            Err(failed) => {
+                let (begun, error) = *failed;
+                let lost = self.check_over(id, &begun.run, Over::Crashed);
+                lost.and(Err(Halt::Crash(format!(
+                    "cannot start a thread for the check: {error}"
+                ))))
+            }
+        }
+    }
+
+    /// Write the answer of a check whose program has ended beside the rounds, and follow what comes of it.
+    pub fn land_check(&self, landed: Landed) -> Chain<()> {
+        let Landed { id, begun, ended } = landed;
+        // It may have run for long, and what follows can use other files, such as the prompt of the next step. This
+        // also tells whether pefleet has to end, for example because the check has made the home part of a repository.
+        match self.need_own_home() {
+            Ok(()) => {}
+            // The program may have been cut off. If this cannot be written, the next round finds the lock free.
+            Err(Halt::Stopped) => return self.check_over(&id, &begun.run, Over::Stopped),
+            Err(halt) => return Err(halt),
+        }
+        let answer = match ended {
+            Ok(answer) => answer,
+            Err(panic) => {
+                let lost = self.check_over(&id, &begun.run, Over::Crashed);
+                let why = format!(
+                    "the thread of the check {} ended: {}",
+                    begun.name,
+                    said(&*panic)
+                );
+                return lost.and(Err(Halt::Crash(why)));
+            }
+        };
+        self.answer_check(&id, begun, answer)
+    }
+
+    /// Write the answer of a check, then let its lock file go, and follow what comes of the answer.
+    fn answer_check(
+        &self,
+        id: &str,
+        begun: Begun,
+        (answer, message): (Answer, String),
+    ) -> Chain<()> {
         let goal = goal_in(&begun.queue, id)?;
         // The kernel asks the check again if nobody knows the commit. It has no word for changes that nobody knows of, so
         // the commit has to say that too.

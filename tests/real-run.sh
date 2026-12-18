@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Does pefleet work with the real terminal and the real Claude Code that are installed here?
+# Does pefleet work with the real terminal and the real Claude Code, or Codex CLI, that are installed here?
 #
-#   tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep] [--unless <row>]
+#   tests/real-run.sh herdr|rex|tmux|orca [--agent-kind codex] [--trusted] [--keep] [--unless <row>]
 #
 # For a maintainer, before a release or after an update of one of them. All other tests use stand-ins. This starts a
 # real agent in the real terminal, with one tiny goal that has two steps and a gate, looks for the card that the agent has
@@ -9,6 +9,9 @@
 # YES and 0, with NO and 1, or with 2 if there is no answer, because something is missing, somebody has to do something
 # first, or the run was cut off.
 #
+#   --agent-kind codex  the goal gets Codex CLI instead of Claude Code, with --approve-for-me, so that its sandbox lets
+#              the commits and the card through. Only on Herdr and Rex. Start `codex` once in the repository that the
+#              script names, and trust it, before the first run
 #   --trusted  do not look whether Claude Code trusts the directory. Use it if that answer is wrong
 #   --keep     if something goes wrong, leave the worker open to look at it. The next run closes it
 #   --unless   a row that an earlier run has printed. If the versions of the terminal and of Claude Code are still those,
@@ -28,14 +31,15 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # Each argument is a line. Nobody may be there to read it. bash 3.2 then keeps the text, and the next $(...) would have it
 # in its result. So another line takes it to where it disturbs nobody
 say() { printf '%s\n' "$@" 2>/dev/null || printf '\n' >/dev/null; }
-usage() { say "usage: tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep] [--unless <row>]" >&2; exit 2; }
+usage() { say "usage: tests/real-run.sh herdr|rex|tmux|orca [--agent-kind codex] [--trusted] [--keep] [--unless <row>]" >&2; exit 2; }
 # Nothing was started, so this says nothing about pefleet
 not_ready() { say "NOT RUN: $*" >&2; exit 2; }
 
-TERMINAL=""; trusted=""; keep=""; unless=""
+TERMINAL=""; trusted=""; keep=""; unless=""; AGENT=claude
 while [ $# -gt 0 ]; do
   case "$1" in
     herdr|rex|tmux|orca) [ -z "$TERMINAL" ] || usage; TERMINAL="$1" ;;
+    --agent-kind) [ $# -gt 1 ] && [ "$2" = codex ] || usage; AGENT=codex; shift ;;
     --trusted) trusted=1 ;;
     --keep) keep=1 ;;
     --unless) [ $# -gt 1 ] || usage; unless="$2"; shift ;;
@@ -44,7 +48,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$TERMINAL" ] || usage
-for program in jq git claude; do command -v "$program" >/dev/null || not_ready "$program is not in the PATH"; done
+case "$AGENT $TERMINAL" in "codex tmux" | "codex orca") not_ready "pefleet refuses Codex CLI in $TERMINAL. Use herdr or rex" ;; esac
+for program in jq git "$AGENT"; do command -v "$program" >/dev/null || not_ready "$program is not in the PATH"; done
 
 PEFLEET="${PEFLEET_UNDER_TEST:-$ROOT/target/release/pefleet}"
 case "$PEFLEET" in /*) ;; *) PEFLEET="$PWD/$PEFLEET" ;; esac
@@ -239,7 +244,8 @@ new_repository() {
 }
 
 # --- What somebody has to do first ------------------------------------------------
-say "pefleet with the real $TERMINAL and the real Claude Code, in $DIR"
+case "$AGENT" in codex) AGENT_NAME="Codex CLI" ;; *) AGENT_NAME="Claude Code" ;; esac
+say "pefleet with the real $TERMINAL and the real $AGENT_NAME, in $DIR"
 if [ -e "$QUEUE" ]; then
   close_worker || not_ready "something of an earlier run is still there. Close its worker in $TERMINAL, remove $DIR/repo and $DIR/repo.worktrees, and try again"
 fi
@@ -263,8 +269,13 @@ PEFLEET_TICK_SECS=2
 PEFLEET_MIN_FREE_GB=0
 PEFLEET_DIALOG_SECS=30
 CONF
-    "$PEFLEET" add "$GOAL" "A trial of pefleet with a tiny text file" --steps-file "$steps" --artifact greeting.txt
+    "$PEFLEET" add "$GOAL" "A trial of pefleet with a tiny text file" --steps-file "$steps" --artifact greeting.txt \
+      ${for_agent[@]+"${for_agent[@]}"}
 }
+# Codex gets neither the arguments of the settings, which are for Claude Code, nor the permissions that pefleet gives
+# Claude Code. Its automatic reviewer decides about what its sandbox does not let through.
+for_agent=()
+[ "$AGENT" = claude ] || for_agent=(--agent-kind codex --agent-args --approve-for-me)
 out=$(prepared 2>&1) || not_ready "cannot add a goal: $out"
 
 # All that is missing is said at once
@@ -272,13 +283,13 @@ missing=""
 found=$("$PEFLEET" doctor 2>&1) || missing=1
 fine=$(sed -n 's/^Fine: //p' <<< "$found")
 version_of() { grep -oE "$1 [0-9][^ ;,]*" <<< "$fine" | head -n 1; }
-terminal_version=$(version_of '(Herdr|Rex|tmux|Orca)'); claude_version=$(version_of 'Claude Code')
+terminal_version=$(version_of '(Herdr|Rex|tmux|Orca)'); claude_version=$(version_of "$AGENT_NAME")
 pefleet_version=$("$PEFLEET" --version)
 [ -n "$terminal_version" ] && [ -n "$claude_version" ] || missing=1
 if [ -n "$missing" ]; then say "" "$found"; fi
 # pefleet does not read this file of Claude Code, and neither does it have to. Here, it only saves a minute
 config="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
-if [ -z "$trusted" ] && ! jq -e --arg repo "$REPO" '.projects | to_entries | any(.value.hasTrustDialogAccepted == true
+if [ -z "$trusted" ] && [ "$AGENT" = claude ] && ! jq -e --arg repo "$REPO" '.projects | to_entries | any(.value.hasTrustDialogAccepted == true
     and (.key as $dir | $repo == $dir or ($repo | startswith($dir + "/"))))' "$config" >/dev/null 2>&1; then
   missing=1
   say "" "Claude Code does not seem to trust the repository of this script. Do this once, and say that you trust the folder:" \
@@ -410,12 +421,12 @@ judge "after the approval, the second step is done with another commit ($took s)
 [ "$(goal pane)" = "$pane" ]
 judge "one worker did both steps" "the second step was done by another worker"
 
-# How long a worker is silent comes from the same file, the transcript of Claude Code
+# How long a worker is silent comes from the same file, the transcript of the agent
 tokens=$("$PEFLEET" times "$GOAL" --tokens --json 2>/dev/null |
   jq -r '[.steps[] | select(.step != "look") | .tokens] | if length == 2 and all(. != null) then [.. | numbers] | add else empty end')
 [ "${tokens:-0}" -gt 0 ]
 judge "the transcript can be read: ${tokens:-0} tokens, with those from the cache" \
-  "the tokens cannot be read from the transcript of Claude Code"
+  "the tokens cannot be read from the transcript of $AGENT_NAME"
 
 out=$(git -C "$REPO" merge -q "$BRANCH" 2>&1) || { bad "the branch cannot be merged: $out"; finish; }
 # shellcheck disable=SC2329

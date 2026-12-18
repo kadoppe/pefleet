@@ -365,7 +365,9 @@ fn a_card_that_waits_for_another_command_ends_when_it_is_told_to() {
     flock(&lock, libc::LOCK_EX).unwrap();
     let mut command = scene.command("web", &["card", "two", "../card.json"]);
     let mut card = common::start_with_usual_signals(&mut command);
-    std::thread::sleep(Duration::from_millis(500));
+    // Time to get to the lock. Under the load of the whole suite, half a second was not always enough to start
+    // listening for signals, and the signal then ended it before it could say so.
+    std::thread::sleep(Duration::from_secs(2));
     assert!(card.0.try_wait().unwrap().is_none(), "it does not wait");
     // SAFETY: kill touches no memory.
     unsafe { libc::kill(card.0.id() as i32, libc::SIGTERM) };
@@ -521,6 +523,30 @@ fn a_card_says_if_a_worker_has_written_it() {
         (&taken["worker"], &taken["own"]),
         (&json!("a"), &json!(false))
     );
+}
+
+/// A worker of Codex can have inherited the session of Claude Code that has started its terminal.
+#[test]
+fn a_worker_of_codex_is_known_also_with_the_variable_of_claude_code() {
+    let scene = Scene::new();
+    let web = scene.dir("web");
+    let queue = web.join(".pefleet/queue.json");
+    let mut goals: Value = serde_json::from_str(&read(&queue)).unwrap();
+    goals["goals"][0]["agent_kind"] = json!("codex");
+    goals["goals"][0]["token"] = json!("abcd1234");
+    goals["goals"][0]["transcript_token"] = json!("abcd1234");
+    let record = scene.dir("codex/sessions/2026/12/18/rollout-1.jsonl");
+    let meta = json!({"timestamp": "2026-12-18T10:00:00.000Z", "type": "session_meta",
+        "payload": {"id": "019b-1", "cwd": web}});
+    write(&record, &format!("{meta}\n`abcd1234`\n"));
+    goals["goals"][0]["transcript"] = json!(record);
+    write(&queue, &goals.to_string());
+    let mut command = scene.command("web", &ASK);
+    command.env("CLAUDE_CODE_SESSION_ID", "orchestrator");
+    command.env("CODEX_THREAD_ID", "019b-1");
+    let said = outcome(&scene.0, command, "");
+    assert!(said.err.is_empty(), "{}", said.err);
+    assert_eq!(scene.the_card()["worker"], "a");
 }
 
 const TAKE_OF_GOAL: [&str; 4] = ["card", "--take", "--goal", "a"];

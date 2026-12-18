@@ -198,6 +198,7 @@ Some things to know:
 - `run` fails the test if the command fails, and `refused` if pefleet does not refuse it.
 - Keep what `daemon` returns in a variable. The daemon ends when that goes away.
 - Wait for another process with `wait_until`, and not for a fixed time.
+- To give a program another `PATH`, begin with `path()` from `common`, or with `path()` of the stage, and not with the `PATH` of the tests. Those put `tests/not-real` first: under the names of the real terminals and agent, it holds a stand-in that fails, so that a test without the setting of a stand-in cannot reach the real one.
 - Write a program that the test needs with `extension`, or with `script` from `common`. On Linux, one that is still open for writing cannot be started.
 
 **In `tests/run.sh`, the name says the same:**
@@ -454,4 +455,6 @@ tests/fake-clock.c           the clocks of a machine that has slept, as a librar
 tests/fake-stty              stand-in for stty
 tests/fake-on-stage          starts one of these for a test that cannot tell it where its state is
 tests/fake-notify            stand-in for the notification program
+tests/not-the-real-one       comes first in the PATH of the tests as herdr, rex, tmux, orca and claude, through the links in
+                             tests/not-real, and fails the test that calls it
 ```

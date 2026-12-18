@@ -32,6 +32,7 @@ fn settings_without_a_file() {
     let of_goals = start.dir.join(".pefleet/goals/{{id}}");
     let kernel = pefleet_kernel::Config {
         agent: settings.kernel.agent.clone(),
+        agent_kind: "claude".into(),
         goal_state: of_goals.to_str().unwrap().into(),
         ..pefleet_kernel::Config::default()
     };
@@ -55,6 +56,29 @@ fn agents_with_other_arguments_are_others() {
     let secret = agent(&[("PEFLEET_AGENT_ARGS", "--model secret")]);
     assert_ne!(plain, secret);
     assert!(!secret.contains("secret"), "{secret}");
+}
+
+/// The arguments of the setting go to its agent, also if a goal names it in another way, and to no other one.
+#[test]
+fn the_arguments_of_the_setting_go_only_to_its_agent() {
+    let start = Start::new(&[
+        ("PEFLEET_AGENT_KIND", "/opt/bin/claude"),
+        ("PEFLEET_AGENT_ARGS", "--model m"),
+    ]);
+    let settings = start.load().settings;
+    let args = |kind: &str| settings.harness_of(kind).launch(None, &[]).args;
+    for kind in ["/opt/bin/claude", "claude"] {
+        assert!(
+            args(kind).ends_with(&["--model".into(), "m".into()]),
+            "{kind}: {:?}",
+            args(kind)
+        );
+    }
+    assert!(
+        !args("codex").contains(&"m".to_string()),
+        "{:?}",
+        args("codex")
+    );
 }
 
 #[test]
@@ -106,7 +130,7 @@ fn each_switch_has_its_own_variable() {
         let found = [
             settings.kernel.park_holds,
             settings.kernel.command_wait,
-            settings.harness().projects.is_some(),
+            settings.for_person().projects.is_some(),
             settings.worktrees().merge_after,
         ];
         assert_eq!(found, switches.map(|name| name != off), "{off}");
@@ -143,6 +167,7 @@ fn settings_reach_the_part_that_uses_them() {
         timeout_min: 13,
         branch_prefix: "mine/".into(),
         agent: settings.kernel.agent.clone(),
+        agent_kind: "claude".into(),
         goal_state: settings.kernel.goal_state.clone(),
         ..pefleet_kernel::Config::default()
     };
@@ -151,8 +176,8 @@ fn settings_reach_the_part_that_uses_them() {
     assert!(!worktrees.merge_after);
     assert_eq!(worktrees.copy, ".env:cache");
     assert_eq!(worktrees.root, Some("/trees".into()));
-    assert_eq!(settings.harness().projects, None);
-    assert_eq!(settings.harness().tail, 15);
+    assert_eq!(settings.for_person().projects, None);
+    assert_eq!(settings.for_person().tail, 15);
 }
 
 /// Cleaning up deletes things, so only the exact word for "on" counts.
@@ -208,7 +233,7 @@ fn other_programs_get_only_what_is_exported() {
         ("KEPT".into(), Some("2".into())),
         ("PATH".into(), {
             let mut path = OsString::from("/extra:");
-            path.push(std::env::var_os("PATH").unwrap());
+            path.push(common::path());
             Some(path)
         }),
         ("PEFLEET_OPEN".into(), Some("1".into())),

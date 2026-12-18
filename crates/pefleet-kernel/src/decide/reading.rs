@@ -31,6 +31,11 @@ impl Work<'_> {
                 "{id} is not waiting at a gate, so it needs no card now"
             )));
         }
+        if goal.paused_since().is_some() && !again {
+            return Err(Refusal::no(format!(
+                "{id} is paused, so its card is asked for only by its ID"
+            )));
+        }
         if self.config.max_errands == 0 {
             return Err(Refusal::no(NO_ERRANDS));
         }
@@ -70,6 +75,12 @@ impl Work<'_> {
         if !matches!(goal.status(), Status::Gate { .. }) {
             return Err(Refusal::no(format!(
                 "{id} is not waiting at a gate, and only there its worker can be asked something"
+            )));
+        }
+        // A pause stops what goes on without a person. A person who asks has decided that too, a program has not.
+        if goal.paused_since().is_some() && by.kind() != By::Person && !by.is_inbox() {
+            return Err(Refusal::no(format!(
+                "{id} is paused, so only a person can ask its worker something"
             )));
         }
         if self.config.max_errands == 0 {

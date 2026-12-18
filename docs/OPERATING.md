@@ -37,7 +37,7 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 - It can give a [theme](CONCEPTS.md#themes-and-the-focus) to the goals that it adds, by what they are about and not by how important they are. It sets or changes the focus, or the theme of somebody else's goal, only when you ask for it.
 - `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
 - It reads the answer of the command, and tells you which goals have been passed or wait longer.
-- It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again` only if you have said so. It does not set the label that accepts an issue.
+- It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again`, and `--after-plan` after a goal that [only planned](ISSUES.md#after-a-goal-that-only-planned), only if you have said so. It does not set the label that accepts an issue.
 - It gives no answer in [`pefleet inbox`](#answering), and writes nothing into the directory of the cards or of the [verdicts](GATES.md#gate-verdicts-from-other-tools) itself. An answer of yours is only what `pefleet card --take` prints.
 - Workers do not change the queue, unless their goal says so.
 
@@ -197,7 +197,8 @@ It waits for a person at 2/3 await-review
 - **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
 - **A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) goes with the step that it was for,** if no worker has it yet. The answer says so. The text is still in `queue.json`, under `instructions`.
 - If another goal waits for a step that would go, the change is refused. The answer says what to change first.
-- The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- The first line says which file was read, and for a pipeline [on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline) also its base. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- **This is how a new release reaches a goal in the queue** whose pipeline is on top of a shipped one: it got the steps of the old version when it was added.
 - A changed request in `prompts/` needs no command. It is read when the step begins.
 
 ## The daemon
@@ -264,7 +265,7 @@ Two minutes after the end that Claude Code has named, pefleet tells the waiting 
 - **If the limit ends earlier,** for example because you have bought more usage or the limit was reset, use `pefleet continue ID` on one of the waiting goals. If its worker gets an answer, all others go on by themselves. If not, it waits again. A goal on an [errand](EXTENSIONS.md#watching-goals-that-wait) takes no text with it.
 - **What says so:** `list` shows `usage-limit` under WAITING-ON, and under NOTE how long the limit lasts. `top` and [`state`](REPORTS.md#the-whole-queue-for-other-programs) have the same, and `wait` reports it once as a `warning`.
 - **If Claude Code does not say when the limit ends,** pefleet tries again after 2, 4, 8 and 16 minutes and then every 30. You are notified once the second try has failed, or after half an hour, and then once a day while it lasts. An end that has passed already or is more than 35 days away counts as none.
-- **Which goals wait:** those whose agent is started with the same arguments, that is the same `PEFLEET_AGENT_KIND`, `PEFLEET_AGENT_ARGS` and `--agent-args`. Some limits are only for one model, so goals with another one go on. If the limit is for all models, they meet it themselves and wait too.
+- **Which goals wait:** those whose agent is started with the same arguments, that is the same agent, from `PEFLEET_AGENT_KIND` or `--agent-kind`, and the same `PEFLEET_AGENT_ARGS` and `--agent-args`. Some limits are only for one model, so goals with another one go on. If the limit is for all models, they meet it themselves and wait too.
 - A waiting goal keeps its slot. If you add goals for another model while all slots are taken by waiting ones, raise `PEFLEET_MAX_PARALLEL`.
 - If the terminal does not answer when the time has come, the timeout of the goal begins anew, and it is parked after that as usual.
 - If the worker of a waiting goal ends, the goal is parked as usual. If no goal is left that has met the limit, the next one starts and finds out whether it still holds.
@@ -330,6 +331,7 @@ What you answer goes into the card, and the agent that looks after the queue get
 | `1` to `6` | One of the options, if the card has some. Then there is no yes or no. If the last line says `y as 1`, `y` is the same as `1` |
 | `a` | Write a text. At a [gate for questions](GATES.md#gates-for-questions), it goes to the worker |
 | `?` | Ask the worker of a goal at a gate [something](GATES.md#asking-the-worker-something). It answers and changes nothing, and the goal stays at its gate |
+| `p` | [Pause](#pausing-a-goal-at-its-gate) the goal at its gate, or end the pause. This takes effect at once, also without a daemon |
 | `u` | Take the answer back, as long as nobody has read it. At a gate, until the next round applies it, also a question. If the chosen entry still waits for you, it is your [last answer](#answering) |
 
 After yes, no and an option, pefleet asks once more. Only `n` at a gate opens the place for a text instead. Enter sends, and any other key does not. In the first 0.3 seconds no key counts, so that something you paste cannot answer.
@@ -440,6 +442,14 @@ pefleet starts Claude Code with two permissions, so that no goal stops at a dial
 - **Some paths cannot be in such a rule** without meaning other files too. pefleet then leaves the permission out, and the worker may ask. That is so if the path of `$PEFLEET_HOME` has one of `*`, `?`, `[`, `]`, `{`, `}`, `!` and `\`, or a blank or a comma anywhere after a closing parenthesis. In Orca, a single quote does it too.
 - If `$PEFLEET_HOME` is behind a link, the file is allowed under both names. If only `goals` or the directory of a goal is a link, the worker asks.
 
+**A worker of Codex CLI gets no permission from pefleet.** Codex takes none on its command line. Its rules are in files, and they match no command with a variable in front of it or a heredoc, which the command of the card has. And its sandbox, `workspace-write` by default, keeps more out than Claude Code does: in a worktree, it protects `.git` and the directory that git keeps for the worktree, so a commit fails. The notes, the cards and the network are outside of it too. So a worker of Codex asks for each of these, and its goal is [parked at the dialog](#a-worker-at-a-dialog) if nobody answers. Choose one of these:
+
+- **`--approve-for-me`** in `PEFLEET_AGENT_ARGS`, if Codex is the agent of your settings, or in `--agent-args` of the goal. Codex then lets a model of its own decide what its sandbox does not let through. This is what `tests/real-run.sh --agent-kind codex` does. Or set `approvals_reviewer = "auto_review"` in the configuration of Codex.
+- **Rules of your own** in `~/.codex/rules/`, for example for `git commit`, and answer the rest yourself.
+- `--dangerously-bypass-approvals-and-sandbox` turns the sandbox off. Use it only on a machine on which the worker can do no harm.
+
+Start `codex` once in your repository before the first goal, and say that you trust it. Codex asks that for the main checkout, so it covers the worktrees too.
+
 #### Asking the worker for a card
 
 A goal can be at its gate without a card: it got there with an older pefleet, its worker could not write one, or the work has changed since. Its worker can write it now:
@@ -537,6 +547,24 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 - **Then close the card** with `--say` and what came of it, in at most 500 characters.
 - These keys [can still change](STABILITY.md#not-yet).
 
+### Pausing a goal at its gate
+
+Sometimes work at a gate should rest for a while: the reviewer is away for a week, or a decision elsewhere comes first. Its [watchers](EXTENSIONS.md#watching-goals-that-wait) would go on looking at it in every round and sending its worker on errands for work that nobody looks at now. Pause it instead of sending it back or removing it:
+
+```bash
+pefleet pause search          # also several goals at once
+pefleet pause search --off    # the next round looks after it again
+```
+
+`p` in [`inbox`](#everything-that-needs-you-in-one-place) does the same for the chosen gate. Only you decide this: an agent pauses a goal only when you ask it to, and no watcher or worker can.
+
+- **What stops:** no watcher runs for it, no errand is sent, the [follower](#who-has-the-next-move) is not asked about it, so its gate does not [open after the merge](#gates-that-open-after-the-merge) either, and a program cannot ask its worker something. `card --ask --all` leaves it out.
+- **What goes on:** `approve`, `reject`, `done` and `rm` work as before, and so do `y`, `n`, `?` and `r` in `inbox`. Its card stays. You can still ask its worker something yourself, or ask for its card by its ID. An errand that runs when you pause it ends as usual, and no other one follows. A card or an answer that was asked for before the pause and has not gone to the worker yet is not sent, and you get a notification about it. Ask again by the ID if you want it anyway.
+- **It is about this stop.** Once the goal leaves the gate, in any way, the pause is over. If it comes back after a rejection, it is watched again.
+- **Resources:** at a gate with [`hold`](PIPELINES.md#steps-and-gates), the pause gives up what the goal kept, so that other goals can have it, once an errand that runs has ended. It does not take it back when it ends. After a rejection, the goal then waits for its resources like any other.
+- **Where you see it:** `list` says "paused for" in front of the note, `inbox` counts paused gates in its top line and shows them with `h`, the first call of `wait` reports them as `paused` instead of `gate`, and `state` and `gates` have `paused_since`. A paused goal still waits for you, so the daemon keeps running for it. The time counts as time at the gate in `times` and `insights`.
+- **Pausing is no reminder.** Nothing ends a pause by itself. Look at the paused gates in `inbox` from time to time.
+
 ### Who has the next move
 
 A goal that waits at a gate for days often waits for somebody else: a reviewer, CI, or only the merge. With a **follower**, pefleet asks a program who has the next move at each gate, also if the worker of the goal is gone. pefleet comes with `follow/github`, which reads the pull requests that [`github/pr`](EXTENSIONS.md#shipped-watchers) has noted in `prs.json`. It only reads, and no gate opens because of it unless you [allow that](#gates-that-open-after-the-merge). Switch it on in `pefleet.conf`:
@@ -562,9 +590,11 @@ import  gate    3/3 await-review  -      its worker  waiting for review for 3h12
 | `the merge` | Only the merge is missing |
 | `others` | Somebody else, or a machine such as CI. The note of the gate is left out, because it says what you have to review |
 | `its worker` | Something is broken that the worker can repair, or it is on an errand. If everything is merged all the same, the note says so. If no watcher of the gate would send it, or its worker is gone and no [new one](EXTENSIONS.md#if-the-worker-is-gone) may start, this is yours |
+
+`others` and `its worker` are only there where [`inbox`](#everything-that-needs-you-in-one-place) hides the gate too. If pefleet itself has something for you, WAITING-ON says `you`, whatever the follower says: a watcher asks for you, its errand has not helped, you have to [look again](PIPELINES.md#back-to-the-gate), or the worker has got no errand for three times `PEFLEET_WATCH_SECS`. In the last case, the note adds that its worker could repair it, but is not at it.
 | `?` | The follower has not answered yet about this stop |
 
-The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates). [`inbox`](#everything-that-needs-you-in-one-place) hides the goals that wait for others or for their worker.
+The last line goes to the standard error, and says why the follower is broken if it is. A note that ends with `(as of 4h01m ago)` is older than three times `PEFLEET_WATCH_SECS`, because the follower could not tell since. `gates` and `state` have the answer as [`next_move`](GATES.md#the-keys-of-gates), and `state` also has `waits_elsewhere`. [`inbox`](#everything-that-needs-you-in-one-place) hides the goals that wait for others or for their worker. So do the first call of [`wait`](#letting-an-agent-look-after-the-queue) and NEEDS YOU in [`top`](REPORTS.md#the-queue-on-the-whole-screen), which count them, and [`insights`](REPORTS.md#finding-the-bottleneck) counts their time apart. A goal comes back to you by itself when the follower says so. Without a follower, all of this is as before: every gate waits for you.
 
 **You are notified** once for each piece of news, and only if the move is yours, the merge or `over`: a review that wants changes, a draft, a pull request that can be merged, one that was closed. The same review again is no news, a second one is. The log has a line with `NEXT`, and [`wait`](#letting-an-agent-look-after-the-queue) the event `next`. The first answer at a stop is silent, because the gate itself was announced already. So switching this on sends nothing for the goals that wait already. During an errand, nobody is told. If the follower is broken, you are told once, until it answers again. If it cannot tell now, for example because GitHub does not answer, nobody is told, and what was known stays.
 
@@ -574,8 +604,11 @@ The last line goes to the standard error, and says why the follower is broken if
 
 ```json
 {"goals": [{"goal": "search", "gate": "await-review", "since": 1797170530, "branch": "pefleet/search",
-  "target": "main", "repo": "/path/repo", "worktree": "/path/repo.worktrees/search", "state": "/path/repo/.pefleet/goals/search"}]}
+  "target": "main", "repo": "/path/repo", "worktree": "/path/repo.worktrees/search", "state": "/path/repo/.pefleet/goals/search",
+  "pull_request": null}]}
 ```
+
+`pull_request` is the address of the pull request that a person has [named for the goal](WORKTREES.md#working-on-a-pull-request-that-exists), or `null`. If it is set, follow that one only, whatever `prs.json` and `segments.json` say, and nothing until `prs.json` names it.
 
 It prints one object, with an entry for each goal that it can judge now:
 
@@ -759,13 +792,13 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 
 - **Between two calls**, nothing gets lost, except for what is over after a long gap. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
 - **After a long gap**, it does not tell all of the past. If there are more than 20 events and the oldest is more than a day old, the call begins with the event `left_out`: how many older ones are left out, since when, and where the log is that has them all. Then comes what waits for a person now, as in the first call. Of the rest, it tells once what may still be true: for example, an errand that failed, what a watcher or a follower has found, if that still holds, and errors and warnings about goals that are still in the queue and were not done after them. What the queue does not know about, such as a refused verdict, is told too. If no daemon runs, a later call says so as always, also if one had said it before the gap, unless this one tells its end with `run_finished`. `--json` leaves out the same, so a program that needs every `done` has to call more often. Nothing can be set here.
-- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and whether [little disk space](#when-little-disk-space-is-left) is left or a [usage limit](#when-the-agents-have-reached-their-usage-limit) is reached, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and whether [little disk space](#when-little-disk-space-is-left) is left or a [usage limit](#when-the-agents-have-reached-their-usage-limit) is reached, and then says on the standard error that this was the first call. With a [follower](#who-has-the-next-move), it leaves out the gates that `inbox` hides, because others or their worker have the next move there, and says on the standard error how many: `1 goal at a gate waits for others or its worker, and is left out: pefleet list shows it.` The same holds after a long gap. If such a gate comes back to you with news, the event `next` says so. Without news, for example when the follower says `merge` again for a pull request that it has told of before at this stop, or when the worker has got no errand for long, no event says it, and only `list`, `inbox` and the text of `timeout` show it. If nothing waits for a person, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **After an update of pefleet**, the next call for each queue begins with the event `updated`. `wait.json` has the version that was there at the last call. A `wait` that runs during the update is still the old program and does not notice. If it ends after a newer one, the event comes once more.
 - **Your own commands** do not end it, if the agent is Claude Code. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Subagents belong to their session, and so does a program that the agent itself has started and that gives commands. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, which Claude Code gives to every command, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
 - **If nobody waits**, `add`, `approve`, `reject`, `continue`, `accept` and `ask` with a question say so on the standard error, in one line with the command, as long as a goal is not done. An agent whose context was compacted may have forgotten that it looks after the queue. Only an agent whose session pefleet knows gets this line, so a person in a terminal does not. It is a hint and changes nothing. `wait --card` does not count, because it tells nothing about goals.
 - **If there are [notes](#notes-for-the-agent-that-looks-after-the-queue) for the agent**, each call of an agent whose session pefleet knows ends with a line on the standard error that says where they are. `--json` and `--card` leave it out.
 - **Two at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
-- **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. If no new goal starts because of little disk space or a usage limit, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
+- **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. Gates where others or their worker have the next move come after that, apart: `waiting for a person: search (gate for 2h05m); waiting for others: tags (for 72h00m)`. If no new goal starts because of little disk space or a usage limit, it says that too. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
 - It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new, and can be a long gap too. What came into the old one after the last call is not looked up.
 - An error that lasts is in the log again after each round, and so ends every call.
@@ -795,6 +828,8 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `next` | A [follower](#who-has-the-next-move) says that the next move at a gate is yours. The text begins with `you`, `merge` or `over` |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person, because it has found something or is broken. Or the directory of a goal at a gate is gone |
 | `errand_failed` | An errand has failed |
+| `paused` | A person has [paused](#pausing-a-goal-at-its-gate) the goal at its gate. The first call reports paused goals with this instead of `gate`, with `at` the time of the pause |
+| `unpaused` | A person has ended the pause, so the goal waits at its gate for them again |
 | `reply` | The worker [has answered a question](GATES.md#asking-the-worker-something) that somebody has asked it at a gate. The text has the command that shows the answer |
 | `warning`, `error` | Something went wrong, [little disk space](#when-little-disk-space-is-left) is left, or the agents have reached their [usage limit](#when-the-agents-have-reached-their-usage-limit). With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |

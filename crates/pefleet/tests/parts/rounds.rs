@@ -1843,7 +1843,8 @@ fn interrupt(stage: &Stage, program: &str, when: &str) -> Option<i32> {
     let pid = stage.dir.join("caller");
     let path = stage.dir.join("bin").join(program);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let path_before = std::env::var("PATH").unwrap();
+    let path_before = common::path();
+    let path_before = path_before.to_str().unwrap();
     let mut command = stage.command(executable(), "herdr");
     let real = if program == "git" {
         let first = path.parent().unwrap().display();

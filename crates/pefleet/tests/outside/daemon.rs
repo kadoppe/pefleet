@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::common::{read, root, script};
+use crate::common::{promised, read, root, script};
 use crate::scene::{Scene, play_on_one_terminal, play_outside_of_a_sandbox, play_with_fake_clock};
 
 #[test]
@@ -189,6 +189,105 @@ until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.1; done"#;
         s.run("rm a");
         assert_eq!(daemon.ends(), Some(0));
         assert_eq!(s.notices(), 1);
+    });
+}
+
+/// A check that notes when it begins, and ends when the file `go` is there, or after about 30 seconds
+const SLOW: &str = r#"echo "$$" > "$PEFLEET_HOME/pid"
+echo x >> "$PEFLEET_HOME/runs"
+for _ in $(seq 300); do [ -e "$PEFLEET_HOME/go" ] && exit 0; sleep 0.1; done
+exit 1"#;
+
+/// While the check of one goal runs, the daemon goes on with the others.
+#[test]
+fn a_slow_check_does_not_hold_up_another_goal() {
+    play_on_one_terminal(|s| {
+        s.extension("slow", SLOW);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["slow"]}]));
+        s.run("add a A --steps-file steps.json");
+        let mut daemon = s.daemon();
+        s.wait_until("the check runs", || s.home().join("runs").exists());
+        s.steps(&json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate"}]));
+        s.run("add b B --steps-file steps.json");
+        s.wait_until("b is at its gate", || s.status("b") == "gate");
+        assert_eq!(s.goal("a")["check_run"]["phase"], "running");
+
+        fs::write(s.home().join("go"), "").unwrap();
+        s.wait_until("a is done", || s.status("a") == "done");
+        s.run("approve b");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!(s.status("b"), "done");
+        assert_eq!(read(&s.home().join("runs")), "x\n");
+    });
+}
+
+/// A daemon that is told to end cuts its checks off, and the next one runs them again.
+#[test]
+fn a_check_begins_again_after_the_daemon_restarts() {
+    play_on_one_terminal(|s| {
+        s.extension("slow", SLOW);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["slow"]}]));
+        s.run("add a A --steps-file steps.json");
+        let mut daemon = s.daemon();
+        s.wait_until("the check runs", || s.home().join("pid").exists());
+        let pid: i32 = read(&s.home().join("pid")).trim().parse().unwrap();
+        s.run("stop");
+        assert_eq!(daemon.ends(), Some(0));
+        // SAFETY: kill with 0 sends nothing.
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the check has ended");
+        assert_eq!(s.goal("a")["check_run"]["phase"], "queued");
+        assert!(!s.log().contains("is lost"), "{}", s.log());
+        assert_eq!(
+            fs::read_dir(s.home().join("check-runs")).unwrap().count(),
+            0
+        );
+
+        fs::write(s.home().join("go"), "").unwrap();
+        assert_eq!(s.daemon().ends(), Some(0));
+        assert_eq!(s.status("a"), "done");
+        assert_eq!(read(&s.home().join("runs")), "x\nx\n");
+    });
+}
+
+/// Checks with the same exclusive name run one after the other, whichever goals they belong to.
+#[test]
+fn checks_with_the_same_exclusive_name_do_not_overlap() {
+    let mut files = promised("steps", ".json").into_iter();
+    let (_, text) = files
+        .find(|(name, _)| name == "steps-exclusive.json")
+        .unwrap();
+    play_on_one_terminal(|s| {
+        let after = r#"echo "begin $PEFLEET_GOAL_ID" >> "$PEFLEET_HOME/runs"
+for _ in $(seq 300); do [ -e "$PEFLEET_HOME/go-$PEFLEET_GOAL_ID" ] && break; sleep 0.1; done
+echo "end $PEFLEET_GOAL_ID" >> "$PEFLEET_HOME/runs""#;
+        s.extension("after", after);
+        s.extension("hint", "exit 0");
+        s.extension("watcher", "exit 0");
+        s.steps(&serde_json::from_str(&text).unwrap());
+        s.run("add a A --steps-file steps.json");
+        s.run("add b B --steps-file steps.json");
+        let mut daemon = s.daemon();
+        let runs = || read(&s.home().join("runs"));
+        s.wait_until("a check runs", || !runs().is_empty());
+        let first = runs().trim_start_matches("begin ").trim().to_string();
+        let second = if first == "a" { "b" } else { "a" };
+        s.wait_until("the other one is due", || {
+            s.goal(second)["check_run"]["phase"] == "queued"
+        });
+        // Give the rounds the time to make a mistake.
+        sleep(Duration::from_secs(1));
+        assert_eq!(runs(), format!("begin {first}\n"));
+
+        fs::write(s.home().join(format!("go-{first}")), "").unwrap();
+        s.wait_until("the second one runs", || runs().lines().count() == 3);
+        let order = format!("begin {first}\nend {first}\nbegin {second}\n");
+        assert_eq!(runs(), order);
+        fs::write(s.home().join(format!("go-{second}")), "").unwrap();
+        s.wait_until("both are at the gate", || {
+            s.status("a") == "gate" && s.status("b") == "gate"
+        });
+        s.run("stop");
+        daemon.ends();
     });
 }
 

@@ -272,7 +272,7 @@ pub fn object(
         "quiet_from": (config.stall_secs > 0).then_some(config.stall_secs / 2),
         "history_since": past.since,
         "span": ask.span,
-        "trace": trace(queue, past, now, ask.span),
+        "trace": trace(queue, past, &config, now, ask.span),
         "done": done(queue, past, now - ask.span.max(DAY)),
         "wire": wire(all, &work, past, now),
     })
@@ -289,10 +289,11 @@ pub fn is_alive(object: &Value) -> bool {
 /// The records of a worker that is at work. Of any other one, only those of the last hour, if there are any. `before` is
 /// what was known about this goal.
 fn work_of(settings: &Settings, goal: &Goal, now: Time, texts: bool, mut before: Work) -> Work {
-    let harness = settings.harness();
+    let harness = settings.harness_for(goal);
+    let harness = &*harness;
     let current = matches!(goal.status(), Status::Running { .. }) || goal.has_errand();
     let session = if current {
-        session_of(&harness, goal, now, &mut before)
+        session_of(harness, goal, now, &mut before)
     } else {
         // Where the daemon has found it. To look for it would take long, and for nearly all of them nothing is new.
         let known = goal.text("transcript").map(PathBuf::from);
@@ -408,6 +409,9 @@ fn about(
         },
         "needs_person": needs_person(settings, queue, goal),
         "next_move": next_move(goal, config),
+        // Only at the gate itself: a worker at a dialog on an errand needs the person.
+        "waits_elsewhere": goal.for_person().filter(|needs| needs.why == ForWhat::Gate)
+            .and(goal.waits_elsewhere(config, now)),
         "waits_for": null,
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
@@ -551,6 +555,7 @@ pub fn in_words(settings: &Settings, queue: &Queue, goal: &Goal, needs: &ForPers
     });
     json!({"why": why, "since": needs.since, "text": text, "gate": name, "commit": commit,
         "quick_decision": gate.is_some_and(|gate| gate.quick),
+        "paused_since": gate.and_then(|gate| gate.paused),
         "broken": needs.why == ForWhat::Watch && goal.watchers_only_failed()})
 }
 
@@ -600,11 +605,11 @@ fn resources(queue: &Queue, config: &Config) -> Vec<Value> {
 
 /// Where goals were in this time. The queue is right about the present: if it says something else than the history, an
 /// older pefleet or a person has moved the goal, and nobody knows when. Then the time in between is missing.
-fn trace(queue: &Queue, past: &Past, now: Time, span: i64) -> Vec<Value> {
+fn trace(queue: &Queue, past: &Past, config: &Config, now: Time, span: i64) -> Vec<Value> {
     let here: Vec<Stay> = queue
         .goals()
         .iter()
-        .filter_map(|goal| Stay::of(present(goal, now)?))
+        .filter_map(|goal| Stay::of(present(goal, config, now)?))
         .collect();
     let ended = past.stays.iter().filter(|stay| stay.to.is_some());
     let mut stays: Vec<&Stay> = ended.chain(&here).collect();

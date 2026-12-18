@@ -68,6 +68,7 @@ fn a_goal_whose_worker_is_gone_gets_its_answer_and_wait_tells_the_move_of_a_pers
         assert_eq!(asked["goal"], "a");
         assert_eq!(asked["target"], "develop", "{asked}");
         assert_eq!(asked["branch"], "pefleet/a");
+        assert!(asked["pull_request"].is_null(), "{asked}");
         assert_eq!(asked["gate"], "review");
         let next = &gates(s)["next_move"];
         assert_eq!(next["next"], "others", "{next}");
@@ -83,8 +84,15 @@ fn a_goal_whose_worker_is_gone_gets_its_answer_and_wait_tells_the_move_of_a_pers
         assert!(!row.contains("read the diff"), "{row}");
         assert!(!s.log().contains("NEXT"), "the first answer is silent");
 
+        // Others have the next move, so the first call does not count the gate as the person's.
+        let said = s.run("wait --timeout-min 0");
+        let others = "waiting for a person: no goal; waiting for others: a (for ";
+        assert!(said.contains(others), "{said}");
+        assert!(
+            said.contains("1 goal at a gate waits for others or its worker, and is left out"),
+            "{said}"
+        );
         // Without a watcher and without a worker, a conflict is the move of the person.
-        assert!(s.run("wait --json").contains("\"gate\""));
         says(s, "worker", "#12 conflicts with its base", &["conflict:12"]);
         s.run("tick");
         let next = &gates(s)["next_move"];
@@ -143,6 +151,62 @@ fn without_the_setting_nobody_asks_and_everything_looks_as_before() {
         assert!(row.contains("waiting for review for "), "{row}");
         assert_eq!(list.lines().count(), 2, "no line with sums: {list}");
         assert!(gates(s)["next_move"].is_null());
+        let said = s.run("wait --timeout-min 0");
+        assert!(
+            said.contains(" gate a: waiting for a person at 2/2 review"),
+            "{said}"
+        );
+        assert!(!said.contains("left out"), "{said}");
+        assert!(!s.run("insights").contains("OTHERS"));
+    });
+}
+
+#[test]
+fn a_gate_where_others_have_the_next_move_is_left_out_of_what_waits_for_the_person() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by alice", &[]);
+        s.run("add b B");
+        s.behave("b", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("b"), "park");
+        assert_eq!(gates(s)["next_move"]["next"], "others");
+        let said = s.run("wait");
+        assert!(said.contains(" park b"), "{said}");
+        assert!(!said.contains(" gate a"), "{said}");
+        let left_out = "1 goal at a gate waits for others or its worker, and is left out";
+        assert!(said.contains(left_out), "{said}");
+        let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+        let goals = state["goals"].as_array().unwrap();
+        let a = goals.iter().find(|goal| goal["goal"] == "a").unwrap();
+        assert_eq!(a["waits_elsewhere"], "others", "{a}");
+        assert!(!a["needs_person"].is_null(), "it stays as it was");
+        // The history has seen the follower say it.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let insights = s.run("insights");
+        assert!(insights.contains("\nOTHERS  "), "{insights}");
+        assert!(
+            insights.contains("a at the gate review, others, still there"),
+            "{insights}"
+        );
+    });
+}
+
+#[test]
+fn a_gate_whose_watcher_asks_for_the_person_is_theirs_whatever_the_follower_says() {
+    play_on_one_terminal(|s| {
+        s.extension("w/ci", "echo 'the login has expired'; exit 20");
+        at_gate_watched_by(s, &["w/ci"]);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by alice", &[]);
+        s.run("tick");
+        assert_eq!(gates(s)["next_move"]["next"], "others");
+        let list = s.run("list");
+        let row = list.lines().nth(1).unwrap();
+        assert_eq!(row.split_whitespace().nth(5), Some("you"), "{list}");
+        assert!(list.contains("1 goal waits for you"), "{list}");
     });
 }
 
@@ -362,4 +426,18 @@ fn a_rejection_after_the_merge_is_not_overruled_by_it() {
             assert!(worktree.exists());
         });
     }
+}
+
+#[test]
+fn the_follower_hears_of_the_pull_request_that_a_person_has_named() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        let pr = "https://h.invalid/o/r/pull/12";
+        s.edit("a", "pull_request", json!(pr));
+        s.run("tick");
+        let asked = read(&s.home().join("asked"));
+        let asked: Value = serde_json::from_str(asked.lines().last().unwrap()).unwrap();
+        assert_eq!(asked["goals"][0]["pull_request"], pr, "{asked}");
+    });
 }

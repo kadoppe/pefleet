@@ -2608,5 +2608,111 @@
         ]}
       }
     ]
+  },
+  {
+    "name": "who has the next move at a gate, as the follower said: only `others` and `worker` are not the time of the person. Lines without it, from an older pefleet, are",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}, {"name": "land"}],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.17.0", "limit": 3, "follows": true},
+      [0, "a", "launch", "work", "starting", {"theme": "t"}],
+      [0, "b", "launch", "work", "starting"],
+      [0, "c", "launch", "work", "starting"],
+      [100, "a", "arrive", "look", "gate", {"theme": "t", "next": "you"}],
+      [100, "b", "arrive", "look", "gate"],
+      [100, "c", "arrive", "look", "gate", {"next": "worker"}],
+      {"at": 200, "event": "turn", "goal": "a", "next": "others"},
+      [400, "c", "approve", "land", "working"],
+      {"at": 500, "event": "turn", "goal": "a", "next": "you"},
+      [700, "a", "approve", "land", "working", {"theme": "t"}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {
+          "person": {"gate_secs": 1800, "others_secs": 300, "worker_secs": 300, "parked_secs": 0,
+            "waits": [{"goal": "b", "step": "look", "state": "gate", "secs": 900, "still": true}, {"goal": "a", "step": "look", "state": "gate", "secs": 300, "still": false}],
+            "elsewhere": [{"goal": "a", "step": "look", "next": "others", "secs": 300, "still": false}, {"goal": "c", "step": "look", "next": "worker", "secs": 300, "still": false}]},
+          "themes": [{"theme": "t", "person_secs": 300, "others_secs": 300}, {"theme": null, "person_secs": 900, "others_secs": 300}]
+        }
+      },
+      {
+        "from": 250,
+        "to": 450,
+        "expect": {"person": {"gate_secs": 550, "others_secs": 200, "worker_secs": 150}}
+      }
+    ]
+  },
+  {
+    "name": "nobody worked, but the only goal at a gate waited for others: that is no time without work for the person. A daemon without a follower ends what one has said",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.17.0", "limit": 2, "follows": true},
+      [0, "a", "launch", "work", "starting"],
+      [100, "a", "arrive", "look", "gate", {"next": "others"}],
+      {"at": 600, "event": "run", "pid": 2, "version": "0.17.0", "limit": 2, "follows": false}
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {"person": {"gate_secs": 900, "others_secs": 500, "worker_secs": 0, "alone_secs": 400,
+          "waits": [{"goal": "a", "secs": 400, "still": true}], "elsewhere": [{"goal": "a", "secs": 500, "still": false}]}}
+      }
+    ]
+  },
+  {
+    "name": "a goal that is still at its gate: what the history says the follower said counts, and the queue says since when it says what it says now, also if a line about that is missing",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}],
+    "lines": [
+      [0, "a", "launch", "work", "starting"],
+      [100, "a", "arrive", "look", "gate", {"next": "you"}],
+      {"at": 200, "event": "turn", "goal": "a", "next": "others"},
+      {"at": 500, "event": "turn", "goal": "a", "next": "you"},
+      [0, "b", "launch", "work", "starting"],
+      [100, "b", "arrive", "look", "gate"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "config": {"follows": true},
+        "goals": [{"id": "a", "status": "gate", "step": 1, "gate_since": 100, "times": {"since": 0, "step": "look", "state": "gate", "at": 100, "steps": {}}, "next_move": {"next": "you", "text": "t", "url": null, "since": 500, "at": 900, "told": [], "gate_since": 100}}, {"id": "b", "status": "gate", "step": 1, "gate_since": 100, "times": {"since": 0, "step": "look", "state": "gate", "at": 100, "steps": {}}, "next_move": {"next": "others", "text": "t", "url": null, "since": 300, "at": 900, "told": [], "gate_since": 100}}],
+        "as_of": 1000,
+        "expect": {"person": {"gate_secs": 1800, "others_secs": 1000, "worker_secs": 0,
+          "waits": [{"goal": "a", "secs": 600, "still": true}, {"goal": "b", "secs": 200, "still": false}],
+          "elsewhere": [{"goal": "b", "next": "others", "secs": 700, "still": true}, {"goal": "a", "next": "others", "secs": 300, "still": false}]}}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "gate", "step": 1, "gate_since": 100, "times": {"since": 0, "step": "look", "state": "gate", "at": 100, "steps": {}}, "next_move": {"next": "you", "text": "t", "url": null, "since": 500, "at": 900, "told": [], "gate_since": 100}}, {"id": "b", "status": "gate", "step": 1, "gate_since": 100, "times": {"since": 0, "step": "look", "state": "gate", "at": 100, "steps": {}}, "next_move": {"next": "others", "text": "t", "url": null, "since": 300, "at": 900, "told": [], "gate_since": 100}}],
+        "as_of": 1000,
+        "expect": {"person": {"gate_secs": 1800, "others_secs": 300, "worker_secs": 0}}
+      }
+    ]
+  },
+  {
+    "name": "a card without an answer at the end is about a gate where others have the next move, if the follower said so before the end",
+    "steps": [{"name": "work"}, {"name": "look", "type": "gate"}],
+    "lines": [
+      [100, "a", "arrive", "look", "gate", {"next": "you"}],
+      {"at": 300, "event": "turn", "goal": "a", "next": "others"}
+    ],
+    "cards": [
+      {"name": "a", "gate": "look", "since": 100, "asked": 150}
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {"cards": {"waiting": [{"name": "a", "goal": "a", "secs": 850}], "unanswered_elsewhere": 1}}
+      },
+      {
+        "from": 0,
+        "to": 300,
+        "expect": {"cards": {"waiting": [{"name": "a", "goal": "a", "secs": 150}], "unanswered_elsewhere": 0}}
+      }
+    ]
   }
 ]

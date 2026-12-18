@@ -3,6 +3,8 @@
 //!
 //! While the goal waits at a gate, a person may close one of them. So during an errand, a closed pull request is fine: the
 //! worker must not be told to open another one.
+//!
+//! If a person has named the pull request of the goal, only that one counts, whatever the worker has opened or written.
 
 use std::ffi::OsStr;
 
@@ -53,7 +55,24 @@ struct Branch {
     base: Option<String>,
 }
 
+/// The named pull request as the query [`NAMED`] describes it
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Named {
+    #[serde(flatten)]
+    pull: Pull,
+    head_ref_name: Word,
+}
+
+/// A question about exactly one address. GitHub answers `null` for one that does not exist or that this login may not read,
+/// and an object without these fields for something that is no pull request.
+const NAMED: &str = "query pull($url: URI!) { resource(url: $url) { ... on PullRequest {
+  url state isDraft headRefOid headRefName baseRefName isCrossRepository headRepositoryOwner { login } } } }";
+
 pub fn run(world: &World) -> Result<Answer, End> {
+    if let Some(url) = world.pull_request() {
+        return named(world, &url);
+    }
     let branches = match branches(world)? {
         Ok(branches) => branches,
         Err(why) => return Ok(Answer::Fix(why)),
@@ -92,6 +111,128 @@ pub fn run(world: &World) -> Result<Answer, End> {
     }
     state::write_pull_requests(world, &found)?;
     Ok(Answer::Fine)
+}
+
+/// The check of a goal whose pull request a person has named. Nothing that the worker can write changes which one counts, and
+/// `prs.json` gets that one only.
+fn named(world: &World, url: &str) -> Result<Answer, End> {
+    let split = Split::of(world)?;
+    if split.is_there() {
+        let file = split.path();
+        return Ok(Answer::Fix(format!(
+            "This goal works on the pull request {url} and must not be split. Remove {file}."
+        )));
+    }
+    let branch = world.branch()?;
+    if branch.is_empty() {
+        return Err(End::Broken("the goal has no branch".into()));
+    }
+    // GitHub would not answer at all about something that is no address, and it would be asked again and again.
+    if repository_of(url).is_none() {
+        return Err(End::Person(
+            format!("{url}, which the goal names, is no address of a pull request.").into_bytes(),
+        ));
+    }
+    let git = Git::plain();
+    let remotes = repositories(&git.read(&["remote", "-v"])?);
+    let owners: Vec<String> = remotes.iter().map(|(owner, _)| owner.clone()).collect();
+    let person = |why: String| Err(End::Person(why.into_bytes()));
+    let Some(Named {
+        pull,
+        head_ref_name: head,
+    }) = ask_named(world, url)?
+    else {
+        return person(format!(
+            "The pull request {url} that the goal names does not exist, or this login may not read it."
+        ));
+    };
+    // Everything that compares the address with the goal compares it as it is, so it has to be GitHub's own.
+    if *pull.url != *url {
+        let own = &pull.url;
+        return person(format!(
+            "The pull request {url} is at {own}. Add the goal again with --pr {own}."
+        ));
+    }
+    let is_here = repository_of(url).is_some_and(|place| remotes.contains(&place));
+    if !is_here || !pull.is_from(&owners) {
+        return person(format!(
+            "The pull request {url} is not in a repository that is a remote here."
+        ));
+    }
+    if *head != *branch {
+        return person(format!(
+            "The pull request {url} is from the branch {head}, but the goal works on {branch}."
+        ));
+    }
+    let base = &pull.base_ref_name;
+    if let Some(target) = world
+        .target()
+        .map(|target| target.to_string_lossy().into_owned())
+        && **base != *target
+    {
+        return person(format!(
+            "The pull request {url} goes into {base}, but the goal's work is meant for {target}. Add the goal again with --base origin/{base}."
+        ));
+    }
+    let here = git.commit(&git::local(OsStr::new(&branch)))?;
+    let head = match (pull.state, here.as_deref()) {
+        (State::Closed, _) if world.is_errand() => pull.head_ref_oid.to_string(),
+        (State::Closed, _) => {
+            return person(format!(
+                "The pull request {url} that the goal names is closed."
+            ));
+        }
+        // Only git counts here, and not prs.json, which the worker can write.
+        (State::Merged, Some(here)) => {
+            if !has_all_of(&git, &pull, here, &[])? {
+                return person(format!(
+                    "The pull request {url} was merged without the latest commits of {branch}. A goal that names its pull request opens no other one."
+                ));
+            }
+            here.to_string()
+        }
+        _ => pull.head_ref_oid.to_string(),
+    };
+    if pull.state == State::Open && here.as_deref() != Some(&*head) {
+        return Ok(Answer::Fix(format!(
+            "The pull requests are not complete:\n- The branch {branch} here and its pull request {url} are at different commits. Push your commits, without force."
+        )));
+    }
+    state::write_pull_requests(world, &[pull.listed(&branch, head)])?;
+    Ok(Answer::Fine)
+}
+
+/// What GitHub says about the named address. `None` if there is no pull request there that this login may read.
+fn ask_named(world: &World, url: &str) -> Result<Option<Named>, End> {
+    let out = gh::graphql_call(world, url, NAMED)?;
+    let answer: serde_json::Value = gh::one(&out, url)?;
+    // An error means that a part may be missing, which says nothing about whether it is there.
+    if answer.get("errors").is_some() {
+        return Err(gh::unexpected(url));
+    }
+    let resource = answer
+        .pointer("/data/resource")
+        .ok_or_else(|| gh::unexpected(url))?;
+    match resource {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::Object(fields) if fields.is_empty() => Ok(None),
+        found => {
+            let found = serde_json::from_value::<Object<Named>>(found.clone());
+            found
+                .map(|named| Some(named.0))
+                .map_err(|_| gh::unexpected(url))
+        }
+    }
+}
+
+/// The repository that the address of a pull request is in, as `owner/repo` in small letters
+fn repository_of(url: &str) -> Option<(String, String)> {
+    let url = url.to_ascii_lowercase();
+    let (_, rest) = url.split_once("://")?;
+    let mut parts = rest.split('/').skip(1);
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let is_pull = parts.next() == Some("pull") && parts.next().is_some_and(|n| !n.is_empty());
+    (is_pull && !owner.is_empty() && !repo.is_empty()).then(|| (owner.into(), repo.into()))
 }
 
 /// The branches in `segments.json`, or that of the goal if there is no such file. `Err` is for the worker, who has written it.
@@ -135,6 +276,21 @@ fn owners(remotes: &[u8]) -> Vec<String> {
         Some(owner.to_string()).filter(|owner| !owner.is_empty())
     };
     remotes.lines().filter_map(owner).collect()
+}
+
+/// The same with the name of each repository, as `owner/repo` without `.git`
+fn repositories(remotes: &[u8]) -> Vec<(String, String)> {
+    let remotes = String::from_utf8_lossy(remotes).to_ascii_lowercase();
+    let repository = |line: &str| {
+        let address = line.split('\t').nth(1)?.split(' ').next()?;
+        let address = address.trim_end_matches('/');
+        let (before, repo) = address.rsplit_once('/')?;
+        let repo = repo.strip_suffix(".git").unwrap_or(repo);
+        let (_, owner) = before.rsplit_once(['/', ':'])?;
+        let is_some = !owner.is_empty() && !repo.is_empty();
+        is_some.then(|| (owner.to_string(), repo.to_string()))
+    };
+    remotes.lines().filter_map(repository).collect()
 }
 
 /// The pull request that counts for a branch, if there is one
@@ -285,5 +441,26 @@ e\trepo (fetch)
 f\t../repo (fetch)
 ";
         assert_eq!(owners(remotes.as_bytes()), ["me", "you", "they"]);
+    }
+
+    #[test]
+    fn a_named_pull_request_is_in_a_repository_that_a_remote_names() {
+        let remotes = "a\thttps://github.invalid/Me/repo.git (fetch)
+b\tgit@github.invalid:you/other (push)
+c\t../repo (fetch)
+";
+        let pair = |owner: &str, repo: &str| (owner.to_string(), repo.to_string());
+        assert_eq!(
+            repositories(remotes.as_bytes()),
+            [pair("me", "repo"), pair("you", "other")]
+        );
+        let of = repository_of;
+        assert_eq!(
+            of("https://github.invalid/Me/Repo/pull/3"),
+            Some(pair("me", "repo"))
+        );
+        assert_eq!(of("https://github.invalid/me/repo/issues/3"), None);
+        assert_eq!(of("https://github.invalid/pull/3"), None);
+        assert_eq!(of("https://github.invalid/me/repo/pull/"), None);
     }
 }

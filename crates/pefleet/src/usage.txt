@@ -14,6 +14,7 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
+                             --agent-kind KIND   the agent, such as codex. Only Herdr and Rex run another one
                              --ask-person        no gate opens without a person, whatever its conditions say
                              --theme NAME        what it is about. Goals of a theme in focus go first
                              --first             put it ahead of all others, or with --ahead-of ID, of one
@@ -21,6 +22,10 @@ Usage: pefleet <command> [arguments]
                                                  or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
                                                  Says what the issue lacks, see PEFLEET_ISSUE_CHECK
                              --again             another goal from an issue that was taken before
+                             --after-plan        with --again, also if an earlier goal from it only planned the work:
+                                                 it reached its last step, a gate, without a commit
+                             --pr URL            the goal works on this pull request, on the branch of --branch,
+                                                 and opens none
                              --fits REASON       why the goal fits the policy for new goals. Needed if there is a
                                                  policy.md in the directory that check prints
                            --after, --resources, --artifact and --copy add up when they are repeated.
@@ -35,7 +40,7 @@ Usage: pefleet <command> [arguments]
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --prompt-file --resources --timeout-min --cwd --base --copy --setup
-                             --backend --agent-args --ask-person --fits
+                             --backend --agent-kind --agent-args --ask-person --fits
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
@@ -138,6 +143,9 @@ Usage: pefleet <command> [arguments]
                            stays at its gate. Needs a daemon
   ask <id>                 show what was asked and answered at the gate where the goal is
   accept <id>              accept a parked goal that has met its conditions since, and move on
+  pause <id>... [--off]    pause goals at their gates, or no longer: no watcher runs and no errand is sent meanwhile.
+                           Approve, reject and rm work as before. Only a person decides that: an agent uses it
+                           only when its person asks for it
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
   focus [THEME,THEME...]   let the goals of these themes go first, in this order, or with --off, of none. The list takes

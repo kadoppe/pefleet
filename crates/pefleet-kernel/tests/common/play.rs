@@ -71,6 +71,8 @@ impl Player {
             max_errands: 1 + rng.below(2),
             errand_new_worker: rng.chance(60),
             approve_if: rng.chance(90),
+            // As the settings give it, and as a launch writes it to the goal
+            agent_kind: "claude".into(),
             ..Config::default()
         };
         let todo = Vec::new();
@@ -360,6 +362,7 @@ impl Player {
                         1 => Fact::Place {
                             workdir: format!("/w/{goal}"),
                             backend: "herdr".into(),
+                            agent_kind: "claude".into(),
                         },
                         2 => Fact::Opened {
                             pane: "p".into(),
@@ -1016,8 +1019,13 @@ impl Player {
         }
         let goal = goal.as_object().unwrap().clone();
         let place = self.rng.chance(50).then(|| self.spot()).flatten();
-        let again = self.rng.chance(50);
-        Event::Add { goal, place, again }
+        let (again, after_plan) = (self.rng.chance(50), self.rng.chance(25));
+        Event::Add {
+            goal,
+            place,
+            again,
+            after_plan,
+        }
     }
 
     /// A place in the queue, possibly a senseless one

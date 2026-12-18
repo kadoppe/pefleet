@@ -197,6 +197,16 @@ impl Scene {
         said
     }
 
+    /// The same in another directory, as somebody who has gone there
+    #[track_caller]
+    pub fn run_in(&self, dir: &Path, line: &str) -> String {
+        let mut command = self.pefleet(line);
+        command.current_dir(dir).env("PWD", dir);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "pefleet {line} in {}: {said}", dir.display());
+        said
+    }
+
     /// Run a command that pefleet has to refuse, and give back what it says.
     #[track_caller]
     pub fn refused(&self, line: &str) -> String {
@@ -223,6 +233,20 @@ impl Scene {
     pub fn wait_in_background(&self) -> Daemon {
         let said = File::create(self.stage.stub.join("wait.said")).unwrap();
         Daemon(start(self.pefleet("wait"), &said))
+    }
+
+    /// Start another command in the background, for a test that sends it signals or runs two at once. It ends with the
+    /// test at the latest, and [`Daemon::ends`] gives its exit code.
+    #[track_caller]
+    pub fn in_background(&self, line: &str) -> Daemon {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let said = File::create(self.stage.stub.join(format!("background.{n}"))).unwrap();
+        let mut command = self.pefleet(line);
+        let copy = || said.try_clone().unwrap();
+        Daemon(spawn_with_usual_signals(
+            command.stdout(copy()).stderr(copy()),
+        ))
     }
 
     /// Start `run` for a test that sends it signals, see [`spawn_with_usual_signals`]
@@ -572,6 +596,54 @@ exec git \"$@\"",
             &format!(
                 r#"{{isApiErrorMessage: true, {quota} error: "rate_limit", apiErrorStatus: 429}}"#
             ),
+        );
+        self.stage.agent(&format!("pf-{id}"), "idle 99");
+    }
+
+    /// The worker of a goal is Codex CLI, and has met a usage limit that ends in so many seconds. Its record is where Codex
+    /// would write it today, as Codex 0.177.3 writes it. It is idle then.
+    #[track_caller]
+    pub fn codex_meets_limit(&self, id: &str, ends_in: u32) {
+        let goal = self.goal(id);
+        let (dir, token) = (&goal["workdir"], &goal["token"]);
+        let mut date = Command::new("date");
+        date.args(["-u", "+%Y/%m/%d %Y-%m-%dT%H:%M:%S.000Z %s"]);
+        let (_, said) = self.said(date);
+        let words: Vec<&str> = said.split_whitespace().collect();
+        let [day, at, now] = words[..] else {
+            panic!("date: {said}")
+        };
+        let until = now.parse::<i64>().unwrap() + i64::from(ends_in);
+        let line = |kind: &str, payload: Value| {
+            json!({"timestamp": at, "type": kind, "payload": payload}).to_string()
+        };
+        let text = format!("Do it. `{id}` and `{}`", token.as_str().unwrap());
+        let content = json!([{"type": "input_text", "text": text}]);
+        let limits =
+            json!({"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": until}});
+        let error = json!({"message": "You've hit your usage limit.", "codex_error_info": "usage_limit_exceeded"});
+        let lines = [
+            line(
+                "session_meta",
+                json!({"id": format!("thread-{id}"), "cwd": dir}),
+            ),
+            line(
+                "response_item",
+                json!({"type": "message", "role": "user", "content": content}),
+            ),
+            line(
+                "event_msg",
+                json!({"type": "token_count", "info": null, "rate_limits": limits}),
+            ),
+            line(
+                "event_msg",
+                json!({"type": "task_complete", "turn_id": "u", "error": error}),
+            ),
+        ];
+        let sessions = self.stage.dir.join("codex/sessions").join(day);
+        write(
+            &sessions.join(format!("rollout-{id}.jsonl")),
+            &(lines.join("\n") + "\n"),
         );
         self.stage.agent(&format!("pf-{id}"), "idle 99");
     }

@@ -117,6 +117,40 @@ fn an_issue_stays_taken_when_its_goal_was_cleaned_up() {
     });
 }
 
+/// A goal that ended at a gate after a design, and has built nothing, is soon cleaned up. The goal that builds the design
+/// comes after that, and is a detour: one goal with a gate after the design does both.
+#[test]
+fn no_second_goal_from_an_issue_after_one_that_only_planned() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        s.repository();
+        let steps = json!([{"name": "design", "prompt": "x"}, {"name": "look", "type": "gate"}]);
+        s.steps(&steps);
+        s.run(&format!("add a A {ADD} --steps-file steps.json"));
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+        // Nothing was committed, so pefleet does not see it as merged. Whoever looks after the queue cleans it up.
+        s.run("clean a");
+        s.run("tick");
+        assert!(s.has_left("a"), "{}", s.log());
+
+        let said = s.refused(&format!("add b B {ADD} --again"));
+        assert!(
+            said.contains("a ended at its last gate without a commit, so it only planned the work"),
+            "{said}"
+        );
+        assert!(said.contains("--again --after-plan"), "{said}");
+        let said = s.refused(&format!("add b B {ADD} --after-plan"));
+        assert!(said.contains("so it needs --again"), "{said}");
+        let said = s.run(&format!("add b B {ADD} --again --after-plan"));
+        assert_eq!(said.trim(), "Added b, from https://x.invalid/1");
+        assert_eq!(queue(s)["taken"]["x:i1"]["plans"], json!(["a"]));
+    });
+}
+
 #[test]
 fn of_several_that_take_an_issue_at_once_one_gets_it() {
     play_on_one_terminal(|s| {
