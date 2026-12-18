@@ -238,12 +238,13 @@ pub fn listen() -> &'static AtomicBool {
 ///
 /// The server may have ended by itself a moment ago, and its ID may belong to another process by now. One that leads no
 /// group of its own is therefore taken for gone, and so are 0 and what is no ID, which `kill` would take for a whole group.
+/// One that has ended counts as ended, also while nobody has reaped it yet.
 pub fn end_server(pid: u32, patience: Duration) -> bool {
     let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
         return true;
     };
     // SAFETY: getpgid and kill touch no memory.
-    let is_there = || unsafe { libc::getpgid(pid) == pid };
+    let is_there = || unsafe { libc::getpgid(pid) == pid } && !is_zombie(pid);
     for (signal, patience) in [(libc::SIGTERM, patience), (libc::SIGKILL, LAST_WORDS)] {
         if !is_there() {
             return true;
@@ -256,6 +257,19 @@ pub fn end_server(pid: u32, patience: Duration) -> bool {
         }
     }
     !is_there()
+}
+
+/// Has the process with this ID ended without being reaped yet? Linux still tells the group of such a process, macOS does
+/// not, so only Linux is asked.
+fn is_zombie(pid: libc::pid_t) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    // The name of the program comes in brackets before the state, and may itself hold brackets or spaces.
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
+    })
 }
 
 /// Several programs at the same time, without input. One that has not ended after `ticks` waits as long as `tick` says is
@@ -383,6 +397,7 @@ pub fn sleep(time: &OsStr) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::CommandExt;
 
     fn sh(text: &str) -> Output {
         output(OsStr::new("sh"), &["-c", text]).unwrap()
@@ -494,25 +509,51 @@ mod tests {
 
     #[test]
     fn a_server_that_is_no_child_is_ended() {
+        // bash, since a shell such as dash turns job control off without a terminal, so that `set -m` would give the
+        // server no group of its own.
         let left = |text: &str| {
-            let left = sh(&format!("{text} >/dev/null 2>&1 & echo $!"));
+            let text = format!("{text} >/dev/null 2>&1 & echo $!");
+            let left = output(OsStr::new("bash"), &["-c", &text]).unwrap();
             String::from_utf8(left.out).unwrap().trim().to_string()
+        };
+        // Whoever has inherited the server may not have reaped it yet, so a zombie counts as ended here too.
+        let has_ended = |pid: &str| {
+            let said = output(OsStr::new("ps"), &["-o", "stat=", "-p", pid])
+                .unwrap()
+                .out;
+            let said = String::from_utf8(said).unwrap();
+            said.trim().is_empty() || said.trim().starts_with('Z')
         };
         let pid = left("set -m; sleep 30");
         assert!(runs(&pid));
         assert!(end_server(pid.parse().unwrap(), Duration::from_secs(5)));
-        assert!(!runs(&pid));
+        assert!(has_ended(&pid));
         // Also one that does not want to end
         let pid = left("set -m; trap '' TERM; sleep 30");
         let begin = Instant::now();
         assert!(end_server(pid.parse().unwrap(), Duration::from_millis(200)));
-        assert!(!runs(&pid) && begin.elapsed() < Duration::from_secs(2));
+        assert!(has_ended(&pid) && begin.elapsed() < Duration::from_secs(2));
         // One that leads no group of its own is no server: its number may have been given to another process.
         let pid = left("sleep 30");
         assert!(end_server(pid.parse().unwrap(), Duration::from_millis(200)));
         let is_left = runs(&pid);
         let _ = Command::new("kill").arg(&pid).status();
         assert!(is_left);
+    }
+
+    #[test]
+    fn a_server_that_has_ended_counts_as_ended_before_it_is_reaped() {
+        let mut server = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let begin = Instant::now();
+        // As a child of this test, it stays a zombie until the test reaps it.
+        let ended = end_server(server.id(), Duration::from_secs(5));
+        let took = begin.elapsed();
+        let _ = server.wait();
+        assert!(ended && took < Duration::from_secs(2), "{took:?}");
     }
 
     #[test]
