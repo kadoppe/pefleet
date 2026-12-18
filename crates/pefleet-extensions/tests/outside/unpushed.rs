@@ -157,6 +157,23 @@ fn a_local_segment_branch_ahead_of_its_pull_request_is_counted() {
     goal.commit("a", "fix.txt");
     tells(
         &goal,
-        "2 commits are on none of the goal's pull requests: 1 on pefleet/a, 1 on pefleet/a-2",
+        "2 commits are on none of the goal's pull requests, on pefleet/a, pefleet/a-2",
     );
+}
+
+#[test]
+fn a_split_goal_whose_pull_requests_are_merged_into_the_target_is_fine() {
+    let goal = split_goal();
+    // A review fix on the last segment, so that its tip no longer has the files of the goal
+    goal.git(&["worktree", "add", "-q", "../part", "pefleet/a-2"]);
+    goal.commit("part", "review.txt");
+    goal.git(&["worktree", "remove", "--force", "../part"]);
+    for number in [1, 2] {
+        goal.change_pull(number, "state", json!("MERGED"));
+    }
+    goal.change_pull(2, "headRefOid", json!(goal.tip("pefleet/a-2")));
+    goal.write_prs();
+    // GitHub merged them with merge commits, and main here has them now.
+    goal.git(&["merge", "-q", "--no-ff", "--no-edit", "pefleet/a-2"]);
+    quiet(&goal);
 }

@@ -87,7 +87,17 @@ pub fn run(world: &World) -> Result<Answer, End> {
         .chain(&floor)
         .map(|it| format!("^{it}"))
         .collect();
-    if let Some(covered) = covered(&git, &refs[0], &heads, &floor)? {
+    // The heads are looked at back to where the goal began. Once its pull requests are merged, the target has their
+    // commits, and the floor would hide the states in which a segment had the files of the goal.
+    let start = match world.start().filter(|start| !start.is_empty()) {
+        Some(start) => git.commit(&start)?,
+        None => None,
+    };
+    let start = match start {
+        Some(start) => Some(start),
+        None => git.fork(&refs[0], &heads[0])?,
+    };
+    if let Some(covered) = covered(&git, &refs[0], &heads, start.as_deref(), &floor)? {
         not.push(format!("^{covered}"));
     }
 
@@ -158,12 +168,13 @@ fn covered(
     git: &Git,
     goal: &str,
     heads: &[String],
+    start: Option<&str>,
     floor: &[String],
 ) -> Result<Option<String>, End> {
     let below: Vec<String> = floor.iter().map(|it| format!("^{it}")).collect();
     let mut args = vec!["log".to_string(), "--format=%H %T".into()];
     args.extend(heads.iter().cloned());
-    args.extend(below.iter().cloned());
+    args.extend(start.map(|start| format!("^{start}")));
     args.push("--".into());
     let had = git.read(&args)?;
     let had = git::line(&had);
@@ -172,7 +183,7 @@ fn covered(
         commits.insert(commit.to_string());
         trees.insert(tree.to_string());
     }
-    // The tips of the heads too, if the floor has hidden them
+    // The tips of the heads too, if the start has hidden them
     for head in heads {
         trees.extend(git.tree(OsStr::new(head))?);
     }
@@ -209,15 +220,13 @@ fn first_line(total: usize, each: &[(&str, usize)]) -> String {
             )
         }
         _ => {
+            // A branch can have the commits of another one, so the numbers of the branches need not add up.
             let verb = if total == 1 { "is" } else { "are" };
-            let parts: Vec<String> = each
-                .iter()
-                .map(|(branch, n)| format!("{n} on {branch}"))
-                .collect();
+            let branches: Vec<&str> = each.iter().map(|(branch, _)| *branch).collect();
             format!(
-                "{} {verb} on none of the goal's pull requests: {}",
+                "{} {verb} on none of the goal's pull requests, on {}",
                 commits(total),
-                parts.join(", ")
+                branches.join(", ")
             )
         }
     }
@@ -239,7 +248,7 @@ mod tests {
         );
         assert_eq!(
             first_line(3, &[("pefleet/a", 2), ("pefleet/a-1", 1)]),
-            "3 commits are on none of the goal's pull requests: 2 on pefleet/a, 1 on pefleet/a-1"
+            "3 commits are on none of the goal's pull requests, on pefleet/a, pefleet/a-1"
         );
     }
 }
