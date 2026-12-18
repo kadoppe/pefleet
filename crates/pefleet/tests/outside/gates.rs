@@ -455,6 +455,50 @@ fn the_gate_of_full_pr_watches_the_pull_requests() {
 }
 
 #[test]
+fn a_goal_with_commits_on_none_of_its_pull_requests_says_so_at_the_gate_and_when_done() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.steps(&json!([
+            {"name": "fix", "prompt": "F"},
+            {"name": "await-review", "type": "gate", "watch": ["github/unpushed"]},
+        ]));
+        let note =
+            "github/unpushed: 1 commit on pefleet/{id} is on none of the goal's pull requests";
+        for id in ["a", "b"] {
+            s.run(&format!("add {id} A --steps-file steps.json"));
+            // The pull request has what the branch had before the fix, which the worker does not push.
+            fs::create_dir_all(s.goal_dir(id)).unwrap();
+            let pull = json!([{
+                "branch": format!("pefleet/{id}"), "url": format!("https://github.invalid/pull/{id}"), "state": "OPEN",
+                "isDraft": false, "headRefOid": s.tip("main").trim(), "baseRefName": "main",
+            }]);
+            fs::write(s.goal_dir(id).join("prs.json"), pull.to_string()).unwrap();
+            s.behave(id, "commit:fix.txt");
+        }
+        s.run("tick");
+        s.run("tick");
+        s.run("tick");
+        let list = s.run("list");
+        for id in ["a", "b"] {
+            assert_eq!(s.status(id), "gate", "{}", s.log());
+            assert!(list.contains(&note.replace("{id}", id)), "{list}");
+        }
+        assert_eq!(s.notices_about("needs a person"), 2, "{}", s.log());
+
+        // It does not stop the goal, and it stays when the goal is done.
+        s.run("approve a");
+        s.run("done b");
+        s.run("tick");
+        let list = s.run("list");
+        for id in ["a", "b"] {
+            assert_eq!(s.status(id), "done", "{}", s.log());
+            assert!(list.contains(&note.replace("{id}", id)), "{list}");
+        }
+    });
+}
+
+#[test]
 fn a_gate_that_needs_only_a_quick_decision_is_not_hidden_behind_a_review() {
     play_on_one_terminal(|s| {
         let steps = |gate: Value| json!([{"name": "work", "prompt": "W"}, gate]);

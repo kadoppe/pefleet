@@ -656,7 +656,7 @@ You are not notified when a gate opens. The log has a line with `OPEN`, `wait` t
 When somebody comments on a pull request of a goal, its worker can propose what to do, and you decide. The watcher `github/comments` does that, if you name it at a gate, together with the check `github/answers`. **The check comes before `github/pr`**, because `github/pr` would tell a worker that should only propose to push its commits. If there is `split/check`, that stays first:
 
 ```json
-{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci", "github/comments"],
+{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci", "github/unpushed", "github/comments"],
   "watch_checks": ["github/answers", "github/pr"] }
 ```
 

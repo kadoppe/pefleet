@@ -2,5 +2,5 @@
   { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
   { "name": "pr", "prompt_file": "pr.md", "push": true, "checks": ["github/pr"] },
   { "name": "await-review", "type": "gate", "note": "review the pull request",
-    "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
+    "watch": ["github/conflicts", "github/ci", "github/unpushed"], "watch_checks": ["github/pr"] }
 ]
