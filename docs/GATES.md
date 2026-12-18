@@ -395,7 +395,7 @@ A review tool can approve or reject a gate by writing a file. This is for tools 
    ```
 
    ```json
-   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"paused_since":null,"needs_review":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
+   {"goal":"search","from":null,"fits":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"quick_decision":false,"paused_since":null,"needs_review":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
    [What these keys mean](#the-keys-of-gates) is below.
@@ -439,6 +439,7 @@ For a tool that you work in yourself, such as one that shows a change on your ow
 | `goal`, `gate` | The ID of the goal, and the name of the gate |
 | `since` | When the goal came to this gate, in seconds since 1970 |
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
+| `fits` | Why the goal [fits the policy for new goals](OPERATING.md#a-policy-for-new-goals), or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
 | `quick_decision` | `true` if the gate needs only a [quick decision](PIPELINES.md#quick-decisions). As with any gate, `errand`, `conditions` and `next_move` say whether it is up to you at the moment |
 | `paused_since` | Since when a person has [paused](OPERATING.md#pausing-a-goal-at-its-gate) the goal at its gate, or `null` |

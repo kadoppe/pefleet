@@ -473,8 +473,10 @@ impl<'a> Answers<'a> {
             }
         }
         let (written, copy) = self.copy("pr-done.json");
-        let prs = crate::json::lossy(&fs::read(self.state.join("prs.json")).unwrap_or_default())
-            .unwrap_or_default();
+        let mut prs =
+            crate::json::lossy(&fs::read(self.state.join("prs.json")).unwrap_or_default())
+                .unwrap_or_default();
+        state::only_named(self.world, &mut prs);
         let mut list = Vec::new();
         for pr in jq::each(&prs).unwrap_or_default() {
             if get(pr, &["state"]) == "MERGED" {

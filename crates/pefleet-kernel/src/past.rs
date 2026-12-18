@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 
 use serde_json::Value;
 
+use crate::follow::Next;
 use crate::json::get;
 use crate::status::Time;
 use crate::times::{Move, State};
@@ -41,6 +42,8 @@ pub struct Stay {
     /// None for the last thing that is known about the goal. If the queue says something else by now, an older
     /// pefleet or a person has moved it since, and nobody knows when.
     pub to: Option<Time>,
+    /// At a gate: from when on the follower said what, oldest first. The first is from `from`. Empty for another state
+    pub turns: Vec<(Time, Option<Next>)>,
 }
 
 /// A daemon ran, with this limit of goals at once.
@@ -73,6 +76,11 @@ impl Stay {
     }
 
     fn begun(line: Move, from: Time) -> Option<Stay> {
+        let state = line.state?;
+        let turns = match state {
+            State::Gate => vec![(from, line.next)],
+            _ => Vec::new(),
+        };
         Some(Stay {
             goal: line.goal,
             theme: line.theme,
@@ -82,10 +90,25 @@ impl Stay {
             gate: line.gate,
             quick_decision: line.quick_decision,
             resources: line.resources,
-            state: line.state?,
+            state,
             from,
             to: None,
+            turns,
         })
+    }
+
+    /// What the follower said at a moment of this stay. None if it said nothing, or the goal was not at a gate
+    pub fn next_at(&self, time: Time) -> Option<Next> {
+        let said = self.turns.iter().rev().find(|(at, _)| *at <= time);
+        said.or(self.turns.first()).and_then(|(_, next)| *next)
+    }
+
+    /// Let the follower say something else from a moment on. Nothing changes if it says the same.
+    pub fn turn(&mut self, at: Time, next: Option<Next>) {
+        if self.state == State::Gate && self.turns.last().is_none_or(|(_, said)| *said != next) {
+            let at = self.turns.last().map_or(at, |(last, _)| at.max(*last));
+            self.turns.push((at, next));
+        }
     }
 }
 
@@ -110,6 +133,10 @@ impl Past {
             };
             match get(&line, "event").as_str() {
                 Some("run") => {
+                    // Without a follower, nothing that one has said is true any more.
+                    if *get(&line, "follows") == false {
+                        open.values_mut().for_each(|stay| stay.turn(at, None));
+                    }
                     past.runs.extend(running.take().map(|run| end(run, sign)));
                     running = number("pid").zip(number("limit")).map(|(pid, limit)| Run {
                         pid,
@@ -119,6 +146,14 @@ impl Past {
                         from: at,
                         to: None,
                     });
+                }
+                // Only the word of the follower has changed, and the goal stays where it is.
+                Some("turn") => {
+                    let goal = get(&line, "goal").as_str().unwrap_or_default();
+                    let next = get(&line, "next").as_str().and_then(Next::of);
+                    if let Some(stay) = open.get_mut(goal) {
+                        stay.turn(at, next);
+                    }
                 }
                 Some("stop") => {
                     let ended = running.take_if(|run| Some(run.pid) == number("pid"));
@@ -181,5 +216,73 @@ impl Past {
                 to: line.at,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn arrive(at: Time, next: Option<&str>) -> Value {
+        json!({"at": at, "event": "arrive", "goal": "a", "was": null, "since": null, "step": "review",
+            "index": 1, "of": 2, "gate": true, "resources": [], "state": "gate", "commit": null, "ready": null,
+            "next": next})
+    }
+
+    fn turn(at: Time, next: Option<&str>) -> Value {
+        json!({"at": at, "event": "turn", "goal": "a", "next": next})
+    }
+
+    #[test]
+    fn a_turn_is_no_move_and_ends_no_stay() {
+        let lines = [
+            arrive(100, Some("you")),
+            turn(200, Some("others")),
+            turn(300, None),
+        ];
+        let past = Past::read(lines.into_iter());
+        assert_eq!(past.moves.len(), 1);
+        assert!(past.holes.is_empty());
+        let [stay] = &past.stays[..] else {
+            panic!("{:?}", past.stays)
+        };
+        assert_eq!((stay.from, stay.to), (100, None));
+        let said = [99, 100, 199, 200, 299, 300].map(|at| stay.next_at(at));
+        let (you, others) = (Some(Next::You), Some(Next::Others));
+        assert_eq!(said, [you, you, you, others, others, None]);
+    }
+
+    /// An older pefleet reads the lines as [`Move`], and passes over those that are none.
+    #[test]
+    fn an_older_pefleet_cannot_read_a_turn_as_a_move() {
+        assert!(serde_json::from_value::<Move>(turn(200, Some("others"))).is_err());
+        let unknown = serde_json::from_value::<Move>(arrive(100, Some("later"))).unwrap();
+        assert_eq!(unknown.next, None);
+    }
+
+    #[test]
+    fn a_daemon_without_a_follower_ends_what_one_has_said() {
+        let run = |at: Time, follows: Option<bool>| {
+            let mut line = json!({"at": at, "event": "run", "pid": 1, "limit": 2});
+            if let Some(follows) = follows {
+                line["follows"] = follows.into();
+            }
+            line
+        };
+        let said = |lines: Vec<Value>| Past::read(lines.into_iter()).stays[0].next_at(1000);
+        let others = Some(Next::Others);
+        assert_eq!(
+            said(vec![arrive(100, Some("others")), run(200, Some(false))]),
+            None
+        );
+        assert_eq!(
+            said(vec![arrive(100, Some("others")), run(200, Some(true))]),
+            others
+        );
+        assert_eq!(
+            said(vec![arrive(100, Some("others")), run(200, None)]),
+            others
+        );
     }
 }

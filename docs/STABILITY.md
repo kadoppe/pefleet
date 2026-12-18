@@ -11,7 +11,7 @@ pefleet changes fast, and most of it can change with any version. This page is t
 | [Checks and watchers](EXTENSIONS.md#checks) | The answers `0`, `10`, `20` and `30`, and that everything else means "broken". That the standard output is the message, and that the first line of it is the key if a watcher ends with `10`. The names in the table of [variables](EXTENSIONS.md#variables), and what they stand for, except that the values of `PEFLEET_STEP_APPROVED_BY` can change with the [conditions](#not-yet). The lines [`pefleet-needs:` and `pefleet-changes:`](EXTENSIONS.md#lines-about-the-extension-itself). That an extension runs without standard input, and at the top of the goal's worktree if it has one |
 | [Verdict files](GATES.md#gate-verdicts-from-other-tools) | The directory `verdicts/`, the keys `goal`, `gate`, `since`, `commit`, `verdict`, `feedback`, `to` and `source`, and that a file for another stop changes nothing |
 | Output for programs | The keys of [`gates`](GATES.md#the-keys-of-gates), of [`wait --json`](OPERATING.md#letting-an-agent-look-after-the-queue), of [`times --json`](REPORTS.md#where-the-time-goes), and of [`state`](REPORTS.md#the-whole-queue-for-other-programs). A key that is listed there is always there, and keeps its meaning and its type. The exceptions are in [Output that can still change](#output-that-can-still-change) |
-| [Steps](PIPELINES.md#steps-and-gates) | The keys `name`, `type`, `prompt`, `prompt_file`, `done_when.artifacts`, `resources`, `past_limit`, `checks` (a name, or `run` with `on_fail`), `timeout_min`, `push`, `any_branch`, `hold`, `note`, `watch` and `watch_checks`, and the [placeholders](PIPELINES.md#prompt-files-and-rules) `{{id}}`, `{{branch}}`, `{{base}}`, `{{target}}` and `{{state}}` |
+| [Steps](PIPELINES.md#steps-and-gates) | The keys `name`, `type`, `prompt`, `prompt_file`, `done_when.artifacts`, `resources`, `past_limit`, `checks` (a name, or `run` with `on_fail` and `exclusive`), `timeout_min`, `push`, `any_branch`, `hold`, `note`, `watch` and `watch_checks`, and the [placeholders](PIPELINES.md#prompt-files-and-rules) `{{id}}`, `{{branch}}`, `{{base}}`, `{{target}}` and `{{state}}` |
 | Files of your own | That they are in `prompts/`, `rules/`, `pipelines/` and `extensions/` in [`$PEFLEET_HOME`](REFERENCE.md#where-the-state-is), that prompts, pipelines and extensions win over the shipped ones of the same name, and that your [rules](PIPELINES.md#prompt-files-and-rules) are added to the requests |
 | [Shipped pipelines](PIPELINES.md#shipped-pipelines-and-checks) | The names `full-pr`, `full-trunk`, `quick-pr` and `quick-trunk`. That `full` begins with a design and `quick` with the implementation, that `pr` ends in pull requests and `trunk` on the branch that the work is meant for, and that nothing lands before its gate was approved. Their steps and requests can change. Copy one if you need it as it is |
 | Commands | The ones [below](#commands), with exit code `0` if they did it, and another one if they refused it or failed |
@@ -27,7 +27,7 @@ Each takes the ID of one goal, where it is about a goal.
 | Command | What it goes on doing |
 |---|---|
 | `init` | Creates an empty queue, and never overwrites one |
-| `add` | Puts a goal into the queue, with its prompt or `--prompt-file`, and with the options `--after`, `--resources`, `--steps-file`, `--pipeline`, `--artifact`, `--timeout-min`, `--cwd`, `--base`, `--branch`, `--agent-args`, `--copy`, `--setup` and `--backend` |
+| `add` | Puts a goal into the queue, with its prompt or `--prompt-file`, and with the options `--after`, `--resources`, `--steps-file`, `--pipeline`, `--artifact`, `--timeout-min`, `--cwd`, `--base`, `--branch`, `--agent-args`, `--copy`, `--setup` and `--backend`, and in versions after 0.16.0 `--agent-kind`, `--pr` and `--fits` |
 | `approve`, `reject` with `--to` | Open a gate, or send the goal back with your feedback |
 | `continue`, `accept` | Let the worker of a parked goal go on, with a text from you if you give one, or take its work as it is if it meets the conditions |
 | `done`, `reset`, `rm` | End a goal, begin it again, or take it out of the queue |
@@ -53,7 +53,7 @@ The headings in the [changelog](../CHANGELOG.md) decide it:
 | Only something under "Fixed" | 0.14.0 → 0.14.1 |
 | Anything under "What you have to do", "Added" or "Changed" | 0.14.1 → 0.15.0 |
 
-So the number in the middle goes up often, and that alone does not mean that you have to do something. If you do, the section of the version begins with "What you have to do". A person decides when the first number goes up, and 1.0 [removes nothing](#what-you-can-rely-on) of what is promised here.
+So the number in the middle goes up often, and that alone does not mean that you have to do something. If you do, the section of the version begins with "What you have to do". The first number stays at 0: pefleet is a beta, and no 1.0 is planned. That takes nothing away from [what is promised here](#what-you-can-rely-on), which holds in every version before 2.0.
 
 ## Not yet
 
@@ -115,6 +115,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the key `usage_limit`
   - the key `usage_limit` of a goal
   - the kind `usage_limit` in `waits_for` of a goal
+  - the key `waits_elsewhere` of a goal
 - `times --tokens`
   - all of its JSON
 - `wait --json`

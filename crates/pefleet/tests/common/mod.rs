@@ -351,11 +351,12 @@ impl Stage {
         }
     }
 
-    /// A directory with the stand-in for Claude Code under its real name
+    /// A directory with the stand-ins for Claude Code and Codex CLI under their real names
     pub fn agents(&self) -> PathBuf {
         let dir = self.stub.join("bin");
         if fs::create_dir(&dir).is_ok() {
             symlink(root().join("tests/fake-claude"), dir.join("claude")).unwrap();
+            symlink(root().join("tests/fake-codex"), dir.join("codex")).unwrap();
         }
         dir
     }
@@ -466,6 +467,7 @@ impl Stage {
             ("PEFLEET_STTY", fake("fake-stty")),
             ("PEFLEET_NOTIFY", self.notifier().into()),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
+            ("PEFLEET_CODEX_HOME", self.dir.join("codex").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
             // The disk of whoever runs the tests can be nearly full.

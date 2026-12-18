@@ -283,10 +283,9 @@ fn the_agent() {
         "#!/bin/bash\ntouch \"$STUB/ran\"",
     );
     let other = says(&stage, 0, &[("PEFLEET_AGENT_KIND", "other")]);
-    assert!(
-        other
-            .contains("- the agent other: pefleet knows only Claude Code (it is at DIR/bin/other)")
-    );
+    assert!(other.contains(
+        "- the agent other: pefleet knows only Claude Code and Codex CLI (it is at DIR/bin/other)"
+    ));
     assert!(other.contains("start other once by hand in DIR/repo"));
     assert!(!stage.stub.join("ran").exists());
     script(
@@ -298,6 +297,31 @@ fn the_agent() {
         broken.contains("- `claude --version` fails: broken ("),
         "{broken}"
     );
+}
+
+/// Each agent that a goal has is looked at, besides that of the settings.
+#[test]
+fn the_agent_of_a_goal() {
+    let stage = scene();
+    symlink(root().join("tests/fake-codex"), stage.dir.join("bin/codex")).unwrap();
+    put(&stage, &json!([goal("a", json!({"agent_kind": "codex"}))]));
+    let text = says(&stage, 0, &[]);
+    assert!(text.contains("Codex CLI 0.177.3 ("), "{text}");
+    assert!(text.contains("Claude Code 2.1.346 ("), "{text}");
+    assert!(text.contains("give it `--approve-for-me`"), "{text}");
+    write(&stage.stub.join("codex-login"), "no");
+    let text = says(&stage, 1, &[]);
+    // Only the goal with Codex needs it.
+    assert_eq!(
+        some(&text),
+        "- a: Codex CLI has no login\n  Repair: run `codex login`",
+        "{text}"
+    );
+    assert_eq!(every(&text), "", "{text}");
+    std::fs::remove_file(stage.dir.join("bin/codex")).unwrap();
+    let text = says(&stage, 1, &[]);
+    assert!(some(&text).starts_with("- a: "), "{text}");
+    assert_eq!(every(&text), "", "{text}");
 }
 
 const LOGIN: &str = "- login, trust and permissions of the agent: run `claude` once in DIR/repo.";

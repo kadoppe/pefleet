@@ -152,7 +152,12 @@ impl Work<'_> {
             )));
         }
         let rejected = self.queue.rejected_base_note(goal);
+        let last = goal.step_idx() + 1 >= goal.step_count();
         let now = self.now;
+        // The goal ends here, and the commit that it ends with tells whether it has built something.
+        if last && !commit.is_empty() {
+            self.update(id, |g| g.mark_passed(&gate, commit, now));
+        }
         self.queue.approve(id, self.config, now, by, &pass.record());
         self.update(id, |g| {
             g.mark_reached(commit, now);
@@ -453,7 +458,7 @@ impl Work<'_> {
         let now = self.now;
         let duty = goal.duty();
         for i in 0..json::items(&duty.checks).len() {
-            let Check { name, warns } = duty.check(i).ok_or(Refusal::no("not a check"))?;
+            let Check { name, warns, .. } = duty.check(i).ok_or(Refusal::no("not a check"))?;
             // What the answers stand for, from before the first one
             let (commit, head) = (look.commit()?, look.head()?);
             let answer = checks.get(i).filter(|c| c.name == name);

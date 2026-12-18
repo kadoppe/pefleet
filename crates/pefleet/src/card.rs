@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::card_check::{self, Checked};
 use crate::cards::{Cards, Locked, Place, id, reads_itself};
-use crate::drivers::{self, Harness, Presence};
+use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, complain, now, say};
 use crate::facts::{self, FoundCard};
 use crate::options::{Done, Options, change, need_queue, read_text, told};
@@ -195,7 +195,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let me = engine.asker();
     let is_ahead = about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
-    let worker = me.as_deref().and_then(|me| worker(engine, me));
+    let worker = worker(engine);
     // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
     // At its gate, the goal has such an errand only as long as its worker writes the card.
     let worker = worker.or_else(|| {
@@ -699,14 +699,19 @@ fn fit(engine: &Engine, place: &Place, card: &Card) -> Result<Option<Fit>, Failu
     Ok(Some(card.fit(Some(goal), Some(&tip), Some(&files))))
 }
 
-/// The goal whose worker has this session. What a worker asks is no question of whoever looks after the queue.
-pub fn worker(engine: &Engine, me: &str) -> Option<String> {
+/// The goal of the worker that has run this command, if it is one. What a worker asks is no question of whoever looks after
+/// the queue. Any of the sessions around can be that of the worker.
+pub fn worker(engine: &Engine) -> Option<String> {
+    let askers = engine.askers();
+    if askers.is_empty() {
+        return None;
+    }
     let queue = queue(engine)?;
-    let harness = engine.settings.harness();
     let is_me = |goal: &&Goal| {
-        let session = facts::session(&harness, goal);
+        let harness = engine.settings.harness_for(goal);
+        let session = facts::session(&*harness, goal);
         let session = session.and_then(|session| harness.asker_of(&session));
-        session.as_deref() == Some(me)
+        session.is_some_and(|session| askers.contains(&session))
     };
     let goal = queue.goals().iter().find(is_me)?;
     Some(goal.id().into())
@@ -756,7 +761,7 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
     if limit == 0 {
         return told("PEFLEET_MAX_ERRANDS is 0, so no worker gets an errand");
     }
-    if let Some(own) = engine.asker().and_then(|me| worker(engine, &me)) {
+    if let Some(own) = worker(engine) {
         // A worker may use this command for its own card. With this, it would give work to others.
         return told(format!(
             "this is the session of the worker of {own}, and only whoever looks after the queue asks for cards"

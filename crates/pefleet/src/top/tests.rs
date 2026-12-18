@@ -1648,3 +1648,39 @@ fn a_quick_decision_that_holds_up_others_stays_inside_of_the_panel() {
         assert_eq!(line.contains("hold"), has_room, "{text}");
     }
 }
+
+#[test]
+fn gates_where_others_have_the_next_move_are_counted_apart_from_what_needs_you() {
+    let mut object = object();
+    let goals = object["goals"].as_array_mut().unwrap();
+    let pager = goals
+        .iter_mut()
+        .find(|goal| goal["goal"] == "pager")
+        .unwrap();
+    pager["waits_elsewhere"] = json!("others");
+    let grid = draw(&object);
+    find(&grid, "NEEDS YOU 1");
+    find(&grid, "1 waits for others or its worker");
+    find(&small(&object), "NEEDS YOU 1  +1 elsewhere");
+
+    let goals = object["goals"].as_array_mut().unwrap();
+    for goal in goals.iter_mut() {
+        if !goal["needs_person"].is_null() {
+            goal["needs_person"]["why"] = json!("gate");
+            goal["waits_elsewhere"] = json!("worker");
+        }
+    }
+    let grid = draw(&object);
+    find(&grid, "NOTHING NEEDS YOU");
+    find(&grid, "2 wait for others or their worker");
+    find(&small(&object), "NOTHING NEEDS YOU  +2 elsewhere");
+
+    // A worker at a dialog on its errand needs the person, whatever the key says.
+    let goals = object["goals"].as_array_mut().unwrap();
+    let pager = goals
+        .iter_mut()
+        .find(|goal| goal["goal"] == "pager")
+        .unwrap();
+    pager["needs_person"]["why"] = json!("dialog");
+    find(&draw(&object), "NEEDS YOU 1");
+}

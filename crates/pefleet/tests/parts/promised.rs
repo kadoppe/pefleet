@@ -362,7 +362,7 @@ fn gates_keeps_its_keys() {
         &stage,
         &json!([
             {"id": "a", "prompt": "x", "status": "gate", "step": 1, "steps": steps, "gate_since": 5,
-                "from": {"item": "i", "url": "https://example.com/1"}, "branch": "b", "worktree": "/w",
+                "from": {"item": "i", "url": "https://example.com/1"}, "fits": "it fits", "branch": "b", "worktree": "/w",
                 "reached": {"look": {"at": 5, "commit": "abc"}}},
             {"id": "b", "prompt": "x", "status": "gate", "step": 1, "steps": bare, "gate_since": 5}
         ]),
@@ -457,7 +457,7 @@ fn state_keeps_its_keys() {
     write(&session, &work.text());
     let place = json!({"token": "0a1b", "transcript_token": "0a1b", "started_at": DAY + 9000,
         "transcript": session, "branch": "b", "worktree": "/w", "workdir": "/w", "target": "main",
-        "pane": "p1", "workspace": "server:pf-busy:1", "backend": "tmux", "from": {"item": "i", "url": "https://example.com/1"}});
+        "pane": "p1", "workspace": "server:pf-busy:1", "backend": "tmux", "from": {"item": "i", "url": "https://example.com/1"}, "fits": "it fits"});
     let at_gate =
         json!({"gate_since": DAY + 9000, "reached": {"look": {"at": DAY + 9000, "commit": "abc"}}});
     let errand = json!({"gate_since": DAY + 9000,
@@ -490,7 +490,7 @@ fn state_keeps_its_keys() {
             "step": "look", "index": 1, "of": 2, "gate": true, "resources": [], "state": state})
     };
     let lines = [
-        history::run(DAY + 8000, 42, "1.2.3", 2, &BTreeMap::new()),
+        history::run(DAY + 8000, 42, "1.2.3", 2, &BTreeMap::new(), false),
         moved(9000, "arrive", Some("impl/working"), Some("gate")),
         moved(9100, "done", Some("look/gate"), None),
     ];

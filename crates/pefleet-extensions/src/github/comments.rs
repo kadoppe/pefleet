@@ -65,12 +65,13 @@ pub fn run(world: &World) -> Result<Answer, End> {
         .ok()
         .and_then(|read| crate::json::lossy(&read))
         .filter(is_list_of_prs);
-    let prs = prs.ok_or_else(|| {
+    let mut prs = prs.ok_or_else(|| {
         End::Broken(format!(
             "{} is not what github/pr writes",
             prs_path.display()
         ))
     })?;
+    state::only_named(world, &mut prs);
     let proposals = state::proposals(world)?;
     fs::create_dir_all(proposals.join("goals"))
         .map_err(|error| End::Broken(format!("cannot make {}: {error}", proposals.display())))?;

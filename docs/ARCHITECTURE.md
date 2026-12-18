@@ -69,12 +69,13 @@ This is what keeps it free of input and output:
 | `space.rs` | How much room there is on the disks that goals use. Whether it is enough is in `disk.rs` of the kernel |
 | `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
 | `request.rs` | The text that a worker gets, as a list of parts. Each has its [layer](PIPELINES.md#what-a-worker-reads), and what is sent is the parts in a row. The command `preview`, in `sent.rs`, shows the same parts for a copy of a goal, and sends and writes nothing |
-| `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
+| `extension.rs`, `checks.rs`, `beside.rs` | Running a check or a watcher, the lock file that tells whether a check still runs, and the threads in which the programs of checks run beside the rounds of the daemon |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory. It is not the command `preview`, which is in `sent.rs` |
 | `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. Also what `rm` ends for a goal that a person has taken out of the queue. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox` |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
+| `policy.rs` | The policy for new goals in `policy.md`, and the file in which the reasons why goals fit it are kept. Whether a goal needs a reason is up to the commands, in `options.rs`, because nothing in the queue depends on it |
 | `issue_check.rs` | Asking the program that says what an issue lacks, and what its exit code means. Which headings count is in the program. What `add` makes of the answer is in the command `issues.rs`, because nothing in the queue depends on it |
 | `card_check.rs` | Asking the person's own program about the text of a card, and what its end means for the card. It knows no language and no style. `extension.rs` runs it, as it runs a tracker |
 | `reviews.rs` | What a person reviews in a tool of their own, at a gate or while a goal is parked: the record of each review, what is known about them at a gate that needs one, starting the tool only once, waiting for it, and ending it. It knows no tool, and the scripts in `extensions/review/` know no goals. Which gates need a look, what a parked goal shows, where comments send it back, and whether a review opens a gate, is in `review.rs` of the kernel. The command `review.rs` opens one, `answer.rs` sends the comments back, and `inbox.rs` shows it. A parked goal goes back, or is accepted, at once, because no verdict names it: `answer.rs` calls `pefleet review --send-back` or `pefleet accept` for it, as a person would |
@@ -201,7 +202,7 @@ one write, and that a module has one subject.
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
 | A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/parts/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the documentation. In `crates/pefleet/tests/parts/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
-| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card` and the file with notes](OPERATING.md#what-pefleet-allows-a-worker). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
+| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` or `--agent-kind` starts another one in Herdr and Rex, which then works [without a transcript](PATTERN.md#without-a-transcript) and needs your permission for [`pefleet card` and the file with notes](OPERATING.md#what-pefleet-allows-a-worker). To read its records, implement `Harness` in a file in `drivers/`, as `drivers/codex.rs` does, and let `Settings::harness_of` choose it by the name of its program. Add a row to the table of agents in TERMINALS.md |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in `crates/pefleet`. People write theirs in any language. One that is to come with pefleet is [in Rust](#the-extensions-in-rust), in `crates/pefleet-extensions`, with a small file in `extensions/`. The older scripts there move one after the other. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A tracker for issues | An extension: a program that answers [two questions](ISSUES.md#another-tracker) with facts. It judges nothing, and nothing in `crates/pefleet` names it |
 | What an issue has to say before a goal is made from it | An extension: a [check of issues](ISSUES.md#a-check-of-your-own). It knows the headings, and nothing in `crates/pefleet` does |
@@ -219,8 +220,8 @@ one write, and that a module has one subject.
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr, Rex, tmux and Orca behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
-agent are read.
+has Herdr, Rex, tmux and Orca behind it, and `Harness` Claude Code and Codex CLI. What only Claude Code has, such as the
+sessions of a person for `orchestrate`, is no part of `Harness`.
 
 ## What does not follow the rule today
 
@@ -234,7 +235,7 @@ Do not take these as examples.
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
 - `adopt.rs` asks the terminal and git while it holds the lock, each with a time limit.
-- `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
+- `Settings::worktrees` and `Settings::for_person` return the drivers themselves and not the traits, and
   `launch.rs` names the workspace without a worktree.
 - Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.

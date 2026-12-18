@@ -14,10 +14,10 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::delivery::SHORTEN;
 use crate::drivers::program::quoted;
 use crate::drivers::terminals;
-use crate::engine::{Engine, Failure, Fault};
+use crate::engine::{Engine, Failure, Fault, complain, now};
 use crate::pipelines::{self, Pipeline};
 use crate::settings::Settings;
-use crate::{files, stop, store};
+use crate::{files, policy, stop, store};
 
 pub type Done = Result<(), Failure>;
 
@@ -53,6 +53,55 @@ pub fn explained(settings: &Settings, failure: Failure, after: &[String]) -> Fai
         }
     }
     Failure::Lines(lines)
+}
+
+/// Why a new goal fits the policy
+pub struct Fit {
+    pub reason: String,
+    /// Was a policy in force?
+    pub policy: bool,
+}
+
+/// The reason why a new goal fits the policy, trimmed. Without a policy, a goal needs none, but keeps one that it gets.
+/// `command` is what the person would type again, with `--fits` at its end, and `not_done` says that nothing was done.
+pub fn need_fit(
+    settings: &Settings,
+    given: Option<&str>,
+    command: &str,
+    not_done: &str,
+) -> Result<Option<Fit>, Failure> {
+    let given = given.map(str::trim);
+    if given == Some("") {
+        return told("--fits is empty");
+    }
+    let policy = policy::read(settings)?;
+    match (given, policy) {
+        (Some(reason), policy) => Ok(Some(Fit {
+            reason: reason.to_string(),
+            policy: policy.is_some(),
+        })),
+        (None, None) => Ok(None),
+        (None, Some(policy)) => {
+            let text = policy.text.trim_end_matches(['\n', '\r']);
+            let text = if text.trim().is_empty() {
+                "(the file is empty)"
+            } else {
+                text
+            };
+            let again = settings.command(&format!("{command} --fits \"REASON\""));
+            Err(Failure::Lines(format!(
+                "The policy for new goals, from {}:\n\n{text}\n\n{not_done} Say why this goal fits it: {again}",
+                policy.path.display()
+            )))
+        }
+    }
+}
+
+/// Keep the reason of a goal that is in the queue now. If that fails, the goal still has it, so this only says so.
+pub fn keep_fit(settings: &Settings, id: &str, fit: &Fit, command: &str) {
+    if let Err(why) = policy::keep(settings, id, &fit.reason, fit.policy, command, now()) {
+        complain(&why);
+    }
 }
 
 pub fn need_queue(engine: &Engine) -> Done {

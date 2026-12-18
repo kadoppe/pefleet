@@ -115,48 +115,6 @@ worker_says() {
 }
 # Make a stub worker that was left busy declare completion with its current token
 finish() { worker_says "$1" "PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")"; echo "idle 99" > "$STUB/agents/pf-$1"; }
-# Take away every trace of what was sent to the worker of a goal.
-forget_requests() {
-  local file; : > "$STUB/out/pf-$1"
-  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do
-    [ ! -e "$file" ] || { grep -v UserPromptSubmit "$file" > "$T/events"; cat "$T/events" > "$file"; }
-  done
-}
-tokens() { grep -o "\`$1\` and \`[0-9a-f]*\`" "$STUB/out/pf-$1" | sort -u | wc -l | tr -d ' '; }
-
-# The directory in which Claude Code keeps the transcripts of the worker of a goal
-transcript_dir() { echo "$PEFLEET_TRANSCRIPT_ROOT/$(printf '%s' "$(field "$1" '.workdir // .cwd')" | sed 's/[^A-Za-z0-9]/-/g')"; }
-# Write a made-up transcript whose last record is a tool call (as it looks while a long command runs).
-# Usage: transcript_tool <id> <seconds>
-transcript_tool() {
-  local id="$1" age="$2" dir
-  dir=$(transcript_dir "$id"); mkdir -p "$dir"
-  jq -cn --arg id "$id" --arg tok "$(field "$id" .token)" --argjson age "$age" '
-    def ts($a): (now - $a | floor | todate | sub("Z$"; ".000Z"));
-    {type: "user", timestamp: ts($age + 30), message: {role: "user", content: "request `\($id)` and `\($tok)`"}},
-    {type: "assistant", timestamp: ts($age + 20), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_1", name: "Read", input: {}}]}},
-    {type: "user", timestamp: ts($age + 19), message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", content: "ok"}]}},
-    {type: "assistant", timestamp: ts($age), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_2", name: "Bash", input: {command: "make slow-check"}}]}},
-    {type: "mode", sessionId: "fixture"}' > "$dir/session-$id.jsonl"
-}
-# Set up the processes in the pane of a worker. The agent (pid 100) and its helper process (110) are in
-# the foreground process group 100.
-# Usage: procs <id> <running|zombie>
-procs() {
-  mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field "$1" .pane)"
-  { echo "  1   0   1 Ss"; echo " 50   1  50 Ss"; echo "100  50 100 S+"; echo "110 100 100 S+"
-    case "$2" in
-      running) echo "200 100 200 Ss"; echo "201 200 200 S" ;;
-      zombie) echo "200 100 200 Z" ;;
-    esac
-    echo "900   1 900 S"; } > "$STUB/ps"
-}
-
-# Move the time of the nudge into the past (as if the worker stayed silent after it)
-age_nudge() { jq --arg id "$1" '(.goals[] | select(.id == $id)).nudged_at -= 100000' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
-# Move the time of the request back by 50 minutes, so that the timestamps in the transcript decide and
-# not the time since the request. This stays below the default timeout of 60 minutes
-age_start() { jq --arg id "$1" '(.goals[] | select(.id == $id)).started_at -= 3000' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
 
 # Wait until a condition holds (about 15 seconds at most). Usage: wait_until <command...>
 wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 300 ] || return 1; sleep 0.1; done; }
@@ -195,13 +153,6 @@ test_lock_of_another_process_is_respected() {
 }
 
 # --- Deciding completion ------------------------------------------------------
-terminal_test_prompt_echo_is_not_a_declaration() {
-  quiet p add a "A"
-  behave a silent
-  quiet p tick; quiet p tick
-  has "$(cat "$STUB/out/pf-a")" "PEFLEET_DONE" "the terminal still shows the text of the prompt"
-  eq running "$(status a)" "the text of the prompt is not read as a declaration"
-}
 
 terminal_test_need_human_parks() {
   quiet p add a "A"
@@ -213,67 +164,6 @@ terminal_test_need_human_parks() {
 }
 
 # --- Handing over to a person -------------------------------------------------
-terminal_test_undelivered_prompt_parks_after_two_sends() {
-  quiet p add a "A"
-  behave a nodeliver
-  quiet p tick
-  eq park "$(status a)"
-  # Under tmux and in Orca it may have been typed, so once is all
-  if [[ "$PEFLEET_BACKEND" = tmux || "$PEFLEET_BACKEND" = orca ]]; then eq 1 "$(calls '^agent prompt pf-a')"; return; fi
-  eq 2 "$(calls '^agent prompt pf-a')" "a prompt is sent twice at most"
-}
-
-# A goal whose next step cannot begin is parked on purpose. Only the log would show that the round took
-# this for a crash
-at_the_next_step() {
-  echo "do it" | home_file prompts/later.md; behave a working
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "plan", "prompt": "P"}, {"name": "impl", "prompt_file": "later.md"}]')"
-  quiet p tick; eq running "$(status a)"
-}
-parked_without_crash() {
-  eq park "$(status a)"; eq "2/2 impl" "$(step a)"; has "$(field a .park_reason)" "$1"
-  has "$(plog)" "PARK a: $1"; ng grep -q "ERROR\|crash" "$PEFLEET_HOME/pefleet.log"
-}
-
-terminal_test_next_step_that_never_arrives_is_no_crash() {
-  at_the_next_step; finish a; behave a nodeliver; quiet p tick
-  if [[ "$PEFLEET_BACKEND" = tmux || "$PEFLEET_BACKEND" = orca ]]; then
-    parked_without_crash "cannot confirm that the prompt arrived (not sent again"; eq 2 "$(prompts a)"; return
-  fi
-  parked_without_crash "cannot confirm that the prompt arrived (sent twice)"; eq 3 "$(prompts a)"
-}
-
-# The worker exits while the round decides about its step, so the next step needs a new one
-worker_exits_after_its_step() {
-  echo "rm '$STUB/agents/pf-a'" | ext leave
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "plan", "prompt": "P", "checks": ["leave"]}, {"name": "impl", "prompt": "I"}]')"
-  quiet p tick; eq running "$(status a)"
-}
-
-terminal_test_next_step_without_a_new_worker_is_no_crash() {
-  worker_exits_after_its_step; behave a start-blocked; quiet p tick
-  parked_without_crash "the agent stopped at a dialog right after it started"; eq 1 "$(prompts a)"
-}
-
-terminal_test_idle_without_declaration_is_nudged_once_then_parked() {
-  quiet p add a "A"
-  behave a silent
-  quiet p tick; quiet p tick
-  sleep 1; quiet p tick
-  eq running "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')" "only one nudge"
-  quiet p tick; sleep 1; quiet p tick
-  eq park "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')"
-  has "$(field a .park_reason)" "stalled"
-}
-
-terminal_test_agent_blocked_at_startup_parks_without_retry() {
-  quiet p add a "A"
-  behave a start-blocked
-  quiet p tick
-  eq park "$(status a)"
-  eq 1 "$(calls '^agent start pf-a')" "a start that stopped at a dialog is not retried"
-  eq 0 "$(calls '^agent prompt pf-a')"
-}
 
 terminal_test_lost_worker_parks() {
   quiet p add a "A"
@@ -296,60 +186,6 @@ herdr_test_lists_a_worktree_under_its_repository() {
   quiet p add b "B"; quiet p tick
   eq running "$(status b)" "the goal runs even if Herdr cannot do it"
 }
-
-terminal_test_worktree_is_created_per_goal() {
-  setup_repo
-  quiet p add a "A"; quiet p add b "B"
-  behave a working; behave b working
-  quiet p tick
-  ok test -d "$WT/a"; ok test -d "$WT/b"
-  eq "pefleet/a" "$(git -C "$WT/a" symbolic-ref --short HEAD)" "each goal has its own branch"
-  eq "$WT/a" "$(cat "$STUB/cwd/pf-a")" "the worker starts inside the worktree"
-  eq "$WT/a" "$(field a .worktree)"; eq "pefleet/a" "$(field a .branch)"; eq "$T/repo" "$(field a .repo)"
-  eq "$(git rev-parse HEAD)" "$(field a .base_commit)" "the goal starts from HEAD at launch time"
-  eq "" "$(git status --porcelain)" "nothing is added to the main checkout"
-  has "$(cat "$STUB/out/pf-a")" "pefleet/a" "the prompt names the branch"
-}
-
-terminal_test_worktree_keeps_subdirectory_of_cwd() {
-  setup_repo
-  quiet p add a "A" --cwd "$T/repo/sub" --artifact made.txt
-  behave a commit:made.txt
-  quiet p tick
-  eq "$WT/a/sub" "$(cat "$STUB/cwd/pf-a")" "if cwd is below the top of the repository, the worker starts at the same place in the worktree"
-  quiet p tick
-  eq "done" "$(status a)" "artifacts are looked up relative to the directory the worker started in"
-  ok test -e "$WT/a/sub/made.txt"; ng test -e "$T/repo/sub/made.txt"
-}
-
-# The log of the queue
-plog() { cat "$PEFLEET_HOME/pefleet.log"; }
-
-# --- Steps --------------------------------------------------------------------
-terminal_test_steps_run_in_order() {
-  quiet p add a "build the search feature" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "write a design note"},
-    {"name": "impl", "prompt": "implement it"},
-    {"name": "docs", "prompt": "write the usage guide"}]')"
-  quiet p tick
-  eq running "$(status a)"; eq "1/3 design" "$(step a)"
-  has "$(cat "$STUB/out/pf-a")" "build the search feature" "the request for a step includes the prompt of the whole goal"
-  has "$(cat "$STUB/out/pf-a")" "write a design note"
-  has "$(cat "$STUB/out/pf-a")" "1/3 design"
-  quiet p tick
-  eq running "$(status a)" "the next step is given in the same round in which a step completes"
-  eq "2/3 impl" "$(step a)"
-  has "$(p list)" "2/3 impl" "the list shows the current step"
-  quiet p tick; eq "3/3 docs" "$(step a)"
-  quiet p tick; eq "done" "$(status a)"
-  eq 3 "$(calls '^agent prompt pf-a')"
-  eq 1 "$(calls '^agent start pf-a')" "all steps use the same worker"
-  eq 3 "$(tokens a)" "every step has a new token"
-}
-
-# The last request a stub worker received
-last_request() { tac_ "$STUB/out/pf-$1" | sed '/^❯ /q' | tac_ /dev/stdin; }
-tac_() { awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$1"; }
 
 # --- Prompt files and rules -----------------------------------------------------
 home_file() { mkdir -p "$(dirname "$PEFLEET_HOME/$1")" && cat > "$PEFLEET_HOME/$1"; }
@@ -414,25 +250,6 @@ test_running_daemon_picks_up_continue() {
   behave a "done"; quiet p continue a
   ok wait_until is_status a "done"
   wait "$RUN_PID"; eq 0 "$?"
-}
-
-# Run a command that frees resources. It has to succeed. What it printed goes to OUT
-frees() { OUT=$(p "$@" 2>&1 >/dev/null); RC=$?; answers 0; }
-# How many warnings about a busy worker the log has
-busy_warnings() { grep -c 'WARN .* resources are free now' "$PEFLEET_HOME/pefleet.log"; }
-
-terminal_test_a_terminal_that_does_not_answer_prevents_nothing() {
-  local how began
-  quiet p add a "A" --resources db; behave a working; quiet p tick
-  for how in "exit 1" "touch '$T/asked'; exec sleep 20"; do
-    printf '#!/usr/bin/env bash\n%s\n' "$how" > "$T/terminal"; chmod +x "$T/terminal"
-    set_queue '.goals[0].status = "running"'; began=$SECONDS
-    PEFLEET_HERDR="$T/terminal" PEFLEET_REX="$T/terminal" PEFLEET_TMUX="$T/terminal" PEFLEET_ORCA="$T/terminal" frees "done" a
-    eq "done" "$(status a)"; eq 0 "$(busy_warnings)"; eq "" "$(grep -v 'MARK a' <<< "$OUT")" "nothing else is said"
-    [ $((SECONDS - began)) -lt 10 ] || fail "the command waits for the terminal"
-  done
-  ok test -e "$T/asked"
-  set_queue '.goals[0].status = "running"'; frees "done" a; eq 1 "$(busy_warnings)" "with an answer there is a warning"
 }
 
 # --- The daemon ---------------------------------------------------------------
@@ -588,60 +405,6 @@ test_sample_adapter_turns_review_results_into_verdicts() {
   eq "example-review" "$(field a '.approvals[0].source')"
 }
 
-# --- Telling a running command from a stall -----------------------------------
-terminal_test_long_running_command_is_not_a_stall() {
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript_tool a 700; procs a running
-  quiet p tick; quiet p tick
-  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "no nudge while waiting for a command"
-  eq 0 "$(field a '.nudges // 0')"
-  eq "Bash" "$(field a .command_wait)" "the queue records the tool it waits for"
-  has "$(p list | grep '^a ')" "waiting for a command (Bash)"
-  eq 1 "$(grep -c 'the worker is waiting for a command' "$PEFLEET_HOME/pefleet.log")" "logged only once"
-}
-
-terminal_test_finished_command_process_is_not_a_command_wait() {
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript_tool a 700; procs a zombie
-  quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "a stall if the only process has already ended"
-}
-
-terminal_test_unavailable_process_info_falls_back_to_stall() {
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a working
-  quiet p add b "B"; behave b working
-  quiet p add c "C"; behave c working
-  export PEFLEET_MAX_PARALLEL=3
-  quiet p tick; age_start a; age_start b; age_start c
-  transcript_tool a 700; transcript_tool b 700; transcript_tool c 700
-  # a: there is no process information for the pane. Herdr also has to say who would read the nudge
-  procs b running; rm "$STUB/procinfo/$(field a .pane)" 2>/dev/null
-  [ "$PEFLEET_BACKEND" != herdr ] || echo none > "$STUB/procinfo/$(field a .pane)"
-  quiet p tick
-  if [ "$PEFLEET_BACKEND" = herdr ]; then
-    eq 1 "$(calls '^agent prompt pf-a')"; has "$(field a .park_reason)" "the terminal does not answer"
-  else eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"; fi
-  eq 1 "$(calls '^agent prompt pf-b')" "goals with process information are still told apart"
-  # c: the process list is not available
-  mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field c .pane)"
-  export PEFLEET_PS=/nonexistent/ps
-  age_nudge a; quiet p tick
-  eq 2 "$(calls '^agent prompt pf-c')" "without the process list, nudge as usual"
-}
-
-# --- Placeholders, and shipped pipelines ---
-terminal_test_home_with_an_ampersand() {
-  mkdir -p "$T/a & b"; export PEFLEET_HOME="$T/a & b/state"; p init >/dev/null; setup_repo
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}}]')"
-  quiet p tick; mkdir -p "$PEFLEET_HOME/goals/a"; touch "$PEFLEET_HOME/goals/a/a.md"
-  quiet p tick; eq "done" "$(status a)"
-}
-
 # --- Watching goals that wait, and errands ----------------------------------------
 # A goal with a work step and a gate that is watched by "ci". $1: ID, $2: more keys of the work step,
 # $3: more keys of the gate, $4: steps after it, $5...: arguments for add
@@ -661,18 +424,7 @@ at_watched_gate() {
 # The same, and the worker is busy with an errand
 on_errand() { at_watched_gate "$@"; broken_build; behave "$1" working; quiet p tick; eq ci:1 "$(field "$1" .errand.key)"; }
 prompts() { calls "^agent prompt pf-$1"; }
-notices() { cat "$STUB/notify.log" 2>/dev/null | grep -c -- "${1:-}" || true; }
 set_queue() { jq "$1" "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
-
-terminal_test_reject_cancels_the_errand() {
-  on_errand a; local old; old=$(cat "$STUB/token.pf-a")
-  quiet p reject a "use another index"
-  eq waiting "$(status a)"; eq null "$(field a .errand)"; eq cancelled "$(field a '.errands[0].result')"
-  finish a; quiet p tick; eq running "$(status a)"; eq 0 "$(field a .step)"
-  has "$(last_request a)" "use another index"; has "$(last_request a)" "It no longer counts"
-  echo "⏺ PEFLEET_DONE: a $old" >> "$STUB/out/pf-a"; echo "idle 200" > "$STUB/agents/pf-a"
-  quiet p tick; eq 0 "$(field a .step)" "the old token completes nothing"
-}
 
 test_daemon_that_stops_during_an_errand() {
   at_watched_gate a; broken_build; behave a working
@@ -680,18 +432,6 @@ test_daemon_that_stops_during_an_errand() {
   start_run; sleep 2; ok kill -0 "$RUN_PID"; echo 'exit 0' | ci; finish a
   ok wait_until has_field a '.errands[0].result'; eq "done" "$(field a '.errands[0].result')"; eq 2 "$(prompts a)"
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
-}
-
-terminal_test_errand_that_was_being_sent_when_the_daemon_stopped() {
-  on_errand a; echo 'exit 0' | ci; set_queue ".goals[0].errand |= (.sent_at = null | .sender = $$)"
-  quiet p tick; eq null "$(field a .errand.sent_at)" "another process is still sending it"
-  set_queue '.goals[0].errand.at -= 100000'; quiet p tick; ok has_field a .errand.sent_at
-  ( exit 0 ) & local dead=$!; wait "$dead"
-  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"
-  start_run; ok wait_until has_field a .errand.sent_at; kill "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
-  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"; forget_requests a
-  quiet p run
-  eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq 2 "$(prompts a)"; eq 1 "$(notices 'errand of a failed')"
 }
 
 # The stand-in kills processes of pefleet while it gets the prompt. $1: how
@@ -739,15 +479,6 @@ herdr_test_run_stays_for_a_watched_done_goal_whose_terminal_does_not_answer() {
   mv "$STUB/down" "$T/down"; ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
 }
 
-# The errand never arrives
-terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() {
-  at_watched_gate a; broken_build; behave a nodeliver
-  quiet p tick; quiet p tick
-  eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq null "$(field a .park_reason)"
-  eq 1 "$(notices 'errand of a failed')"; has "$(p list)" "its errand failed"
-  echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
-}
-
 # --- Taking over existing work ----------------------------------------------------
 # The branch feature/x with one commit, in a worktree outside the usual place
 existing_work() {
@@ -774,14 +505,6 @@ test_running_daemon_flags_late_declaration() {
 }
 
 # --- Terminal backends --------------------------------------------------------
-rex_test_goals_on_different_backends_run_side_by_side() {
-  export PEFLEET_BACKEND=herdr
-  quiet p add a "A"; quiet p add b "B" --backend rex
-  quiet p tick
-  eq 1 "$(calls '^workspace create')"; eq 1 "$(rex_calls '^new pefleet:b')"
-  eq "session:2 block:2" "$(field b '"\(.workspace) \(.pane)"')"
-  quiet p tick; eq "done" "$(status a)"; eq "done" "$(status b)"
-}
 
 rex_test_backend_is_fixed_at_launch() {
   PEFLEET_BACKEND=rex quiet p add a "A"
@@ -793,7 +516,7 @@ rex_test_backend_is_fixed_at_launch() {
 
 tmux_test_takes_only_claude_code() {
   local out; export PEFLEET_BACKEND=herdr PEFLEET_AGENT_KIND=codex
-  out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex"
+  out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code, which tells pefleet what it does, and not codex"
   eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")" "nothing is written"
   ok quiet p add a "A" --backend herdr
   export PEFLEET_AGENT_KIND=claude
@@ -801,21 +524,6 @@ tmux_test_takes_only_claude_code() {
   # Somebody wrote it into the queue by hand, or the setting has changed since
   set_queue '.goals = [{id: "c", prompt: "C", status: "pending", backend: "tmux", agent_args: "--settings=x", cwd: "'"$T"'"}]'
   quiet p tick; eq park "$(status c)"; has "$(field c .park_reason)" "cannot have --settings"; eq 0 "$(opened)"
-}
-
-# What the worker says itself counts, and its directory goes away with the goal
-tmux_test_worker_reports_by_itself() {
-  export PEFLEET_BACKEND=tmux; local place
-  ln -s "$PEFLEET" "$T/link"; PEFLEET="$T/link"
-  quiet p add a "A"; quiet p tick
-  place=$(field a .workspace); [[ "$place" =~ ^pefleet-[0-9a-f]{8}:pf-a:[0-9]+-[0-9]+$ ]] || fail "unexpected place: $place"
-  has "$(plog)" "INFO a: to look at the worker: $PEFLEET_TMUX -L ${place%%:*} -f /dev/null attach -t '=pf-a'"
-  echo "nothing" > "$STUB/out/pf-a"   # The screen has lost the declaration
-  quiet p tick; eq "done" "$(status a)"
-  ok test -s "$PEFLEET_HOME/workers/a/${place##*:}/events.jsonl"
-  # An upgrade replaces the link, and may remove what is behind it
-  eq "$T/link" "$(jq -r '.hooks.Stop[0].hooks[0].command' "$PEFLEET_HOME/workers/a/${place##*:}/settings.json")"
-  quiet p rm a; ng test -e "$PEFLEET_HOME/workers/a"
 }
 
 # --- The suite itself -------------------------------------------------------------

@@ -1072,7 +1072,13 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         ));
     }
     if let Some(wanted) = &expected.moves {
-        let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
+        let moves = json!(times::moves(
+            &queue,
+            &decision.queue,
+            &event,
+            &case.config,
+            case.now
+        ));
         if !same(&moves, wanted) {
             return Err(format!("expected moves: {wanted}\nactual:         {moves}"));
         }

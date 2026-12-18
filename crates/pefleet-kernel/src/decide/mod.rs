@@ -16,7 +16,7 @@ mod watch;
 
 use crate::config::Config;
 use crate::effect::{Decision, Effect, Kind, Refusal, What};
-use crate::event::{By, Event};
+use crate::event::{Again, By, Event};
 use crate::json::get;
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
@@ -287,7 +287,18 @@ pub fn decide(
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
         Event::Pause { goal, on, stop } => work.pause(goal, *on, stop.as_ref())?,
         Event::Focus { themes } => work.focus(themes)?,
-        Event::Add { goal, place, again } => work.add(goal, place.as_ref(), *again)?,
+        Event::Add {
+            goal,
+            place,
+            again,
+            after_plan,
+        } => {
+            let again = Again {
+                again: *again,
+                after_plan: *after_plan,
+            };
+            work.add(goal, place.as_ref(), again)?;
+        }
         Event::Change {
             goal,
             after,

@@ -5,7 +5,7 @@
 | Command | What it does |
 |---|---|
 | `init` | Create an empty queue |
-| `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file). With `--from URL`, it is about [an issue](ISSUES.md), which no goal was made from before. `--again` allows another one |
+| `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file). With `--from URL`, it is about [an issue](ISSUES.md), which no goal was made from before. `--again` allows another one, and `--again --after-plan` one after a goal from it that [only planned the work](ISSUES.md#after-a-goal-that-only-planned). With `--pr URL` and `--branch`, it [works on that pull request](WORKTREES.md#working-on-a-pull-request-that-exists) and opens none. It is refused if the branch is not here, or not where its remote-tracking branch is |
 | `issues [--json]` | Show the open [issues](ISSUES.md#what-issues-shows) that are accepted or were taken |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](WORKTREES.md#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
@@ -73,13 +73,15 @@ Options of `add`:
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
 | `--base REF` | Starting point of the branch |
 | `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it. Two unfinished goals cannot use the same branch, and the worktree of a finished goal has to be removed with `clean` first |
-| `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
+| `--agent-kind KIND` | The agent of this goal, such as `codex`. Defaults to `PEFLEET_AGENT_KIND`. `add` refuses one that the terminal cannot run. See [Agents](TERMINALS.md#agents) |
+| `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` if the goal has the agent of that setting |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
 | `--theme NAME` | What the goal is about. Goals of a theme in focus go first. See [Themes and the focus](CONCEPTS.md#themes-and-the-focus) |
 | `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
+| `--fits REASON` | Why the goal fits the [policy for new goals](OPERATING.md#a-policy-for-new-goals). Needed if `$PEFLEET_HOME/policy.md` exists, and kept in any case. `adopt` has it too |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
@@ -146,6 +148,8 @@ To change what a goal waits for, its prompt, its theme, its steps or its place, 
 | `resources` | Array of resource names |
 | `base` | Ref the branch starts from |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
+| `pull_request` | The address of the pull request that the goal [works on](WORKTREES.md#working-on-a-pull-request-that-exists), from `add --pr`. It needs `branch`, the branch of that pull request. Absent if the goal opens its own |
+| `agent_kind` | The agent of this goal. Defaults to `PEFLEET_AGENT_KIND` and is fixed at launch |
 | `agent_args` | Extra arguments for the agent of this goal, separated by spaces |
 | `theme` | The [theme](CONCEPTS.md#themes-and-the-focus) of the goal. Absent if it has none |
 | `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |
@@ -175,6 +179,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `paused` | Whether a person has [paused](OPERATING.md#pausing-a-goal-at-its-gate) the goal at its gate: `at`, the `gate_since` of the stop, `ended_at` once the pause has ended, and `released` if it gave up resources. It counts only for that stop |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
 | `from` | The [issue](ISSUES.md) that the goal was made from: its `item`, a name that never changes, and its `url` |
+| `fits` | Why the goal fits the [policy for new goals](OPERATING.md#a-policy-for-new-goals), as `add` or `adopt` got it with `--fits` |
 | `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked. `nothing_open` names the [gate for questions](GATES.md#gates-for-questions) that the goal goes past after the checks, unless its worker asks something meanwhile |
@@ -206,7 +211,7 @@ Beside `goals`, there are seven more keys of pefleet:
 - `usage_limit` says in `told` when you were last notified of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit), and of which end, for each kind of agent. Whether a limit holds is not in there, but follows from the goals.
 - `follow` says when the [follower](OPERATING.md#who-has-the-next-move) was last asked (`at`), and why it was broken the last time (`broken`), if it was.
 - `focus` is an array with the [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first. It is absent if there is none.
-- `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
+- `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, since when it is there (`at`), and the IDs of those that [only planned the work](ISSUES.md#after-a-goal-that-only-planned) and have left the queue (`plans`). Nothing ever takes one out.
 
 ## Where the state is
 
@@ -231,6 +236,7 @@ git config pefleet.home ../notes/pefleet
 - `pefleet stop` also works if the directory is part of the repository. It refuses only if git tracks `daemon.pid` or `daemon.lock`, which say what process to stop, or the directory itself as a link or a submodule. The daemon ends by itself then, at the latest in its next round.
 - git does not know where every file comes from. If a pull breaks off, or you use `git reset` to leave somebody's branch, files can stay behind that git does not track, and pefleet would use them. Look into `.pefleet` then. And do not start pefleet while a pull is running, because the first look at a command's start does not wait for git.
 - `orchestrator.md` in this directory has your [notes for the agent that looks after the queue](OPERATING.md#notes-for-the-agent-that-looks-after-the-queue), if you have written any.
+- `policy.md` in this directory is your [policy for new goals](OPERATING.md#a-policy-for-new-goals), if you have written one. `fits.jsonl` has a line for each goal that was added or taken over with a reason why it fits: `at`, `goal`, `command` (`add` or `adopt`), whether a `policy` was in force, and the reason in `fits`. Nothing shortens it, and nothing reads it, so you can delete it at any time.
 - `proposals/` in this directory has what `github/comments` has [proposed and done](OPERATING.md#comments-on-your-pull-requests), in one file for each thread. Do not change these files while a card is open. What is over is removed after 90 days.
 - Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
@@ -251,7 +257,7 @@ pefleet init && pefleet inbox    # SANDBOX /tmp/try: queues outside of it are no
 | What your queues share: the [list of queues](REPORTS.md#several-queues) and the [cards](OPERATING.md#writing-a-card) | `state` |
 | Notifications | lines in `notifications.log`. Only a program in `PEFLEET_NOTIFY` whose path is in the sandbox is called instead |
 | Temporary files of pefleet | `tmp` |
-| Transcripts of the agent | `projects`. `PEFLEET_TRANSCRIPT_ROOT` can name another place, also one outside |
+| Transcripts of the agent | `projects`, and for Codex CLI `codex/sessions`. `PEFLEET_TRANSCRIPT_ROOT` and `PEFLEET_CODEX_HOME` can name other places, also ones outside |
 
 - **What leads out is refused,** and the message says what it is: one of the paths in the settings, or a goal in a repository outside. So clone a repository into the sandbox to try goals with it. A queue with a goal from outside is not used at all, because cleaning up would delete a branch there. A `pefleet.conf` from outside never runs.
 - **Name the terminal for the workers** with `PEFLEET_BACKEND`. Without it, `start`, `run`, `tick` and `adopt` are refused, because the terminal is the real one, also in a sandbox.
@@ -301,8 +307,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. `github/ask-again` [leaves these people out](EXTENSIONS.md#asking-for-another-review) while their comments are open. A project cannot set them |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
-| `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
-| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker), and [settings without suggestions](TERMINALS.md#terminals-and-agents) unless yours have `--settings` |
+| `PEFLEET_AGENT_KIND` | `claude` | The agent of a goal without its own. See [Agents](TERMINALS.md#agents) |
+| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent of `PEFLEET_AGENT_KIND`, separated by spaces. A goal with another agent does not get them. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker), and [settings without suggestions](TERMINALS.md#terminals-and-agents) unless yours have `--settings` |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
@@ -337,6 +343,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](REPORTS.md#tokens) from it |
 | `PEFLEET_TRANSCRIPT_ROOT` | `~/.claude/projects` | Where Claude Code keeps its transcripts. With `CLAUDE_CONFIG_DIR` set, `projects` in that directory |
+| `PEFLEET_CODEX_HOME` | `~/.codex` | Where Codex CLI keeps its records, in `sessions`. With `CODEX_HOME` set where pefleet runs, that directory. If you set `CODEX_HOME` only for the terminal of the workers, set this too, or pefleet finds no records |
 | `PEFLEET_TRANSCRIPT_TAIL` | `200` | Lines to read from the end of a transcript |
 
 For settings that are on or off, `1` means on and `0` means off.

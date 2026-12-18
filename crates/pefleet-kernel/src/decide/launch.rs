@@ -70,9 +70,16 @@ impl Work<'_> {
                 }
             }
             Fact::Setup(record) => g.set("setup_run", record.clone()),
-            Fact::Place { workdir, backend } => {
+            Fact::Place {
+                workdir,
+                backend,
+                agent_kind,
+            } => {
                 g.set("workdir", workdir.as_str());
                 g.set("backend", backend.as_str());
+                if !agent_kind.is_empty() {
+                    g.set("agent_kind", agent_kind.as_str());
+                }
                 // A worker starts only once the terminal knows no agent with its name. This one is for pefleet to close.
                 g.del_in("adopted", "agent");
             }

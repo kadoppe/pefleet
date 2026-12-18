@@ -120,7 +120,7 @@ fn quiet(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Quiet {
             long: false,
         };
     }
-    let Some(secs) = facts::silence(&settings.harness(), queue, goal, now) else {
+    let Some(secs) = facts::silence(&*settings.harness_for(goal), queue, goal, now) else {
         return Quiet {
             text: "?".into(),
             long: false,
@@ -292,12 +292,15 @@ struct Turn {
     old: Option<String>,
 }
 
-/// `None` without a follower, and for a goal that is not at a gate whose conditions have answered
+/// `None` without a follower, and for a goal that is not at a gate whose conditions have answered. Others or the worker
+/// have the next move only where `inbox` says so too: pefleet itself can have something for the person.
 fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
     let turn = goal.turn(&settings.kernel)?;
+    let elsewhere = goal.waits_elsewhere(&settings.kernel, now);
     let who = match turn {
         follow::Turn::Person => "you",
         follow::Turn::Merge => "the merge",
+        follow::Turn::Others | follow::Turn::Worker if elsewhere.is_none() => "you",
         follow::Turn::Others => "others",
         follow::Turn::Worker => "its worker",
         follow::Turn::Unknown => "?",
@@ -323,6 +326,11 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
         });
     };
     let mut lead = lead(&known, now);
+    // Not if a watcher or a later step has something for the person: the note says that.
+    let noted = goal.watchers_with_word().next().is_some() || goal.look_again().is_some();
+    if turn == follow::Turn::Worker && elsewhere.is_none() && !noted {
+        lead += ". Its worker could repair it, but is not at it";
+    }
     if next == Next::Over {
         let approve = settings.command(&format!("approve {}", goal.id()));
         lead += &format!("; approve it: {approve}");
@@ -336,7 +344,7 @@ fn turn(settings: &Settings, goal: &Goal, now: Time) -> Option<Turn> {
     Some(Turn {
         who,
         lead: Some(lead),
-        gate_note: !matches!(next, Next::Others | Next::Merge),
+        gate_note: who == "you" || !matches!(next, Next::Others | Next::Merge),
         old,
     })
 }

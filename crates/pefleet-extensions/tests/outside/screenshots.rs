@@ -152,3 +152,19 @@ fn github_screenshots_without_an_answer() {
     fs::write(goal.stub("gh-down"), "").unwrap();
     goal.run(SCREENSHOTS).answers(30, "error connecting");
 }
+
+/// A picture in a pull request that the goal does not name does not count.
+#[test]
+fn github_screenshots_looks_only_at_the_named_pull_request() {
+    let mut goal = Goal::with_stack_of_three();
+    goal.change_pull(2, "body", json!(PICTURE));
+    let named = "https://github.invalid/pull/1";
+    goal.set = vec![
+        (PATHS, "^ui/".into()),
+        ("PEFLEET_GOAL_PULL_REQUEST", named.into()),
+    ];
+    goal.run(SCREENSHOTS).answers(10, "ui/two.txt");
+    assert_eq!(goal.gh_calls("pull/2"), 0);
+    goal.change_pull(1, "body", json!(PICTURE));
+    goal.run(SCREENSHOTS).answers(0, "");
+}

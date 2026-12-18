@@ -889,6 +889,63 @@
     "do": [{"launch": {"goal": "b"}}]
   },
   {
+    "name": "a goal for another kind of agent starts",
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_kind": "claude", "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending", "agent_kind": "codex"}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 100000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal without a kind of its own gets that of the settings, and waits for its reset",
+    "config": {"agent_kind": "claude"},
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_kind": "claude", "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a worker started before goals had a kind waits for the same limit as one started after",
+    "config": {"agent_kind": "claude"},
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_kind": "claude", "usage_limit": {"token": "ta", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 99880}, "transcript": "/t", "transcript_token": "ta"},
+        {"id": "b", "prompt": "do b", "status": "running", "token": "tb", "started_at": 99000, "prompted_step": 0, "usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 110120}}
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 99990, "said": {"answer": {"at": 99990}}}}, "token": "new"},
+    "change": {
+      "a": {"unset": ["usage_limit"]},
+      "b": {"set": {"usage_limit": {"token": "tb", "agent": "", "since": 99000, "at": 99000, "tries": 0, "until": 110000, "again_at": 100000, "over": true}}}
+    },
+    "do": [{"log": "INFO a: the usage limit is over"}]
+  },
+  {
+    "name": "a person who has heard of a limit from a goal without a kind does not hear of it again from one with the kind of the settings",
+    "config": {"agent_kind": "claude"},
+    "now": 100000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "token": "ta", "started_at": 99000, "prompted_step": 0, "agent_kind": "claude"}
+      ],
+      "usage_limit": {"told": [{"agent": "", "agent_args": "", "at": 99000, "until": 110000}]}
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 99900, "said": {"limit": {"at": 99900, "until": 110000}}}}, "token": "new"},
+    "change": {"a": {"set": {"usage_limit": {"token": "ta", "agent": "", "since": 100000, "at": 99900, "tries": 0, "until": 110000, "again_at": 110120}}}},
+    "do": [{"log": "INFO a: the agent has reached its usage limit, which ends in 2h46m"}]
+  },
+  {
     "name": "a goal starts with an agent that the settings have now",
     "now": 100000,
     "queue": {

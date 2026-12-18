@@ -357,6 +357,9 @@ pub enum Event {
         /// Make another goal from an issue that was taken before.
         #[serde(default)]
         again: bool,
+        /// Also if an earlier goal from it only planned the work
+        #[serde(default)]
+        after_plan: bool,
     },
     /// A person changes a goal that is in the queue, all of it or nothing. It has no stamp: whoever gets the lock first
     /// wins, so a goal that is being launched by then refuses what comes too late.
@@ -561,6 +564,9 @@ pub enum Fact {
     Place {
         workdir: String,
         backend: String,
+        /// The kind of agent that is started. Empty in events from before it was known
+        #[serde(default)]
+        agent_kind: String,
     },
     Opened {
         pane: String,
@@ -887,4 +893,13 @@ pub struct AdoptedAgent {
     pub workdir: String,
     #[serde(default)]
     pub old_name: Option<String>,
+}
+
+/// What a person allows for a goal from an issue that was taken before
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Again {
+    /// Another goal from it
+    pub again: bool,
+    /// Also if an earlier goal from it only planned the work
+    pub after_plan: bool,
 }

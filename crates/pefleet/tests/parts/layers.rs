@@ -48,13 +48,14 @@ const LAYERS: &[&[&str]] = &[
         "files",
         "pipelines",
         "place",
+        "policy",
         "project",
         "queues",
         "sandbox",
         "settings",
     ],
     // Facts: find out what the kernel asks for, without judging it
-    &["checks", "extension", "facts", "request", "space"],
+    &["beside", "checks", "extension", "facts", "request", "space"],
     // Orchestrator: carries out the decisions of the kernel
     &[
         "card_check",
@@ -108,8 +109,8 @@ const ONLY: &[(&str, &[&str])] = &[
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
 const DRIVERS: &[&str] = &[
-    "claude", "desktop", "disk", "github", "herdr", "merges", "orca", "reports", "rex", "tmux",
-    "worktree",
+    "claude", "codex", "desktop", "disk", "github", "herdr", "merges", "orca", "reports", "rex",
+    "tmux", "unknown", "worktree",
 ];
 
 /// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what
@@ -122,12 +123,21 @@ const HELPERS: &[&str] = &[
     "mod",
     "processes",
     "program",
+    "records",
     "terminals",
 ];
 
 /// The names that only a driver may contain, in any case. `rex` counts only as a word
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
-const NAMES: &[&str] = &["claude", "herdr", "orca", "osascript", "rex", "tmux"];
+const NAMES: &[&str] = &[
+    "claude",
+    "codex",
+    "herdr",
+    "orca",
+    "osascript",
+    "rex",
+    "tmux",
+];
 
 /// Files in the state of a goal whose form only requests and extensions know, so that a project can replace both. If
 /// a new extension that comes with pefleet has such a file, put it here.
@@ -153,9 +163,9 @@ const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"
 
 /// How many lines outside of the drivers have one of the [`NAMES`]. All other files have none.
 const NAMED: &[(&str, usize)] = &[
-    ("crates/pefleet/src/drivers/mod.rs", 5), // one `pub mod` for each driver
+    ("crates/pefleet/src/drivers/mod.rs", 6), // one `pub mod` for each driver
     ("crates/pefleet/src/drivers/terminals.rs", 4), // one line for each terminal
-    ("crates/pefleet/src/settings.rs", 11),
+    ("crates/pefleet/src/settings.rs", 26),   // also the settings and the choice of the agents
     ("crates/pefleet-extensions/src/changes.rs", 1), // a file in which agents look for instructions
     ("crates/pefleet-extensions/src/github/ask_again.rs", 2), // `authorCanPushToRepository` of GitHub
 ];

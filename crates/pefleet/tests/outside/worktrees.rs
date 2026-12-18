@@ -8,7 +8,7 @@ use std::time::Duration;
 use pefleet::engine::local_time;
 use serde_json::json;
 
-use crate::common::write;
+use crate::common::{read, write};
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 #[test]
@@ -1794,5 +1794,71 @@ fn a_gate_without_watchers_also_shows_that_the_worktree_is_gone() {
             let shown = s.run(view);
             assert!(shown.contains("its directory: "), "{view}: {shown}");
         }
+    });
+}
+
+/// Each terminal is told the directory in which a worker starts in its own way.
+#[test]
+fn each_worker_starts_in_the_worktree_of_its_goal_at_the_same_place_as_in_the_repository() {
+    play(|s| {
+        s.repository();
+        s.set("PEFLEET_MAX_PARALLEL", "3");
+        s.run("add a A");
+        s.run("add b B");
+        s.behave("a", "working");
+        s.behave("b", "working");
+        let started_at = |id: &str| {
+            read(&s.stage.stub.join("cwd").join(id))
+                .trim_end()
+                .to_string()
+        };
+        let head = s.git("rev-parse HEAD");
+        s.run("tick");
+        let (a, b) = (s.worktree("a"), s.worktree("b"));
+        assert!(a.is_dir() && b.is_dir());
+        let branch = s.git(&format!("-C {} symbolic-ref --short HEAD", a.display()));
+        assert_eq!(branch.trim(), "pefleet/a", "each goal has its own branch");
+        assert_eq!(
+            started_at("pf-a"),
+            a.to_str().unwrap(),
+            "the worker starts in the worktree"
+        );
+        let goal = s.goal("a");
+        assert_eq!(goal["worktree"], a.to_str().unwrap());
+        assert_eq!(goal["branch"], "pefleet/a");
+        assert_eq!(goal["repo"], s.dir().to_str().unwrap());
+        assert_eq!(
+            goal["base_commit"],
+            head.trim(),
+            "the goal starts from HEAD"
+        );
+        assert_eq!(
+            s.git("status --porcelain"),
+            "",
+            "nothing is added to the main checkout"
+        );
+        assert!(
+            s.screen("a").contains("pefleet/a"),
+            "the request names the branch"
+        );
+
+        // Below the top of the repository
+        let sub = s.dir().join("sub");
+        s.run(&format!(
+            "add c C --cwd {} --artifact made.txt",
+            sub.display()
+        ));
+        s.behave("c", "commit:made.txt");
+        s.run("tick");
+        let c = s.worktree("c").join("sub");
+        assert_eq!(started_at("pf-c"), c.to_str().unwrap());
+        s.run("tick");
+        assert_eq!(
+            s.status("c"),
+            "done",
+            "the file is looked for where the worker started"
+        );
+        assert!(c.join("made.txt").exists());
+        assert!(!sub.join("made.txt").exists());
     });
 }
