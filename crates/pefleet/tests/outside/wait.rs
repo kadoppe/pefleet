@@ -121,10 +121,11 @@ fn wait_tells_what_happened_between_two_calls() {
         );
 
         // The goal is gone from the queue, so only the log still knows. A refused verdict has never been in the queue.
+        // The window opens before the first event that is checked, wherever a second ends.
+        let start = now();
         s.run("done b");
         s.run("rm b");
         s.verdict_file("v", "nonsense");
-        let start = now();
         s.run("tick");
         let said = s.run("wait --json --timeout-min 0");
         assert_eq!(events(&said), ["done b", "verdict_ignored -"]);
