@@ -1154,7 +1154,13 @@
               "source": "human",
               "via": "cli"
             }
-          ]
+          ],
+          "reached": {
+            "look": {
+              "at": 10000,
+              "commit": "abc"
+            }
+          }
         },
         "unset": [
           "gate_since",
