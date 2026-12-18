@@ -201,7 +201,7 @@ For a condition of a gate, read [`gate/docs`](../examples/extensions/gate/docs),
 
 ## Shipped extensions in Rust
 
-The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/ask-again`, `github/ci`, `github/conflicts`, the helpers `github/covers` and `github/open-comments`, `github/merge`, `github/mergeable`, `github/pr`, `github/screenshots`, `issue/form`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/answers`, `github/ask-again`, `github/ci`, `github/comments`, `github/conflicts`, the helpers `github/covers`, `github/open-comments` and `github/proposal`, `github/merge`, `github/mergeable`, `github/pr`, `github/screenshots`, `issue/form`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
 
 That file is still there for one in Rust, such as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
 
@@ -274,6 +274,7 @@ Checks and watchers get these variables, and every `PEFLEET_*` setting, includin
 | `PEFLEET_GOAL_BASE` | The commit the branch started from |
 | `PEFLEET_GOAL_STATE` | A directory for files of this goal outside the repository |
 | `PEFLEET_GOAL_TARGET` | The branch the work is meant for, as in `{{target}}`. Empty if there is none |
+| `PEFLEET_GOAL_PULL_REQUEST` | The address of the pull request that the goal [works on](WORKTREES.md#working-on-a-pull-request-that-exists), from `add --pr`. Empty if it opens its own |
 | `PEFLEET_GOAL_REJECTED_BASES` | The goals that were rejected after this one had started from their work, directly or through another goal. One per line: the ID, a blank, and the commit with that work. It stays when that work has landed or is no longer in the branch, so ask git. Mostly empty |
 | `PEFLEET_GOAL_STATUS` | The [status](CONCEPTS.md#goal-status) of the goal. `park` means that a person runs the check with `accept` |
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
@@ -313,7 +314,14 @@ The command says how the program ended, what it wrote, and what pefleet would do
 
 ### While a check runs
 
-All rounds wait while a check runs, so keep checks short.
+A check runs beside the rounds: while it runs, the daemon goes on with the other goals. Checks of different goals can run at the same time. Give a check that must not run beside another one, such as a test suite that uses a fixed port, an exclusive name:
+
+```json
+{ "name": "impl", "prompt": "Implement the design.",
+  "checks": [{ "run": "tests", "exclusive": "suite" }] }
+```
+
+Of the checks with the same exclusive name, only one runs at a time, whichever goal it belongs to. The others wait until it has ended, also while a check that has lost its pefleet and does not end waits for a person. The name is a word of your own, apart from the names of resources. It works the same in `watch_checks`. `pefleet tick` and `accept` wait for the checks that they run, and `accept` refuses a check whose exclusive name the check of another goal uses.
 
 **The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If git does not name these commits any more, that counts as `30`. Without worktrees there is nothing to compare. If a check leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
 
@@ -321,7 +329,7 @@ Meanwhile:
 
 - `done` and `reset` take effect at once, and the answer does not count any more. The check itself goes on until it ends or reaches its time limit. Until then, the goal keeps its resources and does not start again.
 - The same goes for `reject` during the checks of an errand.
-- The worker may still notice a problem and ask for a human decision. pefleet sees that when the check has ended, and parks the goal whatever the answer is. An errand ends.
+- The worker may still notice a problem and ask for a human decision. pefleet parks the goal as soon as it sees that, whatever the answer is. An errand ends. The check goes on as after `done`.
 - `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
 - `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
 
@@ -334,6 +342,8 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 ```
 
 A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up) or its worktree is gone, with the last gate the goal passed. Some watchers [come with pefleet](#shipped-watchers), and you can write your own.
+
+To stop the watchers of one goal for a while, a person [pauses](OPERATING.md#pausing-a-goal-at-its-gate) it with `pefleet pause ID`. A watcher that runs at that moment sends nothing.
 
 The [table above](#exit-codes) says what its exit codes mean.
 
@@ -446,6 +456,7 @@ All look at the pull requests in `prs.json`, which the check `github/pr` writes 
 
 - An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
 - Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one. It leaves out pull requests from forks, unless the fork is a git remote of the repository.
+- For a goal that [names its pull request](WORKTREES.md#working-on-a-pull-request-that-exists), `github/pr` asks GitHub about that address only, and writes only that one into `prs.json`. It parks the goal (`20`) if there is no such pull request, if it is in a repository that is no remote here, if it comes from another branch than the goal's, if it goes into another branch than the target, if it is closed outside of an errand, or if it was merged without the latest commits. It asks for a push (`10`) if the branch here is at another commit, and for the removal of a `segments.json`. All watchers, the follower and `github/merge` leave out every other address that `prs.json` may have.
 - If there is a `segments.json`, put `split/check` before it. It makes sure that the commits of each branch are in the later ones too, and that [nothing got lost](PIPELINES.md#fixes-after-a-split). Without a `segments.json` it fails.
 - For `github/comments`, put `github/answers` right before `github/pr`. An errand that only proposes must not commit, and `github/pr` would tell the worker to push what it has committed all the same. For all other errands, `github/answers` does nothing.
 

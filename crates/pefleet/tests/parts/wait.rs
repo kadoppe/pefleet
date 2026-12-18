@@ -385,7 +385,7 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
         "gate asked",
         "gate repair",
         "gate moves",
-        "gate moved",
+        // Others have the next move there, so it does not wait for a person.
         "next moves",
         "errand_failed card",
         "errand_failed asked",
@@ -404,12 +404,12 @@ fn what_may_still_be_true_is_told_after_a_long_gap() {
     ];
     let told = events(&stage);
     assert_eq!(kinds(&told), expected);
-    assert_eq!(told[7].2["text"], "you: look");
-    let reply = told[10].2["text"].as_str().unwrap();
+    assert_eq!(told[6].2["text"], "you: look");
+    let reply = told[9].2["text"].as_str().unwrap();
     assert!(reply.ends_with(" ask fixed"), "{reply}");
-    assert_eq!(told[12].2["text"], "pr: look");
-    assert_eq!(told[13].2["text"], "pr asks again for k1");
-    assert_eq!(told[14].2["text"], "two");
+    assert_eq!(told[11].2["text"], "pr: look");
+    assert_eq!(told[12].2["text"], "pr asks again for k1");
+    assert_eq!(told[13].2["text"], "two");
     assert_eq!(kinds(&events(&stage)), ["timeout -"]);
 }
 

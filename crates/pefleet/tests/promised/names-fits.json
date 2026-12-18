@@ -1,0 +1,13 @@
+{
+  "commands": {
+    "add": ["--fits"]
+  },
+  "output": {
+    "gates": {
+      "fits": ["string", "null"]
+    },
+    "state": {
+      "goals[].fits": ["string", "null"]
+    }
+  }
+}

@@ -8,6 +8,7 @@ use pefleet_kernel::{Event, Goal};
 use crate::chain::{Chain, goal_in};
 use crate::drivers::{self, Harness, Request};
 use crate::engine::Engine;
+use crate::settings::Settings;
 
 /// Ask the agent about the requests of a goal without stored numbers. This reads its records from the beginning,
 /// which is too much for something that happens in every round.
@@ -28,10 +29,10 @@ fn look_up(harness: &dyn Harness, goal: &Goal) -> Answers {
 }
 
 /// What each goal has used, from the queue and from the agent
-pub fn of_goals(harness: &dyn Harness, goals: &[Goal]) -> Vec<GoalUsage> {
+pub fn of_goals(settings: &Settings, goals: &[Goal]) -> Vec<GoalUsage> {
     let goals = goals.iter();
     goals
-        .map(|goal| goal.usage(&look_up(harness, goal)))
+        .map(|goal| goal.usage(&look_up(&*settings.harness_for(goal), goal)))
         .collect()
 }
 
@@ -69,7 +70,7 @@ impl Engine {
         if !goal.wants_count() || queue.check_usable().is_err() {
             return Ok(());
         }
-        let answers = look_up(&self.settings.harness(), goal);
+        let answers = look_up(&*self.settings.harness_for(goal), goal);
         self.ask(None, &|_| Event::Counted {
             goal: id.into(),
             answers: answers.clone(),

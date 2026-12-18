@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::card_times::{self, CardInsights, Halt, Record};
 use crate::config::Config;
+use crate::follow::Next;
 use crate::json::{get, items, text};
 use crate::past::{Hole, Past, Run, Stay};
 use crate::queue::{Goal, Queue, Step};
@@ -162,15 +163,30 @@ pub struct NotStarted {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Person {
+    /// All of the time at gates, also where somebody else had the next move
     pub gate_secs: i64,
-    /// The part of that for quick decisions, and how many goals it was
+    /// The part of that in which the follower said that others had the next move, and the one in which it said the worker
+    pub others_secs: i64,
+    pub worker_secs: i64,
+    /// The part of that for quick decisions, and how many goals it was. Only where the person had the next move
     pub quick_secs: i64,
     pub quick_goals: usize,
     pub parked_secs: i64,
-    /// How long nobody worked although a daemon ran, and a goal was at a gate or parked
+    /// How long nobody worked although a daemon ran, and a goal waited for the person: parked, or at a gate where the
+    /// next move was not somebody else's
     pub alone_secs: i64,
-    /// Where goals were in this time, the longest first. This adds up to `gate_secs` and `parked_secs`.
+    /// Where goals waited for the person, the longest first. This adds up to `parked_secs` and the part of `gate_secs`
+    /// that is not in `others_secs` or `worker_secs`.
     pub waits: Vec<PersonWait>,
+    /// Where goals at gates waited for somebody else, the longest first. This adds up to `others_secs` and `worker_secs`.
+    pub elsewhere: Vec<ElsewhereWait>,
+}
+
+impl Person {
+    /// The time at gates in which the person had the next move
+    pub fn own_gate_secs(&self) -> i64 {
+        self.gate_secs - self.others_secs - self.worker_secs
+    }
 }
 
 /// A goal waited for a person at a step, perhaps more than once.
@@ -183,6 +199,18 @@ pub struct PersonWait {
     pub quick_decision: bool,
     pub secs: i64,
     /// Is it there now, whenever the period ended?
+    pub still: bool,
+}
+
+/// A goal at a gate waited for others or for its worker, as the follower said, perhaps more than once.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ElsewhereWait {
+    pub goal: String,
+    pub step: String,
+    /// `others` or `worker`
+    pub next: Next,
+    pub secs: i64,
+    /// Is it there now, and still waiting for the same?
     pub still: bool,
 }
 
@@ -217,8 +245,10 @@ pub struct ThemeInsights {
     pub working_secs: i64,
     /// For a slot or a resource
     pub waited_secs: i64,
-    /// At gates and parked
+    /// At gates and parked, but not at gates where others or the worker had the next move
     pub person_secs: i64,
+    /// At gates where others or the worker had the next move
+    pub others_secs: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -363,7 +393,7 @@ pub fn find(
         halts,
         holes,
         now,
-    } = places(past, queue, period, as_of);
+    } = places(past, queue, config, period, as_of);
     // Without a history, nobody knows which cards were answered with a decision.
     let cards = cards.filter(|_| known);
     let runs = limits(past, config, period);
@@ -389,16 +419,25 @@ pub fn find(
     };
     let mut steps = Steps::default();
     walk(past, &stays, config, period, &mut found, &mut steps);
+    let at_end = |stay: &Stay| Whose::of(stay.next_at((period.to - 1).max(stay.from)));
     for wait in &mut found.person.waits {
         let same = |stay: &Stay| {
             (&stay.goal, &stay.step, stay.state, stay.quick_decision)
                 == (&wait.goal, &wait.step, wait.state, wait.quick_decision)
+                && at_end(stay) == Whose::Person
+        };
+        wait.still = now.iter().any(same);
+    }
+    for wait in &mut found.person.elsewhere {
+        let same = |stay: &Stay| {
+            (&stay.goal, &stay.step, stay.state) == (&wait.goal, &wait.step, State::Gate)
+                && at_end(stay) == Whose::of(Some(wait.next))
         };
         wait.still = now.iter().any(same);
     }
     if period.to == as_of {
         // A goal that somebody adds is in no line of the history until another one moves.
-        found.not_started.end = Some(queue.ready_to_start());
+        found.not_started.end = Some(queue.ready_to_start(config));
     }
     visits(past, period, &mut found, &mut steps);
     found.steps = steps.in_order();
@@ -428,6 +467,27 @@ impl Stay {
         self.to.is_none_or(|to| to > time)
     }
 
+    /// How much of the period it took, for the person, for others and for the worker. Only a gate has time of the two
+    /// others.
+    fn split(&self, period: Period) -> [i64; 3] {
+        let to = self.to.map_or(period.to, |to| to.min(period.to));
+        let from = self.from.max(period.from);
+        let mut sums = [0; 3];
+        if self.state != State::Gate {
+            sums[0] = (to - from).max(0);
+            return sums;
+        }
+        let mut cuts: Vec<Time> = self.turns.iter().map(|(at, _)| *at).collect();
+        cuts.extend([from, to]);
+        cuts.retain(|at| (from..=to).contains(at));
+        cuts.sort_unstable();
+        cuts.dedup();
+        for part in cuts.windows(2) {
+            sums[Whose::of(self.next_at(part[0])) as usize] += part[1] - part[0];
+        }
+        sums
+    }
+
     fn takes_slot(&self) -> bool {
         matches!(self.state, State::Starting | State::Working)
     }
@@ -455,9 +515,27 @@ struct Places {
     now: Vec<Stay>,
 }
 
+/// Whose the time at a gate was, by what the follower said. Anything but `others` or `worker` is the person's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Whose {
+    Person = 0,
+    Others = 1,
+    Worker = 2,
+}
+
+impl Whose {
+    fn of(next: Option<Next>) -> Whose {
+        match next {
+            Some(Next::Others) => Whose::Others,
+            Some(Next::Worker) => Whose::Worker,
+            _ => Whose::Person,
+        }
+    }
+}
+
 /// Where goals were. The end of what the
 /// history knows last about a goal depends on the queue.
-fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
+fn places(past: &Past, queue: &Queue, config: &Config, period: Period, as_of: Time) -> Places {
     let mut last: HashMap<&str, Time> = HashMap::new();
     // The same without fixes, after which a goal stays where it is
     let mut arrived: HashMap<&str, Time> = HashMap::new();
@@ -485,7 +563,7 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
     }
     for goal in queue.goals().iter().filter(|goal| !newer(goal.id())) {
         let stay = open.get(goal.id());
-        let Some(here) = present(goal, as_of) else {
+        let Some(here) = present(goal, config, as_of) else {
             // An older pefleet has done the last steps, or a person has edited the queue.
             if let (Some(stay), Status::Done { at: Some(at), .. }) = (stay, goal.status()) {
                 hole(goal.id(), stay.from, at);
@@ -508,12 +586,25 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
         });
         let since = here.since.unwrap_or(as_of);
         hole(goal.id(), begin.unwrap_or(since), since);
+        let said = here.next;
         let mut here = Stay::of(here);
-        // The queue knows only the theme that the goal has by now.
-        if let (Some(here), Some(stay)) = (&mut here, stay)
-            && (here.from, &here.step, here.state) == (stay.from, &stay.step, stay.state)
-        {
-            here.theme.clone_from(&stay.theme);
+        if let Some(here) = &mut here {
+            // The queue knows only the theme that the goal has by now, and what the follower says now.
+            match stay {
+                Some(stay)
+                    if (here.from, &here.step, here.state)
+                        == (stay.from, &stay.step, stay.state) =>
+                {
+                    here.theme.clone_from(&stay.theme);
+                    here.turns.clone_from(&stay.turns);
+                }
+                // Without a line about it, nobody knows what the follower said before.
+                _ => here.turns.iter_mut().for_each(|turn| turn.1 = None),
+            }
+            // A line about it can be missing, such as at a gate that it came to before an update. Since when the
+            // follower has said it, the queue knows.
+            let since = goal.next_move(config).map_or(as_of, |known| known.since);
+            here.turn(since.min(as_of), said);
         }
         stays.extend(here);
     }
@@ -627,6 +718,7 @@ fn walk(
     let runs = past.runs.iter();
     cuts.extend(runs.flat_map(|run| [Some(run.from), run.to]).flatten());
     cuts.extend(past.moves.iter().map(|line| line.at));
+    cuts.extend(stays.iter().flat_map(|s| s.turns.iter().map(|(at, _)| *at)));
     cuts.retain(|at| (period.from..=period.to).contains(at));
     cuts.sort_unstable();
     cuts.dedup();
@@ -641,6 +733,7 @@ fn walk(
     let mut ready_secs = Some(0);
     let mut not_started_secs = Some(0_i64);
     let mut for_person: BTreeMap<(&str, &str, State, bool), (i64, Time)> = BTreeMap::new();
+    let mut for_others: BTreeMap<(&str, &str, Next), (i64, Time)> = BTreeMap::new();
     let mut quick_goals: BTreeSet<&str> = BTreeSet::new();
     let mut waiting: BTreeMap<Why, (i64, BTreeSet<String>)> = BTreeMap::new();
     for stretch in cuts.windows(2) {
@@ -682,18 +775,35 @@ fn walk(
                     *step.held.entry(name.clone()).or_default() += secs;
                 }
             }
+            let said = stay.next_at(from);
+            let whose = match stay.state {
+                State::Gate => Whose::of(said),
+                _ => Whose::Person,
+            };
             if matches!(stay.state, State::Gate | State::Parked) {
-                let quick = stay.quick_decision;
-                let place = (stay.goal.as_str(), stay.step.as_str(), stay.state, quick);
-                let (sum, _) = for_person.entry(place).or_insert((0, stay.from));
+                let (goal, step) = (stay.goal.as_str(), stay.step.as_str());
+                let (sum, _) = match (whose, said) {
+                    (Whose::Person, _) | (_, None) => {
+                        let place = (goal, step, stay.state, stay.quick_decision);
+                        for_person.entry(place).or_insert((0, stay.from))
+                    }
+                    (_, Some(next)) => for_others
+                        .entry((goal, step, next))
+                        .or_insert((0, stay.from)),
+                };
                 *sum += secs;
             }
             match stay.state {
                 State::Gate => {
                     found.person.gate_secs += secs;
-                    if stay.quick_decision {
-                        found.person.quick_secs += secs;
-                        quick_goals.insert(&stay.goal);
+                    match whose {
+                        Whose::Others => found.person.others_secs += secs,
+                        Whose::Worker => found.person.worker_secs += secs,
+                        Whose::Person if stay.quick_decision => {
+                            found.person.quick_secs += secs;
+                            quick_goals.insert(&stay.goal);
+                        }
+                        Whose::Person => {}
                     }
                 }
                 State::Parked => found.person.parked_secs += secs,
@@ -707,8 +817,13 @@ fn walk(
             }
         }
         let is = |states: &[State]| here.iter().any(|stay| states.contains(&stay.state));
+        let waits_for_person = here.iter().any(|stay| match stay.state {
+            State::Parked => true,
+            State::Gate => Whose::of(stay.next_at(from)) == Whose::Person,
+            _ => false,
+        });
         let alone = !is(&[State::Starting, State::Working, State::Errand])
-            && is(&[State::Gate, State::Parked])
+            && waits_for_person
             && run.is_some_and(|run| run.to.is_none_or(|to| to > from));
         if alone {
             found.person.alone_secs += secs;
@@ -734,6 +849,18 @@ fn walk(
             },
         );
     found.person.waits = waits.collect();
+    let mut elsewhere: Vec<_> = for_others.into_iter().collect();
+    elsewhere.sort_by_key(|(_, (secs, since))| (Reverse(*secs), *since));
+    let elsewhere = elsewhere
+        .into_iter()
+        .map(|((goal, step, next), (secs, _))| ElsewhereWait {
+            goal: goal.into(),
+            step: step.into(),
+            next,
+            secs,
+            still: false,
+        });
+    found.person.elsewhere = elsewhere.collect();
     found.person.quick_goals = quick_goals.len();
     let waiting = waiting.into_iter().map(|(why, (secs, goals))| {
         let (before, kind, name, used_by, holder, slots_full) = why;
@@ -861,12 +988,16 @@ fn themes(past: &Past, stays: &[Stay], done: &[Done], period: Period) -> Vec<The
     for stay in stays {
         let (goals, sums) = all.entry(stay.theme.as_deref()).or_default();
         goals.insert(&stay.goal);
+        let [own, others, worker] = stay.split(period);
         let sum = match stay.state {
             State::Starting | State::Working | State::Errand => &mut sums.working_secs,
             State::Waiting => &mut sums.waited_secs,
-            State::Gate | State::Parked => &mut sums.person_secs,
+            State::Gate | State::Parked => {
+                sums.others_secs += others + worker;
+                &mut sums.person_secs
+            }
         };
-        *sum += stay.within(period);
+        *sum += own;
     }
     for done in done {
         let same =

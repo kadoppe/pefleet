@@ -281,7 +281,7 @@ There is no version if nothing is in `changelog.d/`, or if there was one on the 
 
 ### Before and after
 
-- **Before you push,** read the new files in `changelog.d/`, because they are the text of the release. `packaging/next-version.sh` prints the number that comes next, and with `--why`, what people have to do after the update. The headings decide [which number goes up](docs/STABILITY.md#which-number-goes-up), but never the first one. No release can do that yet, so 1.0 needs a change of `packaging/next-version.sh`.
+- **Before you push,** read the new files in `changelog.d/`, because they are the text of the release. `packaging/next-version.sh` prints the number that comes next, and with `--why`, what people have to do after the update. The headings decide [which number goes up](docs/STABILITY.md#which-number-goes-up), but never the first one: it stays at 0, because pefleet is a beta.
 - **If you have changed a driver,** run `cargo build --release` and then `tests/real-run.sh` with that terminal before you push, because at night only tmux is tried. Do not commit the row that it prints: it has the number of the last version. If you want it in the table, run `tests/nightly-real-run.sh` with the terminal after the push, and the release puts it there with the right number.
 - **In the morning,** run `git pull --no-rebase` before you push, because GitHub has commits that you do not have. If a file in `changelog.d/` has a conflict, it was released and then edited here: put only what is new into a new file. After the merge, `git diff origin/main -- CHANGELOG.md` has to be empty.
 - **To hear of new versions,** watch the releases of the repository on GitHub (*Watch → Custom → Releases*).

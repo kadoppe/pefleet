@@ -1,7 +1,5 @@
 //! `change`: what a goal in the queue waits for, its prompt, its theme, its steps and its place
 
-use std::path::PathBuf;
-
 use pefleet_kernel::json::{items, text};
 use pefleet_kernel::{Event, Goal, Queue};
 
@@ -11,7 +9,7 @@ use crate::files;
 use crate::launch;
 use crate::options::{
     Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text, need_queue,
-    pipeline_file, read_pipeline, separated, text_from, told, until_option,
+    open_pipeline, separated, text_from, told, until_option,
 };
 use crate::place::logical;
 use crate::scratch;
@@ -53,8 +51,8 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         },
     })?;
     // While a daemon runs, the shipped ones come from its copy. After an update, that is not what a person expects.
-    if let Some((name, file)) = pipeline {
-        say(&format!("{name} is {}", file.display()));
+    if let Some((_, read)) = pipeline {
+        say(&read);
     }
     let after = |queue: &Queue| queue.goal(&id).map(|goal| goal.get("after").clone());
     let is_other = after(&settled.before) != after(&settled.queue);
@@ -68,8 +66,8 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 struct Wish {
     id: String,
     event: Event,
-    /// The name of a pipeline, and the file that it was read from
-    pipeline: Option<(String, PathBuf)>,
+    /// The name of a pipeline, and which files it was read from, as a person reads it
+    pipeline: Option<(String, String)>,
 }
 
 /// The goal, and what is to be different
@@ -108,8 +106,20 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
             "--first" | "--ahead-of" => place = Some(options.spot(option)?),
             "--pipeline" => {
                 let name = options.value_of(option)?;
-                steps = Some(read_pipeline(settings, name)?);
-                pipeline = pipeline_file(settings, name).map(|file| (name.to_string(), file));
+                let (file, read) = open_pipeline(settings, name)?;
+                let base = match &read.base {
+                    Some(base) => format!(
+                        ", on top of pefleet's {} ({})",
+                        base.name,
+                        base.file.display()
+                    ),
+                    None => String::new(),
+                };
+                steps = Some(read.steps);
+                pipeline = Some((
+                    name.to_string(),
+                    format!("{name} is {}{base}", file.display()),
+                ));
             }
             _ => return options.unknown(option),
         }

@@ -125,6 +125,15 @@ fn adopt_refuses_an_agent_that_it_cannot_take() {
         );
         refused(s, "workers in tmux need Claude Code", &alone);
         s.set("PEFLEET_AGENT_KIND", "claude");
+        // The same for a goal that names its agent
+        let named = adopt(
+            "impl",
+            &format!(
+                "--worktree {} --backend tmux --agent-kind codex",
+                place.display()
+            ),
+        );
+        refused(s, "workers in tmux need Claude Code", &named);
 
         for status in ["working", "blocked", "unknown"] {
             agent(s, "searcher", &place, status);

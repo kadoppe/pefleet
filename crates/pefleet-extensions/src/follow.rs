@@ -108,6 +108,8 @@ struct Asked {
     repo: String,
     branch: Value,
     target: Value,
+    /// The only pull request that counts, if a person has named one
+    pull_request: Option<String>,
 }
 
 fn question(input: &[u8]) -> Result<Vec<Asked>, End> {
@@ -127,12 +129,18 @@ fn question(input: &[u8]) -> Result<Vec<Asked>, End> {
             is_plain.then(|| text.to_string())
         };
         let value = |key: &str| goal.get(key).cloned().unwrap_or_default();
+        // One that cannot be read must not let the others count.
+        let pull_request = match goal.get("pull_request") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(text("pull_request")?),
+        };
         Some(Asked {
             goal: text("goal")?,
             state: text("state")?,
             repo: text("repo")?,
             branch: value("branch"),
             target: value("target"),
+            pull_request,
         })
     });
     goals.collect::<Option<_>>().ok_or_else(wrong)
@@ -378,7 +386,8 @@ fn found(asked: &Asked, repos: &BTreeMap<String, Option<Repo>>, notes: &mut Stri
         return Found::Nothing;
     }
     let is_file = |path: &str| fs::metadata(path).is_ok_and(|about| about.is_file());
-    let split = Path::new(&segments).exists();
+    // A goal with a named pull request is never split, whatever the worker has written.
+    let split = asked.pull_request.is_none() && Path::new(&segments).exists();
     // Neither may make this wait, as a pipe would.
     if !is_file(&prs) || (split && !is_file(&segments)) {
         let why = format!("because {prs} or segments.json is no file");
@@ -386,6 +395,15 @@ fn found(asked: &Asked, repos: &BTreeMap<String, Option<Repo>>, notes: &mut Stri
         return Found::LeftOut;
     }
     match goal(asked, repos, &prs, split.then_some(&*segments)) {
+        // Until github/pr has written it, there is nothing to follow.
+        Some(goal)
+            if asked
+                .pull_request
+                .as_ref()
+                .is_some_and(|url| !goal.urls.contains(url)) =>
+        {
+            Found::Nothing
+        }
         Some(goal) => Found::Goal(goal),
         None => {
             let why = format!(
@@ -442,7 +460,17 @@ fn goal(
     }
     let is_remote =
         |url: &&str| pull_request(url).is_some_and(|place| repo.remotes.contains(&place));
-    let urls = urls.into_iter().filter(is_remote).map(String::from);
+    let is_named = |url: &&str| {
+        asked
+            .pull_request
+            .as_deref()
+            .is_none_or(|named| *url == named)
+    };
+    let urls = urls
+        .into_iter()
+        .filter(is_remote)
+        .filter(is_named)
+        .map(String::from);
     Some(Goal {
         branch: branch.into(),
         target: target.into(),

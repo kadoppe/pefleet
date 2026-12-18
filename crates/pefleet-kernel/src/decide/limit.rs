@@ -44,7 +44,7 @@ impl Work<'_> {
             return;
         }
         let mut is_over = true;
-        for other in self.queue.behind_limit(&goal, &limit) {
+        for other in self.queue.behind_limit(&goal, &limit, self.config) {
             let Some(mut limit) = self.goal(&other).usage_limit() else {
                 continue;
             };
@@ -58,7 +58,8 @@ impl Work<'_> {
         }
         // The next one is news again, also if it ends at the same time.
         if is_over {
-            self.queue.forget_told(&goal, &limit);
+            self.queue
+                .forget_told(&goal, &limit, &self.config.agent_kind);
         }
         self.log(format!("INFO {id}: the usage limit is over"));
     }
@@ -141,7 +142,10 @@ impl Work<'_> {
         });
         let words = limit.in_words(now);
         let goal = self.goal(id).clone();
-        if !self.queue.tell_of_limit(&goal, &limit, now) {
+        if !self
+            .queue
+            .tell_of_limit(&goal, &limit, now, &self.config.agent_kind)
+        {
             return self.log(format!("INFO {id}: {words}"));
         }
         let text = format!(

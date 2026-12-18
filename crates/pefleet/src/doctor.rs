@@ -24,8 +24,8 @@ use crate::request::Requests;
 use crate::scratch::Scratch;
 use crate::settings::{ByName, Settings};
 use crate::{
-    allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, queue_check,
-    reviews, space, stop, tracker,
+    allow, card_check, conf, daemon, facts, files, focus, follow, issue_check, launch, pipelines,
+    queue_check, reviews, space, stop, tracker,
 };
 
 /// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
@@ -202,9 +202,30 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         look_at_disk(engine, queue, &mut report);
     }
     look_at_terminals(engine, probe, &unfinished, &mut report);
-    let agent = settings.harness().look(probe);
-    let answers = matches!(agent, Look::Fine(_));
-    report.look(Scope::Every, agent);
+    // The agent of the setting, and every other one that a goal has
+    let mut kinds = vec![settings.agent_kind()];
+    for goal in &unfinished {
+        let kind = settings.agent_kind_of(goal);
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    // The agent of the setting is also that of the goals that will be added.
+    let scope_of = |kind: &String| match *kind == settings.agent_kind() {
+        true => Scope::Every,
+        false => Scope::Some(
+            (unfinished.iter())
+                .filter(|goal| settings.agent_kind_of(goal) == *kind)
+                .map(|goal| goal.id().to_string())
+                .collect(),
+        ),
+    };
+    let mut answers = Vec::new();
+    for kind in &kinds {
+        let agent = settings.harness_of(kind).look(probe);
+        answers.push(matches!(agent, Look::Fine(_)));
+        report.look(scope_of(kind), agent);
+    }
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
     look_at_tracker(engine, probe, &mut report);
@@ -220,7 +241,26 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         let why = format!("{why}. Nobody would be told when a goal waits for a person");
         report.add(Scope::Later, Obstacle { why, repair });
     }
-    look_at_logins(engine, probe, &unfinished, dirs, answers, &mut report);
+    for (kind, answers) in kinds.iter().zip(answers) {
+        let of_kind = unfinished
+            .iter()
+            .filter(|goal| settings.agent_kind_of(goal) == *kind);
+        let of_kind: Vec<&Goal> = of_kind.copied().collect();
+        let harness = settings.harness_of(kind);
+        let mut own_dirs: BTreeSet<PathBuf> = (dirs.iter())
+            .filter(|(_, kinds)| kinds.contains(kind))
+            .map(|(dir, _)| dir.clone())
+            .collect();
+        if own_dirs.is_empty() && *kind == settings.agent_kind() {
+            own_dirs.insert(settings.cwd.clone());
+        }
+        let about = Agent {
+            harness: &*harness,
+            goals: &of_kind,
+            scope: scope_of(kind),
+        };
+        look_at_logins(engine, about, probe, own_dirs, answers, &mut report);
+    }
     report
         .about
         .push(format!("State: {}", settings.home.display()));
@@ -389,10 +429,11 @@ fn look_at_places(
     queue: Option<&Queue>,
     goals: &[&Goal],
     report: &mut Report,
-) -> BTreeSet<PathBuf> {
+) -> BTreeMap<PathBuf, BTreeSet<String>> {
     let settings = &engine.settings;
     let workspace = settings.workspace();
-    let mut dirs = BTreeSet::new();
+    // The directories in which workers will start, with their agents
+    let mut dirs: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
     let tool = workspace.look(probe);
     let works = !matches!(tool, Some(Look::Obstacle(_)));
     if let Some(look) = tool {
@@ -421,7 +462,11 @@ fn look_at_places(
     let (mut found, mut all_found) = (None, true);
     let mut branches = BTreeSet::new();
     for (goal, spec) in specs {
-        dirs.insert(spec.cwd.clone());
+        let kind = goal.map_or_else(
+            || settings.agent_kind(),
+            |goal| settings.agent_kind_of(goal),
+        );
+        dirs.entry(spec.cwd.clone()).or_default().insert(kind);
         // Each goal can take a while if its repository does not answer, and nobody reads the rest then.
         if !works || settings.stopped() {
             continue;
@@ -503,23 +548,31 @@ fn look_at_places(
         let target = format!("target branch ({})", joined(&branches));
         report.fine.push(target);
     }
-    if dirs.is_empty() {
-        dirs.insert(settings.cwd.clone());
-    }
     dirs
+}
+
+/// An agent and the goals that it works for
+struct Agent<'a> {
+    harness: &'a dyn Harness,
+    goals: &'a [&'a Goal],
+    scope: Scope,
 }
 
 /// Whether the agent finds a login in these directories, and what else a person has to look at there. A directory can
 /// bring a login of its own. An agent that does not answer is not asked again.
 fn look_at_logins(
     engine: &Engine,
+    agent: Agent,
     probe: &Probe,
-    goals: &[&Goal],
     dirs: BTreeSet<PathBuf>,
     mut answers: bool,
     report: &mut Report,
 ) {
-    let harness = engine.settings.harness();
+    let Agent {
+        harness,
+        goals,
+        scope,
+    } = agent;
     let own: Vec<&str> = goals.iter().filter_map(|g| g.text("agent_args")).collect();
     let own = own.join(" ");
     let mut found = Vec::new();
@@ -542,7 +595,7 @@ fn look_at_logins(
         };
         answers &= login != Login::NoAnswer;
         let text = harness.to_look_at(&dir, &login);
-        report.look(Scope::Every, Look::Unclear(text));
+        report.look(scope.clone(), Look::Unclear(text));
         found.push((dir, login));
     }
     if found.iter().all(|(_, login)| *login == Login::Done) {
@@ -555,7 +608,7 @@ fn look_at_logins(
     // One login is enough for all of them.
     if found.iter().all(|(_, l)| matches!(l, Login::Missing(_))) {
         if let Some((_, obstacle)) = missing.next() {
-            report.add(Scope::Every, obstacle.clone());
+            report.add(scope, obstacle.clone());
         }
         return;
     }
@@ -603,8 +656,19 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
             note(step, &who);
         }
     }
-    for (name, steps) in files::own_pipelines(settings) {
-        for step in items(&steps) {
+    for (name, file, pipeline) in pipelines::own(settings) {
+        let pipeline = match pipeline {
+            Ok(pipeline) => pipeline,
+            Err(lines) => {
+                let (why, repair) = (lines.join("\n"), pipelines::repair(&file));
+                report.add(Scope::Later, Obstacle { why, repair });
+                continue;
+            }
+        };
+        report
+            .about
+            .extend(pipelines::told(settings, &name, &file, &pipeline));
+        for step in items(&pipeline.steps) {
             note(step, &|found| found.pipelines.extend([name.clone()]));
         }
     }

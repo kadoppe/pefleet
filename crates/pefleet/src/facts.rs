@@ -275,7 +275,7 @@ pub fn supply(
 ) -> Result<(), String> {
     match need {
         Need::Worker => facts.worker = Some(state(presence(settings, goal))),
-        Need::Record => facts.record = Some(record(&settings.harness(), goal)),
+        Need::Record => facts.record = Some(record(&*settings.harness_for(goal), goal)),
         Need::Screen => {
             let screen = screen(settings, goal);
             if screen.is_none() {
@@ -594,5 +594,5 @@ pub fn arrived(settings: &Settings, goal: &Goal) -> bool {
         return false;
     };
     let screen = read_screen(settings, goal).unwrap_or_default();
-    screen.contains(&format!("`{token}`")) || session(&settings.harness(), goal).is_some()
+    screen.contains(&format!("`{token}`")) || session(&*settings.harness_for(goal), goal).is_some()
 }

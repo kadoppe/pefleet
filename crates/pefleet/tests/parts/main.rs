@@ -20,6 +20,7 @@ mod author;
 mod cards;
 mod checks;
 mod claude;
+mod codex;
 mod collect;
 mod commands;
 mod conditions;

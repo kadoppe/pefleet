@@ -584,3 +584,17 @@ fn a_directory_of_somebody_else_is_left_alone() {
         assert_eq!(read(&place(s).join("repo/mine.txt")), "mine");
     });
 }
+
+/// pefleet would refuse the goal, so the script starts nothing.
+#[test]
+fn codex_is_not_tried_in_tmux() {
+    play_only_on("tmux", |s| {
+        let said = ends(s.real_run(&["--agent-kind", "codex"]), 2);
+        assert!(
+            said.contains("NOT RUN: pefleet refuses Codex CLI in tmux. Use herdr or rex"),
+            "{said}"
+        );
+        let said = ends(s.real_run(&["--agent-kind", "aider"]), 2);
+        assert!(said.contains("usage: tests/real-run.sh"), "{said}");
+    });
+}

@@ -4,6 +4,7 @@
 mod ask_again;
 mod changes;
 mod ci;
+mod comments;
 mod conflicts;
 mod covers;
 mod follow;

@@ -610,6 +610,54 @@ exec git \"$@\"",
         self.stage.agent(&format!("pf-{id}"), "idle 99");
     }
 
+    /// The worker of a goal is Codex CLI, and has met a usage limit that ends in so many seconds. Its record is where Codex
+    /// would write it today, as Codex 0.177.3 writes it. It is idle then.
+    #[track_caller]
+    pub fn codex_meets_limit(&self, id: &str, ends_in: u32) {
+        let goal = self.goal(id);
+        let (dir, token) = (&goal["workdir"], &goal["token"]);
+        let mut date = Command::new("date");
+        date.args(["-u", "+%Y/%m/%d %Y-%m-%dT%H:%M:%S.000Z %s"]);
+        let (_, said) = self.said(date);
+        let words: Vec<&str> = said.split_whitespace().collect();
+        let [day, at, now] = words[..] else {
+            panic!("date: {said}")
+        };
+        let until = now.parse::<i64>().unwrap() + i64::from(ends_in);
+        let line = |kind: &str, payload: Value| {
+            json!({"timestamp": at, "type": kind, "payload": payload}).to_string()
+        };
+        let text = format!("Do it. `{id}` and `{}`", token.as_str().unwrap());
+        let content = json!([{"type": "input_text", "text": text}]);
+        let limits =
+            json!({"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": until}});
+        let error = json!({"message": "You've hit your usage limit.", "codex_error_info": "usage_limit_exceeded"});
+        let lines = [
+            line(
+                "session_meta",
+                json!({"id": format!("thread-{id}"), "cwd": dir}),
+            ),
+            line(
+                "response_item",
+                json!({"type": "message", "role": "user", "content": content}),
+            ),
+            line(
+                "event_msg",
+                json!({"type": "token_count", "info": null, "rate_limits": limits}),
+            ),
+            line(
+                "event_msg",
+                json!({"type": "task_complete", "turn_id": "u", "error": error}),
+            ),
+        ];
+        let sessions = self.stage.dir.join("codex/sessions").join(day);
+        write(
+            &sessions.join(format!("rollout-{id}.jsonl")),
+            &(lines.join("\n") + "\n"),
+        );
+        self.stage.agent(&format!("pf-{id}"), "idle 99");
+    }
+
     /// The text of the record in the transcript of the worker of a goal was cut in the middle of emojis, as Claude Code
     /// does with long text: a first half of a surrogate pair without its second half stands in its middle and at its end.
     #[track_caller]

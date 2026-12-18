@@ -267,6 +267,26 @@ fn github_ask_again_without_pull_requests() {
     }
 }
 
+/// Nobody is asked about a pull request that a worker has written into `prs.json` beside the one that a person has named.
+#[test]
+fn github_ask_again_asks_only_about_the_named_pull_request() {
+    let mut asking = Asking::left_behind("CHANGES_REQUESTED");
+    asking.set(
+        "PEFLEET_GOAL_PULL_REQUEST",
+        Some("https://github.invalid/pull/99"),
+    );
+    asking.push_to_12("Fix the list");
+    asking.twice().answers(0, "");
+    assert!(cards(&asking.goal.stub("cards")).is_empty());
+    asking.set(
+        "PEFLEET_GOAL_PULL_REQUEST",
+        Some("https://github.invalid/pull/12"),
+    );
+    asking
+        .twice()
+        .answers(20, "another review of #12 waits in pefleet inbox");
+}
+
 #[test]
 fn github_ask_again_leaves_closed_and_merged_pull_requests_alone() {
     let mut asking = Asking::left_behind("APPROVED");

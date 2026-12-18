@@ -57,6 +57,9 @@ pub type Give<'a> = &'a dyn Fn(&Value, Say) -> Result<Value, String>;
 /// Lets the person go on with their text about an entry in an editor, while the terminal is lent.
 pub type Edit<'a> = &'a dyn Fn(&Value, &str) -> Result<String, String>;
 
+/// Pauses the goal of an entry at its gate, or ends that, at once. Returns what has come of it, for the person.
+pub type Pause<'a> = &'a dyn Fn(&Value, bool) -> Result<String, String>;
+
 /// What came of opening a review
 pub enum Opened {
     /// For the person
@@ -78,6 +81,7 @@ pub struct Answering<'a> {
     pub give: Give<'a>,
     pub open: Open<'a>,
     pub edit: Edit<'a>,
+    pub pause: Pause<'a>,
 }
 
 // --- Running ----------------------------------------------------------------------
@@ -209,6 +213,15 @@ fn show(
                         reader.give(&entries, back, answering.give);
                     }
                     // After a refusal, an enter that was already on its way must not send.
+                    seen_since = None;
+                    break;
+                }
+                Act::Pause(on) => {
+                    let chosen = entries.shown.get(reader.at);
+                    if let (Some(answering), Some(entry)) = (answering, chosen) {
+                        let said = (answering.pause)(entry.value, on);
+                        reader.note = Some(said.unwrap_or_else(|why| why));
+                    }
                     seen_since = None;
                     break;
                 }

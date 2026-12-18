@@ -79,6 +79,42 @@ impl Goal {
         self.cur_step().is_some_and(|s| s.is_gate())
     }
 
+    /// Did the goal only plan the work? Its last step is a gate, and its branch had no commit of its own there: when it
+    /// arrived, after an errand there, and when the gate was approved. It waits at that gate now, or it is done because
+    /// the gate was approved. One goal with a gate after the design could have built it too. A design that was
+    /// committed, or a worker that merged its base, is not noticed. A goal that ended in another way, with `done` or
+    /// before its last gate, does not count: a person may have given it up.
+    pub fn only_planned(&self) -> bool {
+        let steps = items(self.get("steps"));
+        let Some(last) = steps.last().filter(|step| get(step, "type") == "gate") else {
+            return false;
+        };
+        let name = get(last, "name");
+        let base = self.get("base_commit");
+        let at_base = |commit: &Value| {
+            commit
+                .as_str()
+                .is_none_or(|c| c.is_empty() || commit == base)
+        };
+        let reached = get(get(self.get("reached"), &text(name)), "commit");
+        let arrived = reached.as_str().is_some_and(|commit| !commit.is_empty()) && reached == base;
+        match self.status() {
+            Status::Gate { .. } => arrived && self.step_idx() + 1 == steps.len(),
+            Status::Done { .. } => {
+                let approval = items(self.get("approvals")).last();
+                let approval = approval.filter(|approval| get(approval, "gate") == name);
+                approval.is_some_and(|approval| {
+                    let commits = [
+                        get(approval, "commit"),
+                        get(get(approval, "reviewed"), "commit"),
+                    ];
+                    arrived && commits.into_iter().all(at_base)
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Positions of the work steps before `i`. These are the steps a rejection can go back to.
     pub fn agent_idxs_before(&self, i: usize) -> Vec<usize> {
         let work = |i: &usize| self.step(*i).is_none_or(|s| s.is_work());
@@ -724,12 +760,18 @@ impl Goal {
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
-        self.del(&["urgent_at"]);
+        self.del(&["urgent_at", "paused"]);
     }
 
     /// What the watchers found is about one stop.
     pub(crate) fn leave_stop(&mut self) {
-        self.del(&["watching", "watched_at", "errand_wait", "next_move"]);
+        self.del(&[
+            "watching",
+            "watched_at",
+            "errand_wait",
+            "next_move",
+            "paused",
+        ]);
         self.forget_readings();
     }
 
@@ -956,6 +998,7 @@ impl Queue {
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
             && !goal.asks_conditions()
+            && goal.paused_since().is_none()
             && (!goal.watchers().is_empty() || matches!(goal.status(), Status::Gate { .. }))
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
@@ -974,13 +1017,30 @@ impl Queue {
         self.goals().iter().filter(|g| g.is_active()).count()
     }
 
-    /// The goal whose check begins next: the one that has waited longest
+    /// The goal whose check begins next: the one that has waited longest, unless the exclusive name of its check is
+    /// in use
     pub fn next_check(&self) -> Option<&Goal> {
         let queued = self.goals().iter().filter_map(|g| {
             let check = g.check_run().filter(|c| c.phase == Phase::Queued)?;
+            let duty = g.duty();
+            let named = duty.check(check.index).filter(|c| c.name == check.name);
+            let exclusive = named.and_then(|c| c.exclusive);
+            if exclusive.is_some_and(|name| self.uses_exclusive(name).is_some()) {
+                return None;
+            }
             Some((check.since, g))
         });
         queued.min_by_key(|(since, _)| *since).map(|(_, g)| g)
+    }
+
+    /// The goal whose check with this exclusive name runs. A cancelled check counts too, because its program may still
+    /// run.
+    pub fn uses_exclusive(&self, name: &str) -> Option<&Goal> {
+        let uses = |g: &&Goal| {
+            let check = g.running_check();
+            check.is_some_and(|c| c.exclusive.as_deref() == Some(name))
+        };
+        self.goals().iter().find(uses)
     }
 
     /// What keeps a goal from going on, apart from the limit
@@ -1103,7 +1163,14 @@ impl Queue {
                 approval[key] = value.clone();
             }
             g.push("approvals", approval);
-            g.del(&["gate_since", "released", "conditions", "look", "next_move"]);
+            g.del(&[
+                "gate_since",
+                "released",
+                "conditions",
+                "look",
+                "next_move",
+                "paused",
+            ]);
             g.del_in("adopted", "note");
             g.forget_readings();
             if g.step_idx() + 1 >= g.step_count() {
@@ -1135,6 +1202,7 @@ impl Queue {
             }
             g.del(&[
                 "prompted_step",
+                "paused",
                 "park_reason",
                 "parked_at",
                 "parked_by",

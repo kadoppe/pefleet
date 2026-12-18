@@ -8,7 +8,7 @@ use super::full::{
 };
 use super::object::{
     Kind, Steps, Wait, at_dialog, at_work, call, done, goals, holds_up, is_damaged, list, merged,
-    more_for_names, number, numbers, open, queues, text, under_way, waits,
+    more_for_names, number, numbers, open, queues, text, under_way, waits, waits_elsewhere,
 };
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
 
@@ -392,12 +392,32 @@ impl Need<'_> {
     }
 }
 
-/// Quick decisions come first, then what holds up most, and then what has waited longest.
+/// Quick decisions come first, then what holds up most, and then what has waited longest. Not the gates where somebody
+/// else has the next move
 pub fn needs(object: &Value) -> Vec<Need<'_>> {
+    needs_of(object, false)
+}
+
+/// How many goals at gates wait for others or for their worker, and not for the person
+pub fn elsewhere(object: &Value) -> usize {
+    let goals = list(object, "goals").iter();
+    goals.filter(|goal| waits_elsewhere(goal)).count()
+}
+
+/// The same in words, for a line beside NEEDS YOU
+pub fn elsewhere_in_words(count: usize) -> String {
+    match count {
+        1 => "1 waits for others or its worker".into(),
+        _ => format!("{count} wait for others or their worker"),
+    }
+}
+
+/// [`needs`], and with `all` also the gates where somebody else has the next move
+pub fn needs_of(object: &Value, all: bool) -> Vec<Need<'_>> {
     let mut needs = Vec::new();
     for goal in list(object, "goals") {
         let need = &goal["needs_person"];
-        if need.is_null() {
+        if need.is_null() || (!all && waits_elsewhere(goal)) {
             continue;
         }
         let (mark, color, default) = match text(need, "why") {
@@ -492,7 +512,7 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
 
 /// How high NEEDS YOU is when it has `upper` lines together with QUEUE. With two lines for each goal if they fit
 pub fn needs_height(object: &Value, upper: usize) -> usize {
-    let needs = needs(object).len();
+    let needs = needs(object).len() + usize::from(elsewhere(object) > 0);
     let queue = queue_height(object);
     let most = (upper / 2).max(upper.saturating_sub(queue)).max(4);
     let wanted = match 2 + 2 * needs {
@@ -509,15 +529,19 @@ fn queue_height(object: &Value) -> usize {
 
 /// What both panels on the right would like to have
 pub fn right_height(object: &Value) -> usize {
-    (2 + 2 * needs(object).len()).max(4) + queue_height(object)
+    let elsewhere = usize::from(elsewhere(object) > 0);
+    (2 + 2 * needs(object).len() + elsewhere).max(4) + queue_height(object)
 }
 
 pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Vec<Choice> {
     let needs = needs(object);
+    let elsewhere = elsewhere(object);
     if needs.is_empty() {
         panel(grid, look, area, ("NOTHING NEEDS YOU", GREEN), "", 0.0);
         let goals = list(object, "goals");
-        let words = if goals.is_empty() {
+        let words = if elsewhere > 0 {
+            &elsewhere_in_words(elsewhere)
+        } else if goals.is_empty() {
             "the queue is empty"
         } else if goals.iter().all(|goal| text(goal, "status") == "done") {
             "all goals are done"
@@ -534,12 +558,10 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Ve
     };
     let title = format!("NEEDS YOU {}", needs.len());
     panel(grid, look, area, (&title, PINK), "", breath);
-    let lines = if 2 * needs.len() <= area.inside() {
-        2
-    } else {
-        1
-    };
-    let room = area.inside() / lines;
+    // The last line inside says how many wait for others, if there is room for a goal more.
+    let inside = area.inside().saturating_sub(usize::from(elsewhere > 0));
+    let lines = if 2 * needs.len() <= inside { 2 } else { 1 };
+    let room = (inside / lines).max(1);
     let shown = if needs.len() > room {
         room - 1
     } else {
@@ -585,6 +607,14 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Ve
         let choice = Choice::More(Part::Needs);
         look.more(grid, place, (&more, PINK), &choice);
         choices.push(choice);
+    }
+    let last = area.y + area.inside();
+    if elsewhere > 0 && area.y + 1 + shown.min(room) * lines <= last {
+        let words = cut(
+            &elsewhere_in_words(elsewhere),
+            end.saturating_sub(area.x + 4),
+        );
+        grid.put(area.x + 4, last, &words, DIM);
     }
     choices
 }
