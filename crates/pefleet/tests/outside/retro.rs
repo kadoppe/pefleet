@@ -104,3 +104,25 @@ fn follow_only_reports_new_endings_and_remembers_what_it_showed() {
         assert_eq!(read().matches("Project prerequisite").count(), 2);
     });
 }
+
+#[test]
+fn a_gap_before_the_first_file_starts_following_at_its_end() {
+    play_on_one_terminal(|s| {
+        let path = s.home().join("history.jsonl");
+        assert!(!path.exists());
+        let (_observer, out) = s.in_background_to("retro --follow", "gap");
+        let notices = || fs::read_to_string(out.with_extension("complained")).unwrap();
+        s.wait_until("observer ready", || notices().contains("following"));
+        let padding = "{\"event\":\"turn\"}\n".repeat(4096);
+        let staged = s.home().join("new-history");
+        fs::write(&staged, padding + &records("a", "first", "remove")).unwrap();
+        fs::rename(staged, &path).unwrap();
+        s.wait_until("the gap was noticed", || notices().contains("incomplete"));
+        let mut file = OpenOptions::new().append(true).open(path).unwrap();
+        let later = records("b", "second", "remove").replace("103", "204");
+        file.write_all(later.as_bytes()).unwrap();
+        let read = || fs::read_to_string(&out).unwrap();
+        s.wait_until("next ending", || read().contains("Unix time 204"));
+        assert!(!read().contains("Unix time 103"));
+    });
+}

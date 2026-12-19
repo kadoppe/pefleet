@@ -746,6 +746,8 @@ struct Look {
 fn retro_data() {
     let text = std::fs::read_to_string(format!("{SPEC}/insights.json")).unwrap();
     let cases: Vec<History> = serde_json::from_str(&text).unwrap();
+    use pefleet_kernel::insights::retro::Signal;
+    assert!(cases.iter().any(|case| case.retro.is_some()));
     for case in &cases {
         if let Some(expected) = &case.retro {
             let past = Past::read(whole_lines(case).into_iter());
@@ -754,7 +756,14 @@ fn retro_data() {
             let found = json!(
                 findings
                     .iter()
-                    .map(|f| [f.key.index, f.count])
+                    .map(|f| {
+                        let signal = match f.key.signal {
+                            Signal::Fix(_) => "fix",
+                            Signal::Reject => "reject",
+                            Signal::Park => "park",
+                        };
+                        json!([signal, f.key.index, f.count])
+                    })
                     .collect::<Vec<_>>()
             );
             assert_eq!(&found, expected, "{}", case.name);

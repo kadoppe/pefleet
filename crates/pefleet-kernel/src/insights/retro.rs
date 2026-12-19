@@ -143,6 +143,18 @@ pub fn findings(moves: &[Move], queue: &Queue, first: usize) -> Vec<Finding> {
         }
     }
     let mut result: Vec<_> = grouped.into_values().collect();
-    result.sort_by_key(|item| std::cmp::Reverse((item.order, item.count)));
+    // Preserve key order within a step, but never let a check name outrank the step.
+    result.sort_by_key(|item| {
+        let rank = match item.key.signal {
+            Signal::Fix(_) => 0,
+            Signal::Reject => 1,
+            Signal::Park => 2,
+        };
+        (
+            std::cmp::Reverse((item.order, item.count)),
+            rank,
+            item.key.index,
+        )
+    });
     result
 }

@@ -88,6 +88,8 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
 /// The last observed file length can include an unfinished record.
 #[derive(Default)]
 pub(crate) struct Cursor {
+    // Starting before the file exists is still a baseline at byte zero.
+    following: bool,
     file: Option<(u64, u64)>,
     length: u64,
     complete: u64,
@@ -106,6 +108,7 @@ impl Cursor {
 
         const BYTES: u64 = 1024 * 1024;
         const LINES: usize = 4096;
+        self.following |= baseline;
         let mut file = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -145,16 +148,17 @@ impl Cursor {
             }
         });
         let old = self.complete;
-        let gap = self.file.is_some_and(|previous| {
-            previous != id || end < self.length || old < offset + begin as u64
-        });
+        let skipped = old < offset + begin as u64;
+        let gap = self.file.is_some_and(|previous| previous != id)
+            || end < self.length
+            || (self.following && skipped);
         self.file = Some(id);
         self.length = end;
         self.complete = offset + finish as u64;
         let mut batch = Batch {
             moves: Vec::new(),
             first: 0,
-            incomplete: gap || (old == 0 && offset + begin as u64 > 0),
+            incomplete: gap || skipped,
         };
         if baseline || gap {
             return Ok(Some(batch));

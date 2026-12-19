@@ -1,5 +1,19 @@
 [
   {
+    "name": "when two checks tie, report the earlier step first regardless of the check name",
+    "steps": [{"name":"build"},{"name":"test"}],
+    "lines": [
+      [1,"a","start","build","working"],
+      [2,"a","fix","build","working",{"check":"z"}],
+      [3,"a","fix","build","working",{"check":"z"}],
+      [4,"a","start","test","working"],
+      [5,"a","fix","test","working",{"check":"a"}],
+      [6,"a","fix","test","working",{"check":"a"}],
+      [7,"a","remove","test",null]
+    ],
+    "retro": [["fix",0,2],["fix",1,2]]
+  },
+  {
     "name": "a wait, a broken history and a reused name do not establish repeated trouble",
     "steps": [{"name":"work"}],
     "lines": [
@@ -36,7 +50,7 @@
       [9,"a","reject","work","waiting"],
       [10,"a","remove","work",null]
     ],
-    "retro": [[1,2],[0,2]]
+    "retro": [["reject",1,2],["park",0,2]]
   },
   {
     "name": "an afternoon: goals under way wait mostly for the tests, which a later step repeats. After an hour, the limit was raised, and that was no help",
