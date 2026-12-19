@@ -519,6 +519,11 @@ fn update_advice_follows_the_calling_session() {
         cmd.args(["wait", "--timeout-min", "0"]);
         let text = outcome(&stage, cmd, "").out;
         assert!(text.contains("git pull --ff-only"), "{text}");
+        assert!(
+            text.contains("pefleet@pefleet")
+                && text.contains("codex plugin marketplace upgrade pefleet"),
+            "{text}"
+        );
         assert_eq!(text.contains("claude plugin"), plugin, "{text}");
     }
 }

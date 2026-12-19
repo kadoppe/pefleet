@@ -19,6 +19,7 @@ You do the looking, and the person decides. A goal that waits for a person block
 3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
 4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
+6. For other pefleet skills use their listed names, such as `pefleet:learn`.
 
 ## For this skill
 

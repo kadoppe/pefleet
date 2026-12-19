@@ -1,0 +1,11 @@
+{
+  "name": "pefleet",
+  "interface": { "displayName": "pefleet" },
+  "plugins": [
+    {
+      "name": "pefleet",
+      "source": { "source": "local", "path": "./claude-plugin" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" }
+    }
+  ]
+}

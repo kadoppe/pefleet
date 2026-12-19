@@ -417,8 +417,9 @@ spec/                        the rules as data, for any implementation
 extensions/                  checks, watchers and conditions for gates that come with pefleet. For those in Rust, a small file
                              that calls extensions/start, which finds their program
 pipelines/, prompts/         pipelines and their requests
-claude-plugin/               the skills for Claude Code. One of them has scripts, with their tests in tests/parts/feedback.rs
-.claude-plugin/              makes this repository a place to install them from
+claude-plugin/               the skills shared by Claude Code and Codex CLI. One of them has scripts, with their tests in tests/parts/feedback.rs
+.claude-plugin/              the Claude Code marketplace
+.agents/plugins/             the Codex marketplace for the same package
 docs/PATTERN.md              the design and its reasons
 docs/STABILITY.md            what people can rely on until 2.0
 docs/ARCHITECTURE.md         the layers of the program, and where something new goes
