@@ -7,7 +7,10 @@ const ISSUE: &str = "https://github.com/org/project/issues/42";
 const TAG: &str = "v1.2.3";
 
 fn release(kind: &str) -> Goal {
-    let g = Goal::new();
+    let mut g = Goal::new();
+    g.set.push(("GH_TOKEN", "stand-in".into()));
+    g.set
+        .push(("PEFLEET_SANDBOX", g.path("").display().to_string()));
     let first = g.tip("pefleet/a~1");
     let second = g.tip("pefleet/a");
     let mut commits = format!("{first},{second}");
@@ -124,7 +127,14 @@ fn retry_after_a_lost_answer_finds_the_backport_on_page_two() {
     let p = preview(&g).answers(0, "ready");
     fs::write(g.stub("lost"), "").unwrap();
     post(&g, &p.raw, false).answers(20, "uncertain");
+    change(
+        &g,
+        "/data/repository/issue/updatedAt",
+        json!("2026-01-03T00:00:00Z"),
+    );
     post(&g, &p.raw, false).answers(0, "already_posted");
+    post(&g, &p.raw, true).answers(20, "stale");
+    let p = preview(&g).answers(0, "ready");
     post(&g, &p.raw, true).answers(0, "closed");
     post(&g, &p.raw, true).answers(0, "already_closed");
     change(&g, "/data/repository/issue/state", json!("OPEN"));

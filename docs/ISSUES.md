@@ -215,7 +215,7 @@ cat "$HOME/preview.json"
 
 Check the account, issue, version, commits and exact comment in `body`. Only `ready` can be posted. The tool compares the release notes with the version in the tagged CHANGELOG.md. It skips drafts, prereleases, ambiguous or missing annotations, mentions, angle brackets in the selected text and unverifiable history. Each landing must be on the first-parent line and change something outside the changelog. A recorded revert or a later difference in any changed path at the tag blocks the announcement. This can skip good changes too. Another file can disable a feature without changing those paths. Decline the preview if in doubt.
 
-For this repository designate one account and one permanent private directory on one machine. Create it once with `mkdir -m 700 "$HOME/project-receipts"`. Protect it and its parents from other writers. Never give workers your write credentials. To authorize this exact comment, run:
+For posting, supply your own fixed `GH_TOKEN` or `GITHUB_TOKEN` in the environment of the tool so switching the active gh login cannot change the sender mid-operation. Never put it in a file in the repository. Each GitHub call has a 30-second limit. For this repository designate one account and one permanent private directory on one machine. Create it once with `mkdir -m 700 "$HOME/project-receipts"`. Protect it and its parents from other writers. Never give workers your write credentials. To authorize this exact comment, run:
 
 ```bash
 "$tool" post "$issue" v1.2.3 --approve-comment --receipts "$HOME/project-receipts" < "$HOME/preview.json"

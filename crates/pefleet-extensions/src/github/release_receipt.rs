@@ -118,13 +118,7 @@ impl<'a> Target<'a> {
 
 fn api(w: &World, query: &str, variables: Value) -> Result<Value, End> {
     let input = json!({"query":query,"variables":variables}).to_string();
-    let response = gh::output(
-        w,
-        &["api", "graphql", "--hostname", "github.com", "--input", "-"],
-        "".as_ref(),
-        input.as_bytes(),
-    )
-    .map_err(|_| unavailable())?;
+    let response = gh::receipt_request(w, input.into_bytes()).map_err(|_| unavailable())?;
     if !response.succeeded() || !response.has_read_all {
         return Err(unavailable());
     }
@@ -221,12 +215,24 @@ fn entry(notes: &str, issue: i32) -> Option<Entry<'_>> {
 }
 
 fn section<'a>(log: &'a str, version: &str) -> Option<&'a str> {
-    let mut sections = log.split("\n## ").filter_map(|part| {
-        let (header, body) = part.strip_prefix("## ").unwrap_or(part).split_once('\n')?;
-        (header.split_whitespace().next() == Some(version)).then_some(body.trim_matches('\n'))
-    });
-    let found = sections.next()?;
-    sections.next().is_none().then_some(found)
+    let mut found = None;
+    for (i, part) in log.split("\n## ").enumerate() {
+        let part = if i == 0 {
+            let Some(first) = part.strip_prefix("## ") else {
+                continue;
+            };
+            first
+        } else {
+            part
+        };
+        let (header, body) = part.split_once('\n').unwrap_or((part, ""));
+        if header.split_whitespace().next() == Some(version)
+            && found.replace(body.trim_matches('\n')).is_some()
+        {
+            return None;
+        }
+    }
+    found
 }
 
 impl Target<'_> {
@@ -528,7 +534,11 @@ impl Target<'_> {
                 "posted",
             )
         };
-        record.phase = Phase::Commented(id.clone());
+        record.phase = if now.state == "CLOSED" {
+            Phase::Closed(id.clone())
+        } else {
+            Phase::Commented(id.clone())
+        };
         file.save(&record).map_err(|_| uncertain())?;
         if !close {
             return Ok(now.outcome(status, &id));
@@ -587,6 +597,9 @@ pub fn run(w: &World) -> Result<Answer, End> {
         _ => return Err(invalid()),
     };
     let approved = serde_json::from_slice(&w.input()?).map_err(|_| invalid())?;
+    if !w.fixed_github_login() {
+        return Err(person("use a fixed GH_TOKEN or GITHUB_TOKEN for posting"));
+    }
     w.may_change();
     target.post(w, Path::new(path), close, approved)
 }

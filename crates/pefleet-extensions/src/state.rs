@@ -509,7 +509,9 @@ impl Receipt {
 
     pub fn save(&self, record: &impl Serialize) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
-        let temp = self.path.with_extension("tmp");
+        // An interruption before rename left the old record authoritative.
+        // A fresh name lets its next reader reconcile even if the temporary file remains.
+        let temp = self.path.with_extension(format!("{}.tmp", run::me()));
         let file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)

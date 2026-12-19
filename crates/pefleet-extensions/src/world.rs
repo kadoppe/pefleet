@@ -193,6 +193,11 @@ fn is_missing(name: &str) -> End {
 }
 
 impl World {
+    /// A change of gh's active login must not change the actor between approval and posting.
+    pub fn fixed_github_login(&self) -> bool {
+        set("GH_TOKEN").is_some() || set("GITHUB_TOKEN").is_some()
+    }
+
     pub fn sandbox(&self) -> Option<PathBuf> {
         std::env::var_os("PEFLEET_SANDBOX").map(PathBuf::from)
     }

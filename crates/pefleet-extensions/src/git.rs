@@ -171,6 +171,7 @@ impl Git {
         let changed = |a: &str, b: &str| {
             self.read(&[
                 "diff",
+                "--no-relative",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-renames",
