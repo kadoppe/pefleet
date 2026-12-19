@@ -103,11 +103,15 @@ pefleet: this issue was taken before, by umlauts (no longer in the queue). umlau
 
 ## What `issues` shows
 
-`pefleet issues` lists the open issues that have the label, and those that were taken and are still open. It does not list an open issue without the label, also if it is yours and `add --from` would take it.
+`pefleet issues` lists the open issues that have the label, and those that were taken and are still open. To see what else you could take, run `pefleet issues --candidates`. It also shows open issues without the label if their authors and everyone who changed the title or text are in `PEFLEET_TRACKER_PEOPLE`. Look for “written by”. Each issue appears once. If it was taken, the queue says by whom.
+
+This list helps you choose. An issue can change or be taken while you read it. `add --from` asks again and still applies [all the checks](#whose-text-counts), including your project's check of the issue.
 
 It asks about every issue that was ever taken, and there are 20 seconds for the answer. For GitHub, that is enough for about 300 issues, taken and accepted ones together. Beyond that, `issues` fails. `add --from` asks about a single issue, and goes on working.
 
-With `--json` there is one object per line:
+The same 20 seconds cover the whole search with `--candidates`. GitHub has to list the authors of all open issues and fetch the histories of matches, so you may reach the limit sooner. If the search is incomplete or the tracker does not support it, the command fails with a message on standard error and prints no rows. Try plain `pefleet issues` for the usual list.
+
+With `--json` there is one object per line, also with `--candidates`:
 
 | Key | Meaning |
 |---|---|
@@ -155,6 +159,8 @@ A tracker is an [extension](EXTENSIONS.md): a program of its own in `.pefleet/ex
 |---|---|---|
 | `find` | `{"url": "..."}`, the address that somebody has typed | The issue |
 | `look` | `{"items": ["..."], "accepted": true}` | `{"me": {"id": "...", "name": "..."}, "issues": [...]}`: the account that it asks with, and the issues. That is all of those in `items`, open or not, and with `accepted` also every open one that has been marked as accepted. What cannot be found is left out |
+
+With `--candidates` and a nonempty list of people, `look` gets one more key, for example `"authors": ["x:1", "x:2"]`. These are IDs. Keep `issues` as above and return a separate array `authored` with every other open issue by those authors, in the same form with all edits. An issue may appear in both arrays. pefleet keeps the copy from `issues` and decides whose text counts. Return an empty array if there are no more matches. A missing array means the search is incomplete. If you cannot finish, end with 30 and say why on standard error.
 
 An issue:
 
