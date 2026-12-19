@@ -6,6 +6,16 @@ What to do with a parked goal is in [When something is in the way](TROUBLESHOOTI
 
 You can let an agent add goals, report how they are going, and ask you for decisions. From anywhere in the repository, run `pefleet orchestrate` in your terminal. It starts in the main checkout, or the current directory with `PEFLEET_HOME` or outside a repository. The worker settings `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` have no effect on this session.
 
+### Who does the work
+
+On both a new conversation and a resume, `pefleet orchestrate` asks the agent to leave implementation and tests to workers. The agent can inspect the repository, manage the queue, prepare issues and cards, and review what a worker did. For a change it first looks for existing work. If the work is new, it prepares a brief and adds a goal once it has the necessary approvals.
+
+For example, if a release workflow needs issue approval, the agent should tell you which issue is waiting and what it needs. Even in a private directory it should leave the patch, any automatic approval condition and the tests to a worker. A draft is still outside the queue. Ask for the goal ID and check `pefleet list`. A pending goal is queued. Only a running goal shows that work is under way.
+
+For a one-off exception, check for overlapping goals and open a separate coding session. Tell that agent, for example, “Implement and test the release change here outside pefleet, for this task only.” The project's approval rules still apply.
+
+**What pefleet checks.** With a [policy](#a-policy-for-new-goals), `add` requires a reason. With `--from`, it checks [whose issue text counts](ISSUES.md#whose-text-counts) and whether the issue was taken. The division of work depends on the agent following instructions. pefleet cannot intercept edits or shell commands after it starts the agent. Replacing the prompt or losing context can remove the reminder. Ordinary coding sessions and worker permissions stay the same.
+
 ### Talking to Codex CLI
 
 Have `codex` on your PATH and [link the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.

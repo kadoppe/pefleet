@@ -19,6 +19,8 @@ A worker gets only the text that you write. It does not know this conversation, 
 
 ## For this skill
 
+**Leave implementation and tests to queue workers**, even before a goal exists. You can inspect the repository, manage the queue, prepare issues and cards and review results. Keep briefs in prose. Do not draft patches, edit scripts or workflows, write automatic approval conditions or run implementation tests, even in private scratch space. If the person wants only a draft, stop there. For a one-off change outside the queue, point out any overlapping goal and ask the person to name the task in a separate coding session. Do not start another agent yourself.
+
 **If `STATE/orchestrator.md` exists, read all of it before you add a goal, and again after your context was compacted.** The person has written there the little that pefleet and the skills cannot know: what they have decided before, and the traps of this machine and this project. Workers do not get it. Put what one of them needs into its brief, and leave out what is private. Change the file only after a yes to the exact words.
 
 **If `STATE/policy.md` exists, read it too, before you add a goal.** It is the direction that every new goal has to fit. If `pefleet help` lists `--fits`, `add` and `adopt` refuse a goal without a reason then, and print the file.
@@ -28,7 +30,7 @@ A worker gets only the text that you write. It does not know this conversation, 
 - **Look for what has been decided before:** `STATE/orchestrator.md`, the instructions for agents in the repository, its documents about plans, its issues, `pefleet list`, and what the person has said. You are looking for priorities, and for work that was stopped on purpose.
 - **If the wish contradicts a decision, say so before you add anything, also if the wish is the person's own.** They may have forgotten it. Quote the decision, say where it is, and ask what counts now.
 - **With `STATE/policy.md`, write down for each goal why it fits,** in one or two sentences that name the part of the policy that it serves. That is the reason for `--fits`. If you find none, the goal does not fit: add nothing, and ask. **Never make up a reason to get past a refusal.** If `add` refuses and prints the policy, read it, and decide again as above. "A policy for new goals" in the documentation.
-- **Is pefleet the right tool?** It is, for work that keeps an agent busy for a while, for several pieces at once, and for work that should stop for a review. It is not for one small change, for a question, or for something that needs the person all the time. Say so then, and offer to do it directly.
+- **Is pefleet the right tool?** It is, for work that keeps an agent busy for a while, for several pieces at once, and for work that should stop for a review. It is not for one small change, for a question, or for something that needs the person all the time. Explain the tradeoff. If the person wants the change queued, follow the same steps even for a small fix.
 
 ## 2. Check the facts
 
@@ -38,6 +40,8 @@ A worker gets only the text that you write. It does not know this conversation, 
 - Keep what you found. It goes into the brief as a fact, so that the worker does not have to find it again. Mark what you only assume.
 
 ## 3. If it is about an issue
+
+If required approval is missing or cannot be verified, stop even without a tracker. Say which issue needs whose approval and whether a goal already exists. Ask the person to arrange approval under the project rules. Never approve it yourself or turn refused text into a fresh request. Check again before adding. An issue missing from `pefleet issues` may still exist.
 
 A good issue has the problem with evidence at the top and, below headings of their own, what a worker needs to know. Compare it with this before you write:
 
@@ -161,7 +165,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
    With `STATE/policy.md`, add `--fits "REASON"` with the reason that you have shown, if `pefleet help` lists it. `adopt` takes it too.
 
-   If a goal is about an issue, and `pefleet help` knows `--from`, use `pefleet add ID --from URL` with the rest. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs `PEFLEET_TRACKER`: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `pefleet add --again`, and the label that accepts an issue, only if the person says so. If `pefleet help` lists `--after-plan`, pefleet refuses another goal from an issue whose earlier goal only planned the work. Then do not add a second goal: tell the person, and next time make one goal with a gate after the design. Use `--again --after-plan` only if the person says so after that. `pefleet issues` shows what is accepted or taken.
+   If a goal is about an issue, and `pefleet help` knows `--from`, use `pefleet add ID --from URL` with the rest. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs `PEFLEET_TRACKER`: without a tracker, leave `--from` out only for trusted requests that meet the project’s approval rules. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `pefleet add --again` only if the person says so. If `pefleet help` lists `--after-plan`, pefleet refuses another goal from an issue whose earlier goal only planned the work. Then do not add a second goal: tell the person, and next time make one goal with a gate after the design. Use `--again --after-plan` only if the person says so after that. `pefleet issues` shows what is accepted or taken.
 
    If the person wants another agent for a goal, such as Codex CLI, and `pefleet help` lists `--agent-kind`, add `--agent-kind codex`, with its own arguments in `--agent-args`. Only Herdr and Rex can run it. If `add` refuses it, tell the person why, and do not add it with the default agent instead. "Agents" in TERMINALS.md says what works with each, and what a worker of Codex needs to commit and to write its card.
 
@@ -169,5 +173,5 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
    `add` can also say that the issue lacks something. Then the goal is in the queue. If the brief does not say it either, find it out as above, and give the goal a better brief before it starts. `change` does that, if `pefleet help` says so. If a check of the project refuses the issue, tell the person what it says, and do not switch the check off.
 
-4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown. If `pefleet help` lists `preview`, `pefleet preview ID` shows the request with which its step begins, with the rules and the text of the step around your brief. Use it if you wonder whether these contradict the brief.
+4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown. If the result of `add` is uncertain, look up the goal before retrying. Report a draft or a wait for approval separately from a goal ID and its observed state. Pending means queued. Report a running worker only when confirmed. If you cannot check, say so. If `pefleet help` lists `preview`, `pefleet preview ID` shows the request with which its step begins, with the rules and the text of the step around your brief. Use it if you wonder whether these contradict the brief.
 5. Say whether the goals will start by themselves: `pefleet wait --timeout-min 0` says whether a daemon is running, once it has no other news. Call it only if you know that no other session looks after this queue, because it takes the news away from that one. Otherwise say that you have not looked. Do not start a daemon unless the person wants that. The skill `operate` is about this.
