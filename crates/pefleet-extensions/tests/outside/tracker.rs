@@ -643,3 +643,52 @@ fn tracker_github_without_a_proper_question() {
         assert_eq!((said.code, said.out.as_str()), (Some(1), ""), "{question}");
     }
 }
+
+#[test]
+fn candidates_are_found_by_id_with_every_page_of_changes() {
+    let goal = goal();
+    issue(&goal, 1, |_| {});
+    issue(&goal, 2, |one| one["labels"] = json!(["accepted"]));
+    issue(&goal, 3, |one| one["author"] = user(9, "ada"));
+    issue(&goal, 4, |one| one["state"] = json!("CLOSED"));
+    issue(&goal, 5, |one| {
+        let ada = user(1, "new");
+        one["author"] = ada.clone();
+        one["userContentEdits"] = edits(&[
+            ("01", ada.clone()),
+            ("02", ada.clone()),
+            ("03", user(9, "eve")),
+        ]);
+        one["timelineItems"] = events(
+            "RenamedTitleEvent",
+            &[
+                ("04", "", ada.clone()),
+                ("05", "", ada),
+                ("06", "", user(8, "bob")),
+            ],
+        );
+    });
+    let mut question = json!({"items":["github:I_1"],"accepted":true,"authors":["github:1"]});
+    let found = answer(ask(&goal, "look", &question));
+    assert_eq!(found["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(found["authored"].as_array().unwrap().len(), 1);
+    let extra = &found["authored"][0];
+    assert_eq!(extra["item"], "github:I_5");
+    assert_eq!(extra["edits"][2]["by"]["id"], "github:9");
+    assert_eq!(extra["edits"][5]["by"]["id"], "github:8");
+    let log = fs::read_to_string(goal.stub("gh-input.log")).unwrap();
+    let pages: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|q| q["variables"].get("page").is_some() && q["variables"].get("label").is_none())
+        .collect();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[1]["variables"]["page"], "2");
+    let query = pages[0]["query"].as_str().unwrap();
+    assert!(query.contains("states: OPEN") && query.contains("author") && !query.contains("body"));
+    question["authors"] = json!(["github:99"]);
+    assert_eq!(answer(ask(&goal, "look", &question))["authored"], json!([]));
+    // A broken author on a later page must not look like no matches.
+    issue(&goal, 6, |one| one["author"] = json!({}));
+    refuses(ask(&goal, "look", &question), 30, "unexpected answer");
+}

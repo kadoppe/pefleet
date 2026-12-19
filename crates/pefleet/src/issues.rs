@@ -1,6 +1,6 @@
 //! The command `issues`, and what `add --from` needs to know of an issue.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pefleet_kernel::event::Answer;
 use pefleet_kernel::issues::{Grounds, Issue, Taken, admit};
@@ -13,7 +13,7 @@ use crate::settings::Settings;
 use crate::shown::visible;
 use crate::{issue_check, tracker};
 
-const USAGE: &str = "usage: issues [--json]";
+const USAGE: &str = "usage: issues [--candidates] [--json]";
 
 /// An issue from which a goal can be made
 pub struct Admitted {
@@ -83,11 +83,13 @@ fn need_tracker(settings: &Settings) -> Done {
     Ok(())
 }
 
-/// Print the open issues that are accepted or were taken. This changes nothing, here or at the tracker.
+/// Print open issues for triage. This changes nothing, here or at the tracker.
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
-    let json = match words {
-        [] => false,
-        ["--json"] => true,
+    let (candidates, json) = match words {
+        [] => (false, false),
+        ["--json"] => (false, true),
+        ["--candidates"] => (true, false),
+        ["--json", "--candidates"] | ["--candidates", "--json"] => (true, true),
         _ => return told(USAGE),
     };
     need_queue(engine)?;
@@ -96,20 +98,44 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let taken = queue.taken()?;
     let items: Vec<&str> = taken.iter().map(|taken| taken.item).collect();
-    let looked = tracker::look(settings, &items)?;
+    let authors = if candidates {
+        settings.tracker_people.as_slice()
+    } else {
+        &[]
+    };
+    let (looked, authored) = tracker::look(settings, &items, authors).map_err(|failure| match failure {
+        Failure::Told(why) if !authors.is_empty() => Failure::Told(format!(
+            "candidate search incomplete. Try pefleet issues for accepted and taken issues. {why}"
+        )),
+        other => other,
+    })?;
     let taken: BTreeMap<&str, &Taken> = taken.iter().map(|taken| (taken.item, taken)).collect();
-    let open = looked.issues.iter().filter(|issue| issue.open);
-    let found: Vec<Standing> = open
-        .map(|issue| Standing {
+    // Keep the first record, even if it is closed. Never combine two versions of the same issue.
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    for (index, issue) in looked.issues.iter().chain(&authored).enumerate() {
+        if candidates && !seen.insert(&issue.item) {
+            continue;
+        }
+        if !issue.open {
+            continue;
+        }
+        let admitted = admit(issue, &settings.tracker_people);
+        if index >= looked.issues.len() && admitted.is_err() {
+            continue;
+        }
+        found.push(Standing {
             issue,
             taken: taken.get(issue.item.as_str()).copied(),
-            admitted: admit(issue, &settings.tracker_people),
-        })
-        .collect();
+            admitted,
+        });
+    }
     if json {
         for one in &found {
             say(&one.json().to_string());
         }
+    } else if found.is_empty() && candidates {
+        say("No open issue is accepted, taken or eligible by authorship");
     } else if found.is_empty() {
         say("No open issue is accepted, and none was taken");
     } else {

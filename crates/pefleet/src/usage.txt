@@ -45,8 +45,9 @@ Usage: pefleet <command> [arguments]
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
                            Changes nothing. Ends with 1 if something would stop a goal
-  issues [--json]          show the open issues that are accepted, and those that goals were made from. Changes
-                           nothing, here or at the tracker. Needs PEFLEET_TRACKER
+  issues [--candidates] [--json]
+                           show open issues that are accepted or were taken. With --candidates also show those
+                           written and edited only by people on the list. Reads only. Needs PEFLEET_TRACKER
   preview <id> [--step STEP]
                            show the request with which a step begins, and whose words each part is: those of the
                            goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about the
