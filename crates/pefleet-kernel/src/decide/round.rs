@@ -127,16 +127,20 @@ impl Look<'_> {
 
     /// What the worker wants a person to decide, as the reason for a park
     pub fn human_decision(&self) -> Result<Option<String>, Refusal> {
-        let worker = self.worker()?;
-        if matches!(worker, Worker::Gone | Worker::NoAnswer)
-            // During checks even a fresh question can veto completion.
-            || (*worker == Worker::Working && !self.settled()?
-                && !self.silence()?.is_some_and(|(t, _)| t.background))
-        {
-            return Ok(None);
-        }
-        Ok(match self.screen()? {
-            Screen::Human { human, .. } => Some(human_decision(human)),
+        // During checks a question can arrive between the transcript and screen reads.
+        // Either can veto a pass, even before the worker has been quiet for long.
+        let finished = match self.worker()? {
+            Worker::Gone | Worker::NoAnswer => return Ok(None),
+            Worker::Working if !self.settled()? => match self.silence()? {
+                Some((t, _)) if t.background => t.finished.as_ref(),
+                _ => return Ok(None),
+            },
+            _ => None,
+        };
+        Ok(match (self.screen()?, finished) {
+            (Screen::Human { human, .. }, _) | (_, Some(Screen::Human { human, .. })) => {
+                Some(human_decision(human))
+            }
             _ => None,
         })
     }
