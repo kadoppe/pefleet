@@ -11,9 +11,13 @@ Three rules that are easy to miss:
   and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
   So does `check_over`, and not even that if nobody needs the check any more. Then `check_answered` is taken as well.
 
+## Queue monitoring
+
+Each case in `monitor.json` gives the `queue`, the monitoring state `before`, the observed `listener` (present, absent or unknown) and `now` in Unix seconds. The result is the state `after` and the `notice` (none, loss, recovery or ended). A phase of missing or alerted carries the time `since` when absence was first observed. Off and ready carry no time. No goal changes.
+
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
+Every file except `monitor.json`, `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
 
 ```json
 {

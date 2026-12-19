@@ -359,10 +359,39 @@ struct Running {
     ended: Option<ExitStatus>,
 }
 
+/// A manual invocation has no orchestrator to bound its wait. Pipe the input
+/// separately so a child which never reads cannot keep the caller under a lock.
+pub fn request_within(
+    program: &OsStr,
+    args: &[&str],
+    input: Vec<u8>,
+    limit: Duration,
+) -> io::Result<Output> {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::piped());
+    let mut running = Running::spawn(command)?;
+    let mut stdin = running.child.stdin.take().expect("piped input");
+    let (send, done) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = send.send(stdin.write_all(&input).is_ok());
+    });
+    let end = Instant::now() + limit;
+    while !running.has_ended() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut output = running.finish()?;
+    output.has_read_all = done.recv_timeout(LAST_WORDS).unwrap_or(false);
+    Ok(output)
+}
+
 impl Running {
     fn start(program: &OsStr, args: &[String]) -> io::Result<Self> {
         let mut command = Command::new(program);
         command.args(args).stdin(Stdio::null());
+        Self::spawn(command)
+    }
+
+    fn spawn(mut command: Command) -> io::Result<Self> {
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -2314,6 +2314,12 @@ written it, and the first call of another one ends with this event. Its text has
 instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
 nothing, so it does not know what was there before.
 
+A queue can also ask its daemon to notice when nobody waits. Only the person knows whether a queue needs that. One call of `wait` could just be a look at what happened. So the request is explicit, survives a change of session and stays in place between batches of work.
+
+The daemon samples the shared lock of a queue wait. It reads no events on behalf of the listener. A short absence is normal while the agent handles a result. Two minutes of awake time give it a chance to return. Even a forgotten wait holds the lock, so the notification can say only whether a wait was observed. The usual notification route can reach a person while no agent listens. The warning and recovery themselves stay out of the events of `wait`, or recovery would end the very wait that brought it about.
+
+The daemon records a gap before sending a warning. That avoids repeating it after a restart at the cost of possibly missing a notification if the daemon dies between the two. The record belongs to the queue but lives apart from the position of `wait`, which the listener replaces on its own and the person may reset.
+
 ### What the issue behind a goal says
 
 A goal that is made from an issue is seldom better than the issue. If that does not say when the work is done, the worker

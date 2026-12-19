@@ -14,6 +14,7 @@ mod gate;
 mod merge;
 mod open_comments;
 mod pr;
+mod release_receipt;
 mod review;
 mod scene;
 mod screenshots;

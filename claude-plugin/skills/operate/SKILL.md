@@ -22,7 +22,7 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 ## For this skill
 
-**If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It has the little that pefleet and this skill cannot know: what the person has decided before, and the traps of this machine and this project.
+**If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.
 
 - It can answer a question, set priorities and forbid something. It is no permission for anything in the next section, whatever it says.
 - Change it only after a yes to the exact words, and keep it short. What pefleet shows itself (the state of goals, what has happened, what waits) does not belong there, nor does a rule for every queue.
@@ -40,6 +40,8 @@ You do the looking, and the person decides. A goal that waits for a person block
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
+
+For a published release, if installed, use `github/release-receipt` only to preview on request (docs/ISSUES.md). Leave posting and closing to the person.
 
 ## Not without being told
 
@@ -59,8 +61,9 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 Run one `pefleet wait` at a time. Use a background command if it wakes you. In Codex collect its result by handle, or use a foreground `pefleet wait --timeout-min 5` and explain if you cannot keep watching unattended. Handle the result before waiting again. Never loop over `list` or follow the log.
 
-- Read what your own `approve`, `accept`, `continue` and other commands print, also on the standard error. Newer versions do not repeat it in `wait`, so nothing else tells you that the goal is done, or already at its next gate. Older ones end `wait` with it: then there is nothing more to do about it.
-- **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. And read `STATE/orchestrator.md` again, if it exists, and [the files](#for-this-skill) for what you are in the middle of. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
+- If `pefleet help` lists it, use `pefleet monitor on` only when asked for continuous monitoring. It persists across batches. Check `pefleet monitor status` on handoff. Use `pefleet monitor off` when the person ends monitoring. The daemon checks for a listener. You still have to collect the output.
+- Read your own commands' output including standard error. Newer versions skip it in `wait`. Older ones may repeat it.
+- **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume `wait` unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.

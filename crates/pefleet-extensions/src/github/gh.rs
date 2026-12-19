@@ -246,6 +246,16 @@ pub fn said_why(err: &str) -> Option<&str> {
     lines.filter(|line| !line.is_empty()).last()
 }
 
+/// Submit one JSON document. Do not retry a mutation after an uncertain result.
+pub fn receipt_request(world: &World, input: Vec<u8>) -> std::io::Result<run::Output> {
+    run::request_within(
+        &world.gh(),
+        &["api", "graphql", "--hostname", "github.com", "--input", "-"],
+        input,
+        std::time::Duration::from_secs(30),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
