@@ -6,6 +6,16 @@ What to do with a parked goal is in [When something is in the way](TROUBLESHOOTI
 
 You can let an agent add goals, report how they are going, and ask you for decisions. From anywhere in the repository, run `pefleet orchestrate` in your terminal. It starts in the main checkout, or the current directory with `PEFLEET_HOME` or outside a repository. The worker settings `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` have no effect on this session.
 
+### Who does the work
+
+On both a new conversation and a resume, `pefleet orchestrate` asks the agent to leave implementation and tests to workers. The agent can inspect the repository, manage the queue, prepare issues and cards, and review what a worker did. For a change it first looks for existing work. If the work is new, it prepares a brief and adds a goal once it has the necessary approvals.
+
+For example, if a release workflow needs issue approval, the agent should tell you which issue is waiting and what it needs. Even in a private directory it should leave the patch, any automatic approval condition and the tests to a worker. A draft is still outside the queue. Ask for the goal ID and check `pefleet list`. A pending goal is queued. A goal marked `running` can keep that state while the terminal is unreachable, and a worker may continue after its goal is parked. If you need to know whether the worker is active now, check its terminal.
+
+For a one-off exception, check for overlapping goals and open a separate coding session. Tell that agent, for example, “Implement and test the release change here outside pefleet, for this task only.” The project's approval rules still apply.
+
+**What pefleet checks.** With a [policy](#a-policy-for-new-goals), `add` requires a reason. With `--from`, it checks [whose issue text counts](ISSUES.md#whose-text-counts) and whether the issue was taken. The division of work depends on the agent following instructions. pefleet cannot intercept edits or shell commands after it starts the agent. Replacing the prompt or losing context can remove the reminder. Ordinary coding sessions and worker permissions stay the same.
+
 ### Talking to Codex CLI
 
 Have `codex` on your PATH and [link the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.
@@ -904,3 +914,14 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `timeout` | Nothing happened within the limit. It always comes alone |
 
 These keys and events [keep their meaning](STABILITY.md), except for [what can still change](STABILITY.md#output-that-can-still-change). Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+
+### When you expect continuous monitoring
+
+Use `pefleet monitor on` in a queue that someone has agreed to look after continuously. It starts neither a daemon nor a listener. Start the daemon with `pefleet start` if needed. After an upgrade, restart a daemon that predates this command. Have **one session** check `pefleet list`, handle what `pefleet wait` returns and wait again after each result. Make sure the session actually collects the output. On a server, [set PEFLEET_NOTIFY](#when-a-goal-waits-for-a-person) to a program that reaches you before you start the daemon.
+
+- Monitoring is off by default. Use `pefleet monitor off` before intentionally leaving the queue unattended. It leaves goals, the listener and unread events alone. A notification already on its way can still arrive. Repeating `on` leaves the timer and any warning in place.
+- While any goal is unfinished, including at a gate or parked, the daemon checks for a queue wait each round. After 120 awake seconds from the first observation of absence, it sends one warning through the usual notification program or terminal. This allows time to handle an event. Long rounds can delay the warning. It sends one recovery notice when it sees a queue wait again. A later gap gets a new warning. Both appear in the log under `MONITOR`.
+- A timed or JSON queue wait counts. A card-only wait does not. A call that drains unread events and ends between rounds can go unseen. Leave another wait running. A forgotten background wait can still look present. Presence tells you nothing about who read its output.
+- `pefleet monitor status` shows the current listener and daemon separately from the last recorded state. While on, `ready` means no gap is recorded, `missing` gives the start of the grace period and `alerted` means the warning was recorded. The daemon records each transition before trying to notify you once. A crash in between or a problem with notifications can leave you without the message. Check the log for errors.
+- When the queue finishes, the gap clears silently. The request remains for the next batch. The daemon keeps its usual exit rules, including `PEFLEET_WAIT_HUMAN=0`. Checks stop when it stops. On restart an unconfirmed absence gets a new grace period, and an outstanding warning stays in effect. No check can tell what happened while the daemon was down.
+- The request and last observation live in `$PEFLEET_HOME/monitor.json`. If pefleet cannot read it, check permissions and the program version. To reset a damaged record, stop the daemon, move the file aside and request monitoring again. Leave `wait.json` alone.

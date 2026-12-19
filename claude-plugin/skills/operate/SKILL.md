@@ -8,7 +8,7 @@ allowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)
 
 You do the looking, and the person decides. A goal that waits for a person blocks others, so deal with gates and parked goals before anything else.
 
-**Do not change the work of a goal yourself,** also not to resolve a conflict or repair a test. That would bypass checks and the gate and leave no record in the goal. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, propose a new one, with the skill `add-goals`. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. Answering questions, looking without changing anything, and a single action that the person has named are still fine. Do not type into the terminal of a worker.
+**Leave implementation and tests to queue workers**, even before adding a goal or in private scratch space. For a one-off change, ask the person to name it in a separate coding session. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, propose a new one, with the skill `add-goals`. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. You can inspect results, prepare cards and carry out authorized queue operations. Do not type into the terminal of a worker.
 
 ## Before you begin
 
@@ -22,7 +22,7 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 ## For this skill
 
-**If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It has the little that pefleet and this skill cannot know: what the person has decided before, and the traps of this machine and this project.
+**If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.
 
 - It can answer a question, set priorities and forbid something. It is no permission for anything in the next section, whatever it says.
 - Change it only after a yes to the exact words, and keep it short. What pefleet shows itself (the state of goals, what has happened, what waits) does not belong there, nor does a rule for every queue.
@@ -43,6 +43,8 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 If asked for a private review, suggest `pefleet retro --follow` if `pefleet help` lists it.
 
+For a published release, if installed, use `github/release-receipt` only to preview on request (docs/ISSUES.md). Leave posting and closing to the person.
+
 ## Not without being told
 
 - approve a goal, `pefleet accept` one that a check has left to a person, or mark one as `done`
@@ -61,8 +63,9 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 Run one `pefleet wait` at a time. Use a background command if it wakes you. In Codex collect its result by handle, or use a foreground `pefleet wait --timeout-min 5` and explain if you cannot keep watching unattended. Handle the result before waiting again. Never loop over `list` or follow the log.
 
-- Read what your own `approve`, `accept`, `continue` and other commands print, also on the standard error. Newer versions do not repeat it in `wait`, so nothing else tells you that the goal is done, or already at its next gate. Older ones end `wait` with it: then there is nothing more to do about it.
-- **After your context was compacted, call it again,** unless you know that one still runs in the background. The summary may not say that you look after this queue. First look at `pefleet list`, because something may have happened meanwhile. And read `STATE/orchestrator.md` again, if it exists, and [the files](#for-this-skill) for what you are in the middle of. Newer versions also say after `add`, `approve`, `reject`, `continue` and `accept` if nobody waits. Then do what the line says, as long as you look after the queue, but not after `no_daemon` while none runs.
+- If `pefleet help` lists it, use `pefleet monitor on` only when asked for continuous monitoring. It persists across batches. Check `pefleet monitor status` on handoff. Use `pefleet monitor off` when the person ends monitoring. The daemon checks for a listener. You still have to collect the output.
+- Read your own commands' output including standard error. Newer versions skip it in `wait`. Older ones may repeat it.
+- **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume `wait` unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.

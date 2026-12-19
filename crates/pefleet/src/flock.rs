@@ -31,19 +31,31 @@ pub fn hold(path: &Path) -> io::Result<File> {
 
 /// Is somebody there who has called [`hold`]?
 pub fn is_held(path: &Path) -> bool {
-    let Ok(file) = File::open(path) else {
-        return false;
+    probe(path).unwrap_or(false)
+}
+
+/// Distinguish an unreadable lock from a listener that is gone.
+pub fn probe(path: &Path) -> io::Result<bool> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        file => file?,
     };
-    let is_held = || {
-        let locked = flock(&file, libc::LOCK_EX | libc::LOCK_NB);
-        locked.is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
-    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular lock file"));
+    }
     // Somebody else who looks has it for a moment too, and whoever is there keeps it.
-    (0..3).all(|_| {
-        let is_held = is_held();
-        if is_held {
-            thread::sleep(Duration::from_millis(10));
+    for _ in 0..3 {
+        match flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
+            Ok(()) => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(error) => return Err(error),
         }
-        is_held
-    })
+    }
+    Ok(true)
 }

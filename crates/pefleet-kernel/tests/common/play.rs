@@ -1297,6 +1297,7 @@ impl Player {
                         last: self.now - self.rng.below(3000) as i64,
                         tools: ["", "", "Bash"][self.rng.below(3)].into(),
                         background: self.rng.chance(15),
+                        finished: None,
                         agents: self.rng.chance(15),
                         model: self.rng.chance(15),
                         said: self.said(),

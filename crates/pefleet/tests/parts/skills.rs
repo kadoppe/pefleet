@@ -625,3 +625,20 @@ PEFLEET_A_B=1 pefleet extension new x
     ];
     assert_eq!(found(skill, stale), expected);
 }
+
+#[test]
+fn queue_delegation_in_both_skills() {
+    let skills = root().join("claude-plugin/skills");
+    let add = read(&skills.join("add-goals/SKILL.md"));
+    let operate = read(&skills.join("operate/SKILL.md"));
+    for skill in [&add, &operate] {
+        assert!(skill.contains("PEFLEET_DONE"));
+        assert!(skill.contains("Leave implementation and tests to queue workers"));
+        assert!(skill.contains("private scratch space"));
+        assert!(skill.contains("separate coding session"));
+    }
+    assert!(!add.contains("offer to do it directly"));
+    assert!(add.contains("even without a tracker"));
+    assert!(add.contains("prepare issues and cards"));
+    assert!(!operate.contains("a single action that the person has named"));
+}
