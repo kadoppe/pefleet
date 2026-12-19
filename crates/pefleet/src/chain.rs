@@ -562,16 +562,20 @@ impl Engine {
         };
         let handle = Handle::of(goal);
         let mut go_on = || self.is_still(id, &seen);
-        // An agent that records its messages tells by its record whether the request has arrived. The time is from before
-        // the first attempt, so that a message of the first one counts during the second.
+        // An agent that records its messages tells by its record whether the request has arrived, as long as no record of
+        // the current request has been found: an agent that is still coming up changes its status by itself. Once the
+        // request is there, the agent is up, and the status counts as for any agent. That matters for a nudge to an agent
+        // at work, which may record it only after a long command. The time is from before the first attempt, so that a
+        // message of the first one counts during the second.
         let harness = self.settings.harness_for(goal);
+        let is_up = facts::session(&*harness, goal).is_some();
         let since = now();
         let mut ask_record =
             || facts::arrival(&*harness, goal, &prompt, since).unwrap_or(drivers::Arrival::Nothing);
         let record: Option<&mut dyn FnMut() -> drivers::Arrival> =
             match facts::arrival(&*harness, goal, &prompt, since) {
-                Some(_) => Some(&mut ask_record),
-                None => None,
+                Some(_) if !is_up => Some(&mut ask_record),
+                _ => None,
             };
         let delivery = deliver_to(
             &*terminal,

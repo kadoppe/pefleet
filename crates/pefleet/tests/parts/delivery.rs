@@ -182,10 +182,19 @@ fn give_to_recorder(
     answers: &[SendAnswer],
     record: fn(usize) -> Arrival,
 ) -> (Delivery, String, Vec<Fact>) {
+    give_to_recorder_at(answers, record, &[])
+}
+
+/// The same, with looks that get no answer.
+fn give_to_recorder_at(
+    answers: &[SendAnswer],
+    record: fn(usize) -> Arrival,
+    silent: &'static [usize],
+) -> (Delivery, String, Vec<Fact>) {
     let terminal = Scripted {
         answers: Mutex::new(answers.iter().copied().collect()),
         works: true,
-        silent: &[],
+        silent,
         calls: Mutex::default(),
     };
     let place = Place::default();
@@ -248,6 +257,15 @@ fn request_is_not_typed_again_once_the_agent_has_recorded_another_message() {
     assert_eq!(calls, "look send look look words");
     let why = "the agent has recorded no message with the request (typed once)";
     assert_eq!(delivery.failure("Do it").as_deref(), Some(why));
+}
+
+/// If the terminal stops answering, the reason says that, and the screen is not read from it.
+#[test]
+fn request_whose_terminal_stops_answering_is_not_called_unrecorded() {
+    let accepted = &[SendAnswer::Accepted; 2];
+    let (delivery, calls, _) = give_to_recorder_at(accepted, |_| Arrival::Nothing, &[2]);
+    assert_eq!(delivery, Delivery::NotRepeated);
+    assert_eq!(calls, "look send look");
 }
 
 #[test]

@@ -304,6 +304,8 @@ fn attempts(
     let mut silent = 0;
     let mut typed = false;
     let mut sends = 0;
+    // Did the record say that the text is not there? Otherwise the status was the sign.
+    let mut by_record = false;
     for attempt in 1..=2 {
         if !go_on() {
             return Delivery::Overtaken;
@@ -330,26 +332,27 @@ fn attempts(
                 let text = format!("the terminal does not answer (attempt {attempt})");
                 tell(Fact::Log(Level::Warn, text));
             }
-            Sent::NoSign { again } => {
+            Sent::NoSign { again, recorded } => {
                 typed = true;
                 sends += 1;
+                by_record |= recorded;
                 tell(Fact::Log(
                     Level::Warn,
                     format!("cannot confirm that the prompt arrived (attempt {attempt})"),
                 ));
                 if !again {
-                    return match record {
-                        Some(_) => Delivery::NotRecorded { sends },
-                        None => Delivery::NotRepeated,
+                    return match by_record {
+                        true => Delivery::NotRecorded { sends },
+                        false => Delivery::NotRepeated,
                     };
                 }
             }
         }
     }
-    match (silent, record) {
+    match (silent, by_record) {
         (2, _) => Delivery::NoAnswer,
-        (_, Some(_)) => Delivery::NotRecorded { sends },
-        (_, None) => Delivery::Unconfirmed,
+        (_, true) => Delivery::NotRecorded { sends },
+        (_, false) => Delivery::Unconfirmed,
     }
 }
 
@@ -361,6 +364,8 @@ enum Sent {
     NoSign {
         /// May it be sent again?
         again: bool,
+        /// Has the record of the agent been asked, and has it not shown the text?
+        recorded: bool,
     },
     Blocked,
     Impossible,
@@ -390,12 +395,22 @@ fn send_once<'a>(
         Presence::Alive { marker, .. } => marker,
     };
     let again = match terminal.send(worker, text) {
-        SendAnswer::NotTyped => return Sent::NoSign { again: true },
+        SendAnswer::NotTyped => {
+            return Sent::NoSign {
+                again: true,
+                recorded: false,
+            };
+        }
         SendAnswer::AtDialog => return Sent::Blocked,
         SendAnswer::Typed | SendAnswer::Unknown => false,
         SendAnswer::Accepted => true,
         SendAnswer::Arrived { alone } => return Sent::Arrived { alone },
-        SendAnswer::NoSign => return Sent::NoSign { again: false },
+        SendAnswer::NoSign => {
+            return Sent::NoSign {
+                again: false,
+                recorded: false,
+            };
+        }
         SendAnswer::CannotType => return Sent::Impossible,
         SendAnswer::NotInFront => return Sent::NotInFront,
         SendAnswer::NoAnswer => return Sent::Silent,
@@ -419,7 +434,11 @@ fn send_once<'a>(
             Presence::NoAnswer => {
                 return match has_arrived() {
                     Some(Arrival::Arrived) => Sent::Arrived { alone: true },
-                    _ => Sent::NoSign { again: false },
+                    // The terminal is what fails, and the person is told that.
+                    _ => Sent::NoSign {
+                        again: false,
+                        recorded: false,
+                    },
                 };
             }
         }
@@ -428,10 +447,14 @@ fn send_once<'a>(
         }
         sleep(pace.second);
     }
+    let recorded = by_record;
     match has_arrived() {
-        None | Some(Arrival::Nothing) => Sent::NoSign { again },
+        None | Some(Arrival::Nothing) => Sent::NoSign { again, recorded },
         Some(Arrival::Arrived) => Sent::Arrived { alone: true },
         // Something was submitted, so another attempt could give the same work twice.
-        Some(Arrival::Other) => Sent::NoSign { again: false },
+        Some(Arrival::Other) => Sent::NoSign {
+            again: false,
+            recorded,
+        },
     }
 }

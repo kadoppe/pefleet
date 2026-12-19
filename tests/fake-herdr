@@ -35,7 +35,9 @@
 #   rollout/<name>   the record that an agent of Codex writes, once a prompt has arrived
 # It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
 # An agent of Codex records each prompt that arrives as Codex does, in the sessions below PEFLEET_CODEX_HOME. It writes the
-# file of the session only with the first one. Without PEFLEET_CODEX_HOME, or with the real one, it records nothing.
+# file of the session only with the first one. It records nothing unless PEFLEET_CODEX_HOME is beside STUB, as a stage of
+# the tests has it, so that the real one is never touched. Its times come from the clock of the system: pefleet compares
+# them with its own, so a test that lets the machine sleep with tests/fake-clock.c would find no record.
 # An agent without a name is stored under its pane ID.
 #
 # Behaviors:
@@ -75,7 +77,8 @@ bump() { # bump <name> <status> <increment>
 }
 codex_record() { # codex_record <name> <directory> <text>: what Codex records when a message arrives
   local home="${PEFLEET_CODEX_HOME:-}" file at
-  [ -n "$home" ] && [ "$home" != "$HOME/.codex" ] || return 0
+  case "$home" in "${STUB%/*}"/*) ;; *) return 0 ;; esac
+  case "$home" in */../*|*/..) return 0 ;; esac
   at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
   message() { jq -cn --arg at "$at" --arg text "$1" \
     '{timestamp: $at, type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $text}]}}'; }
