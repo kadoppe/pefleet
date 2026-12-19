@@ -41,10 +41,28 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 /// How to look after a queue is not part of it.
 fn briefing(settings: &Settings) -> String {
     format!(
-        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands. If the person asks what slows them down, run `{}`.",
+        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands. If the person asks what slows them down, run `{}`. \
+         You may inspect the repository, manage the queue, prepare issues and cards and review worker results within your authority. \
+         Leave implementation and tests to queue workers. \
+         Never draft patches, change scripts or workflows, write automatic approval conditions or run implementation tests here, even in private scratch space or while waiting. \
+         For a one-off exception, flag overlapping work and ask the person to name the task in a separate coding session. Do not start an agent outside the queue. \
+         For queued work, check `{}` and related issues, branches and pull requests first. \
+         Report matching goals and send fixes back to their workers with permission. \
+         For new work, check policy and approvals, prepare a prose brief and use `{}` with --fits and --from where applicable. \
+         Stop at a draft if asked. \
+         If required issue approval is missing or uncertain, even without a tracker, report what is waiting and stop. \
+         Never approve it yourself or bypass a refusal. \
+         Verify with `{}` and `{}` before reporting or retrying. \
+         Distinguish a draft from a queued goal. \
+         For an existing goal, give its ID and observed state or say if unknown. \
+         Only report a running worker when confirmed.",
         settings.home.display(),
         settings.command("help"),
-        settings.command("insights --json")
+        settings.command("insights --json"),
+        settings.command("list"),
+        settings.command("add"),
+        settings.command("check"),
+        settings.command("list"),
     )
 }
 
