@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::card_times::{Kept, Record};
-use pefleet_kernel::cards::{Answer, Card, Fit, Nothing, Text};
+use pefleet_kernel::cards::{Answer, Card, End, Fit, Nothing, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::talks::{Said, Talk};
 use pefleet_kernel::{Goal, Queue, Time};
@@ -406,11 +406,29 @@ impl Locked<'_> {
             .map_err(|error| format!("cannot move {}: {error}", self.cards.path(key).display()))
     }
 
+    /// Close the cards with an answer whose goal has ended, each with a report that says how. The card is over, but whoever
+    /// reads it later still finds the answer, and what came of it, also one that nobody has read: `card --close` keeps such a
+    /// card for an agent, but nothing can come of an answer about a goal that has ended. `queue` is the one of this place,
+    /// as it is while this is locked. This is only tidying, so nothing depends on whether it works.
+    pub fn close_ended(&self, place: &Place, queue: Option<&Queue>, now: Time) {
+        for card in self
+            .cards
+            .all()
+            .into_iter()
+            .filter(|card| place.may_end(card))
+        {
+            if let Some(end) = place.end(&card, queue) {
+                let _ = self.close(&card, Some(&ending(&card, end)), now);
+            }
+        }
+    }
+
     /// Close what is over, and forget what has been closed for long. `queue` is the one of this place, as it is while this is
     /// locked. A card whose queue or directory does not exist any more goes when it is as old as that. One with an answer
-    /// stays also when it is over: somebody may still read that, or say what they have done. This is only tidying, so
-    /// nothing depends on whether it works.
+    /// stays also when it is over, as long as its goal is in the queue: somebody may still read that, or say what they have
+    /// done. Once the goal has ended, it goes with a report. This is only tidying, so nothing depends on whether it works.
     pub fn tidy(&self, place: &Place, queue: Option<&Queue>, now: Time) {
+        self.close_ended(place, queue, now);
         for card in self.cards.all() {
             let is_old = now - card.asked_at > KEPT;
             let answer = card.answers.last();
@@ -442,6 +460,17 @@ impl Locked<'_> {
                 let _ = fs::remove_file(file.path());
             }
         }
+    }
+}
+
+/// What a card that was closed because its goal has ended says about that
+fn ending(card: &Card, end: End) -> String {
+    let goal: String = harmless(card.goal.as_deref().unwrap_or_default()).collect();
+    match end {
+        End::Done => format!("{goal} is done, so this card is over."),
+        End::Left => format!(
+            "{goal} has left the queue, so this card is over. It was taken out, or cleaned up after it was done."
+        ),
     }
 }
 
@@ -554,6 +583,17 @@ impl Place {
         };
         let goal = card.about().and_then(|id| queue.goal(id));
         card.fit(goal, None, None) == Fit::Over
+    }
+
+    /// Can a card of this place go once its goal has ended? Without an answer, tidying closes it anyway.
+    pub fn may_end(&self, card: &Card) -> bool {
+        self.has(card) && card.goal.is_some() && !card.answers.is_empty()
+    }
+
+    /// How the goal of a card has ended, if this place has its queue and it has
+    fn end(&self, card: &Card, queue: Option<&Queue>) -> Option<End> {
+        let queue = queue.filter(|_| self.has(card))?;
+        card.end(card.goal.as_deref().and_then(|id| queue.goal(id)))
     }
 
     /// Has the worker of a goal asked this before its goal was parked? Then it counts as soon as the goal goes on.

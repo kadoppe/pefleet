@@ -21,6 +21,12 @@
 #   talk        for the query `comments`: {threads, reviews, comments}, each an array in the form of the API, which come in pages
 #               of two. Also author (default U_1), opinions, requested (IDs), and pushed: the later pages have another commit.
 #               The mutations reply, talk, react and again change it. Who asks is U_1, which is github:1
+#   answered    for the query `answered` of follow/github about a pull request that a goal reviews: {author (default bob),
+#               items (its timeline, in the form of the API), committedDate (of its newest commit, none by default),
+#               committer (the login of who made it, the author by default)}. An
+#               array as for moves. `viewer` is the login that asks, ada by default
+#   threads     the comments in threads of its reviews, for api repos/OWNER/REPOSITORY/pulls/N/comments, in the form of that
+#               API, which come in pages of two. comments and reviews of pr view are fields of the same names
 #
 # What $STUB/gh-reply says happens to the mutations reply and talk: refuse (GitHub does), lost (it is posted, and the answer
 # does not arrive), die (the same, and gh-down exists from then on), pending (it is in a review that is not submitted).
@@ -92,6 +98,28 @@ issues() {
   echo "$answer"
   # An answer with errors makes the real one fail, also if there is data in it.
   ! jq -e .errors >/dev/null <<<"$answer" || { echo "gh: Could not resolve to a node" >&2; exit 1; }
+}
+
+# The query of follow/github about the pull requests that goals review
+answered() {
+  local host="$2" arg answer urls=()
+  case "$*" in *"itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]"*"viewer { login }"*|*"viewer { login }"*"itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]"*) ;;
+    *) echo "fake-gh: something is missing in the query" >&2; exit 2 ;;
+  esac
+  for arg in "$@"; do case "$arg" in u[0-9]*=*)
+    case "${arg#*=}" in "https://$host/"*) ;; *) echo "fake-gh: ${arg#*=} is not on the host $host" >&2; exit 1 ;; esac
+    urls+=("${arg#*=}") ;; esac
+  done
+  [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
+  answer=$(jq -c '[$ARGS.positional[] as $url | [.[] | select(.url == $url)][0]] as $prs
+    | {data: ({viewer: {login: ([$prs[] | .viewer? // empty][0] // "ada")}} + ([$prs | to_entries[] | {key: "p\(.key)", value: (.value | if . == null then null else
+        ((.answered | if type == "array" then .[0] else . end) // {}) as $a
+        | {number: (.url | split("/") | last | tonumber), state, author: {login: ($a.author // "bob")},
+           commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate,
+             author: {user: {login: ($a.committer // $a.author // "bob")}}}}] else [] end)},
+           timelineItems: {nodes: ($a.items // [])}} end)}] | from_entries))}' "$prs" --args "${urls[@]}") || exit 2
+  for arg in "${urls[@]}"; do next_of "$arg" answered; done
+  echo "$answer"
 }
 
 # Let the field $2 of the pull request $1 go on to its next element, if it is an array of several
@@ -275,6 +303,7 @@ graphql() {
   local input
   case "$*" in
     *"query=query moves("*) moves "$@"; return ;;
+    *"query=query answered("*) answered "$@"; return ;;
     *"query=query mergeable("*) merging mergeable "$@"; return ;;
     *"query=query stack("*) merging stack "$@"; return ;;
     *"query=query merged("*) merging merged "$@"; return ;;
@@ -389,7 +418,8 @@ merge_async_status() {
   jq -c --arg u "$url" '.[] | select(.url == $u) | .async' "$prs"
 }
 
-# api --hostname HOST, then [--paginate] repos/OWNER/REPOSITORY/pulls/N[/reviews?per_page=100], or
+# api --hostname HOST, then [--paginate] repos/OWNER/REPOSITORY/pulls/N[/reviews?per_page=100], --paginate
+# repos/OWNER/REPOSITORY/pulls/N/comments, or
 # --method POST repos/OWNER/REPOSITORY/pulls/N/reviews --input -
 rest() {
   local host="$1" path url reviews="$STUB/gh-reviews.json" input; shift
@@ -400,11 +430,11 @@ rest() {
   [ -e "$reviews" ] || echo '[]' > "$reviews"
   case "$*" in
     "--method POST repos/"*"/reviews --input -") path="$3" ;;
-    "--paginate repos/"*"/reviews?per_page=100") path="$2" ;;
+    "--paginate repos/"*"/reviews?per_page=100"|"--paginate repos/"*"/pulls/"*"/comments") path="$2" ;;
     "repos/"*"/pulls/"*[0-9]) path="$1" ;;
     *) echo "fake-gh: unsupported: api $*" >&2; exit 2 ;;
   esac
-  path="${path#repos/}"; path="${path%/reviews*}"; url="https://$host/${path%/pulls/*}/pull/${path##*/}"
+  path="${path#repos/}"; path="${path%/reviews*}"; path="${path%/comments}"; url="https://$host/${path%/pulls/*}/pull/${path##*/}"
   jq -e --arg u "$url" 'any(.[]; .url == $u)' "$prs" >/dev/null ||
     { echo '{"message":"Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
   case "$1" in
@@ -417,7 +447,11 @@ rest() {
       jq -c '{id: 1, state: ({APPROVE: "APPROVED", COMMENT: "COMMENTED", REQUEST_CHANGES: "CHANGES_REQUESTED"}[.event // ""] // "PENDING"), commit_id, body}' <<<"$input" |
         tee "$reviews.new"
       jq --slurpfile new "$reviews.new" '. + $new' "$reviews" > "$reviews.tmp" && mv "$reviews.tmp" "$reviews" ;;
-    --paginate) jq -c 'range(0; [length, 1] | max; 2) as $i | .[$i:$i + 2]' "$reviews" ;;
+    --paginate)
+      case "$2" in
+        */comments) jq -c --arg u "$url" '.[] | select(.url == $u) | (.threads // []) | range(0; [length, 1] | max; 2) as $i | .[$i:$i + 2]' "$prs" ;;
+        *) jq -c 'range(0; [length, 1] | max; 2) as $i | .[$i:$i + 2]' "$reviews" ;;
+      esac ;;
     *) jq --arg u "$url" '.[] | select(.url == $u) | {state: .state, head: {sha: .headRefOid}, base: {ref: .baseRefName}}' "$prs" ;;
   esac
 }

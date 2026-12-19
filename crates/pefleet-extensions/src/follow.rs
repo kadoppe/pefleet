@@ -1,7 +1,8 @@
 //! Follower: who has the next move in the pull requests of goals that wait at a gate. It only reads from GitHub.
 //!
 //! The question names the goals, with the paths of their repositories and of their state. The pull requests are those in the
-//! `prs.json` of `github/pr`. A worker can write that file, so it only says where to look: only an address that leads to a
+//! `prs.json` of `github/pr`. A goal without that file that reviews a pull request of somebody else names it in
+//! `reviewing.json`, and `reviews` judges that one. A worker can write that file, so it only says where to look: only an address that leads to a
 //! repository which is a remote here is asked about. The branches are those in `segments.json`, or that of the goal.
 //!
 //! A goal that cannot be judged now is left out, and the standard error says why. `github/mergeable` reads those lines too.
@@ -19,7 +20,10 @@ use crate::git::Git;
 use crate::github::gh::{self, State};
 use crate::json::{self, Object, given};
 use crate::run;
+use crate::state;
 use crate::world::World;
+
+mod reviews;
 
 /// What is asked about each pull request. No name of a team: GitHub refuses the whole query if the login may not read it.
 const FIELDS: &str = "fragment moves on PullRequest { number state isDraft headRefName headRefOid baseRefName mergedAt reviewDecision mergeable mergeStateStatus
@@ -71,7 +75,7 @@ pub fn follow(world: &World, question: &[u8]) -> Result<Looked, End> {
         .iter()
         .map(|asked| found(asked, &repos, &mut notes))
         .collect();
-    let described = ask_github(world, &found, &mut notes)?;
+    let (described, reviewed) = ask_github(world, &found, &mut notes)?;
     // Before any answer, since a tool that was killed ends all of them
     let mut chosen = Vec::new();
     for found in &found {
@@ -85,6 +89,10 @@ pub fn follow(world: &World, question: &[u8]) -> Result<Looked, End> {
     for ((asked, found), chosen) in question.iter().zip(&found).zip(&chosen) {
         match (found, chosen) {
             (Found::Nothing, _) => answers.push(Said::nothing(&asked.goal)),
+            (Found::Review(review), _) => match reviews::answer(&asked.goal, review, &reviewed) {
+                Ok(said) => answers.push(said),
+                Err(why) => notes += &format!("{}: left out, {why}\n", asked.goal),
+            },
             (Found::Goal(goal), Some(chosen)) => match answer(&asked.goal, goal, chosen) {
                 Ok(said) => answers.push(said),
                 Err(why) => notes += &format!("{}: left out, {why}\n", asked.goal),
@@ -110,6 +118,8 @@ struct Asked {
     target: Value,
     /// The only pull request that counts, if a person has named one
     pull_request: Option<String>,
+    /// Since when it is at its gate, in seconds
+    since: Option<i64>,
 }
 
 fn question(input: &[u8]) -> Result<Vec<Asked>, End> {
@@ -141,6 +151,7 @@ fn question(input: &[u8]) -> Result<Vec<Asked>, End> {
             branch: value("branch"),
             target: value("target"),
             pull_request,
+            since: goal.get("since").and_then(Value::as_i64),
         })
     });
     goals.collect::<Option<_>>().ok_or_else(wrong)
@@ -362,6 +373,8 @@ enum Found {
     Nothing,
     LeftOut,
     Goal(Goal),
+    /// It has no `prs.json`, and reviews a pull request of somebody else.
+    Review(reviews::Asked),
 }
 
 /// A goal that can be asked about
@@ -383,7 +396,7 @@ fn found(asked: &Asked, repos: &BTreeMap<String, Option<Repo>>, notes: &mut Stri
     let prs = format!("{}/prs.json", asked.state);
     let segments = format!("{}/segments.json", asked.state);
     if !Path::new(&prs).exists() {
-        return Found::Nothing;
+        return reviewing(asked, repos, notes);
     }
     let is_file = |path: &str| fs::metadata(path).is_ok_and(|about| about.is_file());
     // A goal with a named pull request is never split, whatever the worker has written.
@@ -413,6 +426,36 @@ fn found(asked: &Asked, repos: &BTreeMap<String, Option<Repo>>, notes: &mut Stri
             Found::LeftOut
         }
     }
+}
+
+/// The pull request of somebody else that a goal without `prs.json` reviews, if it names one in `reviewing.json`
+fn reviewing(asked: &Asked, repos: &BTreeMap<String, Option<Repo>>, notes: &mut String) -> Found {
+    let file = state::Reviewing::of(Path::new(&asked.state));
+    if !file.is_there() {
+        return Found::Nothing;
+    }
+    let mut left_out = |why: String| {
+        *notes += &format!("{}: left out, {why}\n", asked.goal);
+        Found::LeftOut
+    };
+    let Some(url) = file.url() else {
+        return left_out(format!("because {} is not as expected", file.path()));
+    };
+    let Some(Some(repo)) = repos.get(&asked.repo) else {
+        return left_out("because its repository cannot be read".into());
+    };
+    // A worker can write the file, so only a repository that is a remote here is asked about.
+    if !pull_request(&url).is_some_and(|place| repo.remotes.contains(&place)) {
+        let why = format!(
+            "because the pull request in {} is in no repository that is a remote here",
+            file.path()
+        );
+        return left_out(why);
+    }
+    let Some(since) = asked.since else {
+        return left_out("because the question does not say since when it is at its gate".into());
+    };
+    Found::Review(reviews::Asked { url, since })
 }
 
 fn goal(
@@ -710,8 +753,13 @@ impl Described {
     }
 }
 
-/// Ask GitHub about the pull requests of all goals at once, with a query for each host and 25 of them
-fn ask_github(world: &World, found: &[Found], notes: &mut String) -> Result<Vec<Described>, End> {
+/// Ask GitHub about the pull requests of all goals at once, with a query for each host and 25 of them, and the same for
+/// those that goals review
+fn ask_github(
+    world: &World,
+    found: &[Found],
+    notes: &mut String,
+) -> Result<(Vec<Described>, Vec<reviews::Described>), End> {
     let goals = found.iter().filter_map(|found| match found {
         Found::Goal(goal) => Some(goal),
         _ => None,
@@ -719,40 +767,59 @@ fn ask_github(world: &World, found: &[Found], notes: &mut String) -> Result<Vec<
     let urls: BTreeSet<&str> = goals
         .flat_map(|goal| goal.urls.iter().map(String::as_str))
         .collect();
-    let mut hosts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for url in urls {
-        let host = url.split('/').nth(2).unwrap_or_default();
-        hosts.entry(host).or_default().push(url);
-    }
-    let queries: Vec<(&str, &[&str])> = hosts
+    let reviewed: BTreeSet<&str> = found
         .iter()
-        .flat_map(|(host, urls)| urls.chunks(AT_ONCE).map(move |urls| (*host, urls)))
+        .filter_map(|found| match found {
+            Found::Review(review) => Some(review.url.as_str()),
+            _ => None,
+        })
         .collect();
+    let mut queries: Vec<(bool, Vec<&str>, Vec<String>)> = Vec::new();
+    for (is_review, urls) in [(false, urls), (true, reviewed)] {
+        let mut hosts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for url in urls {
+            let host = url.split('/').nth(2).unwrap_or_default();
+            hosts.entry(host).or_default().push(url);
+        }
+        for (host, urls) in &hosts {
+            for urls in urls.chunks(AT_ONCE) {
+                let call = match is_review {
+                    false => query(host, urls),
+                    true => reviews::query(host, urls),
+                };
+                queries.push((is_review, urls.to_vec(), call));
+            }
+        }
+    }
     if queries.is_empty() {
-        return Ok(vec![]);
+        return Ok((vec![], vec![]));
     }
-    let calls: Vec<Vec<String>> = queries
-        .iter()
-        .map(|(host, urls)| query(host, urls))
-        .collect();
-    let (mut described, mut answered) = (Vec::new(), false);
-    for ((_, urls), printed) in queries.iter().zip(gh::all_at_once(world, &calls)) {
+    let calls: Vec<Vec<String>> = queries.iter().map(|(_, _, call)| call.clone()).collect();
+    let (mut described, mut reviewed) = (Vec::new(), Vec::new());
+    // Whether GitHub has answered a query about pull requests of goals, and one about those that goals review
+    let mut answered = [false, false];
+    for ((is_review, urls, _), printed) in queries.iter().zip(gh::all_at_once(world, &calls)) {
         let answer = serde_json::from_slice::<Value>(&printed.out).ok();
         let answer = answer.filter(|answer| answer.get("data").is_some_and(Value::is_object));
         let Some(answer) = answer else {
             *notes += &format!("cannot ask GitHub: {}\n", printed.reason);
             continue;
         };
-        answered = true;
-        match pulls_in(&answer, urls) {
-            Some(pulls) => described.extend(pulls),
-            None => *notes += "cannot ask GitHub: unexpected answer\n",
+        answered[usize::from(*is_review)] = true;
+        let read = match is_review {
+            false => pulls_in(&answer, urls).map(|pulls| described.extend(pulls)),
+            true => reviews::pulls_in(&answer, urls).map(|pulls| reviewed.extend(pulls)),
+        };
+        if read.is_none() {
+            *notes += "cannot ask GitHub: unexpected answer\n";
         }
     }
-    if !answered {
+    // As before the reviews: if nothing about the pull requests of goals has come, it cannot tell now.
+    let asked_moves = queries.iter().any(|(is_review, _, _)| !is_review);
+    if (asked_moves && !answered[0]) || !answered.iter().any(|one| *one) {
         return Err(End::Unanswered(notes.clone()));
     }
-    Ok(described)
+    Ok((described, reviewed))
 }
 
 /// The arguments of gh for one query, with an alias for each pull request

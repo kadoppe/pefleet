@@ -488,6 +488,9 @@ struct CardFit {
     tip: Option<String>,
     files: Option<String>,
     fit: cards::Fit,
+    /// How the goal of the card has ended, if it has
+    #[serde(default)]
+    end: Option<cards::End>,
 }
 
 #[derive(Deserialize)]
@@ -570,6 +573,10 @@ fn card_data() {
         let fit = card(&case.card).fit(goal, case.tip.as_deref(), case.files.as_deref());
         if fit != case.fit {
             wrong.push(format!("{}: {fit:?}", case.name));
+        }
+        let end = card(&case.card).end(goal);
+        if end != case.end {
+            wrong.push(format!("{}: ended {end:?}", case.name));
         }
     }
     for case in &file.answers {

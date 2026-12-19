@@ -15,6 +15,7 @@ use pefleet_kernel::text::one_line;
 use pefleet_kernel::times;
 use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Reading, Stamp, Status, What};
 
+use crate::cards::{Cards, Place as CardPlace};
 use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
 use crate::drivers::Presence;
@@ -107,6 +108,8 @@ impl Engine {
         self.ask_conditions();
         self.start_goals();
         self.count_done();
+        // While a goal that has landed is still done, and not yet gone, so that its cards say so
+        self.close_cards_of_ended_goals();
         // Before the watchers, so that they do not ask about a goal that goes.
         let cut = self.settings.tidy && self.tidy(false, Some(self.settings.tick)) == Pass::Cut;
         // Before the watchers, which can use up the time of a round
@@ -115,6 +118,25 @@ impl Engine {
         // After the watchers, so that a repair gets the room before an errand that only reads
         self.send_to_read();
         cut
+    }
+
+    /// The cards with an answer whose goal has ended. Each command that writes a card closes them too, but after the last
+    /// goal nobody may write one. Whoever has the lock at the moment tidies themselves, so this does not wait for it.
+    fn close_cards_of_ended_goals(&self) {
+        let cards = Cards::of(self.settings.given.as_ref());
+        let (Ok(cards), Ok(place)) = (cards, CardPlace::of(&self.settings)) else {
+            return;
+        };
+        // Locking would make the directories, and most rounds have nothing to do.
+        if !cards.all().iter().any(|card| place.may_end(card)) {
+            return;
+        }
+        let Ok(locked) = cards.lock(|| true) else {
+            return;
+        };
+        if let Some(queue) = self.look() {
+            locked.close_ended(&place, Some(&queue), now());
+        }
     }
 
     /// This is due once for each goal, when that is done. Cleaning up waits for it.

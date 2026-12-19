@@ -1,5 +1,6 @@
 //! Goals with another agent than that of the settings: Codex CLI, on the terminals that can run it
 
+use crate::common::Stage;
 use crate::scene::{play_on_one_terminal, play_only_on};
 
 /// tmux and Orca learn what an agent does from the hooks and the sessions of Claude Code.
@@ -116,4 +117,20 @@ fn a_worker_of_codex_whose_record_never_shows_its_request_is_parked_at_once() {
         assert!(log.contains(screen), "{log}");
         assert!(s.codex_messages("a").is_empty());
     });
+}
+
+/// The tests can run in a session of any agent. What they play must not pass for that session, or pefleet leaves out of
+/// `wait` what the session has done itself.
+#[test]
+fn what_the_tests_play_knows_no_session_of_an_agent() {
+    let stage = Stage::new();
+    let command = stage.command("env", "herdr");
+    let removed: Vec<_> = command
+        .get_envs()
+        .filter(|(_, value)| value.is_none())
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .collect();
+    for name in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
+        assert!(removed.iter().any(|it| it == name), "{name}: {removed:?}");
+    }
 }
