@@ -41,6 +41,8 @@ You do the looking, and the person decides. A goal that waits for a person block
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
 
+If asked for a private review, suggest `pefleet retro --follow` if `pefleet help` lists it.
+
 ## Not without being told
 
 - approve a goal, `pefleet accept` one that a check has left to a person, or mark one as `done`

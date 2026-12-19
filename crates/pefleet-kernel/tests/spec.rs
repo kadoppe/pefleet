@@ -665,6 +665,7 @@ fn a_card_can_be_written_in_lines() {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct History {
+    retro: Option<Value>,
     name: String,
     /// What goals have if they do not say it themselves
     #[serde(default)]
@@ -739,6 +740,26 @@ struct Look {
     expect: Value,
     /// The causes that are worth a line, and the seconds of all others
     causes: Option<Value>,
+}
+
+#[test]
+fn retro_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/insights.json")).unwrap();
+    let cases: Vec<History> = serde_json::from_str(&text).unwrap();
+    for case in &cases {
+        if let Some(expected) = &case.retro {
+            let past = Past::read(whole_lines(case).into_iter());
+            let findings =
+                pefleet_kernel::insights::retro::findings(&past.moves, &queue_of(case, &[]), 0);
+            let found = json!(
+                findings
+                    .iter()
+                    .map(|f| [f.key.index, f.count])
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(&found, expected, "{}", case.name);
+        }
+    }
 }
 
 #[test]

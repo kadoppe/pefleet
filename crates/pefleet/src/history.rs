@@ -84,3 +84,102 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
     past.holes.retain(|hole| hole.to > start);
     Ok(past)
 }
+
+/// The last observed file length can include an unfinished record.
+#[derive(Default)]
+pub(crate) struct Cursor {
+    file: Option<(u64, u64)>,
+    length: u64,
+    complete: u64,
+}
+
+pub(crate) struct Batch {
+    pub moves: Vec<pefleet_kernel::times::Move>,
+    pub first: usize,
+    pub incomplete: bool,
+}
+
+impl Cursor {
+    /// Inspect a bounded suffix. Never splice a partial write onto a different file.
+    pub fn recent(&mut self, home: &Path, baseline: bool) -> std::io::Result<Option<Batch>> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        const BYTES: u64 = 1024 * 1024;
+        const LINES: usize = 4096;
+        let mut file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(path(home))
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound && self.file.is_none() => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let info = file.metadata()?;
+        if !info.is_file() {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let id = (info.dev(), info.ino());
+        let end = info.len();
+        if self.file == Some(id) && end == self.length {
+            return Ok(None);
+        }
+        let offset = end.saturating_sub(BYTES);
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = vec![0; (end - offset) as usize];
+        file.read_exact(&mut bytes)?;
+        let mut ends = bytes
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(i, b)| (*b == b'\n').then_some(i + 1));
+        let finish = ends.next().unwrap_or(0);
+        let begin = ends.nth(LINES - 1).unwrap_or_else(|| {
+            if offset == 0 {
+                0
+            } else {
+                bytes
+                    .iter()
+                    .position(|b| *b == b'\n')
+                    .map_or(finish, |i| i + 1)
+            }
+        });
+        let old = self.complete;
+        let gap = self.file.is_some_and(|previous| {
+            previous != id || end < self.length || old < offset + begin as u64
+        });
+        self.file = Some(id);
+        self.length = end;
+        self.complete = offset + finish as u64;
+        let mut batch = Batch {
+            moves: Vec::new(),
+            first: 0,
+            incomplete: gap || (old == 0 && offset + begin as u64 > 0),
+        };
+        if baseline || gap {
+            return Ok(Some(batch));
+        }
+        let mut position = offset + begin as u64;
+        for row in bytes[begin..finish].split_inclusive(|b| *b == b'\n') {
+            position += row.len() as u64;
+            let parsed = serde_json::from_slice::<Value>(row).ok();
+            if matches!(
+                parsed.as_ref().and_then(|v| v["event"].as_str()),
+                Some("run" | "stop" | "turn")
+            ) {
+                continue;
+            }
+            if let Some(line) = parsed.and_then(|value| serde_json::from_value(value).ok()) {
+                batch.moves.push(line);
+                if position <= old {
+                    batch.first = batch.moves.len();
+                }
+            } else {
+                batch.incomplete = true;
+                batch.moves.clear();
+                batch.first = 0;
+            }
+        }
+        Ok(Some(batch))
+    }
+}

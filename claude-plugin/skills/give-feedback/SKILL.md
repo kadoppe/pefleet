@@ -20,6 +20,7 @@ You look for what pefleet could do better, and the person decides what its maint
 
 ## For this skill
 
+- If the person wants only a local review of repeated trouble, suggest `retro` or `retro --follow` if `pefleet help` lists it. Let them run it privately. Do not collect its output or treat a suggestion as permission to file or change policy.
 - **Say first what you read:** the records of this queue and, only in Claude Code, what the person has typed in the sessions of Claude Code in this repository, also in other sessions than this one. It stays on this machine, except that you send what you read to your model, as in every session. GitHub gets only a text that they have agreed to. If they did not ask for feedback about pefleet, ask before you read.
 - **In Codex CLI**, report that session evidence is omitted. Skip `sessions.sh` and never read raw session files. For the required privacy check below, use `scripts/private.sh` beside the loaded `SKILL.md`, substituting that skill directory for `${CLAUDE_SKILL_DIR}`. Claude's `allowed-tools` gives no permission here. If you cannot run the check, do not file.
 - **`unattended`, if it was given as an argument,** means that nobody answers. Ask nothing, install nothing, update nothing, file nothing. Leave drafts, and end with the report. Do not fetch the documentation or the changelog then: that can wait until somebody is there, and is no failure. If you cannot go on, say why and stop. Without this word, somebody is there.

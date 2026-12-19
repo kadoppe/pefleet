@@ -1,5 +1,44 @@
 [
   {
+    "name": "a wait, a broken history and a reused name do not establish repeated trouble",
+    "steps": [{"name":"work"}],
+    "lines": [
+      [1,"a","wait","work","waiting"],
+      [5000,"a","remove","work",null],
+      [1,"b","start","work","working"],
+      [2,"b","fix","work","working",{"check":"x"}],
+      [3,"b","fix","work","working",{"check":"x","since":2}],
+      [4,"b","remove","work",null],
+      [1,"c","start","work","working"],
+      [2,"c","fix","work","working",{"check":"x"}],
+      [3,"c","reset","work",null],
+      [4,"c","start","work","working"],
+      [5,"c","fix","work","working",{"check":"x"}],
+      [6,"c","remove","work",null],
+      [7,"c","start","work","working"],
+      [8,"c","fix","work","working",{"check":"x"}],
+      [9,"c","remove","work",null]
+    ],
+    "retro": []
+  },
+  {
+    "name": "after abandonment, report repeated parks and returns at the source gate",
+    "steps": [{"name":"work"},{"name":"review","type":"gate"}],
+    "lines": [
+      [1,"a","start","work","working"],
+      [2,"a","park","work","parked"],
+      [3,"a","continue","work","working"],
+      [4,"a","park","work","parked"],
+      [5,"a","continue","work","working"],
+      [6,"a","arrive","review","gate"],
+      [7,"a","reject","work","waiting"],
+      [8,"a","arrive","review","gate"],
+      [9,"a","reject","work","waiting"],
+      [10,"a","remove","work",null]
+    ],
+    "retro": [[1,2],[0,2]]
+  },
+  {
     "name": "an afternoon: goals under way wait mostly for the tests, which a later step repeats. After an hour, the limit was raised, and that was no help",
     "steps": [
       {"name": "design"},
