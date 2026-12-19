@@ -10,7 +10,7 @@ You can let an agent add goals, report how they are going, and ask you for decis
 
 On both a new conversation and a resume, `pefleet orchestrate` asks the agent to leave implementation and tests to workers. The agent can inspect the repository, manage the queue, prepare issues and cards, and review what a worker did. For a change it first looks for existing work. If the work is new, it prepares a brief and adds a goal once it has the necessary approvals.
 
-For example, if a release workflow needs issue approval, the agent should tell you which issue is waiting and what it needs. Even in a private directory it should leave the patch, any automatic approval condition and the tests to a worker. A draft is still outside the queue. Ask for the goal ID and check `pefleet list`. A pending goal is queued. Only a running goal shows that work is under way.
+For example, if a release workflow needs issue approval, the agent should tell you which issue is waiting and what it needs. Even in a private directory it should leave the patch, any automatic approval condition and the tests to a worker. A draft is still outside the queue. Ask for the goal ID and check `pefleet list`. A pending goal is queued. A goal marked `running` can keep that state while the terminal is unreachable, and a worker may continue after its goal is parked. If you need to know whether the worker is active now, check its terminal.
 
 For a one-off exception, check for overlapping goals and open a separate coding session. Tell that agent, for example, “Implement and test the release change here outside pefleet, for this task only.” The project's approval rules still apply.
 
