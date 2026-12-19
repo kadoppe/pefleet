@@ -77,6 +77,8 @@ The older program meets the stand-ins of today, and until `s.update()` a test ca
 
 `tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up, and it puts bash 3.2 first in `PATH`, as CI does. In the tests that it runs, git knows no name of a person, as on the Linux machines of CI. If a busy machine makes tests fail, `cargo test` is the calmer way.
 
+**The tests can run in a session of an agent.** The commands that they play get neither `CLAUDE_CODE_SESSION_ID` nor `CODEX_THREAD_ID`, nor the variable of any other agent by which pefleet tells which session ran a command. `Stage::command` removes these by the names that the agents give, and `tests/run.sh` unsets them. A test that wants a session sets one. The sandbox of Codex CLI lets no command run `/bin/ps`, which two tests call on purpose: `an_errand_whose_sender_is_killed_while_it_sends_fails` in `crates/pefleet/tests/outside` and `the_daemon_is_called_by_the_name_that_was_typed` in `crates/pefleet/tests/parts`. They fail there. Approve these commands when Codex asks, or run them again outside of its sandbox.
+
 At the end, `tests/run.sh` and `tests/extensions.sh` name the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
 Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first. Only `tests/cargo.sh` does that by itself:

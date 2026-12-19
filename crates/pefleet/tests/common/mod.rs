@@ -15,7 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,7 +27,7 @@ use pefleet::drivers::program::Program;
 use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::tmux::{Tmux, server_for};
-use pefleet::drivers::{Fact, Level, Limits};
+use pefleet::drivers::{Fact, Harness, Level, Limits};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
 
@@ -270,6 +270,19 @@ pub fn words(line: &str) -> Vec<String> {
 
 pub fn args(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
+}
+
+/// The variables by which pefleet tells which session of an agent has run a command, as `CODEX_THREAD_ID`
+pub fn session_variables() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let settings = Settings::from_values(root(), BTreeMap::new()).unwrap();
+        let harnesses = settings.harnesses();
+        harnesses
+            .iter()
+            .filter_map(|it| it.session_variable())
+            .collect()
+    })
 }
 
 /// A stage for the stand-ins in tests/. Their state is in `stub`.
@@ -528,8 +541,11 @@ impl Stage {
                 command.env_remove(name);
             }
         }
-        // An agent may run these tests. A command that knows its session says so in the log.
-        command.env_remove("CLAUDE_CODE_SESSION_ID");
+        // An agent may run these tests. A command that knows its session says so in the log, and leaves out what that
+        // session has done itself. A test that wants a session sets one.
+        for name in session_variables() {
+            command.env_remove(name);
+        }
         for (name, value) in git_env() {
             match value {
                 Some(value) => command.env(name, value),
