@@ -118,12 +118,12 @@ Use a dedicated checkout of pefleet that you trust and keep in place. The binary
     fi
   done
   for skill in "${skills[@]}"; do
-    ln -s "$source_dir/$skill" "$dest/$skill"
+    ln -s "$source_dir/$skill" "$dest/"
   done
 )
 ```
 
-Restart Codex and ask for `$setup`, `$learn`, `$add-goals`, `$operate` or `$give-feedback`. The [table below](#skills-for-claude-code) shows what they do. Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check.
+Restart Codex and ask for `$setup`, `$learn`, `$add-goals`, `$operate` or `$give-feedback`. The [table below](#skills-for-claude-code) shows what they do. Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
 
 Check a link with `readlink "$HOME/.agents/skills/operate"`. To update, run `git pull --ff-only` in the dedicated checkout and restart Codex. To remove a skill, check its link first and use `unlink "$HOME/.agents/skills/operate"` for that link, substituting the skill name. If a name is already taken, leave the existing skill alone until you have decided which to keep.
 
@@ -162,7 +162,7 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
 - **If the agent comes to it by itself,** Claude Code asks you before it uses this skill, unless your settings allow that. If you type its name, it reads without asking, and says first what.
 - **Without the GitHub CLI,** you get the text and the link to the form.
 
-**Once a day:** it has to run on this machine, because the queue and the sessions are here. A scheduled agent in the cloud has neither. First run the skill once by hand, which also creates the directory for the notes. Then choose:
+**Once a day with Claude Code:** it has to run on this machine, because the queue and the sessions are here. A scheduled agent in the cloud has neither. First run the skill once by hand, which also creates the directory for the notes. Then choose:
 
 | | A local scheduled task of the Claude desktop app | `claude -p` from launchd, systemd or cron |
 |---|---|---|

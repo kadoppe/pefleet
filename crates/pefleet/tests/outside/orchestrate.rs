@@ -60,6 +60,7 @@ fn a_bad_choice_never_starts_another_conversation() {
         for args in [
             "resume",
             "resume --last",
+            "--model mine resume",
             "resume wrong",
             "--model",
             "--unknown",

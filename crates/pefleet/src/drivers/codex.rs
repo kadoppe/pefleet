@@ -95,7 +95,7 @@ impl PersonalAgent for Codex {
         let question = match rest {
             [] => "Wait for the person's instructions before taking any action.",
             ["--", question] => question,
-            [question] if !question.starts_with('-') => question,
+            [question] if *question != "resume" && !question.starts_with('-') => question,
             _ => return Err(usage.into()),
         };
         // One visible turn, also on resume. Leave the person's own instructions in place.

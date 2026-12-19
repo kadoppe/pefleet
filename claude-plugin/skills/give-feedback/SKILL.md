@@ -41,6 +41,8 @@ NOTES/findings/<a short name>/title      only with a draft: the exact title, on 
 NOTES/findings/<a short name>/body.md    only with a draft: the exact text
 ```
 
+**In Codex CLI use `runs-codex/` wherever this skill says `runs/`.** Create it under NOTES if needed. Share `findings/`. Otherwise collecting only the queue could make the next Claude Code run skip unread sessions. Use the time you began collecting for `until` when the log was readable. Skipping sessions in Codex is intentional and does not count as a read failure.
+
 A file in `runs/` has three lines: `last-run:` and `until:` with a local time such as `2026-12-14 18:02`, and `not-read:` with `-`, or with each source of [section 2](#2-collect) that could not be read and why. The documentation is no such source. `notes.md` looks like this:
 
 ```text
@@ -95,7 +97,7 @@ kind: idea
 
 Take each one through these questions, and stop at the first that settles it:
 
-1. **Is it about pefleet?** Leave out what is about the repository, Claude Code, the terminal or GitHub.
+1. **Is it about pefleet?** Leave out what is about the repository, the agent, the terminal or GitHub.
 2. **Is it a security hole?** Then no draft and no issue, whose text everybody can read. Tell the person what it is, and that [SECURITY.md](https://github.com/kadoppe/pefleet/blob/main/SECURITY.md) says where to report it. The notes get only the state `security` and the date.
 3. **Is it in the notes?** Add the new times there. What was declined stays declined, and what was filed is not drafted again.
 4. **Can this version do it?** Look in `pefleet help` and in the documentation as in "Before you begin". If it can, tell the person how. If people keep missing it, that can be a finding too.
@@ -151,4 +153,4 @@ In a few lines: the period, how many sessions, what you could not read, what was
 
 Then write the file of this queue in `runs/`, also if you found nothing. `until` is the time after "until" in the first line of `sessions.sh`, or the time when you began to collect. **If the sessions or the log could not be read, leave `until` as it was,** or set it to SINCE if there was none, so that the next run looks at this time again. Sessions that you left out because of `PEFLEET_TRANSCRIPT` do not count as that.
 
-If the person wants this every day, "Feedback about pefleet" in the documentation says how.
+If the person wants this every day, "Feedback about pefleet" in the documentation describes scheduling for Claude Code only.
