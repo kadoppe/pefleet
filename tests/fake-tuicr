@@ -13,7 +13,7 @@ esac
 echo 'tuicr-summary: reviewed 1/1 files, 2 comments added' >&2
 case "$MODE" in
   quit) exit 0 ;;
-  malformed) echo '## Local tuicr Comments'; echo '1. `file:?` - broken'; echo '2. `file` - text'; exit 0 ;;
+  malformed) sed 's/one.txt:2-3/one.txt:?/' "$STUB/export"; exit 0 ;;
 esac
 cat "$STUB/export"
 if [ "$MODE" = fail ]; then exit 10; fi

@@ -232,11 +232,19 @@ pub fn foreground(
         .spawn()?;
     let out = read(child.stdout.take().expect("piped stdout"));
     let err = read(child.stderr.take().expect("piped stderr"));
+    let mut told = None;
     let status = loop {
         if stopped.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            child.wait()?;
-            return Err(io::ErrorKind::Interrupted.into());
+            let since = told.get_or_insert_with(|| {
+                // SAFETY: the unreaped child's PID is still its own.
+                unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+                Instant::now()
+            });
+            if since.elapsed() >= Duration::from_secs(1) {
+                let _ = child.kill();
+                child.wait()?;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
         }
         if let Some(status) = child.try_wait()? {
             break status;

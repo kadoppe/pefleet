@@ -334,7 +334,8 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 Set `PEFLEET_REVIEW_TOOL=review/tuicr` in `pefleet.conf` and put [tuicr](https://github.com/agavra/tuicr) on your
 `PATH`. In `inbox`, press `r` to review two commits in the goal's Git worktree. This needs your terminal. It cannot
 show a list of files alone or a checkout shared with jj. Check whether `.tuicrignore` hides any changes you need to see.
-Stay on the comparison that pefleet opened.
+Stay on the comparison that pefleet opened. The adapter checks the seven-digit commit IDs in an export against
+the requested range. Those IDs can collide, and a review without comments has no export to check.
 
 Write comments in tuicr and use `:wq` to save and export them, or `y` to export. **Read the whole preview** before
 typing `send` and pressing Enter. It goes into the worker's request, including any earlier drafts in the session.

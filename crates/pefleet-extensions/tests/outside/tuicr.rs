@@ -36,7 +36,12 @@ fn review(mode: &str, reply: &str) -> Said {
     let to = g.tip("pefleet/a^");
     let range = format!("{}..{to}", g.base());
     symlink(root().join("tests/fake-tuicr"), g.path("bin/tuicr")).unwrap();
-    fs::write(g.path("stub/export"), EXPORT).unwrap();
+    let banner = match mode {
+        "staged" => "Reviewing staged changes".to_string(),
+        "other" => format!("Reviewing commit: {}", &g.tip("pefleet/a")[..7]),
+        _ => format!("Reviewing commit: {}", &to[..7]),
+    };
+    fs::write(g.path("stub/export"), format!("{banner}\n\n{EXPORT}")).unwrap();
     let (mut keys, tty) = terminal();
     let mut cmd = g.command("extensions", "review/tuicr");
     cmd.env("PATH", format!("{}:/usr/bin:/bin", g.path("bin").display()))
@@ -86,6 +91,9 @@ fn review(mode: &str, reply: &str) -> Said {
         thread::sleep(Duration::from_millis(10));
     }
     let said = Said::of_child(child);
+    if !matches!(mode, "send" | "empty" | "wait") {
+        assert!(!answered, "unexpected confirmation for {mode}");
+    }
     if mode == "files" {
         assert!(!g.path("stub/args").exists());
     } else {
@@ -120,7 +128,12 @@ fn sends_only_the_confirmed_export_for_the_requested_range() {
     let wrapper = fs::read_to_string(root().join("extensions/review/tuicr")).unwrap();
     assert!(wrapper.contains("# pefleet-review: terminal"));
     assert_eq!(
-        review("send", "send").answers(10, "one.txt:2-3").out,
+        review("send", "send")
+            .answers(10, "one.txt:2-3")
+            .out
+            .split_once("\n\n")
+            .unwrap()
+            .1,
         EXPORT
     );
 }
@@ -140,6 +153,13 @@ fn cancellation_discards_the_export_and_interrupts_reap_the_child() {
 #[test]
 fn no_feedback_from_a_failed_or_incomplete_review() {
     for mode in ["files", "missing", "bad", "quit", "malformed", "fail"] {
+        review(mode, "send").answers(1, "tuicr");
+    }
+}
+
+#[test]
+fn switching_targets_cannot_send_comments_for_another_change() {
+    for mode in ["staged", "other"] {
         review(mode, "send").answers(1, "tuicr");
     }
 }

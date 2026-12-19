@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::answer::{Answer, End};
+use crate::git::Git;
 use crate::run;
 use crate::world::World;
 
@@ -41,7 +42,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
         .write(true)
         .open("/dev/tty")
         .map_err(terminal)?;
-    writeln!(tty,"Use :wq to export in tuicr. This can include earlier drafts. Cancelling here leaves saved drafts in place.").map_err(terminal)?;
+    writeln!(tty, "Use :wq to export in tuicr. The export can include earlier drafts.\nCancelling here leaves saved drafts in place.").map_err(terminal)?;
     let saved = settings(&tty).map_err(terminal)?;
     let result = run::foreground(
         "tuicr",
@@ -74,7 +75,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
         .and_then(summary)
         .ok_or_else(invalid)?;
     let text = String::from_utf8(output.stdout).map_err(|_| invalid())?;
-    if !valid_export(&text, count) {
+    if !valid_export(&text, count, &range) {
         return Err(invalid());
     }
 
@@ -111,22 +112,33 @@ fn confirm(tty: &mut File, word: &str, stopped: &AtomicBool) -> io::Result<bool>
         return Err(io::Error::last_os_error());
     }
     writeln!(tty, "Type {word} to confirm, or press Enter to cancel.").and_then(|_| tty.flush())?;
-    let mut poll = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
+    if fd as usize >= libc::FD_SETSIZE {
+        return Err(io::Error::other("terminal descriptor too high"));
+    }
     while !stopped.load(Ordering::Relaxed) {
-        // SAFETY: exactly one pollfd is available for the call.
-        match unsafe { libc::poll(&mut poll, 1, 100) } {
-            0 => continue,
-            -1 => return Err(io::Error::last_os_error()),
-            _ if poll.revents != libc::POLLIN => return Ok(false),
-            _ => {
-                let mut line = [0; 64];
-                let n = tty.read(&mut line)?;
-                return Ok(line[..n] == *format!("{word}\n").as_bytes());
+        // poll does not reliably report input on /dev/tty on macOS.
+        let mut wait = libc::timeval {
+            tv_sec: 0,
+            tv_usec: 100_000,
+        };
+        // SAFETY: fd fits in the zeroed set and both pointers live through select.
+        let ready = unsafe {
+            let mut set: libc::fd_set = std::mem::zeroed();
+            libc::FD_SET(fd, &mut set);
+            let none = std::ptr::null_mut();
+            libc::select(fd + 1, &mut set, none, none, &mut wait)
+        };
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
             }
+            return Err(error);
+        }
+        if ready > 0 {
+            let mut line = [0; 64];
+            let n = tty.read(&mut line)?;
+            return Ok(&line[..n] == format!("{word}\n").as_bytes());
         }
     }
     Ok(false)
@@ -196,7 +208,38 @@ fn entry(line: &str, n: usize) -> Option<bool> {
     Some(!rest.strip_prefix(" - ")?.trim().is_empty())
 }
 
-fn valid_export(text: &str, count: usize) -> bool {
+/// The reviewer can switch targets while tuicr is open. Its default banner
+/// names every selected commit with seven digits. Merge order can differ.
+fn same_commits(header: &str, range: &str) -> bool {
+    let mut banners = header.lines().filter(|line| line.starts_with("Reviewing "));
+    let Some(banner) = banners.next() else {
+        return false;
+    };
+    if banners.next().is_some() {
+        return false;
+    }
+    let Ok(ids) = Git::of(".").read(&["rev-list", range, "--"]) else {
+        return false;
+    };
+    let Ok(ids) = std::str::from_utf8(&ids) else {
+        return false;
+    };
+    let mut expected: Vec<_> = ids.lines().filter_map(|id| id.get(..7)).collect();
+    let prefix = if expected.len() == 1 {
+        "Reviewing commit: "
+    } else {
+        "Reviewing commits: "
+    };
+    let Some(list) = banner.strip_prefix(prefix) else {
+        return false;
+    };
+    let mut shown: Vec<_> = list.split(", ").collect();
+    expected.sort_unstable();
+    shown.sort_unstable();
+    shown == expected
+}
+
+fn valid_export(text: &str, count: usize, range: &str) -> bool {
     if count == 0 {
         return text.is_empty();
     }
@@ -206,10 +249,13 @@ fn valid_export(text: &str, count: usize) -> bool {
     {
         return false;
     }
-    let mut lines = text.lines();
-    if !lines.any(|l| l == "## Local tuicr Comments") {
+    let Some((header, comments)) = text.split_once("\n## Local tuicr Comments\n") else {
+        return false;
+    };
+    if !same_commits(header, range) {
         return false;
     }
+    let lines = comments.lines();
     let mut seen = 0;
     let mut has_body = true;
     for line in lines.filter(|l| !l.trim().is_empty()) {
