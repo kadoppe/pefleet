@@ -682,6 +682,11 @@ impl Engine {
             // nothing is left to do.
             if let Some(queue) = self.look() {
                 monitor.check(self, &queue);
+                // The home check or the notifier may have waited for git. Go through the
+                // usual shutdown path before using this snapshot if anything stopped us.
+                if post.is_lost() || self.settings.stopped() {
+                    continue;
+                }
                 let mut outlook = queue.outlook(&self.settings.kernel);
                 outlook.busy += usize::from(cut);
                 let summary = &outlook.summary;

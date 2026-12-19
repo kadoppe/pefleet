@@ -363,3 +363,38 @@ fn monitor_warns_once_per_gap_and_leaves_the_news_for_the_owner() {
         assert_eq!(phase(s), "off");
     });
 }
+
+#[test]
+fn monitor_survives_an_interrupted_write_and_starts_a_fresh_grace() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        let first = s.daemon();
+        s.wait_until("parked", || s.log().contains("RUN waiting"));
+        assert_eq!(news(s), "park a");
+        let pid = read(&s.home().join("daemon.pid"));
+        let stale = s.home().join(format!("monitor.json.{}.tmp", pid.trim()));
+        write(&stale, "left behind");
+        s.run("monitor on");
+        let file = s.home().join("monitor.json");
+        s.wait_until("first sample", || {
+            read(&file).contains("missing") || s.log().contains("MONITOR cannot save")
+        });
+        let before = read(&file);
+        assert!(before.contains("missing"), "{before}");
+        assert_eq!(read(&stale), "left behind");
+        drop(first);
+        s.ahead(300);
+        let _daemon = s.daemon();
+        s.wait_until("fresh observation", || read(&file) != before);
+        assert!(read(&file).contains("missing"));
+        s.ahead(500);
+        s.wait_until("alert", || s.notices_about("no queue wait") == 1);
+        let (mut wait, output) = s.in_background_to("wait --json", "resumed");
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        add_gated(s, "b");
+        assert_eq!(wait.ends(), Some(0));
+        assert_eq!(events(&read(&output)), ["gate b"]);
+    });
+}

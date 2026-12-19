@@ -69,14 +69,25 @@ pub fn read(home: &Path) -> Result<State, String> {
 fn save(engine: &Engine, state: State) -> Result<(), String> {
     let home = &engine.settings.home;
     let path = home.join(RECORD);
-    let temp = home.join(format!("{RECORD}.{}.tmp", std::process::id()));
     let failed = |error: std::io::Error| format!("cannot save {}: {error}", path.display());
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(failed)?;
+    let pid = std::process::id();
+    let mut temp = home.join(format!("{RECORD}.{pid}.tmp"));
+    let mut attempt = 0;
+    let mut file = loop {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+        {
+            // The previous owner of this PID may have died before the rename.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && attempt < 10 => {
+                attempt += 1;
+                temp = home.join(format!("{RECORD}.{pid}.{attempt}.tmp"));
+            }
+            result => break result.map_err(failed)?,
+        }
+    };
     let mut record = json!(state);
     record["version"] = json!(1);
     let written = writeln!(file, "{record}");
@@ -125,7 +136,7 @@ impl Monitor {
                 warning = Some(error);
             }
         }
-        if warning != self.warning {
+        if !engine.is_over() && warning != self.warning {
             if let Some(why) = &warning {
                 engine.log(&format!("MONITOR {why}"));
             }
