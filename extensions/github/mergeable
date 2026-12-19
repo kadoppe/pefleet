@@ -5,10 +5,12 @@
 #
 # A person or their agent calls it: pefleet extension run github/mergeable --goal ID. github/merge asks it too.
 #   0    yes, or everything is merged. If yes, the first line is "may-merge: ", the number, "@" and the full commit.
-#        This is the permission that github/merge needs. Reasons to hesitate are below the second line.
+#        This is the permission that github/merge needs. Reasons to hesitate are below the second line. Below them,
+#        the open pull requests above it, with the permissions that they would need later.
 #   20   no, and a person has to do something first
 #   30   not yet, or nobody can tell now
-# With --json, the answer with code 0 is an object: key, url, id, number, commit, method and text, or key (null) and
+# With --json, the answer with code 0 is an object: key, url, id, number, commit, method, text and above (a list of
+# those permissions, or null if GitHub did not say), or key (null) and
 # text if everything is merged. Agents read all of this, so no title, description or comment is in it.
 #
 #   PEFLEET_GITHUB_MERGE_BOTS        names of bots whose approval is enough, with blanks between them

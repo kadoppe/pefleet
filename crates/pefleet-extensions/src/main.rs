@@ -31,7 +31,7 @@ use std::process::ExitCode;
 use answer::{Answer, End};
 use github::{
     answers, ask_again, ci, comments, conflicts, covers, merge, mergeable, open_comments, pr,
-    proposal, screenshots,
+    proposal, screenshots, unpushed,
 };
 use world::{Setting, World};
 
@@ -165,6 +165,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: screenshots::SETTINGS,
         run: screenshots::run,
+    },
+    Extension {
+        name: "github/unpushed",
+        needs: &[],
+        changes: None,
+        settings: &[],
+        run: unpushed::run,
     },
     Extension {
         name: "issue/form",

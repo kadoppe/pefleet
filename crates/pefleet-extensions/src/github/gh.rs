@@ -119,6 +119,39 @@ pub fn graphql_output(
     })
 }
 
+/// What gh says to a call of the REST API of the host of this URL, with this method (GET without one) and these fields, also
+/// if it has failed. If gh cannot be started, that is what it has said.
+pub fn rest_output(
+    world: &World,
+    url: &str,
+    method: Option<&str>,
+    path: &str,
+    fields: &[(&str, &str)],
+) -> run::Output {
+    let mut args = ["api", "--hostname", host(url)].map(String::from).to_vec();
+    if let Some(method) = method {
+        args.extend(["--method".to_string(), method.to_string()]);
+    }
+    args.push(path.to_string());
+    for (name, value) in fields {
+        args.extend(["-f".to_string(), format!("{name}={value}")]);
+    }
+    let output = run::output_of(&world.gh(), &args, &[], b"");
+    output.unwrap_or_else(|error| run::Output {
+        code: None,
+        out: vec![],
+        err: format!("gh cannot be started: {error}"),
+        has_read_all: true,
+    })
+}
+
+/// The status of an answer of the REST API, as gh writes it at the end of its reason: `gh: Not Found (HTTP 404)`
+pub fn http_status(reason: &str) -> Option<u16> {
+    let status = reason.strip_suffix(')')?.rsplit_once("(HTTP ")?.1;
+    let is_status = status.len() == 3 && status.bytes().all(|c| c.is_ascii_digit());
+    is_status.then(|| status.parse().ok()).flatten()
+}
+
 /// What gh prints if it has done what it should. With anything else, this is over until later.
 pub fn call(world: &World, args: &[&str]) -> Result<Vec<u8>, End> {
     let output = run::output(&world.gh(), args);
@@ -224,6 +257,24 @@ mod tests {
             host("http://git.example.com:8443/a"),
             "git.example.com:8443"
         );
+    }
+
+    #[test]
+    fn the_status_is_at_the_end_of_the_reason() {
+        assert_eq!(http_status("gh: Not Found (HTTP 404)"), Some(404));
+        assert_eq!(
+            http_status("gh: Unprocessable Entity (HTTP 422)"),
+            Some(422)
+        );
+        for none in [
+            "",
+            "unexpected EOF",
+            "gh: x (HTTP 42)",
+            "gh: x (HTTP 4a2)",
+            "gh: x (HTTP 404) more",
+        ] {
+            assert_eq!(http_status(none), None, "{none}");
+        }
     }
 
     #[test]

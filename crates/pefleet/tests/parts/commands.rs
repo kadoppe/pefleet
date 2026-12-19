@@ -751,7 +751,10 @@ fn the_pipelines_that_come_with_pefleet_can_be_used() {
     let quick = goal(&stage, "quick-pr")["steps"].clone();
     let last = quick.as_array().unwrap().last().unwrap();
     assert_eq!(last["name"], "await-review");
-    assert_eq!(last["watch"], json!(["github/conflicts", "github/ci"]));
+    assert_eq!(
+        last["watch"],
+        json!(["github/conflicts", "github/ci", "github/unpushed"])
+    );
     assert_eq!(last["watch_checks"], json!(["github/pr"]));
 }
 
