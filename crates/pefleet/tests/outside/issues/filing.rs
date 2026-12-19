@@ -37,15 +37,19 @@ impl Person {
             .to_string(),
         );
         fs::set_permissions(&grant, fs::Permissions::from_mode(0o600)).unwrap();
-        fs::set_permissions(grant.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+        for directory in grant
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| dir.starts_with(&home))
+        {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         script(
             &home.join("gh"),
             &format!("#!{} -I\n{}", python.display(), include_str!("fake-gh.py")),
         );
         let helper = root().join("claude-plugin/skills/add-goals/scripts/file-issue.py");
-        if helper.exists() {
-            fs::copy(helper, home.join("file-issue.py")).unwrap();
-        }
+        fs::copy(helper, home.join("file-issue.py")).unwrap();
         Self { home, python }
     }
 
@@ -161,9 +165,16 @@ fn scope_and_privacy_are_checked_before_posting() {
             assert!(p.file(1).contains("grant"));
         }
         write(&grant, &good);
-        for mode in ["private", "incomplete", "closed", "switch", "revoke"] {
+        for (mode, reason) in [
+            ("private", "grant mismatch"),
+            ("incomplete", "incomplete"),
+            ("closed", "duplicate"),
+            ("switch", "grant mismatch"),
+            ("revoke", "missing grant"),
+        ] {
             write(&p.home.join("mode"), mode);
-            assert!(!p.file(1).is_empty());
+            let refusal = p.file(1);
+            assert!(refusal.contains(reason), "{mode}: {refusal}");
         }
         assert_eq!(p.posts(), 0);
     });

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -109,8 +110,11 @@ def destination(data):
 
 
 def grant(repo):
-    with private_file("grant.json") as f:
-        raw = f.read(LIMIT + 1)
+    try:
+        with private_file("grant.json") as f:
+            raw = f.read(LIMIT + 1)
+    except FileNotFoundError:
+        raise Refusal("missing grant") from None
     require(len(raw) <= LIMIT, "grant size")
     data = decode(raw)
     require(type(data) is dict and set(data) == {
@@ -137,9 +141,13 @@ PAGE = """issues(first:100,after:$after,states:[OPEN,CLOSED]) {
 
 
 def github(query, variables):
+    require(all(Path(p).is_absolute() for p in os.environ["PATH"].split(os.pathsep)),
+            "unsafe PATH")
+    gh = Path(shutil.which("gh")).resolve(strict=True)
+    require(not any((p / ".git").exists() for p in gh.parents), "checkout")
     env = {"PATH": os.environ["PATH"], "HOME": str(HOME), "GH_PROMPT_DISABLED": "1"}
     response = subprocess.run(
-        ["gh", "api", "--hostname", "github.com", "graphql", "--input", "-"],
+        [gh, "api", "--hostname", "github.com", "graphql", "--input", "-"],
         input=json.dumps(dict(query=query, variables=variables)).encode(),
         capture_output=True, check=True, timeout=30, cwd=STORE, env=env)
     result = decode(response.stdout)
@@ -238,7 +246,7 @@ def pending(attempt):
     return 2
 
 
-def run(journal, action, value):
+def run(journal, action, value, payload):
     records = history(journal)
     if action == "history":
         for record in records.values():
@@ -251,7 +259,7 @@ def run(journal, action, value):
         for item in records.values():
             if item["repository"] == value and item["status"] == "pending":
                 return pending(item["attempt"])
-        title, body = draft()
+        title, body = payload
         target = grant(value)
         for item in records.values():
             if item["repository_id"] == target["repository_id"]:
@@ -279,6 +287,8 @@ def run(journal, action, value):
             issue, = [i for i in issues(record, FIELDS) if matches(i, record)]
         else:
             data = dict(repositoryId=record["repository_id"], title=title, body=body)
+            # The journal sync may have taken long enough for consent to lapse.
+            require(grant(value) == target, "grant changed")
             issue = github(CREATE, {"input": data})["createIssue"]["issue"]
         confirm(journal, record, issue)
         return 0
@@ -290,11 +300,14 @@ def main(args):
     try:
         if args == ["history"]:
             args.append("")
-        require(len(args) == 2 and args[0] in ("history", "file", "reconcile"), "arguments")
+        else:
+            require(len(args) == 2 and args[0] in ("file", "reconcile"), "arguments")
+        # No one waiting for input should prevent another session reading history.
+        payload = draft() if args[0] == "file" else None
         private_store()
         with private_file("history.jsonl", append=True) as journal:
             fcntl.flock(journal, fcntl.LOCK_EX)
-            return run(journal, *args)
+            return run(journal, *args, payload)
     except Refusal as error:
         print("Stopped:", error, file=sys.stderr)
         return 1
