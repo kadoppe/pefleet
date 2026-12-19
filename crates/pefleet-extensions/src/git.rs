@@ -134,3 +134,67 @@ pub fn line(out: &[u8]) -> String {
 fn failed(said: &Output) -> End {
     End::Broken(format!("git has failed: {}", said.err.trim_end()))
 }
+
+/// Inspect only objects already here. Ignore the working tree, grafts and replacement refs.
+pub fn release_history() -> Git {
+    let mut git = Git::of(".");
+    git.set.push(("GIT_GRAFT_FILE", "/dev/null/none".into()));
+    git.before
+        .extend(["-c".into(), "core.commitGraph=false".into()]);
+    git
+}
+
+impl Git {
+    /// Did this integration land on the release line, with its changes still intact?
+    /// Compare complete paths, including modes, additions and deletions. A later edit
+    /// to any one of them leaves too little evidence for a public announcement.
+    pub fn retained(&self, landed: &str, tag: &str) -> Result<bool, End> {
+        use std::collections::HashSet;
+        let parent = format!("{landed}^1");
+        let range = format!("{parent}..{tag}");
+        let chain = self.read(&["rev-list", "--first-parent", &range])?;
+        if !chain.split(|b| *b == b'\n').any(|s| s == landed.as_bytes()) {
+            return Ok(false);
+        }
+        let messages = self.read(&[
+            "log",
+            "--format=%B",
+            "--no-show-signature",
+            &format!("{landed}..{tag}"),
+        ])?;
+        if String::from_utf8_lossy(&messages).lines().any(|line| {
+            line.trim()
+                .starts_with(&format!("This reverts commit {landed}"))
+        }) {
+            return Ok(false);
+        }
+        let changed = |a: &str, b: &str| {
+            self.read(&[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "--name-only",
+                "-z",
+                a,
+                b,
+                "--",
+            ])
+        };
+        let before = changed(&parent, landed)?;
+        let after = changed(landed, tag)?;
+        let later: HashSet<_> = after.split(|b| *b == 0).collect();
+        let mut found = false;
+        for path in before.split(|b| *b == 0) {
+            if path.is_empty() || path == b"CHANGELOG.md" || path.starts_with(b"changelog.d/") {
+                continue;
+            }
+            if later.contains(path) {
+                return Ok(false);
+            }
+            found = true;
+        }
+        Ok(found)
+    }
+}

@@ -186,3 +186,45 @@ An issue:
 Exit code 0 means that this is the answer. 30 means that you cannot tell now, for example without a network, or because the answer of the service makes no sense. With any other code, there is no answer, for example because there is no such issue or a setting is wrong. In both cases, say why on the standard error. There are 20 seconds for an answer. Name the programs that you need in a [line about the extension](EXTENSIONS.md#lines-about-the-extension-itself). [`tracker/github`](../crates/pefleet-extensions/src/tracker.rs) is an example, in Rust.
 
 **This form is new and can still grow.** A later version may ask for the comments of an issue, and may call the program with other arguments, so end with another code than 0 for one that you do not know.
+
+## Tell an issue what shipped
+
+The tracker still only reads. A separate tool, `extensions/github/release-receipt`, lets you preview a comment on one public github.com issue after a stable release. Only the person who runs it can ask it to post or close. No goal, pipeline or release runs it. It works after the goal has left the queue. Anyone can read the comment. It mentions nobody and cannot tell who got a notification.
+
+### Before publication
+
+For changes you want to announce, after they land and before the release, add an HTML comment at the end of one single-line point in `changelog.d/`. For instance, if only search has shipped and export remains:
+
+```markdown
+### Added
+
+- Search now finds accented names. <!-- pefleet-receipt-v1 issue=42 commits=0123456789abcdef0123456789abcdef01234567 state=partial -->
+```
+
+Use the issue number in this repository and replace the example with the full lowercase commit ID on the release branch, such as the merge or squash commit. Both are public. For several parts in one release, use one point with the IDs separated by commas without spaces. Use a separate point in each release for a backport, with its own landed commits. Mark a point `complete` only when the whole issue is satisfied in that release line. Check that the behavior still works. Leave the annotation out to skip the announcement. This does not hold up a release.
+
+### After publication
+
+Use a trusted complete checkout with the release objects already present, a trusted installation and your own gh login. In these examples set `tool` to the absolute path of the installed `extensions/github/release-receipt`. For a source build set `PEFLEET_PROGRAM` to the absolute path of the built pefleet beside pefleet-extensions. Keep the preview and records outside the checkout.
+
+```bash
+issue=https://github.com/owner/project/issues/42
+"$tool" preview "$issue" v1.2.3 > "$HOME/preview.json"
+cat "$HOME/preview.json"
+```
+
+Check the account, issue, version, commits and exact comment in `body`. Only `ready` can be posted. The tool compares the release notes with the version in the tagged CHANGELOG.md. It skips drafts, prereleases, ambiguous or missing annotations, mentions, angle brackets in the selected text and unverifiable history. Each landing must be on the first-parent line and change something outside the changelog. A recorded revert or a later difference in any changed path at the tag blocks the announcement. This can skip good changes too. Another file can disable a feature without changing those paths. Decline the preview if in doubt.
+
+For this repository designate one account and one permanent private directory on one machine. Create it once with `mkdir -m 700 "$HOME/project-receipts"`. Protect it and its parents from other writers. Never give workers your write credentials. To authorize this exact comment, run:
+
+```bash
+"$tool" post "$issue" v1.2.3 --approve-comment --receipts "$HOME/project-receipts" < "$HOME/preview.json"
+```
+
+Only to authorize closing a complete issue as well, add `--approve-close` immediately after `--approve-comment`. If the issue changed, even from the new comment, preview again and review before approving. A matching comment is reused. A partial issue cannot be closed this way.
+
+### If interrupted
+
+Keep using the same directory. The tool reserves each action before sending it and checks the public comments on retry. One issue gets at most one comment per tag under these conditions. A different directory or writer, deleting records or changing comments can defeat recovery. GitHub can change between a check and a write.
+
+Exit 0 reports the result, including `skipped`. Exit 1 means bad input. For 30, a read failed, so try again later. For 20, inspect the issue and the JSON record named for the repository ID, issue ID and tag. A pending action may have succeeded even if no answer arrived. Retry with the same records to reconcile the public comment or closure. If no evidence appears, check with the maintainer before any manual action. Never clear a reservation to force another attempt. A leftover temporary file after a crash also needs inspection. No automatic correction, deletion or reopening follows.

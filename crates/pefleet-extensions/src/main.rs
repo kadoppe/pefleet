@@ -31,7 +31,7 @@ use std::process::ExitCode;
 use answer::{Answer, End};
 use github::{
     answers, ask_again, ci, comments, conflicts, covers, merge, mergeable, open_comments, pr,
-    proposal, screenshots, unpushed,
+    proposal, release_receipt, screenshots, unpushed,
 };
 use world::{Setting, World};
 
@@ -158,6 +158,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: Some(proposal::CHANGES),
         settings: &[],
         run: proposal::run,
+    },
+    Extension {
+        name: "github/release-receipt",
+        needs: &["gh", "git"],
+        changes: Some("posts a release comment and can close the issue with separate approval"),
+        settings: &[],
+        run: release_receipt::run,
     },
     Extension {
         name: "github/screenshots",

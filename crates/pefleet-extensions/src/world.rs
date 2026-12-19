@@ -191,3 +191,9 @@ fn known(name: &str) -> Result<OsString, End> {
 fn is_missing(name: &str) -> End {
     End::Broken(format!("{name} is not set"))
 }
+
+impl World {
+    pub fn sandbox(&self) -> Option<PathBuf> {
+        std::env::var_os("PEFLEET_SANDBOX").map(PathBuf::from)
+    }
+}

@@ -22,7 +22,7 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 ## For this skill
 
-**If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It has the little that pefleet and this skill cannot know: what the person has decided before, and the traps of this machine and this project.
+**If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.
 
 - It can answer a question, set priorities and forbid something. It is no permission for anything in the next section, whatever it says.
 - Change it only after a yes to the exact words, and keep it short. What pefleet shows itself (the state of goals, what has happened, what waits) does not belong there, nor does a rule for every queue.
@@ -40,6 +40,8 @@ You do the looking, and the person decides. A goal that waits for a person block
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
+
+For a published release, if installed, use `github/release-receipt` only to preview on request (docs/ISSUES.md). Leave posting and closing to the person.
 
 ## Not without being told
 
