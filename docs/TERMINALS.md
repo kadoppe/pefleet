@@ -136,7 +136,7 @@ With `tests/real-run.sh herdr --agent-kind codex`, the goal gets Codex CLI:
 
 | Terminal | Codex CLI | pefleet | System | Day |
 |---|---|---|---|---|
-| Herdr | not run yet | | | |
+| Herdr 0.9.5 | 0.179.0 | 0.18.0 | macOS | 2026-12-19 |
 | Rex | not run yet | | | |
 
 There is one row for each terminal, and a new run that went well takes the place of the old one. A run can be a little older than the version in its row: then it was made with the same program, before that got its new number. The history of this file has the earlier ones. Other versions may work just as well: nobody has tried them. What follows was tried by hand, and goes further than this script.
