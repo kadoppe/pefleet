@@ -1220,3 +1220,148 @@ fn follow_github_does_not_guess_when_git_fails() {
         said.err
     );
 }
+
+/// The goal a, which reviews pull request 30 of somebody else in a repository that is a remote here, and has no prs.json.
+/// `answered`: what GitHub says about it, for the query `answered`
+fn reviewing(answered: Value) -> Goal {
+    let goal = Goal::new();
+    goal.git(&["remote", "add", "origin", "https://github.invalid/O/r.git"]);
+    goal.git(&["branch", "theirs", "pefleet/a"]);
+    goal.pull("theirs", 30, "OPEN");
+    goal.change_pull(30, "url", json!(url(30)));
+    goal.change_pull(30, "answered", answered);
+    write_reviewing(&goal, &url(30));
+    goal
+}
+
+fn write_reviewing(goal: &Goal, url: &str) {
+    let file = goal.path("state").join("reviewing.json");
+    fs::write(file, json!({ "url": url }).to_string()).unwrap();
+}
+
+fn comment(login: &str, at: &str) -> Value {
+    json!({"__typename": "IssueComment", "createdAt": at, "author": {"login": login}})
+}
+
+#[test]
+fn a_review_of_somebody_else_waits_for_the_author_after_the_person_has_written() {
+    let goal = reviewing(json!([
+        {"items": []},
+        {"items": [comment("ada", "2026-01-02T00:00:00Z")]},
+        {"items": [comment("ada", "2026-01-02T00:00:00Z"),
+            {"__typename": "PullRequestReview", "state": "COMMENTED", "submittedAt": "2026-01-03T00:00:00Z",
+                "author": {"login": "bob"}}]},
+    ]));
+    let ready = "the review of #30 is ready, and you have not written there since";
+    says(&look(&goal, &["a"]), "you", "", ready);
+    let said = look(&goal, &["a"]);
+    says(
+        &said,
+        "others",
+        "",
+        "#30 waits for bob to answer what you wrote",
+    );
+    assert_eq!(only(&said)["url"], url(30));
+    let said = look(&goal, &["a"]);
+    let news = "answered:30@2026-01-03T00:00:00Z";
+    says(
+        &said,
+        "you",
+        news,
+        "bob has answered on #30 since you wrote",
+    );
+    assert_eq!(only(&said)["commit"], Value::Null);
+    assert_eq!(goal.gh_calls("query answered("), 3);
+    assert_eq!(goal.gh_calls("query moves("), 0);
+}
+
+#[test]
+fn a_review_of_a_pull_request_that_is_no_remote_here_is_left_out() {
+    let goal = reviewing(json!({"items": []}));
+    write_reviewing(&goal, "https://github.invalid/stranger/r/pull/30");
+    let said = look(&goal, &["a"]);
+    unknown(&said, "because the pull request in");
+    assert_eq!(goal.gh_calls("query answered("), 0);
+    fs::write(goal.path("state").join("reviewing.json"), "[]").unwrap();
+    let said = look(&goal, &["a"]);
+    unknown(&said, "because ");
+    assert!(
+        said.err.contains("reviewing.json is not as expected"),
+        "{}",
+        said.err
+    );
+}
+
+#[test]
+fn a_goal_with_pull_requests_of_its_own_is_followed_by_those_whatever_it_reviews() {
+    let goal = followed(json!({}));
+    write_reviewing(&goal, &url(12));
+    says(
+        &look(&goal, &["a"]),
+        "merge",
+        "merge:12",
+        "#12 can be merged",
+    );
+    assert_eq!(goal.gh_calls("query answered("), 0);
+}
+
+#[test]
+fn goals_of_both_kinds_are_answered_together_and_only_their_own_pull_requests_tell_whether_it_can_tell()
+ {
+    let goal = followed(json!({}));
+    goal.git(&["branch", "theirs", "pefleet/a"]);
+    goal.pull("theirs", 30, "OPEN");
+    goal.change_pull(30, "url", json!(url(30)));
+    goal.change_pull(
+        30,
+        "answered",
+        json!({"items": [comment("ada", "2026-01-02T00:00:00Z")]}),
+    );
+    let dir = state_of(&goal, "b");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("reviewing.json"),
+        json!({ "url": url(30) }).to_string(),
+    )
+    .unwrap();
+    let said = look(&goal, &["a", "b"]);
+    let texts: Vec<(String, String)> = goals(&said)
+        .iter()
+        .map(|one| {
+            (
+                one["goal"].as_str().unwrap().into(),
+                one["next"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    let expected = [("a", "merge"), ("b", "others")].map(|(id, next)| (id.into(), next.into()));
+    assert_eq!(texts, expected, "{}", said.err);
+    // GitHub answers only about the one that b reviews: the goal with pull requests of its own cannot be told about, as
+    // before there were reviews.
+    let silent = "api graphql --hostname github.invalid -f query=query moves";
+    fs::write(goal.stub("gh-silent"), silent).unwrap();
+    let said = look(&goal, &["a", "b"]);
+    assert_eq!(said.code, Some(30), "{}{}", said.out, said.err);
+}
+
+#[test]
+fn a_newer_commit_of_the_author_is_an_answer_and_one_of_somebody_else_is_none() {
+    let asked = comment("ada", "2026-01-02T00:00:00Z");
+    let goal = reviewing(json!([
+        {"items": [asked], "committedDate": "2026-01-03T00:00:00Z"},
+        {"items": [asked], "committedDate": "2026-01-03T00:00:00Z", "committer": "eve"},
+    ]));
+    let answered = "answered:30@2026-01-03T00:00:00Z";
+    says(
+        &look(&goal, &["a"]),
+        "you",
+        answered,
+        "bob has answered on #30 since you wrote",
+    );
+    says(
+        &look(&goal, &["a"]),
+        "others",
+        "",
+        "#30 waits for bob to answer what you wrote",
+    );
+}

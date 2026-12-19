@@ -299,6 +299,7 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
   This comes from the documentation of Claude Code, which describes [the entry](https://code.claude.com/docs/en/auto-mode-config#turn-off-auto-mode-setup) and says that it [may be in any settings file](https://code.claude.com/docs/en/settings-reference#skilloverrides). We have not tried it in a session yet. It also takes away the command `/auto-mode-setup`, in your own sessions too. Auto mode itself stays as it is. pefleet does not change your settings.
 - While the worker is at a dialog, the goal keeps its slot and its resources, and its time limit goes on.
 - A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
+- If it is the question of Claude Code whether to trust the folder, the reason in `list` and in `inbox` says so, and how to get to the worker. Claude Code asks it once for each repository. `add` warns when a goal is the first of the queue in a repository other than that of the queue, because nobody can see beforehand whether the agent trusts it.
 
 ### Everything that needs you, in one place
 
@@ -600,6 +601,14 @@ The last line goes to the standard error, and says why the follower is broken if
 
 `follow/github` needs the branch that the pull requests go into. It gets that as the requests do: the `target` that the goal got when its worktree was made, or else what `PEFLEET_BASE` (or `--base`) names, without the remote. So `origin/develop` stands for `develop`. If a pull request goes elsewhere, the follower says so.
 
+**A review of a pull request of somebody else,** such as one of the [example](EXAMPLES.md#reviewing-a-pull-request-of-somebody-else), has no pull request of its own. `follow/github` follows the one that it reviews if the goal names it in `reviewing.json` in its state, as `{"url": "https://github.com/o/r/pull/12"}`, and has no `prs.json`. It counts only what you and the author of the pull request have done there since the goal came to its gate:
+
+- Until you write a comment or submit a review there, the move is yours: the review is ready. A pending review counts only once you submit it.
+- After that, it is `others`, and the goal waits for the author.
+- When the author writes a comment or a review, also a reply in a thread, or the newest commit of the pull request is one of the author and was made after what you wrote, the move is yours again, and you are told that the author has answered. Reject the goal then to let its worker look at its review again in the light of the answer. When it comes back to the gate, what you wrote before no longer counts.
+
+What others write or push changes nothing, also a commit of "Update branch", which GitHub makes in the name of whoever presses it, and a merged or closed pull request is yours, to end the review. GitHub does not say when a commit was pushed, so a commit that was made before you wrote and pushed after it does not count until the author writes something. Such a gate never opens by itself. As for `prs.json`, only a pull request of a repository that is a remote here is asked about, because the worker writes the file.
+
 **A follower of your own** is a program in `extensions/` that is called as `NAME look`, at the top of the main checkout, with all settings in its environment and none about a goal. Its standard input is one object:
 
 ```json
@@ -656,7 +665,7 @@ You are not notified when a gate opens. The log has a line with `OPEN`, `wait` t
 When somebody comments on a pull request of a goal, its worker can propose what to do, and you decide. The watcher `github/comments` does that, if you name it at a gate, together with the check `github/answers`. **The check comes before `github/pr`**, because `github/pr` would tell a worker that should only propose to push its commits. If there is `split/check`, that stays first:
 
 ```json
-{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci", "github/comments"],
+{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci", "github/unpushed", "github/comments"],
   "watch_checks": ["github/answers", "github/pr"] }
 ```
 
@@ -732,13 +741,13 @@ https://github.com/owner/repository/pull/12
 
 **The first line is the permission that you give.** It is for this pull request at this commit, and ends with the call. If somebody pushes meanwhile, the merge is refused, and you can look again. GitHub compares only the commit: a review that comes in the second between the last look and the merge is too late. Whether an approval lasts after new commits is a setting of your repository on GitHub. The third line only tells you about them. The watcher [`github/ask-again`](EXTENSIONS.md#asking-for-another-review) can ask these people for another review. Until they have answered, nothing can be merged here.
 
-`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
+`github/merge` asks everything once more right before it merges, and then asks GitHub what became of it. It deletes no branch, changes no base, pushes nothing, and touches nothing in your repository here. With `--json`, `github/mergeable` prints an object with `key`, `url`, `id`, `number`, `commit`, `method`, `text` and `above`, which is explained below, for pull requests that build on each other. Without `PEFLEET_MERGE_ALLOWED`, it only looks, and `0` with a line `may-merge: ` means that nothing was merged. Both need `gh` with your login, and the worktree of the goal. After `clean`, merge by hand.
 
 | Exit code | `github/mergeable` | `github/merge` |
 |---|---|---|
 | `0` | It may be merged, or everything is merged | It is merged, or everything was already |
 | `20` | You have to do something first | It was not merged as you have allowed it. The text says why |
-| `30` | Not yet, such as while checks run, or GitHub gives no answer | The same, or nobody knows whether it was merged. Calling it again is safe |
+| `30` | Not yet, such as while checks run, or GitHub gives no answer | The same, or nobody knows whether it was merged, or GitHub is still merging it in the background. Calling it again is safe |
 
 **A pull request may be merged only if all of this is true:**
 
@@ -750,7 +759,7 @@ https://github.com/owner/repository/pull/12
 - All checks passed, also those that are not required. `PEFLEET_GITHUB_CI_IGNORE` does not count here.
 - GitHub itself would let it be merged. A login with the rights of an administrator gets no further.
 - It is clear how to merge.
-- It is neither in a repository with a merge queue nor in a stack that is linked on GitHub. Merge those yourself.
+- It is not in a repository with a merge queue. Merge those yourself.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -762,7 +771,11 @@ Set them in `pefleet.conf`. A project [cannot set](TEAM.md#settings-of-a-project
 
 **What a person has to do** is something that no program can know, such as a key that has to be in production first. So the request for the step `pr` tells the worker to write it into two files in the directory of the goal. `before-merge.md` stops both programs, for all pull requests of the goal, until you have removed it. If a line is only about a later one of several, keep it somewhere else before you remove the file. `after-merge.md` is for afterwards, and `github/merge` reminds you of it. If a file is missing, the worker has noted nothing. That does not mean that there is nothing, so look at the description too.
 
-**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. For the last one, `github/mergeable` says if the branch of the goal has other files. If GitHub does not change the base of the next one, because the branch below is still there, do that yourself.
+**If several pull requests build on each other,** only the lowest one can be merged, and each needs a permission of its own. `github/mergeable` lists the open ones above it, each with the permission that it would need at its commit now, such as `Above it, to be merged after it at these commits: 13@4b1c..., 14@9e0d...`. With `--json`, they are in `above`, which is `null` if GitHub did not say it for each of them, or if one of them was closed. These lines change nothing about the one that is next. For the last one, `github/mergeable` says if the branch of the goal has other files.
+
+GitHub treats such a chain as a stack, and then merges a pull request of it only in the background. `github/mergeable` says so in a line of its own, and `github/merge` asks GitHub for that merge and waits until the pull request is merged. Then it says whether GitHub has moved the base of the next one to the target already, which GitHub does by itself. If the merge takes longer than about 50 seconds, `github/merge` ends with `30`. Call it again with the same permission: if the pull request was merged meanwhile, it says so with `0`, also when another one is next by then. Nothing deletes a branch before the pull request is merged. A branch that is gone too early makes GitHub close the pull request and the one above it.
+
+Without a stack on GitHub, if it does not change the base of the next one, because the branch below is still there, do that yourself. We have tried the merge in a stack only with a stand-in for GitHub, so far.
 
 **An agent can do this for you.** The skill `operate` shows you a list, and merges the goals that you name. [This is an agreement and not a lock](#what-an-agent-may-change): pefleet cannot tell whether you have said yes. If you want to be asked each time, have the settings of your agent ask for `pefleet extension run github/merge`. A worker with your login for GitHub can also merge without any of this.
 

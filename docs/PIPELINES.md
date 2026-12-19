@@ -179,7 +179,7 @@ To change a pipeline, write only what differs into `$PEFLEET_HOME/pipelines/`, [
 | `trunk/merged` | its branch does not contain the latest commits of the trunk | |
 | `trunk/land` | as for the two checks above. Otherwise it [puts the work on the trunk](#landing-on-the-trunk) | |
 | `github/pr` | `segments.json` names no branches, a branch has no pull request, or the pull request is at another commit or goes to another branch | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
-| `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
+| `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture. As on the page of a pull request, what a merge of `{{target}}` (the local branch or that of `origin`) brings into the branch does not count | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
 
 `github/pr` and `github/screenshots` ask again later when GitHub cannot be reached or gives no answer. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
 
@@ -255,7 +255,7 @@ If it fails although the last segment is complete, merge that one into the branc
 If you reject a goal of `full-pr` to `impl` or an earlier step after its work was split, its segments and their pull requests stay as they are. They are now the state before your rejection:
 
 1. The worker goes on [on the branch of the goal](WORKTREES.md#a-goal-that-goes-back), and not on a segment. The branch of the goal can lack fixes that only the segments got, for example after a review. So the request for `impl` tells the worker to compare it with the last segment first, and to merge that one if it has such fixes.
-2. Until the goal has been through the step `pr` again, the pull requests do not show the new work, because only that step pushes it. Do not merge them in the meantime if your rejection is about what is in them.
+2. Until the goal has been through the step `pr` again, the pull requests do not show the new work, because only that step pushes it. Do not merge them in the meantime if your rejection is about what is in them. If the goal comes back to `await-review` with commits that are on none of them, `github/unpushed` says so there.
 3. In `split`, the worker adds the new commits to the segments that they belong to, and merges each one into the next. So the step `pr` can update the same pull requests. If the work has to be divided differently, the worker uses new names. `split/check` then compares the last segment with the branch of the goal as before.
 
 This is what the shipped requests ask for. If you have your own `impl.md`, take the point about `segments.json` from the shipped one. A fix for a single segment needs no way back to `impl`: without `--to`, `reject` at `await-review` goes back to `verify`, which may work on the segments.

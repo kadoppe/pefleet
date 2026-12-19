@@ -1,0 +1,4 @@
+#!/bin/sh
+# Watcher: has the branch of the goal commits that none of its pull requests has? Needs the prs.json of github/pr. Asks GitHub nothing.
+# It is written in Rust: crates/pefleet-extensions/src/github/unpushed.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/unpushed "$@"
