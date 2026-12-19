@@ -90,6 +90,33 @@ impl Look<'_> {
         }))
     }
 
+    /// A command may outlive the reply. In that case both the finished reply and
+    /// the screen must say done. A later question on the screen wins.
+    fn declaration(&self) -> Result<Option<&Screen>, Refusal> {
+        if *self.worker()? != Worker::Working || self.settled()? {
+            return self.screen().map(Some);
+        }
+        let Some((t, quiet)) = self.silence()? else {
+            return Ok(None);
+        };
+        if !t.background
+            || quiet <= self.config.idle_grace_secs
+            || !t.tools.is_empty()
+            || t.agents
+            || t.model
+            || matches!(t.said, Some(Said::Limit { .. }))
+            || !matches!(t.finished, Some(Screen::Done | Screen::Human { .. }))
+        {
+            return Ok(None);
+        }
+        let screen = self.screen()?;
+        Ok(match screen {
+            Screen::Human { .. } => Some(screen),
+            Screen::Done if t.finished == Some(Screen::Done) => Some(screen),
+            _ => None,
+        })
+    }
+
     /// Has the worker done anything since then, as far as anybody can tell?
     pub fn active_since(&self, then: Time) -> Result<bool, Refusal> {
         if *self.worker()? == Worker::Working && !self.settled()? {
@@ -102,7 +129,9 @@ impl Look<'_> {
     pub fn human_decision(&self) -> Result<Option<String>, Refusal> {
         let worker = self.worker()?;
         if matches!(worker, Worker::Gone | Worker::NoAnswer)
-            || (*worker == Worker::Working && !self.settled()?)
+            // During checks even a fresh question can veto completion.
+            || (*worker == Worker::Working && !self.settled()?
+                && !self.silence()?.is_some_and(|(t, _)| t.background))
         {
             return Ok(None);
         }
@@ -167,11 +196,12 @@ impl Look<'_> {
                 return Ok(Err(format!("the worker is gone ({name})")));
             }
             Worker::NoAnswer => return why("the terminal does not answer"),
-            // A busy worker is still writing, and may yet ask for a decision after its declaration.
-            Worker::Working if !self.settled()? => return why("the worker is busy"),
             _ => {}
         }
-        match self.screen()? {
+        let Some(screen) = self.declaration()? else {
+            return why("the worker is busy");
+        };
+        match screen {
             Screen::Nothing
             | Screen::Human {
                 after_done: false, ..
@@ -261,8 +291,7 @@ impl Work<'_> {
         // that has nothing to do with the work. Evidence outranks the status.
         // Without an answer there is no evidence either.
         let silent = *worker == Worker::NoAnswer || look.facts.git_silent;
-        if !silent && (*worker != Worker::Working || look.settled()?) {
-            let screen = look.screen()?;
+        if !silent && let Some(screen) = look.declaration()? {
             // The worker can say so before the record of its agent does.
             let limit = look.goal.usage_limit();
             let is_trying = limit.is_some_and(|limit| limit.again_at.is_none());
