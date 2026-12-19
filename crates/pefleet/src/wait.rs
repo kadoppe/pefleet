@@ -113,15 +113,17 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     loop {
         let mut events: Vec<Event> = updated.take().into_iter().collect();
         let me = me.as_deref();
-        let entries = position.news(log, me)?;
-        let news = entries.iter().filter(|entry| !entry.is_by(me));
-        let news: Vec<Event> = news.filter_map(Event::of_entry).collect();
+        let entries = entries(&position.lines(log)?);
+        let (news, last_start) = position.news(&entries, me);
         if std::mem::take(&mut may_be_late) && is_late(&news, now()) {
             // Only a look after the log knows about everything that is skipped there.
             let queue = engine.store.read()?;
             events.extend(position.catch_up(engine, &queue, &entries, me));
         } else {
-            events.extend(news);
+            // Count all events for a long gap, but never announce the end of an earlier run.
+            events.extend(news.into_iter().enumerate().filter_map(|(i, event)| {
+                (i >= last_start || event.event != "run_finished").then_some(event)
+            }));
         }
         events = events
             .into_iter()
@@ -419,20 +421,23 @@ impl Position {
         events
     }
 
-    /// What is new, also what the commands of `me` have decided
-    fn news(&mut self, log: &Path, me: Option<&str>) -> Result<Vec<Entry>, String> {
-        let news = entries(&self.lines(log)?);
-        for Entry { text, .. } in news.iter().filter(|entry| !entry.is_by(me)) {
-            if text.starts_with("RUN started") {
+    /// What is new to the caller, and where the last run begins among those events.
+    fn news(&mut self, entries: &[Entry], me: Option<&str>) -> (Vec<Event>, usize) {
+        let mut news = Vec::new();
+        let mut last_start = 0;
+        for entry in entries.iter().filter(|entry| !entry.is_by(me)) {
+            if entry.text.starts_with("RUN started") {
+                last_start = news.len();
                 self.gone_since = None;
                 self.told_gone = false;
             }
             // The daemon ends right after this, which is no more news.
-            if text.starts_with("RUN finished") {
+            if entry.text.starts_with("RUN finished") {
                 self.told_gone = true;
             }
+            news.extend(Event::of_entry(entry));
         }
-        Ok(news)
+        (news, last_start)
     }
 
     /// What still matters after a long time without a call, instead of all `entries`: what waits now, as at the first

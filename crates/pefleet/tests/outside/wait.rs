@@ -288,3 +288,16 @@ fn wait_tells_the_end_of_run_once() {
         assert!(!fs::exists(s.home().join("daemon.pid")).unwrap());
     });
 }
+
+#[test]
+fn wait_skips_the_end_of_a_previous_run_after_a_restart() {
+    play_on_one_terminal(|s| {
+        assert_eq!(news(s), "timeout -");
+        s.run("run");
+        s.run("add a A");
+        s.behave("a", "working");
+        let _daemon = s.daemon();
+        s.wait_until("the second daemon has started", || daemons_started(s) == 2);
+        assert_eq!(news(s), "timeout -");
+    });
+}
