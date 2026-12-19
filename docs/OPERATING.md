@@ -355,7 +355,7 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
 
-If the queue is missing at startup, the command fails. If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
+If the queue is missing at startup, the command fails. If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
 
 The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
@@ -482,7 +482,7 @@ CARD
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
 - If you have [a checker for the text of cards](#a-checker-for-the-text-of-cards), it can refuse one. `--as-is` stores the card without it.
 - **A program that asks** has to say so with `--to`, and can let its question end with a goal. See [Asking a person](EXTENSIONS.md#asking-a-person).
-- `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers for this card’s queue, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
+- `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no open `inbox` can take an answer to this card, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 

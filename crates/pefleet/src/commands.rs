@@ -136,6 +136,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     allow::before(&settings, words)?;
     let mut engine = Engine::new(settings);
+    engine.settings.check_home()?;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
     if *command == "top" {
@@ -328,7 +329,7 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     Ok(eyes)
 }
 
-/// Everything that needs the person, from all queues. Without a terminal, it is printed once.
+/// Everything that needs the person, from all queues or just this one. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let here = match rest {
         [] => false,
@@ -341,8 +342,6 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let given = engine.settings.given.clone();
     let cards = || cards::Cards::of(given.as_ref());
     let git = engine.settings.git();
-    let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
-    // All that can ask or say something happens before there is a view.
     // Discovery runs the configuration of every queue it finds.
     let (own, others) = if here {
         need_queue(&engine)?;
@@ -359,11 +358,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         // So that a signal also ends what is asked about another queue
         settings.stop = Some(stop::listen());
         let home = match queues::home_of(&settings) {
-            Ok(home) if here => home
-                .to_str()
-                .ok_or_else(|| format!("{} is not UTF-8", home.display()))?
-                .to_owned(),
-            Ok(home) => home.to_string_lossy().into_owned(),
+            Ok(home) => {
+                if here {
+                    settings.keep_home(&home)?;
+                }
+                home.to_string_lossy().into_owned()
+            }
             Err(error) if here => {
                 return told(format!("cannot find {}: {error}", settings.home.display()));
             }
@@ -386,9 +386,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         });
     }
     // The extra watcher includes every card outside the known homes.
-    let selected = if here {
-        Some(queues_here[0].0.clone())
-    } else {
+    if !here {
         let all = cards()?;
         let homes: Vec<String> = queues_here.iter().map(|(home, _)| home.clone()).collect();
         eyes.push(top::Eye {
@@ -396,19 +394,27 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             home: String::new(),
             look: Box::new(move |_| inbox::others(&all, &homes)),
         });
-        None
-    };
+    }
     if top::has_terminal() {
         let places = answer::Places {
             cards: cards()?,
             queues: queues_here,
         };
+        let selected = here.then(|| &places.queues[0]);
+        let check = || selected.map_or(Ok(()), |(_, settings)| settings.check_home());
+        let show_diff = |dir: &Path, between: &str| {
+            if let Err(why) = check() {
+                return Some(why);
+            }
+            Repo { git: &git, dir }.show_diff(between)
+        };
         let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
         let via = format!("inbox {terminal} (pid {})", std::process::id());
         let give = |entry: &Value, say: top::inbox::Say| {
             use top::inbox::Say;
+            check()?;
             // Answers to ordinary questions go straight to the shared card store.
-            if let Some(home) = &selected {
+            if let Some((home, _)) = selected {
                 for part in [&entry["card"], &entry["verdict"]] {
                     if !part.is_null() && part["home"].as_str() != Some(home.as_str()) {
                         return Err("This entry does not belong to this queue.".into());
@@ -427,11 +433,13 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             answer::give(&places, entry, say, &via)
         };
         let edit = |entry: &Value, text: &str| {
+            check()?;
             let set = |name| std::env::var(name).ok().filter(|editor| !editor.is_empty());
             let editor = set("VISUAL").or_else(|| set("EDITOR"));
             answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
         };
         let open = |entry: &Value, order: &top::inbox::Order, on_terminal: bool| {
+            check()?;
             let which = review::Which {
                 part: order.part.as_deref(),
                 again: order.again,
@@ -445,14 +453,21 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 review::Opened::NeedsTerminal => top::inbox::Opened::NeedsTerminal,
             })
         };
-        let pause = |entry: &Value, on: bool| answer::pause(&places, entry, on);
+        let pause = |entry: &Value, on: bool| {
+            check()?;
+            answer::pause(&places, entry, on)
+        };
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
             give: &give,
             open: &open,
             edit: &edit,
             pause: &pause,
         });
-        let _open = answering.and_then(|_| places.cards.hold_open(selected.as_deref()));
+        let _open = answering.and_then(|_| {
+            places
+                .cards
+                .hold_open(selected.map(|(home, _)| home.as_str()))
+        });
         return ended(top::inbox::run(
             eyes,
             sandbox.is_some(),

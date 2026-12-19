@@ -1915,3 +1915,19 @@ fn inbox_here_approves_only_the_selected_gate() {
         assert!(!other.join("verdicts").exists());
     });
 }
+
+#[test]
+fn inbox_home_changes_during_refresh() {
+    play_on_one_terminal(|s| {
+        let other = peer(s);
+        let link = s.dir().join("current");
+        symlink(s.home(), &link).unwrap();
+        s.set("PEFLEET_HOME", link.to_str().unwrap());
+        let (mut view, _process) = s.view("inbox --here");
+        view.wait_until_it_shows("nothing needs you");
+        let next = s.dir().join("next");
+        symlink(other, &next).unwrap();
+        fs::rename(next, link).unwrap();
+        view.wait_until_it_shows("The queue has changed");
+    });
+}
