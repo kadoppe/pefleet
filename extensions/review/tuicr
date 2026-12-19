@@ -1,5 +1,5 @@
 #!/bin/sh
-# Review two commits in tuicr. See docs/GATES.md for the confirmation step.
+# Review tool: tuicr. See docs/GATES.md for the confirmation step.
 # pefleet-needs: tuicr
 # pefleet-review: terminal
 # It is written in Rust: crates/pefleet-extensions/src/tuicr.rs
