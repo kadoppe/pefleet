@@ -20,6 +20,8 @@ struct Scripted {
     /// Which looks at the worker get no answer, counted from 1
     silent: &'static [usize],
     calls: Mutex<Vec<&'static str>>,
+    /// What the terminal shows of the worker
+    screen: &'static str,
 }
 
 impl Terminal for Scripted {
@@ -52,7 +54,7 @@ impl Terminal for Scripted {
     }
     fn read(&self, _: &Worker) -> Option<String> {
         self.calls.lock().unwrap().push("words");
-        Some("its last words\n".into())
+        Some(self.screen.into())
     }
     fn process_group(&self, _: &Worker) -> Option<u32> {
         unreachable!()
@@ -84,6 +86,7 @@ fn give_in_silence(
         works,
         silent,
         calls: Mutex::default(),
+        screen: SCREEN,
     };
     let place = Place::default();
     let worker = Worker {
@@ -182,20 +185,24 @@ fn give_to_recorder(
     answers: &[SendAnswer],
     record: fn(usize) -> Arrival,
 ) -> (Delivery, String, Vec<Fact>) {
-    give_to_recorder_at(answers, record, &[])
+    give_to_recorder_at(answers, record, &[], SCREEN)
 }
+
+const SCREEN: &str = "its last words\n";
 
 /// The same, with looks that get no answer.
 fn give_to_recorder_at(
     answers: &[SendAnswer],
     record: fn(usize) -> Arrival,
     silent: &'static [usize],
+    screen: &'static str,
 ) -> (Delivery, String, Vec<Fact>) {
     let terminal = Scripted {
         answers: Mutex::new(answers.iter().copied().collect()),
         works: true,
         silent,
         calls: Mutex::default(),
+        screen,
     };
     let place = Place::default();
     let worker = Worker {
@@ -235,6 +242,16 @@ fn status_of_an_agent_that_records_its_messages_is_no_sign() {
     assert_eq!(delivery.failure("Do it").as_deref(), Some(why));
 }
 
+/// Herdr showed nothing of Codex in the first real run. The log says so, instead of saying nothing about the screen.
+#[test]
+fn empty_screen_of_an_agent_whose_record_never_shows_the_request_is_named() {
+    let accepted = &[SendAnswer::Accepted; 2];
+    let (delivery, _, facts) = give_to_recorder_at(accepted, |_| Arrival::Nothing, &[], "\n");
+    assert_eq!(delivery, Delivery::NotRecorded { sends: 2 });
+    let screen = warn("the screen of the worker is empty, or the terminal does not show it");
+    assert_eq!(facts.last(), Some(&screen), "{facts:?}");
+}
+
 #[test]
 fn request_that_is_lost_while_the_agent_comes_up_is_typed_again() {
     let accepted = &[SendAnswer::Accepted; 2];
@@ -263,7 +280,7 @@ fn request_is_not_typed_again_once_the_agent_has_recorded_another_message() {
 #[test]
 fn request_whose_terminal_stops_answering_is_not_called_unrecorded() {
     let accepted = &[SendAnswer::Accepted; 2];
-    let (delivery, calls, _) = give_to_recorder_at(accepted, |_| Arrival::Nothing, &[2]);
+    let (delivery, calls, _) = give_to_recorder_at(accepted, |_| Arrival::Nothing, &[2], SCREEN);
     assert_eq!(delivery, Delivery::NotRepeated);
     assert_eq!(calls, "look send look");
 }
