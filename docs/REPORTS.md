@@ -1,5 +1,15 @@
 # Times, tokens and reports
 
+## Returning to a queue
+
+If you come back after a night away, run `pefleet recap --since 8h`. An old review that still needs you comes first. If another goal passed review and finished while you were away, its line shows the result. The monitor may already have heard about both. You can repeat the report without taking events from [`wait`](OPERATING.md) or reading anybody’s answers.
+
+- **Now** shows what needs you, then paused gates and work waiting on others, a worker or a pending verdict. Use the goal ID in `pefleet inbox` to find its card if it has one. Press `h` there for paused goals. Answer a dialog in the worker’s terminal. The queue can change while you read.
+- **Changes** covers both endpoint seconds. Each goal has one line. If it appears above, its changes are on that line. The report keeps the last significant move, such as starting work, arriving at a gate, a request for a fix, a reset or removal, and shows the gate and completion when known. A goal marked done need not have merged. Look up the goal, event and time in `history.jsonl` in the queue directory, or open the saved `goal.json` when shown.
+- **Incomplete history** means recording started late, records were damaged or moves appear to be missing. With no usable history, you still see current needs and dated completions in the queue. “No changes recorded” means no relevant change was found. Deleting the end of the file can leave no sign.
+
+For a past shift try `pefleet recap --since "2026-12-13 08:00" --until "2026-12-13 16:00"`. Both times accept minutes, hours or days ago (`30m`, `8h`, `2d`) or local date and time with optional seconds. The end defaults to now and cannot go beyond it. Only changes are limited to that period. The decisions always refer to the current queue.
+
 ## Where the time goes
 
 `times` shows how long each goal has spent working and waiting. With an ID, it shows the steps of that goal:

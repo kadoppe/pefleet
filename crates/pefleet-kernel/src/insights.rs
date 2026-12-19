@@ -4,6 +4,8 @@
 //! Nothing here decides anything. A cause of waiting is a fact about what happened. It does not say how much time a
 //! change would save, because whoever no longer waits for one thing may wait for the next.
 
+pub mod recap;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

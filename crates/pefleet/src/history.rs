@@ -68,6 +68,17 @@ pub fn append(home: &Path, lines: &[Value]) -> Result<(), String> {
 /// What overlaps the time from `start` on. This reads the whole file, because a goal can have been where it is for any
 /// time.
 pub fn since(home: &Path, start: Time) -> Result<Past, String> {
+    let (mut past, _) = read(home)?;
+    let overlaps = |to: Option<Time>| to.is_none_or(|to| to > start);
+    past.stays.retain(|stay| overlaps(stay.to));
+    past.runs.retain(|run| overlaps(run.to));
+    past.moves.retain(|line| line.at >= start);
+    past.holes.retain(|hole| hole.to > start);
+    Ok(past)
+}
+
+/// The whole record and whether any nonblank line was damaged.
+pub fn read(home: &Path) -> Result<(Past, bool), String> {
     let path = path(home);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -75,12 +86,14 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
         Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
     };
     let lines = bytes.split(|byte| *byte == b'\n');
-    // Not half a line, and nothing that only a later version knows
-    let mut past = Past::read(lines.filter_map(|line| serde_json::from_slice(line).ok()));
-    let overlaps = |to: Option<Time>| to.is_none_or(|to| to > start);
-    past.stays.retain(|stay| overlaps(stay.to));
-    past.runs.retain(|run| overlaps(run.to));
-    past.moves.retain(|line| line.at >= start);
-    past.holes.retain(|hole| hole.to > start);
-    Ok(past)
+    let mut broken = false;
+    let values = lines
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .filter_map(|line| {
+            let value = serde_json::from_slice::<Value>(line).ok();
+            broken |= value.is_none();
+            value
+        });
+    let (past, invalid) = Past::read_checked(values);
+    Ok((past, broken || invalid))
 }

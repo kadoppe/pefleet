@@ -115,6 +115,12 @@ impl Stay {
 impl Past {
     /// Read the lines of a history, oldest first. Those that say nothing that is known here are passed over.
     pub fn read(lines: impl Iterator<Item = Value>) -> Past {
+        Self::read_checked(lines).0
+    }
+
+    /// Also report damage to known events. Unknown events can come from a newer version.
+    pub fn read_checked(lines: impl Iterator<Item = Value>) -> (Past, bool) {
+        let mut invalid = false;
         let mut past = Past::default();
         // What each goal is doing, the running daemon, and the last sign of it
         let mut open: HashMap<String, Stay> = HashMap::new();
@@ -123,6 +129,7 @@ impl Past {
         for line in lines {
             let number = |key| get(&line, key).as_u64();
             let Some(at) = get(&line, "at").as_i64() else {
+                invalid = true;
                 continue;
             };
             // The clock can have been set back.
@@ -166,12 +173,34 @@ impl Past {
                     {
                         sign = at;
                     }
+                    let known = matches!(
+                        event,
+                        None | Some(
+                            "launch"
+                                | "start"
+                                | "wait"
+                                | "arrive"
+                                | "errand"
+                                | "return"
+                                | "fix"
+                                | "approve"
+                                | "reject"
+                                | "continue"
+                                | "accept"
+                                | "park"
+                                | "done"
+                                | "reset"
+                                | "remove"
+                        )
+                    );
                     if let Ok(line) = serde_json::from_value::<Move>(line) {
                         past.moves.push(line.clone());
                         // After a fix, the goal stays where it is.
                         if line.event != "fix" {
                             past.change(&mut open, line);
                         }
+                    } else if known {
+                        invalid = true;
                     }
                 }
             }
@@ -180,7 +209,7 @@ impl Past {
         past.stays
             .sort_by(|a, b| (a.from, &a.goal).cmp(&(b.from, &b.goal)));
         past.runs.extend(running);
-        past
+        (past, invalid)
     }
 
     /// Let a goal move, and keep where it was until then. If the line does not fit what is known, something in between

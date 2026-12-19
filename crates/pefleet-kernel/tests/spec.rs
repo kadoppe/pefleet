@@ -680,6 +680,56 @@ struct History {
     looks: Vec<Look>,
     #[serde(default)]
     compares: Vec<Compare>,
+    recap: Option<RecapCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecapCase {
+    from: i64,
+    to: i64,
+    as_of: i64,
+    goals: Vec<Value>,
+    answered: Vec<String>,
+    expect: Value,
+    gap: bool,
+}
+
+#[test]
+fn recap_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/insights.json")).unwrap();
+    let cases: Vec<History> = serde_json::from_str(&text).unwrap();
+    for case in cases {
+        let Some(test) = &case.recap else { continue };
+        let past = Past::read(whole_lines(&case).into_iter());
+        let queue = queue_of(&case, &test.goals);
+        let period = Period {
+            from: test.from,
+            to: test.to,
+        };
+        let found = pefleet_kernel::insights::recap::find(
+            &past,
+            &queue,
+            &Config::default(),
+            period,
+            test.as_of,
+            &test.answered.iter().map(String::as_str).collect(),
+        );
+        let rows: Vec<_> = found
+            .rows
+            .iter()
+            .map(|row| {
+                json!([
+                    row.id,
+                    format!("{:?}", row.group),
+                    row.last.map(|line| &line.event),
+                    row.done
+                ])
+            })
+            .collect();
+        assert_eq!(test.expect, json!(rows), "{}", case.name);
+        assert_eq!(test.gap, found.gap, "{}", case.name);
+    }
 }
 
 /// A card in short. `gate` is the step at which its goal waits. Without it, a card about a goal is about a park.

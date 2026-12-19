@@ -1,5 +1,26 @@
 [
   {
+    "name": "recap keeps the last move in the same second and separates a pending verdict from a dialog",
+    "steps": [{"name":"work"},{"name":"review","type":"gate"}],
+    "lines": [
+      [1,"old","start","work","working"],
+      [8,"old","arrive","review","gate",{"since":3}],
+      [10,"old","done","review",null],
+      [10,"old","reset","work",null],
+      [11,"late","start","work","working"]
+    ],
+    "recap": {
+      "from":7,"to":10,"as_of":12,
+      "goals":[
+        {"id":"asking","status":"running","dialog_since":2},
+        {"id":"pending","status":"gate","step":1,"gate_since":1}
+      ],
+      "answered":["pending"],
+      "expect":[["asking","Decision",null,null],["pending","Waiting",null,null],["old","Changes","reset",10]],
+      "gap":true
+    }
+  },
+  {
     "name": "an afternoon: goals under way wait mostly for the tests, which a later step repeats. After an hour, the limit was raised, and that was no help",
     "steps": [
       {"name": "design"},

@@ -221,6 +221,8 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 
 ## `insights.json`
 
+A case may also have a `recap` with inclusive `from` and `to`, a queue of `goals` at `as_of` and the IDs with pending verdicts in `answered`. Compare `gap` and the ordered rows in `expect`, each with ID, group, last event and completion time. Missing values are null.
+
 This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or both of `looks`, what is found when somebody looks at a period, and `compares`, what is found when somebody compares two.
 
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
