@@ -70,7 +70,7 @@ Options of `add`:
 | `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`, or one of yours [on top of a shipped pipeline](PIPELINES.md#on-top-of-a-shipped-pipeline). The steps are copied, so later edits do not affect the goal until you use [`change --pipeline`](OPERATING.md#other-steps) |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
-| `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
+| `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0`. If no goal in the queue and not the queue itself is in that repository, `add` warns that its agent may ask whether to trust the folder |
 | `--base REF` | Starting point of the branch |
 | `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it. Two unfinished goals cannot use the same branch, and the worktree of a finished goal has to be removed with `clean` first |
 | `--agent-kind KIND` | The agent of this goal, such as `codex`. Defaults to `PEFLEET_AGENT_KIND`. `add` refuses one that the terminal cannot run. See [Agents](TERMINALS.md#agents) |

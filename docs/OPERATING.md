@@ -299,6 +299,7 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
   This comes from the documentation of Claude Code, which describes [the entry](https://code.claude.com/docs/en/auto-mode-config#turn-off-auto-mode-setup) and says that it [may be in any settings file](https://code.claude.com/docs/en/settings-reference#skilloverrides). We have not tried it in a session yet. It also takes away the command `/auto-mode-setup`, in your own sessions too. Auto mode itself stays as it is. pefleet does not change your settings.
 - While the worker is at a dialog, the goal keeps its slot and its resources, and its time limit goes on.
 - A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
+- If it is the question of Claude Code whether to trust the folder, the reason in `list` and in `inbox` says so, and how to get to the worker. Claude Code asks it once for each repository. `add` warns when a goal is the first of the queue in a repository other than that of the queue, because nobody can see beforehand whether the agent trusts it.
 
 ### Everything that needs you, in one place
 

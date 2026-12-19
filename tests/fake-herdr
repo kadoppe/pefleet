@@ -45,6 +45,7 @@
 #   nodeliver     never receive the prompt (the status does not move)
 # agent start behaves differently only for these:
 #   start-blocked stop at a dialog
+#   start-trust   stop at the question of Claude Code whether to trust the folder
 #   start-fail    the shell of the pane is not ready
 #   start-ends    end with an error before Herdr takes it for ready
 #   start-slow    Herdr gives up, but the agent is still on its way: something runs in the pane
@@ -176,6 +177,10 @@ case "${1:-} ${2:-}" in
       start-late) ends "argument 'auto' is invalid"
         echo 1 > "$STUB/unread"; echo "$name" > "$STUB/ends" ;;
       start-blocked) echo "blocked 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"; err agent_not_ready ;;
+      start-trust) echo "blocked 1" > "$STUB/agents/$name"
+        printf '%s\n' "Accessing workspace:" "" "Quick safety check: Is this a project you created or one you trust?" \
+          "" "❯ 1. Yes, I trust this folder and its repository" "  2. No, exit" > "$STUB/out/$name"
+        err agent_not_ready ;;
     esac
     cat "$STUB/panes/$pane" > "$STUB/cwd/$name"; echo "$pane" > "$STUB/pane/$name"
     if first_line "$STUB/procinfo/$pane" && [ "$LINE" = 50 ]; then rm "$STUB/procinfo/$pane"; fi

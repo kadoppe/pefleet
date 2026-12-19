@@ -122,6 +122,21 @@ fn no_suggestions() -> Value {
     json!({"env": {"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}})
 }
 
+/// Does the screen show the question whether to trust the folder? 2.1.352 heads it with "Quick safety check: Is this a project
+/// you created or one you trust?" and offers "Yes, I trust this folder and its repository". Older versions asked "Do you
+/// trust the files in this folder?". A terminal may break the lines at any blank.
+fn asks_trust(screen: &str) -> bool {
+    let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = words.to_lowercase();
+    [
+        "a project you created or one you trust",
+        "i trust this folder",
+        "trust the files in this folder",
+    ]
+    .iter()
+    .any(|question| words.contains(question))
+}
+
 fn asker(id: &str) -> Option<String> {
     let fine = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let sound = (1..=64).contains(&id.len()) && id.chars().all(fine);
@@ -185,6 +200,12 @@ impl Harness for ClaudeCode {
     /// The record has the name of the session.
     fn asker_of(&self, session: &Path) -> Option<String> {
         asker(session.file_stem()?.to_str()?)
+    }
+
+    fn question_at_start(&self, screen: &str) -> Option<String> {
+        asks_trust(screen).then(|| {
+            "the agent asks whether to trust the folder and its repository. Claude Code asks that once for each repository, and only a person can answer it".into()
+        })
     }
 
     /// `--allowedTools` adds to the settings of the person and to the same option in their arguments, and what they deny

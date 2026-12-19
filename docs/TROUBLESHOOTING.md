@@ -158,7 +158,7 @@ Workers stand still while the machine is asleep. So that time does not count for
 ## Known limits
 
 - A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.
-- The first agent in a repository stops at the folder trust confirmation of Claude Code, and the goal is parked. In our runs, confirming it once covered all later worktrees of that repository.
+- The first agent in a repository stops at the folder trust confirmation of Claude Code, and the goal is parked. Its reason says so. In our runs, confirming it once covered all later worktrees of that repository.
 - The only review tool that pefleet comes with is the one for [crit](GATES.md#crit).
 - Nobody is reminded about a goal that has waited for a person for a long time, except by `wait --timeout-min`, and there is no limit to that wait.
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
