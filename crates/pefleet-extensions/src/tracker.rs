@@ -358,15 +358,26 @@ impl<'a> Tracker<'a> {
             self.keep(&data, &["nodes"], true, &mut issues)?;
         }
         let accepted = question.get("accepted") == Some(&Value::Bool(true));
+        let expanded = question.contains_key("authors");
         let mut seen = BTreeSet::new();
         let mut page = Value::Null;
         loop {
             let variables = json!({"owner": owner, "name": name, "label": label, "page": page});
-            let mut data = self.ask(LABELED, variables)?;
+            let mut data = self.query(LABELED, variables, !expanded)?;
             if !accepted {
                 return Ok((issues, data["viewer"].take()));
             }
+            let before = issues.len();
             self.keep(&data, &["repository", "issues", "nodes"], true, &mut issues)?;
+            // A named issue may be gone. Every entry on a labeled page must be accounted for.
+            if expanded {
+                let nodes = data["repository"]["issues"]["nodes"]
+                    .as_array()
+                    .ok_or_else(unexpected)?;
+                if issues.len() - before != nodes.len() {
+                    return Err(unexpected());
+                }
+            }
             let info = at(&data, &["repository", "issues", "pageInfo"])?;
             let info: Object<PageInfo> = read(info.clone())?;
             info.check(&mut seen)?;

@@ -692,3 +692,15 @@ fn candidates_are_found_by_id_with_every_page_of_changes() {
     issue(&goal, 6, |one| one["author"] = json!({}));
     refuses(ask(&goal, "look", &question), 30, "unexpected answer");
 }
+
+#[test]
+fn a_missing_labeled_node_makes_the_candidate_search_incomplete() {
+    let goal = goal();
+    let partial = json!({"data":{"viewer":user(1,"ada"),"repository":{
+        "nameWithOwner":"o/r","issues":{"nodes":[null],"pageInfo":{"hasNextPage":false,"endCursor":null}}
+    }}});
+    fs::write(goal.stub("gh-answer"), partial.to_string()).unwrap();
+    // No author scan is needed, so only the labeled page can cause a failure.
+    let question = json!({"items":[],"accepted":true,"authors":[]});
+    refuses(ask(&goal, "look", &question), 30, "unexpected answer");
+}
