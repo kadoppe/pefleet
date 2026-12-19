@@ -27,7 +27,7 @@ use pefleet::drivers::program::Program;
 use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::tmux::{Tmux, server_for};
-use pefleet::drivers::{Fact, Harness, Level, Limits};
+use pefleet::drivers::{Fact, Level, Limits};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
 
