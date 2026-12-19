@@ -166,7 +166,7 @@ const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"
 const NAMED: &[(&str, usize)] = &[
     ("crates/pefleet/src/drivers/mod.rs", 6), // one `pub mod` for each driver
     ("crates/pefleet/src/drivers/terminals.rs", 4), // one line for each terminal
-    ("crates/pefleet/src/settings.rs", 26),   // also the settings and the choice of the agents
+    ("crates/pefleet/src/settings.rs", 41),   // also the settings and the choice of the agents
     ("crates/pefleet-extensions/src/changes.rs", 1), // a file in which agents look for instructions
     ("crates/pefleet-extensions/src/github/ask_again.rs", 2), // `authorCanPushToRepository` of GitHub
 ];

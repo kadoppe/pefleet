@@ -1,6 +1,6 @@
 ---
 name: give-feedback
-description: "Look at how pefleet did in real use, from the records of its queue and the person's own sessions in this repository, and draft issues for the project of pefleet, without private details. Files nothing without a yes to the exact text. Use when the person wants to give feedback about pefleet, asks what pefleet could do better, or wants to see the drafts that an earlier run has left. Not for improving the repository or looking after the queue, and not for a worker that pefleet has started."
+description: "Look at how pefleet did in real use, from the records of its queue and, in Claude Code, the person's own sessions in this repository, and draft issues for the project of pefleet, without private details. Files nothing without a yes to the exact text. Use when the person wants to give feedback about pefleet, asks what pefleet could do better, or wants to see the drafts that an earlier run has left. Not for improving the repository or looking after the queue, and not for a worker that pefleet has started."
 allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/sessions.sh" *), Bash("${CLAUDE_SKILL_DIR}/scripts/private.sh" *)
 ---
 
@@ -20,7 +20,8 @@ You look for what pefleet could do better, and the person decides what its maint
 
 ## For this skill
 
-- **Say first what you read:** the records of this queue, and what the person has typed in the sessions of Claude Code in this repository, also in other sessions than this one. It stays on this machine, except that you send what you read to your model, as in every session. GitHub gets only a text that they have agreed to. If they did not ask for feedback about pefleet, ask before you read.
+- **Say first what you read:** the records of this queue and, only in Claude Code, what the person has typed in the sessions of Claude Code in this repository, also in other sessions than this one. It stays on this machine, except that you send what you read to your model, as in every session. GitHub gets only a text that they have agreed to. If they did not ask for feedback about pefleet, ask before you read.
+- **In Codex CLI**, report that session evidence is omitted. Skip `sessions.sh` and never read raw session files. For the required privacy check below, use `scripts/private.sh` beside the loaded `SKILL.md`, substituting that skill directory for `${CLAUDE_SKILL_DIR}`. Claude's `allowed-tools` gives no permission here. If you cannot run the check, do not file.
 - **`unattended`, if it was given as an argument,** means that nobody answers. Ask nothing, install nothing, update nothing, file nothing. Leave drafts, and end with the report. Do not fetch the documentation or the changelog then: that can wait until somebody is there, and is no failure. If you cannot go on, say why and stop. Without this word, somebody is there.
 - In point 3 above, do not offer to create a queue. Without one there is nothing to look at, so say that and stop.
 - **One run is about one queue,** the one that `pefleet check` names. Another one gets a run of its own, with `PEFLEET_HOME` set. The notes are shared by all.
@@ -73,7 +74,7 @@ kind: idea
 | How things are now | `pefleet list` |
 | Trouble | In `STATE/pefleet.log`, the lines since SINCE with `ERROR`, `WARN`, `NUDGE`, `PARK`, `REJECT` or `CRASH` after the time. Count them by kind and reason, then read a few of each |
 | Why work was sent back | `feedback` of the goals in `STATE/queue.json`. Goals that are gone have none |
-| Sessions | `"${CLAUDE_SKILL_DIR}/scripts/sessions.sh" --since "SINCE"` |
+| Sessions (Claude Code only) | `"${CLAUDE_SKILL_DIR}/scripts/sessions.sh" --since "SINCE"` |
 
 - **Before the sessions,** look for `PEFLEET_TRANSCRIPT` and `PEFLEET_TRANSCRIPT_ROOT` in `STATE/pefleet.conf`, and with `printenv PEFLEET_TRANSCRIPT` and `printenv PEFLEET_TRANSCRIPT_ROOT`. If the first is set to anything but `1`, sessions are not to be read here. Leave them out unless the person says yes to it now. If the second is in the file, add `--root DIR` with its value. `PEFLEET_LOG` there says whether the log is elsewhere.
 - **The script ends with 3** if it does not understand a session, because the format belongs to Claude Code and can change. Use what it has printed. With 2 it could not look at all, and says why. `no session found` is strange if the person works here: say it.

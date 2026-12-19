@@ -4,7 +4,26 @@ What to do with a parked goal is in [When something is in the way](TROUBLESHOOTI
 
 ## Talking to an agent about the queue
 
-You can let an agent add goals, report how they are going, and ask you for decisions. Start a session of Claude Code for that in the terminal you are in, from anywhere in the repository:
+You can let an agent add goals, report how they are going, and ask you for decisions. From anywhere in the repository, run `pefleet orchestrate` in your terminal. It starts in the main checkout, or the current directory with `PEFLEET_HOME` or outside a repository. The worker settings `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` have no effect on this session.
+
+### Talking to Codex CLI
+
+Have `codex` on your PATH and [link the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.
+
+```bash
+pefleet orchestrate
+pefleet orchestrate "Which goals need me?"
+pefleet orchestrate resume UUID
+pefleet orchestrate resume UUID --model MODEL "What changed?"
+```
+
+- **Without an ID you start fresh.** Keep the ID from the Codex exit message or ask it to print `CODEX_THREAD_ID` before you leave. Check that the thread belongs to this queue and close it before resuming. pefleet cannot tell whether it is running. The latest conversation in the same directory might be a worker's or about something else, so pefleet never picks it for you. `PEFLEET_ORCHESTRATE_NAME` names the tab in Herdr and Rex only. Changing agents leaves both histories separate.
+- **The first message is visible** and can cost a turn. Even on resume it includes the queue location, how to get help and how to inspect delays. With no question it asks Codex to wait for you. The full form is `pefleet orchestrate [resume UUID] [--model MODEL] [--] [QUESTION]`. Quote the question as one argument. Put `--` before a question like `resume` or one starting with a dash. Other Codex options are unavailable here. Your Codex permissions still apply.
+- **What was tried:** a [real Codex worker in Herdr](TERMINALS.md#what-has-been-tested), and a stand-in for starting and resuming a person's session. Delivery of the first message, resume and use of the skills in real Codex still need a trial.
+
+### Talking to Claude Code
+
+With the default `PEFLEET_ORCHESTRATE_KIND=claude`, start or resume by name as follows.
 
 ```bash
 pefleet orchestrate
@@ -47,7 +66,7 @@ If you want to be asked each time, have the settings of your agent ask for `pefl
 
 Some things only this agent has to know, and neither pefleet nor its skills can know them. Write them into `$PEFLEET_HOME/orchestrator.md`, a text file of any form. Without it, nothing is different.
 
-The [skill](#skills-for-claude-code) `operate` reads it when the agent takes over the queue, and again after its context was compacted, and `add-goals` reads it before it adds a goal. pefleet never reads it and puts it into no request to a worker. It only says where the file is, in `pefleet check` and when a [`wait`](#letting-an-agent-look-after-the-queue) of Claude Code ends.
+The [skill](#skills-for-claude-code) `operate` reads it when the agent takes over the queue, and again after its context was compacted, and `add-goals` reads it before it adds a goal. pefleet never reads it and puts it into no request to a worker. It only says where the file is, in `pefleet check` and when a [`wait`](#letting-an-agent-look-after-the-queue) in a recognized agent session ends.
 
 **Keep it short.** The agent reads all of it again after each compaction, and a short file costs little. So write down only what nothing else tells the agent:
 
@@ -79,6 +98,35 @@ pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importe
 - **Keep it short.** It is printed whole at each refusal. Decisions that only the agent needs, and traps, stay in `orchestrator.md`.
 - **A project cannot bring one,** and workers never get it. Put no secrets in it, because it is shown to agents that add goals.
 
+### Skills for Codex CLI
+
+Use a dedicated checkout of pefleet that you trust and keep in place. The binary update does not install skills. The following links the same directories that the Claude plugin uses into [Codex's user skills directory](https://developers.openai.com/codex/skills/). They apply to all projects. Run the block in Bash. If you already have such a checkout, skip the clone and set `source_dir` to its `claude-plugin/skills` directory.
+
+```bash
+(
+  set -e
+  git clone https://github.com/kadoppe/pefleet.git "$HOME/pefleet-skills"
+  source_dir="$HOME/pefleet-skills/claude-plugin/skills"
+  dest="$HOME/.agents/skills"
+  mkdir -p "$dest"
+  skills=(add-goals give-feedback learn operate setup)
+  for skill in "${skills[@]}"; do
+    test -f "$source_dir/$skill/SKILL.md"
+    if [ -e "$dest/$skill" ] || [ -L "$dest/$skill" ]; then
+      echo "Already exists: $dest/$skill" >&2
+      exit 1
+    fi
+  done
+  for skill in "${skills[@]}"; do
+    ln -s "$source_dir/$skill" "$dest/$skill"
+  done
+)
+```
+
+Restart Codex and ask for `$setup`, `$learn`, `$add-goals`, `$operate` or `$give-feedback`. The [table below](#skills-for-claude-code) shows what they do. Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check.
+
+Check a link with `readlink "$HOME/.agents/skills/operate"`. To update, run `git pull --ff-only` in the dedicated checkout and restart Codex. To remove a skill, check its link first and use `unlink "$HOME/.agents/skills/operate"` for that link, substituting the skill name. If a name is already taken, leave the existing skill alone until you have decided which to keep.
+
 ### Skills for Claude Code
 
 This repository has a plugin for Claude Code with five skills. They tell the agent you talk to how to work with pefleet:
@@ -107,7 +155,7 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
 
 `/pefleet:give-feedback` looks for what pefleet could do better, and drafts issues for this project. **Nothing is filed before you have seen the exact text and said yes to it.** Each draft says how often the problem was seen. What your version can do already, or what an issue says, is not drafted. "Nothing today" is a usual answer.
 
-- **What it reads:** `insights`, `times`, `list`, the log and the queue, and from all your sessions of Claude Code in this repository and its worktrees what you have typed, and calls of pefleet that failed. Sessions of workers are left out, and so are those that you started in a subdirectory. With [`PEFLEET_TRANSCRIPT=0`](REFERENCE.md#settings), it leaves out the sessions.
+- **What it reads:** `insights`, `times`, `list`, the log and the queue. In Claude Code it also reads what you typed and which pefleet calls failed in your sessions in this repository and its worktrees. Sessions of workers are left out, and so are those that you started in a subdirectory. With [`PEFLEET_TRANSCRIPT=0`](REFERENCE.md#settings), it leaves out the sessions.
 - **Where that goes:** it stays on your machine, except that the agent sends what it reads to its model, as always. A script replaces what looks like a secret in the sessions before that. It does not know every form, and the log and the queue are read as they are.
 - **What is public:** only a text to which you have said yes. It should have no names, paths, links or quotes. The agent looks for them with a script and by reading, and neither can know every name of a customer. **So read it as if your customer did.** It is published under your account.
 - **What it remembers:** what was seen, drafted, filed and declined is in `~/.local/state/pefleet/feedback`, or below `$XDG_STATE_HOME`. It is the same place for all your repositories, so that nothing is drafted twice. Only a [sandbox](REFERENCE.md#trying-things-in-a-sandbox) has its own. Delete the directory to forget everything.
@@ -807,7 +855,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 - **After a long gap**, it does not tell all of the past. If there are more than 20 events and the oldest is more than a day old, the call begins with the event `left_out`: how many older ones are left out, since when, and where the log is that has them all. Then comes what waits for a person now, as in the first call. Of the rest, it tells once what may still be true: for example, an errand that failed, what a watcher or a follower has found, if that still holds, and errors and warnings about goals that are still in the queue and were not done after them. What the queue does not know about, such as a refused verdict, is told too. If no daemon runs, a later call says so as always, also if one had said it before the gap, unless this one tells its end with `run_finished`. `--json` leaves out the same, so a program that needs every `done` has to call more often. Nothing can be set here.
 - **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and whether [little disk space](#when-little-disk-space-is-left) is left or a [usage limit](#when-the-agents-have-reached-their-usage-limit) is reached, and then says on the standard error that this was the first call. With a [follower](#who-has-the-next-move), it leaves out the gates that `inbox` hides, because others or their worker have the next move there, and says on the standard error how many: `1 goal at a gate waits for others or its worker, and is left out: pefleet list shows it.` The same holds after a long gap. If such a gate comes back to you with news, the event `next` says so. Without news, for example when the follower says `merge` again for a pull request that it has told of before at this stop, or when the worker has got no errand for long, no event says it, and only `list`, `inbox` and the text of `timeout` show it. If nothing waits for a person, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **After an update of pefleet**, the next call for each queue begins with the event `updated`. `wait.json` has the version that was there at the last call. A `wait` that runs during the update is still the old program and does not notice. If it ends after a newer one, the event comes once more.
-- **Your own commands** do not end it, if the agent is Claude Code. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Subagents belong to their session, and so does a program that the agent itself has started and that gives commands. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, which Claude Code gives to every command, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
+- **Your own commands** do not end it, if pefleet recognizes the Claude Code or Codex CLI session. What `approve`, `accept`, `continue`, `adopt` or another command has decided itself, and printed, is left out of a `wait` in the same session: the agent has read it already. So do not throw that output away. It is on the standard error. What happens later is told, such as the next gate an hour after `approve`, and also a request that does not arrive after `continue`, or a warning that the command prints after its result. Commands with the same session ID count as coming from that session. Everybody else hears of it: a person in a terminal, another agent, and the same session after `/clear`. pefleet writes the ID of the session, from `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`, into the log behind what the command has decided. If it does not know whose command it was, `wait` tells the event. With `--json`, it always does.
 - **If nobody waits**, `add`, `approve`, `reject`, `continue`, `accept` and `ask` with a question say so on the standard error, in one line with the command, as long as a goal is not done. An agent whose context was compacted may have forgotten that it looks after the queue. Only an agent whose session pefleet knows gets this line, so a person in a terminal does not. It is a hint and changes nothing. `wait --card` does not count, because it tells nothing about goals.
 - **If there are [notes](#notes-for-the-agent-that-looks-after-the-queue) for the agent**, each call of an agent whose session pefleet knows ends with a line on the standard error that says where they are. `--json` and `--card` leave it out.
 - **Two at the same time** both print what happens while they run, apart from each one's own commands. But there is only one memory: what one of them has printed or left out does not come again in a later call, whoever makes it.
@@ -850,7 +898,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
 | `answer` | The person [has answered a card](#reading-an-answer). The text has the command that reads it. `goal` is `null` for a question that is about none |
 | `closed` | Only with `--card`: the card is not open any more |
-| `updated` | This is the first call since [pefleet was updated](INSTALL.md#updating). The text says how to update the [skills](#skills-for-claude-code) too. `goal` is `null` |
+| `updated` | This is the first call since [pefleet was updated](INSTALL.md#updating). Follow only the advice for your session, [Claude Code](#skills-for-claude-code) or [Codex CLI](#skills-for-codex-cli). If neither session is detected the configured agent supplies the advice. `goal` is `null` |
 | `left_out` | Nobody has called `wait` for long, so older events are not told one by one. `at` is the time of the oldest of them, and `goal` is `null`. The events after it say what still matters. It comes first, or right after `updated` |
 | `no_daemon` | No daemon is running |
 | `timeout` | Nothing happened within the limit. It always comes alone |

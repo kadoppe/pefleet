@@ -169,7 +169,7 @@ Usage: pefleet <command> [arguments]
   allow [VERSION]          show what the project brings for pefleet in .pefleet-project, or what is new in it, and use
                            it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
-                           The words are arguments for the agent
+                           PEFLEET_ORCHESTRATE_KIND selects the agent. See docs/OPERATING.md for its arguments
   extension new NAME [--watch] [--python]
                            create a check in extensions/ that works at once, for you to change. With --watch a
                            watcher, and with --python in Python instead of bash

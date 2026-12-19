@@ -23,8 +23,9 @@ use serde_json::Value;
 use super::program::{End, Program};
 use super::records::{all_lines, contains, last_lines, record, seconds, whole_lines};
 use super::{
-    Act, Arrival, Background, Build, Call, Found, Harness, LaunchSpec, Login, Look, Mark, Obstacle,
-    Permit, Probe, Request, Said, Tokens, Usage, last_words, not_found, version_in,
+    Act, Arrival, Background, Build, Call, Conversation, Found, Harness, LaunchSpec, Login, Look,
+    Mark, Obstacle, Permit, PersonalAgent, Probe, Request, Said, Tokens, Usage, last_words,
+    not_found, version_in,
 };
 
 pub struct Codex {
@@ -54,6 +55,60 @@ impl Codex {
         Path::new(kind)
             .file_name()
             .is_some_and(|name| name == COMMAND)
+    }
+}
+
+// The latest session in this directory could be a worker or an unrelated conversation.
+fn thread_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, byte)| match i {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+impl PersonalAgent for Codex {
+    fn prepare(
+        &self,
+        _cwd: &Path,
+        _name: &str,
+        briefing: &str,
+        words: &[&str],
+    ) -> Result<Conversation, String> {
+        let usage = "usage: pefleet orchestrate [resume UUID] [--model MODEL] [--] [QUESTION]";
+        let mut args = Vec::new();
+        let rest = match words {
+            ["resume", id, rest @ ..] if thread_id(id) => {
+                args.extend(["resume".to_owned(), (*id).to_owned()]);
+                rest
+            }
+            ["resume", ..] => return Err(usage.into()),
+            _ => words,
+        };
+        let rest = match rest {
+            ["--model", model, rest @ ..] if !model.is_empty() && !model.starts_with('-') => {
+                args.extend(["--model".to_owned(), (*model).to_owned()]);
+                rest
+            }
+            _ => rest,
+        };
+        let question = match rest {
+            [] => "Wait for the person's instructions before taking any action.",
+            ["--", question] => question,
+            [question] if !question.starts_with('-') => question,
+            _ => return Err(usage.into()),
+        };
+        // One visible turn, also on resume. Leave the person's own instructions in place.
+        args.push(format!("{briefing}\n{question}"));
+        Ok(Conversation::Start {
+            program: Program::new(COMMAND),
+            args,
+            warning: None,
+        })
+    }
+
+    fn skills_update(&self) -> &'static str {
+        "check where the skill links point, run `git pull --ff-only` in the dedicated pefleet skills checkout and ask the person to restart Codex CLI"
     }
 }
 

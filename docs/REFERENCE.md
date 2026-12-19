@@ -49,7 +49,7 @@
 | `rm <id> [--keep]` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted, the place of its worker is closed, and its worktree is removed if [nothing is only there](WORKTREES.md#removing-a-goal). The branch stays. `--keep` leaves the worker and the worktree as they are. Also deletes the directory of a goal that has left the queue |
 | `clean [id...]` | Remove the worktrees of finished goals, merged or not |
 | `tidy` | [Clean up](WORKTREES.md#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
-| `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
+| `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). Claude Code gets all words. For [Codex CLI](OPERATING.md#talking-to-codex-cli) use `[resume UUID] [--model MODEL] [--] [QUESTION]` |
 | `extension new NAME [--watch] [--python]` | Create a [check](EXTENSIONS.md#your-first-check) in `$PEFLEET_HOME/extensions/` that works at once, for you to change. With `--watch` a [watcher](EXTENSIONS.md#a-watcher), and with `--python` in Python instead of bash. It never overwrites a file |
 | `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#trying-one) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
@@ -57,7 +57,7 @@
 
 `approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else, except for the options of `approve` and `rm`. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person`, `pause` and `clean` take several IDs.
 
-A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on to the agent.
+A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on when the agent is Claude Code.
 
 Options of `add`:
 
@@ -310,7 +310,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_AGENT_KIND` | `claude` | The agent of a goal without its own. See [Agents](TERMINALS.md#agents) |
 | `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent of `PEFLEET_AGENT_KIND`, separated by spaces. A goal with another agent does not get them. For Claude Code, pefleet adds [permissions for `pefleet card` and for the file with notes](OPERATING.md#what-pefleet-allows-a-worker), and [settings without suggestions](TERMINALS.md#terminals-and-agents) unless yours have `--settings` |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
-| `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
+| `PEFLEET_ORCHESTRATE_KIND` | `claude` | Agent for the person running `orchestrate`. Choose `claude` or `codex` independently of workers |
+| `PEFLEET_ORCHESTRATE_NAME` | empty | In Codex CLI only the tab gets this name. In Claude Code, the name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_CARD_LANGUAGE` | empty | The language in which agents should [write cards](OPERATING.md#writing-a-card), such as `Japanese`. Empty leaves it to the agent, which takes yours as far as it knows it. A project cannot set it |
 | `PEFLEET_CARD_CHECK` | empty | The extension that looks at [the text of a card](OPERATING.md#a-checker-for-the-text-of-cards) before it is stored, such as `card/english`. None comes with pefleet. Empty means that nobody looks. A project cannot set it |
 | `PEFLEET_NEEDS_REVIEW` | `0` | With `1`, only a [finished review](GATES.md#gates-that-need-a-review) opens the gates at which you look at a change. A gate can say otherwise for itself. A project cannot set it |

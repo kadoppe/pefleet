@@ -26,7 +26,7 @@ use super::records::{all_lines, contains, find, last_lines, record, seconds};
 use super::reports;
 use super::{
     Act, Background, Build, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Permit,
-    Probe, Request, Running, Said, last_words, not_found, version_in,
+    PersonalAgent, Probe, Request, Running, Said, last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -78,17 +78,47 @@ impl ClaudeCode {
         });
         ids.max().map(|(_, id)| id)
     }
+}
+
+impl PersonalAgent for ClaudeCode {
+    fn prepare(
+        &self,
+        cwd: &Path,
+        name: &str,
+        briefing: &str,
+        words: &[&str],
+    ) -> Result<Conversation, String> {
+        let (resume, warning) = match self.running() {
+            Ok(running) => {
+                if let Some(session) = running.iter().find(|session| session.name == name) {
+                    return Ok(Conversation::AlreadyRunning(session.clone()));
+                }
+                (self.ended(cwd, name, &running), None)
+            }
+            // A second process in a session that is still running would damage it.
+            Err(why) => (
+                None,
+                Some(format!("{why}, so it does not resume an earlier one")),
+            ),
+        };
+        let args = conversation::arguments(&conversation::Arguments {
+            name,
+            briefing,
+            resume: resume.as_deref(),
+            words,
+        });
+        Ok(Conversation::Start {
+            program: self.program.clone(),
+            args,
+            warning,
+        })
+    }
 
     /// What to do so that a running session gets the newest skills of pefleet, as the end of a sentence such as "after a
     /// yes, ...". Only what is in its documentation, because older versions of pefleet go on saying it. No page says that
     /// the second command refreshes the marketplace, or that an agent can reload plugins by itself.
-    pub fn skills_update(&self) -> &'static str {
+    fn skills_update(&self) -> &'static str {
         "run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and ask the person to type /reload-plugins in this session or to start it again"
-    }
-
-    /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
-    pub fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>) {
-        (self.program.clone(), conversation::arguments(conversation))
     }
 }
 

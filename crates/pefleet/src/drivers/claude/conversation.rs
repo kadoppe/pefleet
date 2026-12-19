@@ -9,7 +9,18 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::drivers::program::{End, Program, Run};
-use crate::drivers::{Conversation, Running, json, raw};
+use crate::drivers::{Running, json, raw};
+
+/// A session in which a person talks to the agent.
+pub(super) struct Arguments<'a> {
+    pub name: &'a str,
+    /// What the agent has to know from the beginning
+    pub briefing: &'a str,
+    /// The id of a session to go on with, unless the words choose one
+    pub resume: Option<&'a str>,
+    /// Arguments from the person
+    pub words: &'a [&'a str],
+}
 
 /// It lists every session with a live process, of all directories.
 pub fn running(program: &Program, limit: Duration, scratch: &Path) -> Result<Vec<Running>, String> {
@@ -49,7 +60,7 @@ fn session(entry: &Value) -> Running {
 
 /// The briefing goes into the system prompt: a first message would cost a turn at every start, and would be gone
 /// after `/clear`.
-pub fn arguments(conversation: &Conversation) -> Vec<String> {
+pub(super) fn arguments(conversation: &Arguments) -> Vec<String> {
     let mut args = vec!["--name", conversation.name];
     args.extend(["--append-system-prompt", conversation.briefing]);
     let chosen = conversation.words.iter().any(|word| chooses(word));

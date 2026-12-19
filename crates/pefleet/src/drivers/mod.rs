@@ -880,15 +880,26 @@ pub struct Running {
     pub how: String,
 }
 
-/// A session in which a person talks to the agent.
-pub struct Conversation<'a> {
-    pub name: &'a str,
-    /// What the agent has to know from the beginning
-    pub briefing: &'a str,
-    /// The id of a session to go on with, unless the words choose one
-    pub resume: Option<&'a str>,
-    /// Arguments from the person
-    pub words: &'a [&'a str],
+/// An interactive agent in the person's terminal. The worker settings do not apply here.
+pub trait PersonalAgent {
+    fn prepare(
+        &self,
+        cwd: &Path,
+        name: &str,
+        briefing: &str,
+        words: &[&str],
+    ) -> Result<Conversation, String>;
+    /// What to do after the person has agreed to update the skills.
+    fn skills_update(&self) -> &'static str;
+}
+
+pub enum Conversation {
+    AlreadyRunning(Running),
+    Start {
+        program: Program,
+        args: Vec<String>,
+        warning: Option<String>,
+    },
 }
 
 /// A request that a worker was given

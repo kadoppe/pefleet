@@ -16,6 +16,10 @@ claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.g
 
 They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or later, the others 0.5.0. `give-feedback` sees more with 0.8.0, and needs jq. The [README of pefleet](https://github.com/kadoppe/pefleet#skills-for-claude-code) has more, also on updates.
 
+## Codex CLI
+
+[Link the same five skill directories](../docs/OPERATING.md#skills-for-codex-cli) into the Codex user skills directory. Keep helper paths relative to the loaded skill. Claude permissions and plugin updates apply only in Claude Code. Codex feedback skips session histories.
+
 ## Changing the skills
 
 - Use only what the latest release of pefleet has, because people get the skills from `main` and pefleet from a release. For anything newer, write "if `pefleet help` lists it", or for a setting, "if it is among the settings in the documentation of their version".

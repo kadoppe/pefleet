@@ -1,0 +1,76 @@
+//! The person's agent is chosen independently of the workers.
+use crate::common::{read, write};
+use crate::scene::play_on_one_terminal;
+
+const KIND: &str = "PEFLEET_ORCHESTRATE_KIND";
+const ID: &str = "019aca01-7498-78e4-abcd-123456789012";
+
+#[test]
+fn changing_workers_leaves_the_person_with_their_agent() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_AGENT_KIND", "codex");
+        assert_eq!(s.try_run("orchestrate"), Some(7));
+        assert!(s.stage.stub.join("claude-started").exists());
+
+        s.set("PEFLEET_AGENT_KIND", "claude");
+        s.set("PEFLEET_AGENT_ARGS", "worker-only");
+        s.set(KIND, "claude");
+        write(&s.home().join("pefleet.conf"), &format!("{KIND}=codex\n"));
+        write(&s.stage.stub.join("interactive"), "");
+        s.set("HERDR_TAB_ID", "w1:t2");
+        s.set("PEFLEET_ORCHESTRATE_NAME", "my queue");
+        assert_eq!(s.try_run("orchestrate"), Some(8));
+        let started = read(&s.stage.stub.join("codex-started"));
+        let fields: Vec<_> = started.split_terminator('\0').collect();
+        assert_eq!(fields.len(), 4, "{fields:?}");
+        assert_eq!(fields[1], s.dir().canonicalize().unwrap().to_str().unwrap());
+        assert!(fields[3].contains(s.home().to_str().unwrap()));
+        assert!(fields[3].contains("pefleet help"));
+        assert!(fields[3].contains("pefleet insights --json"));
+        assert_eq!(s.stage.count("calls.log", "tab rename w1:t2 my queue"), 1);
+    });
+}
+
+#[test]
+fn resume_the_chosen_thread_with_the_briefing_and_one_question() {
+    play_on_one_terminal(|s| {
+        s.set(KIND, "codex");
+        write(&s.stage.stub.join("interactive"), "");
+        let question = "how is it\ngoing? $(false)";
+        let line = format!("orchestrate resume {ID} --model mine '{question}'");
+        assert_eq!(s.try_run(&line), Some(8));
+        let started = read(&s.stage.stub.join("codex-started"));
+        let fields: Vec<_> = started.split_terminator('\0').skip(3).collect();
+        assert_eq!(fields.len(), 5);
+        assert_eq!(fields[..4], ["resume", ID, "--model", "mine"]);
+        assert!(fields[4].contains("pefleet insights --json"));
+        assert!(fields[4].ends_with(&format!("\n{question}")));
+        assert!(!s.stage.stub.join("claude-calls.log").exists());
+        assert_eq!(s.try_run("orchestrate -- --last"), Some(8));
+        assert!(read(&s.stage.stub.join("codex-started")).ends_with("\n--last\0"));
+    });
+}
+
+#[test]
+fn a_bad_choice_never_starts_another_conversation() {
+    play_on_one_terminal(|s| {
+        s.set(KIND, "other");
+        assert!(s.refused("orchestrate").contains(KIND));
+        s.set(KIND, "codex");
+        for args in [
+            "resume",
+            "resume --last",
+            "resume wrong",
+            "--model",
+            "--unknown",
+            "two words",
+        ] {
+            assert!(s.refused(&format!("orchestrate {args}")).contains("UUID"));
+        }
+        assert!(!s.stage.stub.join("codex-calls.log").exists());
+        assert!(!s.stage.stub.join("claude-started").exists());
+        let isolated = s.stage.stub.clone();
+        s.set("PATH", isolated.to_str().unwrap());
+        assert!(s.refused("orchestrate").contains("codex"));
+    });
+}

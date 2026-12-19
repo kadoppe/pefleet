@@ -1,9 +1,10 @@
 #!/bin/bash
-# A stand-in for Codex CLI, for what pefleet asks it: its version and whether somebody is logged in. Workers are played
+# A stand-in for Codex CLI, for what pefleet asks it: a conversation, its version and login. Workers are played
 # by fake-herdr and fake-rex, and their records by the tests, which write them where Codex would. Tests that look for it
 # in PATH give it the name `codex`.
 #
 # State, under $STUB:
+#   interactive      record a launch in codex-started, with NUL between fields so a prompt can span lines
 #   codex-version    what --version prints
 #   broken           if this file exists, the program is being replaced, so --version fails. fake-herdr knows it too
 #   codex-login      what "login status" does: yes (logged in, also without this file), no or hang
@@ -25,5 +26,10 @@ case "$*" in
       hang) sleep 60 ;;
     esac ;;
   *)
+    if [ -f "$STUB/interactive" ]; then
+      IFS= read -r typed || true
+      printf '%s\0' "$$" "$(pwd -P)" "$typed" "$@" > "$STUB/codex-started"
+      exit 8
+    fi
     echo "fake-codex: not played: $*" >&2; exit 2 ;;
 esac

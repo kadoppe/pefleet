@@ -24,7 +24,7 @@ Explain each step when it happens, in one or two sentences, and not everything a
 
 ## 1. Is everything ready?
 
-1. **Git has to ignore the queue,** before you run `pefleet init` or `pefleet allow`, which write to it. `git check-ignore -q .pefleet/queue.json` fails if it does not. Then propose the line `.pefleet/` in `.git/info/exclude` (`git rev-parse --git-path info/exclude` has the path, also in a worktree), which changes no file of the repository. Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
+1. **Git has to ignore the queue,** before you run `pefleet init` or `pefleet allow`, which write to it. `git check-ignore -q .pefleet/queue.json` fails if it does not. Then propose the line `.pefleet/` in `.git/info/exclude` (`git rev-parse --git-path info/exclude` has the path, also in a worktree), which changes no file of the repository. Your agent may ask before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
 2. Run `pefleet doctor`. What would stop a goal comes first.
    - **No terminal for the workers, or another one than the person uses:** do what "The machine" in the skill `setup` says, and come back here.
    - **The project has files that are not allowed yet.** This is usual for somebody who joins a team. Run `pefleet allow`, which only shows them if there is no terminal. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person. Ask. After a yes, which counts for this version only, run exactly the command that it has printed.
@@ -37,7 +37,7 @@ Explain each step when it happens, in one or two sentences, and not everything a
 
 Do this before you add anything, in the language of the person and not only as a link:
 
-> **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. It may allow two things by itself: its own command `pefleet card`, with which a worker writes down what you have to decide, and, in newer versions, the one file `notes.md` of its goal, outside of the repository. `/permissions` shows what is allowed, and in which mode sessions start.
+> **A worker is an agent running on your machine as you.** Claude Code is the default. A worker can use your files, credentials and network as far as its own permissions allow. Its worktree keeps changes apart. pefleet adds no sandbox. Only you answer dialogs in the worker's terminal. For Claude Code, pefleet may allow `pefleet card` and, in newer versions, writing the goal's `notes.md` outside the repository. Check `/permissions` there. Codex workers use their own sandbox and approval settings. Choosing the agent you talk to changes none of this.
 
 Look for `PEFLEET_AGENT_ARGS` and `PEFLEET_AGENT_KIND` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Name what is set, because the first can switch off what the text says about asking, and with the second a worker may be another agent. A daemon that runs already may have been started with other values. Say that you change no permission unless they ask for it.
 
@@ -63,7 +63,7 @@ Show the person the text of the goal and these two steps. If the project has a p
 ]
 ```
 
-Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, Claude Code sends what it reads to its model.
+Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, the worker sends what it reads to its model.
 
 Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `pefleet add --steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if there is no single quote in it. Otherwise write it to a file in the temporary directory of your session, or elsewhere outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. If `STATE/policy.md` exists and `pefleet help` lists `--fits`, say so when you ask, and add `--fits 'a goal for learning pefleet, removed afterwards'`. Then run `pefleet doctor` again.
 
@@ -71,7 +71,7 @@ Ask once for adding the goal and starting the daemon. After the yes, write the s
 
 1. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
 2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents", "Workers in tmux" and "Workers in Orca" in the documentation.
-3. Wait as the skill `operate` says, with one `pefleet wait` in the background. If another session looks after this queue, as the person has said, leave `wait` to that one, and ask the person to tell you when the notification comes.
+3. Wait as the skill `operate` says, with one `pefleet wait` at a time. If another session looks after this queue, as the person has said, leave `wait` to that one, and ask the person to tell you when the notification comes.
 
 What can happen on the way:
 
@@ -110,7 +110,7 @@ Compare with what you kept in section 1, and show that. Say what stays: `.peflee
 
 End with no more than this:
 
-- "Let pefleet do ..." in Claude Code adds goals, and "How is the queue?" looks after them.
+- "Let pefleet do ..." in this session adds goals, and "How is the queue?" looks after them.
 - `pefleet list` shows them.
 - `pefleet approve ID` and `pefleet reject ID "why"` answer at a gate.
 

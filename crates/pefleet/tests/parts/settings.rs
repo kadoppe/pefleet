@@ -130,7 +130,7 @@ fn each_switch_has_its_own_variable() {
         let found = [
             settings.kernel.park_holds,
             settings.kernel.command_wait,
-            settings.for_person().projects.is_some(),
+            settings.claude().projects.is_some(),
             settings.worktrees().merge_after,
         ];
         assert_eq!(found, switches.map(|name| name != off), "{off}");
@@ -176,8 +176,8 @@ fn settings_reach_the_part_that_uses_them() {
     assert!(!worktrees.merge_after);
     assert_eq!(worktrees.copy, ".env:cache");
     assert_eq!(worktrees.root, Some("/trees".into()));
-    assert_eq!(settings.for_person().projects, None);
-    assert_eq!(settings.for_person().tail, 15);
+    assert_eq!(settings.claude().projects, None);
+    assert_eq!(settings.claude().tail, 15);
 }
 
 /// Cleaning up deletes things, so only the exact word for "on" counts.

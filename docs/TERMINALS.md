@@ -39,7 +39,9 @@ pefleet knows an agent by the name of its program, also in a path such as `/opt/
 | `review/ran` | A call of the tool `Agent` | A call of `spawn_agent` that has started an agent. `PEFLEET_REVIEW_AGENT` is compared with its `agent_type`, so it holds for all goals of the queue, also those with Claude Code | Cannot tell |
 | `doctor` | Version, login, trust | Version, and login with `codex login status` | Only whether there is such a program |
 | Which session ran a command of pefleet | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` | No |
-| `orchestrate` and the skills | Yes | No: the session of the person is always Claude Code | No |
+| `orchestrate` and the skills | Yes | Yes, with [explicit resume by ID](OPERATING.md#talking-to-codex-cli) | No |
+
+For your own session, [link the skills](OPERATING.md#skills-for-codex-cli), set `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf` and use `pefleet orchestrate` or `pefleet orchestrate resume UUID`. This works independently of the terminal for workers. Claude Code remains the default. The [real run in Herdr](#what-has-been-tested) covered a Codex worker. Only a stand-in has received the launch and resume arguments for a person's session. The skills have yet to be tried with real Codex.
 
 pefleet reads what Codex CLI 0.177.3 records, from its source. Codex promises none of it. If the form changes, its workers count as ones without a transcript. And since pefleet then finds no request in the records, every request is typed twice and the goal is parked, with the reason that the agent has recorded no message with it. `PEFLEET_TRANSCRIPT=0` gets such workers going again, without a transcript. `PEFLEET_CODEX_HOME` names another place than `~/.codex`, as `CODEX_HOME` does for Codex.
 

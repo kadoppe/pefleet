@@ -153,7 +153,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
    pefleet add ID --prompt-file FILE --pipeline NAME
    ```
 
-   Otherwise this pefleet takes the brief only in the command, and Claude Code may ask the person about that:
+   Otherwise this pefleet takes the brief only in the command, and your agent may ask the person about that:
 
    ```bash
    pefleet add ID "$(cat FILE)" --pipeline NAME

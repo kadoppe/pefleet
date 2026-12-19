@@ -492,3 +492,33 @@ fn after_a_long_gap_the_own_end_of_a_goal_counts() {
     assert_eq!(told.lines().count(), 1, "{told}");
     assert!(told.contains(" left_out: 22 events since "), "{told}");
 }
+
+#[test]
+fn update_advice_follows_the_calling_session() {
+    for (caller, other, plugin) in [
+        (true, false, false),
+        (true, true, true),
+        (false, false, false),
+    ] {
+        let stage = Stage::new();
+        put(&stage, &json!([]));
+        wait(&stage, &[]);
+        let file = stage.home().join("wait.json");
+        let mut position: Value = serde_json::from_str(&read(&file)).unwrap();
+        position["version"] = json!("0.1.2");
+        write(&file, &position.to_string());
+        let mut cmd = stage.command(executable(), "herdr");
+        if caller {
+            cmd.env("CODEX_THREAD_ID", "mine");
+        } else {
+            cmd.env("PEFLEET_ORCHESTRATE_KIND", "codex");
+        }
+        if other {
+            cmd.env("CLAUDE_CODE_SESSION_ID", "outer");
+        }
+        cmd.args(["wait", "--timeout-min", "0"]);
+        let text = outcome(&stage, cmd, "").out;
+        assert!(text.contains("git pull --ff-only"), "{text}");
+        assert_eq!(text.contains("claude plugin"), plugin, "{text}");
+    }
+}

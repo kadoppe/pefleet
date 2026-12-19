@@ -6,7 +6,7 @@ pefleet runs several coding agents in parallel from a queue of goals. You write 
 
 *This is a drawing, not a recording. The project and the chat are made up, and how many goals run at once is [a setting](docs/REFERENCE.md#settings).*
 
-- **You talk to one session.** Ask for work and answer there, with the [plugin for Claude Code](docs/OPERATING.md#skills-for-claude-code). Only dialogs, such as a login or a permission, are answered in the worker's terminal.
+- **You talk to one session.** Ask for work and answer there, with the skills for [Claude Code](docs/OPERATING.md#skills-for-claude-code) or [Codex CLI](#skills-for-codex-cli). Only dialogs, such as a login or a permission, are answered in the worker's terminal.
 - **Give each goal the steps it needs.** Begin a large change with a design, and a small repair [with the code](docs/PIPELINES.md#shipped-pipelines-and-checks). [Compose your own pipelines](docs/PIPELINES.md#steps-and-gates) in JSON, with [checks](docs/EXTENSIONS.md#checks) in any language, say for an investigation that ends with a report. Prompts, terminals, limits and notifications can be changed too.
 - **You can queue a whole plan.** A goal can [wait for another one](docs/CONCEPTS.md#dependencies-and-resources), or only until that one reaches a step, and start from its branch before that is merged. Goals that name the same resource take turns.
 - **You decide where to look.** Put gates between the steps. [Approve, or send the work back](docs/GATES.md#approving-and-rejecting) to the same worker with a sentence. Other goals can go on meanwhile.
@@ -32,7 +32,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 
 ## Install
 
-You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex), [tmux](https://github.com/tmux/tmux) and, on macOS, [Orca](docs/TERMINALS.md#workers-in-orca). The pipelines that come with pefleet and end in a pull request also need the [GitHub CLI](https://cli.github.com/). jq is only needed for extensions of your own that use it. On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
+You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code) or [Codex CLI for workers in Herdr or Rex](docs/TERMINALS.md#agents), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex), [tmux](https://github.com/tmux/tmux) and, on macOS, [Orca](docs/TERMINALS.md#workers-in-orca). The pipelines that come with pefleet and end in a pull request also need the [GitHub CLI](https://cli.github.com/). jq is only needed for extensions of your own that use it. On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
 
 On Ubuntu and Debian, [install the package](docs/INSTALL.md#install). On Apple silicon, and on other Linux systems, use Homebrew:
 
@@ -82,6 +82,12 @@ git merge pefleet/hello
 The next round notices the merge, and removes the worktree, the branch and the goal. Then the daemon exits. See [Cleaning up](docs/WORKTREES.md#cleaning-up).
 
 If git asks who you are, or the goal is parked, see [If the quick start stops](docs/INSTALL.md#if-the-quick-start-stops). For real work, go on with [In a repository of your own](docs/INSTALL.md#in-a-repository-of-your-own): there, a goal gets a pipeline, and waits for your approval before anything lands.
+
+## Skills for Codex CLI
+
+[Link the five skills](docs/OPERATING.md#skills-for-codex-cli) from a checkout of pefleet and restart Codex. Set `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf` and run `pefleet orchestrate`. Ask `$operate` to look after the queue. To return to a closed conversation, run `pefleet orchestrate resume UUID` with its thread ID. Without the setting you get Claude Code. Choose workers separately with `PEFLEET_AGENT_KIND`.
+
+A [real Codex worker](docs/TERMINALS.md#what-has-been-tested) has run in Herdr. Starting and resuming your own session have been tested with a stand-in only. The skills still need a real Codex trial.
 
 ## Skills for Claude Code
 

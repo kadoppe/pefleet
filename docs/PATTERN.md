@@ -896,14 +896,16 @@ it is there and logged in, where the record of the session with a token is, and 
 the last time, open calls, a usage limit, the tokens. The settings pick the case by the name of the
 program, in the goal's `agent_kind` or in `PEFLEET_AGENT_KIND`, and nothing else knows agents by name.
 
+A person chooses an agent separately with `PEFLEET_ORCHESTRATE_KIND`. The two interactive drivers implement
+`PersonalAgent`. Claude Code can list running sessions and resume by name. Codex CLI gets an explicit
+thread ID because the last session in the directory could belong to somebody else. Both use the same skill files.
+
 Some things only one agent has, and they stay out of the trait until a second one has them too:
 
 - **Reporting the state.** tmux and Orca learn what an agent does from the hooks and the list of sessions
   of Claude Code. Codex has hooks, but lists its sessions with their state only in an experimental
   protocol. So the start says whether the agent can report, and these two terminals refuse one that
   cannot, at `add`. pefleet never guesses the state of an agent from its screen.
-- **The session of a person.** `orchestrate`, `wait` and the skills are about Claude Code, and so are
-  the parts of it that list and resume sessions.
 - **Permissions.** Claude Code takes them on its command line. Codex takes none there, and its rules
   match no command with a variable in front of it, which the card has. Its workers get none, and the
   person chooses how its sandbox lets the commits and the card through.

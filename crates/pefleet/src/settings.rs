@@ -28,7 +28,7 @@ use crate::drivers::program::{Program, before_fork, quoted};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::unknown::UnknownAgent;
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
-use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
+use crate::drivers::{Disk, Harness, Limits, Need, PersonalAgent, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -52,6 +52,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
+    ("PEFLEET_ORCHESTRATE_KIND", "claude"),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_CARD_LANGUAGE", ""),
     ("PEFLEET_CARD_CHECK", ""),
@@ -1131,8 +1132,57 @@ impl Settings {
         Limits::new(self.home.clone())
     }
 
-    /// Claude Code, for the sessions in which a person talks to it. Workers get [`Settings::harness_for`].
-    pub fn for_person(&self) -> ClaudeCode {
+    /// Only orchestrate needs a valid choice. A typo must not stop other commands.
+    pub fn for_person(&self) -> Result<Box<dyn PersonalAgent>, String> {
+        let kind = Values(&self.values).text("PEFLEET_ORCHESTRATE_KIND");
+        match kind.as_str() {
+            "claude" => Ok(Box::new(self.claude())),
+            "codex" => Ok(Box::new(self.codex(kind, String::new()))),
+            _ => Err(format!(
+                "invalid PEFLEET_ORCHESTRATE_KIND: {kind} (choose claude or codex)"
+            )),
+        }
+    }
+
+    /// A manually started session can differ from the configured one. Nested sessions
+    /// can carry both identities, so give conditional instructions in that case.
+    pub fn skills_update(&self) -> String {
+        let variable = |name: &str| {
+            self.given
+                .as_ref()?
+                .variable(name)?
+                .to_str()
+                .map(String::from)
+        };
+        let claude = self.claude();
+        let codex = self.codex("codex".into(), String::new());
+        match (claude.asker(&variable), codex.asker(&variable)) {
+            (Some(_), Some(_)) => format!(
+                "follow only the instructions for this session. In Claude Code, {}. In Codex CLI, {}",
+                claude.skills_update(),
+                codex.skills_update()
+            ),
+            (Some(_), None) => claude.skills_update().into(),
+            (None, Some(_)) => codex.skills_update().into(),
+            (None, None) => self
+                .for_person()
+                .map_or("see the skill instructions in docs/OPERATING.md", |agent| {
+                    agent.skills_update()
+                })
+                .into(),
+        }
+    }
+
+    fn codex(&self, kind: String, args: String) -> Codex {
+        Codex {
+            kind,
+            args,
+            sessions: self.rollouts.clone(),
+            tail: self.transcript_tail,
+        }
+    }
+
+    pub fn claude(&self) -> ClaudeCode {
         let text = |name| Values(&self.values).text(name);
         ClaudeCode {
             program: self.program("PEFLEET_CLAUDE"),
@@ -1166,16 +1216,11 @@ impl Settings {
             return Box::new(ClaudeCode {
                 kind: kind.into(),
                 args,
-                ..self.for_person()
+                ..self.claude()
             });
         }
         if Codex::is_kind(kind) {
-            return Box::new(Codex {
-                kind: kind.into(),
-                args,
-                sessions: self.rollouts.clone(),
-                tail: self.transcript_tail,
-            });
+            return Box::new(self.codex(kind.into(), args));
         }
         Box::new(UnknownAgent {
             kind: kind.into(),

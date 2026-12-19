@@ -1,8 +1,7 @@
-//! The command `orchestrate`: the session in which a person talks to an agent about the queue. It has a name by
-//! which it can be found, and there is one for each queue.
+//! The command `orchestrate`: the session in which a person talks to an agent about the queue.
 
 use crate::drivers::Conversation;
-use crate::engine::{Engine, complain};
+use crate::engine::{Engine, Failure, complain};
 use crate::options::{Done, need_queue, told};
 use crate::settings::Settings;
 
@@ -10,34 +9,32 @@ use crate::settings::Settings;
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let settings = &engine.settings;
-    let (harness, name) = (settings.for_person(), settings.session_name());
-    let resume = match harness.running() {
-        Ok(running) => {
-            if let Some(session) = running.iter().find(|session| session.name == name) {
-                let (dir, conf) = (session.dir.display(), settings.home.join("pefleet.conf"));
-                return told(format!(
-                    "the session \"{name}\" is running already, in {dir} ({})\nIf that one is for another queue, set PEFLEET_ORCHESTRATE_NAME in {}",
-                    session.how,
-                    conf.display()
-                ));
-            }
-            harness.ended(&settings.cwd, &name, &running)
-        }
-        // An old one may be running too. Two processes in one session would damage it.
-        Err(why) => {
-            complain(&format!(
-                "pefleet: {why}, so it does not resume an earlier one"
+    let name = settings.session_name();
+    let agent = settings.for_person().map_err(Failure::Told)?;
+    let session = agent
+        .prepare(&settings.cwd, &name, &briefing(settings), words)
+        .map_err(Failure::Told)?;
+    let (program, args) = match session {
+        Conversation::AlreadyRunning(session) => {
+            let (dir, conf) = (session.dir.display(), settings.home.join("pefleet.conf"));
+            return told(format!(
+                "the session \"{name}\" is running already, in {dir} ({})\nIf that one is for another queue, set PEFLEET_ORCHESTRATE_NAME in {}",
+                session.how,
+                conf.display()
             ));
-            None
+        }
+        Conversation::Start {
+            program,
+            args,
+            warning,
+        } => {
+            if let Some(why) = warning {
+                complain(&format!("pefleet: {why}"));
+            }
+            (program, args)
         }
     };
     name_tab(settings, &name);
-    let (program, args) = harness.conversation(&Conversation {
-        name: &name,
-        briefing: &briefing(settings),
-        resume: resume.as_deref(),
-        words,
-    });
     told(program.replace(&args))
 }
 

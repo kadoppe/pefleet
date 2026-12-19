@@ -221,8 +221,8 @@ one write, and that a module has one subject.
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr, Rex, tmux and Orca behind it, and `Harness` Claude Code and Codex CLI. What only Claude Code has, such as the
-sessions of a person for `orchestrate`, is no part of `Harness`.
+has Herdr, Rex, tmux and Orca behind it, and `Harness` Claude Code and Codex CLI. For the person's session, `Settings::for_person` picks a `PersonalAgent` for `orchestrate`.
+The two drivers prepare interactive arguments and give update advice for the skills. Only Claude Code lists running sessions.
 
 ## What does not follow the rule today
 
@@ -236,7 +236,7 @@ Do not take these as examples.
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
 - `adopt.rs` asks the terminal and git while it holds the lock, each with a time limit.
-- `Settings::worktrees` and `Settings::for_person` return the drivers themselves and not the traits, and
+- `Settings::worktrees` returns the driver itself, and
   `launch.rs` names the workspace without a worktree.
 - Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.

@@ -188,7 +188,7 @@ fn name_notes(engine: &Engine, json: bool) {
 /// skills of the older one, which do not know this event. So it says all that there is to do.
 fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
     let settings = &engine.settings;
-    let how = settings.for_person().skills_update();
+    let how = settings.skills_update();
     let before = before.unwrap_or("an older version");
     let mut text = format!(
         "pefleet is {OURS} now, and was {before} at the last call. If this session uses its skills, they may be older, because they are updated separately. Then ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
