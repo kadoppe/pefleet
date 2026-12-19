@@ -132,6 +132,7 @@ Usage: pefleet <command> [arguments]
   review <id> --end [--part NAME]
                            end the open reviews of a goal
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
+  monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news

@@ -637,6 +637,7 @@ impl Engine {
     }
 
     fn rounds_beside(&self, post: &daemon::Post) -> Result<(), Failure> {
+        let mut monitor = crate::monitor::Monitor::default();
         let mut recovered = self.recover_launches();
         let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
         let seconds = seconds.map(|text| text.to_string_lossy());
@@ -680,6 +681,7 @@ impl Engine {
             // two looks it would be missing from both. And a queue that cannot be used does not mean that
             // nothing is left to do.
             if let Some(queue) = self.look() {
+                monitor.check(self, &queue);
                 let mut outlook = queue.outlook(&self.settings.kernel);
                 outlook.busy += usize::from(cut);
                 let summary = &outlook.summary;
@@ -732,6 +734,8 @@ impl Engine {
                         stuck.clear();
                     }
                 }
+            } else {
+                monitor.interrupted();
             }
             // The next round, but not after a signal. A check that has ended has its answer written at once.
             if !self.pause_unless(self.settings.tick, || self.beside.any_finished()) {

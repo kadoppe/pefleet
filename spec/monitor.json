@@ -1,0 +1,17 @@
+[
+  {"name": "no opt-in", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "off"}, "listener": "absent", "now": 500, "after": {"phase": "off"}, "notice": "none"},
+  {"name": "a gate still needs a listener", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "ready"}, "listener": "absent", "now": 100, "after": {"phase": "missing", "since": 100}, "notice": "none"},
+  {"name": "allow the handoff", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 219, "after": {"phase": "missing", "since": 100}, "notice": "none"},
+  {"name": "back in time", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "missing", "since": 100}, "listener": "present", "now": 219, "after": {"phase": "ready"}, "notice": "none"},
+  {"name": "the machine slept", "queue": {"goals": [{"id": "a", "status": "gate"}], "slept": [{"from": 130, "to": 200}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 240, "after": {"phase": "missing", "since": 100}, "notice": "none"},
+  {"name": "clock set back", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 90, "after": {"phase": "missing", "since": 90}, "notice": "none"},
+  {"name": "unknown breaks the observation", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "missing", "since": 100}, "listener": "unknown", "now": 222, "after": {"phase": "ready"}, "notice": "none"},
+  {"name": "two minutes at a gate", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 220, "after": {"phase": "alerted", "since": 100}, "notice": "loss"},
+  {"name": "parked work counts", "queue": {"goals": [{"id": "a", "status": "park"}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 230, "after": {"phase": "alerted", "since": 100}, "notice": "loss"},
+  {"name": "one notice", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "alerted", "since": 100}, "listener": "absent", "now": 500, "after": {"phase": "alerted", "since": 100}, "notice": "none"},
+  {"name": "no proof of recovery", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "alerted", "since": 100}, "listener": "unknown", "now": 500, "after": {"phase": "alerted", "since": 100}, "notice": "none"},
+  {"name": "listening again", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "alerted", "since": 100}, "listener": "present", "now": 510, "after": {"phase": "ready"}, "notice": "recovery"},
+  {"name": "another gap", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "ready"}, "listener": "absent", "now": 511, "after": {"phase": "missing", "since": 511}, "notice": "none"},
+  {"name": "all done", "queue": {"goals": [{"id": "a", "status": "done"}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 999, "after": {"phase": "ready"}, "notice": "none"},
+  {"name": "no goals left", "queue": {"goals": []}, "before": {"phase": "alerted", "since": 100}, "listener": "present", "now": 999, "after": {"phase": "ready"}, "notice": "ended"}
+]
