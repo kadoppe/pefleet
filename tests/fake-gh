@@ -28,6 +28,14 @@
 # The mutation `merge` merges, unless the commit is another one. What $STUB/gh-merge says: refuse (GitHub does), lost (it is
 # merged, and the answer does not arrive), die (the same, and gh-down exists from then on), slow (GitHub says yes, and
 # the pull request stays open), late (the answer does not arrive, and the pull request is merged only after the next look).
+# GitHub refuses it for a pull request with a stack, or for any if $STUB/gh-stack-refuses exists, as part of a stack.
+#
+# PUT .../pulls/N/merge-async merges in the background, as GitHub does in a stack, if the commit is the head: by default at
+# the first GET .../merge-async/UUID, which says the status. The open pull requests whose base was its branch then get its
+# base, unless $STUB/gh-base-late exists. What $STUB/gh-merge-async says: refuse (HTTP 422), now (merged before the answer),
+# lost (the same, and the answer does not arrive), slow (it stays queued), fail (its status becomes failed, and it stays open),
+# limit (HTTP 429). A second PUT while one is queued is refused (HTTP 422), and a queued one also goes on when the query
+# `merged` asks about it.
 #
 # The mutation `again` asks the user for a review whose ID is that of a user in $STUB/gh-users.json, [{id, login}]. What
 # $STUB/gh-again says: the ID of one whom GitHub refuses, lost (they are asked, and the answer does not arrive), odd (GitHub has
@@ -95,7 +103,7 @@ merging() {
   local what="$1" host="$3" arg url="" id="" head="" method="" pr out
   # These are what a permission rests on, and only the real one would notice that they are missing.
   case "$what $*" in
-    "mergeable "*"writersOnly: true"*|"merge "*"expectedHeadOid: \$head"*|stack\ *|merged\ *) ;;
+    "mergeable "*"writersOnly: true"*|"merge "*"expectedHeadOid: \$head"*|stack\ *|merged\ *|above\ *) ;;
     *) echo "fake-gh: something is missing in the query" >&2; exit 2 ;;
   esac
   shift 3
@@ -119,11 +127,18 @@ merging() {
       if [ -e "$STUB/gh-no-stack" ]; then
         out='{"errors":[{"path":["query stack","resource","... on PullRequest","stack"],"extensions":{"code":"undefinedField","typeName":"PullRequest","fieldName":"stack"},"message":"Field '"'stack'"' does not exist on type '"'PullRequest'"'"}]}'
       else out=$(jq -c '{data: {resource: {stack}}}' <<<"$pr"); fi ;;
+    above) out=$(jq -c '{data: {resource: {number: (.url | split("/") | last | tonumber), title: "EVIL title", state, headRefOid}}}' <<<"$pr") ;;
     merged) out=$(jq -c '{data: {resource: {title: "EVIL title", state, headRefOid, baseRefName, mergeCommit: (if .state == "MERGED" then {oid: ("7" * 40)} else null end)}}}' <<<"$pr")
-      [ "$(cat "$STUB/gh-merge" 2>/dev/null)" != late ] || change "$url" '.state = "MERGED"' ;;
+      [ "$(cat "$STUB/gh-merge" 2>/dev/null)" != late ] || change "$url" '.state = "MERGED"'
+      # A merge in the background goes on whoever asks
+      case "$(cat "$STUB/gh-merge-async" 2>/dev/null)" in slow|fail) ;; *)
+        [ "$(jq -r '.async.status // ""' <<<"$pr")" != queued ] || merge_now "$url" ;; esac ;;
     merge)
       arg=$(cat "$STUB/gh-merge" 2>/dev/null)
       if [ "$arg" = refuse ]; then out='{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}'; echo "gh: refused by fake-gh" >&2
+      elif [ -e "$STUB/gh-stack-refuses" ] || jq -e '.stack // null' >/dev/null <<<"$pr"; then
+        out='{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}'
+        echo "gh: This pull request is part of a stack and must be merged using the asynchronous merge REST API" >&2
       elif [ "$(jq -r .headRefOid <<<"$pr")" != "$head" ]; then
         out='{"data":{"mergePullRequest":null},"errors":[{"type":"UNPROCESSABLE"}]}'; echo "gh: Head branch was modified. Review and try the merge again." >&2
       else
@@ -263,6 +278,7 @@ graphql() {
     *"query=query mergeable("*) merging mergeable "$@"; return ;;
     *"query=query stack("*) merging stack "$@"; return ;;
     *"query=query merged("*) merging merged "$@"; return ;;
+    *"query=query above("*) merging above "$@"; return ;;
     *"query=mutation merge("*) merging merge "$@"; return ;;
     *"query=query behind("*) reviewing behind "$@"; return ;;
     *"query=mutation again("*) reviewing again "$@"; return ;;
@@ -307,10 +323,80 @@ graphql() {
   esac
 }
 
+# A pull request is merged in the background as GitHub does it in a stack: the open ones whose base was its branch get its base,
+# unless $STUB/gh-base-late exists.
+merge_now() {
+  local url="$1" branch base
+  branch=$(jq -r --arg u "$url" '.[] | select(.url == $u) | .branch' "$prs")
+  base=$(jq -r --arg u "$url" '.[] | select(.url == $u) | .baseRefName' "$prs")
+  change "$url" '.state = "MERGED" | .async.status = "merged"'
+  [ -e "$STUB/gh-base-late" ] && return
+  jq --arg b "$branch" --arg to "$base" 'map(if .state == "OPEN" and .baseRefName == $b then .baseRefName = $to else . end)' "$prs" > "$prs.tmp" &&
+    mv "$prs.tmp" "$prs"
+}
+
+# The address of a pull request from repos/OWNER/REPOSITORY/pulls/N/..., or 404
+async_url() {
+  local host="$1" path="${2#repos/}"; path="${path%/merge-async*}"
+  url="https://$host/${path%/pulls/*}/pull/${path##*/}"
+  jq -e --arg u "$url" 'any(.[]; .url == $u)' "$prs" >/dev/null ||
+    { echo '{"message":"Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+}
+
+# PUT .../merge-async with merge_method, merge_action and sha
+merge_async() {
+  local host="$1" path="$4" arg how merge_method="" merge_action="" sha="" pr url
+  shift 4
+  while [ $# -gt 0 ]; do
+    case "$1 ${2:-}" in
+      "-f merge_method="*) merge_method="${2#*=}" ;; "-f merge_action="*) merge_action="${2#*=}" ;; "-f sha="*) sha="${2#*=}" ;;
+      *) echo "fake-gh: unsupported: merge-async $*" >&2; exit 2 ;;
+    esac
+    shift 2
+  done
+  case "$merge_method $merge_action" in merge\ direct_merge|squash\ direct_merge|rebase\ direct_merge) ;;
+    *) echo "fake-gh: no such merge: $merge_method $merge_action" >&2; exit 2 ;; esac
+  async_url "$host" "$path"
+  pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
+  how=$(cat "$STUB/gh-merge-async" 2>/dev/null)
+  [ "$how" != limit ] || { echo '{"message":"API rate limit exceeded"}'; echo "gh: API rate limit exceeded (HTTP 429)" >&2; exit 1; }
+  if [ "$(jq -r '.async.status // ""' <<<"$pr")" = queued ]; then
+    echo '{"message":"Unprocessable Entity"}'; echo "gh: A merge is already in progress (HTTP 422)" >&2; exit 1
+  fi
+  if [ "$how" = refuse ] || [ "$(jq -r .state <<<"$pr")" != OPEN ]; then
+    echo '{"message":"Unprocessable Entity"}'; echo "gh: Pull request is not mergeable by fake-gh (HTTP 422)" >&2; exit 1
+  fi
+  if [ "$(jq -r .headRefOid <<<"$pr")" != "$sha" ]; then
+    echo '{"message":"Head branch was modified"}'; echo "gh: Head branch was modified. Review and try the merge again. (HTTP 409)" >&2; exit 1
+  fi
+  arg="u-${url##*/}"
+  change "$url" ".async = {uuid: \"$arg\", status: \"queued\"}"
+  case "$how" in now|lost) merge_now "$url" ;; esac
+  [ "$how" != lost ] || { echo "unexpected EOF" >&2; exit 1; }
+  jq -c --arg u "$url" '.[] | select(.url == $u) | .async' "$prs"
+}
+
+# GET .../merge-async/UUID. By default, the merge happens here.
+merge_async_status() {
+  local host="$1" uuid="${2##*/}" url how
+  async_url "$host" "$2"
+  jq -e --arg u "$url" --arg id "$uuid" 'any(.[]; .url == $u and .async.uuid == $id)' "$prs" >/dev/null ||
+    { echo '{"message":"Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+  how=$(cat "$STUB/gh-merge-async" 2>/dev/null)
+  if jq -e --arg u "$url" 'any(.[]; .url == $u and .async.status == "queued")' "$prs" >/dev/null; then
+    case "$how" in slow) ;; fail) change "$url" '.async.status = "failed"' ;; *) merge_now "$url" ;; esac
+  fi
+  jq -c --arg u "$url" '.[] | select(.url == $u) | .async' "$prs"
+}
+
 # api --hostname HOST, then [--paginate] repos/OWNER/REPOSITORY/pulls/N[/reviews?per_page=100], or
 # --method POST repos/OWNER/REPOSITORY/pulls/N/reviews --input -
 rest() {
   local host="$1" path url reviews="$STUB/gh-reviews.json" input; shift
+  case "$*" in
+    "--method PUT repos/"*"/merge-async -f "*) merge_async "$host" "$@"; return ;;
+    "repos/"*"/merge-async/"*) merge_async_status "$host" "$1"; return ;;
+  esac
   [ -e "$reviews" ] || echo '[]' > "$reviews"
   case "$*" in
     "--method POST repos/"*"/reviews --input -") path="$3" ;;

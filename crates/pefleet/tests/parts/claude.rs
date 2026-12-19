@@ -122,6 +122,25 @@ fn a_worker_may_write_one_file_and_no_rule_means_more_than_that() {
     }
 }
 
+/// The screen of 2.1.352 in an untrusted repository, as a narrow terminal breaks it, and the question of older versions
+#[test]
+fn the_question_whether_to_trust_the_folder_is_recognized() {
+    let agent = claude(Path::new("/"));
+    let now = "Accessing workspace:\n\n /work/web\n\n Quick safety check: Is this a project you created or one\n you trust? (Like your own code, a well-known open source project, or work from your team).\n\n ❯ 1. Yes, I trust this folder and its repository\n   2. No, exit\n";
+    let before = "Do you trust the files in this folder?\n\n/work/web\n";
+    for screen in [now, before] {
+        let said = agent.question_at_start(screen).expect(screen);
+        assert!(said.contains("whether to trust the folder"), "{said}");
+    }
+    let other = "Choose the text style that looks best with your terminal\n ❯ 1. Dark mode\n";
+    assert_eq!(agent.question_at_start(other), None);
+    let unknown = UnknownAgent {
+        kind: "other".into(),
+        args: String::new(),
+    };
+    assert_eq!(unknown.question_at_start(now), None);
+}
+
 #[test]
 fn session_is_found_by_its_token() {
     let t = Temp::new();

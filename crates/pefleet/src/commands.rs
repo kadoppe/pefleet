@@ -2,7 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -819,12 +819,41 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     if let Some(fit) = fits {
         keep_fit(&engine.settings, &id, &fit, "add");
     }
+    let first = first_in_repository(&engine.settings, &added.queue, &id);
     let followed = engine.follow(added);
     // The goal is in the queue now, whatever came after that. Programs read the other output.
     if let Some(remark) = remark {
         complain(&remark);
     }
+    if let Some(first) = first {
+        complain(&first);
+    }
     finish(engine, followed).map(drop)
+}
+
+/// What a person has to know if a goal works in a repository that neither the queue nor any other goal in it is in. Its
+/// agent may not trust that folder yet. Goals that have left the queue are not known, so this is only a warning.
+fn first_in_repository(settings: &Settings, queue: &Queue, id: &str) -> Option<String> {
+    let repository = |dir: &Path| {
+        let dir = settings.cwd.join(dir);
+        let dir = dir.canonicalize().unwrap_or(dir);
+        dir.ancestors()
+            .find(|dir| dir.join(".git").exists())
+            .map(PathBuf::from)
+    };
+    let here = repository(Path::new(queue.goal(id)?.text("cwd")?))?;
+    let others = queue.goals().iter().filter(|other| other.id() != id);
+    let mut dirs = others.filter_map(|other| other.text("cwd"));
+    // The queue's own repository is where its home is. A home outside of one belongs to where pefleet works.
+    let own = repository(&settings.home).or_else(|| repository(&settings.cwd));
+    let known = own.as_ref() == Some(&here)
+        || dirs.any(|dir| repository(Path::new(dir)).as_ref() == Some(&here));
+    (!known).then(|| {
+        format!(
+            "{id} is the first goal of this queue in {}. If its agent does not trust that folder yet, it stops at that question as it starts, and {id} is parked. Trust it there once in the worker's terminal if you do, and use continue, or start the agent there once by hand before",
+            here.display()
+        )
+    })
 }
 
 // --- Looking ----------------------------------------------------------------------

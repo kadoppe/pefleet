@@ -1,6 +1,7 @@
 #!/bin/sh
 # For a person: merge one pull request of the goal, at exactly the commit that they have allowed, if
 # github/mergeable still says that it may be merged. It deletes no branch, and changes nothing else.
+# GitHub merges a pull request of a stack only in the background. Then this waits up to about 50 seconds for it.
 # pefleet-needs: gh
 # pefleet-changes: merges a pull request on GitHub
 #
@@ -15,6 +16,7 @@
 # Exit codes:
 #   0    it is merged, or there was nothing left to merge. Without a permission: it may be merged
 #   20   it is not merged as it was allowed, and a person has to look
-#   30   nobody can tell now. Calling it again is safe, because the permission names the commit
+#   30   nobody can tell now, or GitHub is still merging it. Calling it again is safe, because the permission names the
+#        commit. If it was merged meanwhile, that call ends with 0
 # It is written in Rust: crates/pefleet-extensions/src/github/merge.rs
 exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/merge "$@"

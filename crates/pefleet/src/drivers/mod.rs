@@ -798,6 +798,12 @@ pub trait Harness: Send + Sync {
     fn asker_of(&self, _session: &Path) -> Option<String> {
         None
     }
+
+    /// What the agent asks on this screen, at which it stopped as it started, if it is a question that this kind of agent
+    /// is known to ask then. A reason for a person, without what to do about it.
+    fn question_at_start(&self, _screen: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the model of an agent has said last. The times are in seconds since 1970.
