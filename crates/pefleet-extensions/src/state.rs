@@ -90,6 +90,38 @@ pub fn prs(world: &World) -> Result<PathBuf, End> {
     Ok(world.state()?.join("prs.json"))
 }
 
+/// `reviewing.json` in this state directory, in which a goal that reviews a pull request of somebody else names it
+pub struct Reviewing(PathBuf);
+
+/// The entry of `reviewing.json`
+#[derive(Deserialize)]
+struct Reviewed {
+    url: String,
+}
+
+impl Reviewing {
+    pub fn of(state: &Path) -> Self {
+        Reviewing(state.join("reviewing.json"))
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.0.exists()
+    }
+
+    pub fn path(&self) -> String {
+        self.0.display().to_string()
+    }
+
+    /// The address that it names, without any judgement of it. `None` if it is no file of that form, also if it is no file
+    /// at all, since a pipe would make this wait.
+    pub fn url(&self) -> Option<String> {
+        let is_file = fs::metadata(&self.0).is_ok_and(|about| about.is_file());
+        let text = fs::read(&self.0).ok().filter(|_| is_file)?;
+        let found = serde_json::from_value::<Object<Reviewed>>(json::read(&text)?).ok()?;
+        Some(found.0.url)
+    }
+}
+
 /// `segments.json`, in which the worker says into which branches it has split the work of the goal
 pub struct Split(PathBuf);
 

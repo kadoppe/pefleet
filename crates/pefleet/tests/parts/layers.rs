@@ -149,6 +149,7 @@ const FILES_OF_EXTENSIONS: &[&str] = &[
     "pr-decided.json",
     "pr-proposals.json",
     "pr-done.json",
+    "reviewing.json",
 ];
 
 /// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. `Path::exists`
@@ -213,7 +214,7 @@ const DEPENDS: &[(&str, &str)] = &[("pefleet", "pefleet-kernel")];
 
 /// What may use `github` in `crates/pefleet-extensions/src`, besides the files in `github/`. A module may be here that does not
 /// exist yet.
-const ABOUT_GITHUB: &[&str] = &["follow.rs", "main.rs", "tracker.rs"];
+const ABOUT_GITHUB: &[&str] = &["follow.rs", "follow/reviews.rs", "main.rs", "tracker.rs"];
 
 #[test]
 fn every_part_uses_only_what_is_further_in() {
