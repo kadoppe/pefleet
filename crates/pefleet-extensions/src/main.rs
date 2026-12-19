@@ -23,6 +23,7 @@ mod suite;
 mod time;
 mod tracker;
 mod trunk;
+mod tuicr;
 mod world;
 
 use std::io::{self, Write};
@@ -193,6 +194,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: review::SETTINGS,
         run: review::ran,
+    },
+    Extension {
+        name: "review/tuicr",
+        needs: &["tuicr"],
+        changes: None,
+        settings: &[],
+        run: tuicr::run,
     },
     Extension {
         name: "split/check",

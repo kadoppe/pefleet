@@ -208,6 +208,51 @@ impl Background {
     }
 }
 
+/// Run in the caller's terminal, keeping both streams private until the child
+/// has succeeded. A partial read of either stream cannot be a review result.
+pub fn foreground(
+    program: &str,
+    args: &[&str],
+    stopped: &AtomicBool,
+) -> io::Result<std::process::Output> {
+    fn read(mut pipe: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>>> {
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let result = pipe.read_to_end(&mut bytes).map(|_| bytes);
+            let _ = send.send(result);
+        });
+        receive
+    }
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let out = read(child.stdout.take().expect("piped stdout"));
+    let err = read(child.stderr.take().expect("piped stderr"));
+    let status = loop {
+        if stopped.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            child.wait()?;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    // A descendant may still have a pipe open. Never accept just the prefix.
+    let stdout = out.recv_timeout(LAST_WORDS).map_err(io::Error::other)??;
+    let stderr = err.recv_timeout(LAST_WORDS).map_err(io::Error::other)??;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 static TOLD_TO_END: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn note(_: libc::c_int) {

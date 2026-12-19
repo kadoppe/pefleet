@@ -1,0 +1,5 @@
+#!/bin/sh
+# Review two commits in tuicr. See docs/GATES.md for the confirmation step.
+# pefleet-needs: tuicr
+# pefleet-review: terminal
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" review/tuicr "$@"

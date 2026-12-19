@@ -146,6 +146,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
 | `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
 | `crit.rs` | `review/crit`: shows the change in crit, gives it the story of the worker, and reads the comments as jq read them. Only it knows crit. The server that crit starts ends with every end of the review, also after a signal, and one that ran before is left alone | `answer`, `git`, `jq`, `json`, `run`, `world` |
+| `tuicr.rs` | `review/tuicr` checks the summary and local Markdown, then asks the person on their terminal whether to send the export | `answer`, `run`, `world` |
 | `issue.rs` | What an issue lacks: `issue/form`. It never says what is in the issue | `answer`, `json`, `world` |
 | `card.rs` | Questions to the person through `$PEFLEET_PROGRAM card`: writing one, how it stands, taking the answer, closing it. What may be in a card is up to pefleet | `run` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |

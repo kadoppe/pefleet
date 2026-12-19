@@ -329,6 +329,23 @@ In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule c
 
 `crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which does not know what was decided on the way. It is the better choice if you want to hear it from somebody who has not written the code. `review/crit` would put the story of the worker in its place, so delete that file first.
 
+### Reviewing in tuicr
+
+Set `PEFLEET_REVIEW_TOOL=review/tuicr` in `pefleet.conf` and put [tuicr](https://github.com/agavra/tuicr) on your
+`PATH`. In `inbox`, press `r` to review two commits in the goal's Git worktree. This needs your terminal. It cannot
+show a list of files alone or a checkout shared with jj. Check whether `.tuicrignore` hides any changes you need to see.
+Stay on the comparison that pefleet opened.
+
+Write comments in tuicr and use `:wq` to save and export them, or `y` to export. **Read the whole preview** before
+typing `send` and pressing Enter. It goes into the worker's request, including any earlier drafts in the session.
+Use this only where you trust everyone who can write to that session. A location like `src/main.rs:~7` refers to
+the old side. If you leave without comments, type `finish` to tell pefleet you are done. That approves nothing.
+
+Press Enter alone to cancel. Cancelling leaves whatever tuicr saved in place. Quitting with unexported comments
+gives no result. Reopen the review and export them if you meant to send them. The adapter expects the exit summary
+and default local Markdown of tuicr 0.31.0. If it cannot match the export to the summary, check your version and
+export settings. It sends nothing in that case.
+
 ### Connecting another tool
 
 A review tool is an [extension](EXTENSIONS.md) that you put into `.pefleet/extensions/`. pefleet starts it once for each review, in the worktree of the goal, and it runs as long as the review does. It gets these variables, besides [those that every check gets](EXTENSIONS.md#variables):

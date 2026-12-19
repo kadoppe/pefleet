@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+[ -t 0 ]
+pwd > "$STUB/where"
+printf '%s\n' "$@" > "$STUB/args"
+echo 'tuicr-session: private' >&2
+case "$MODE" in
+  wait) echo "$$" > "$STUB/pid"; echo running >/dev/tty; exec sleep 30 ;;
+  missing) exit 0 ;;
+  bad) echo 'tuicr-summary: reviewed ?' >&2; exit 0 ;;
+  empty) echo 'tuicr-summary: reviewed 0/1 files, 0 comments added' >&2; exit 0 ;;
+esac
+echo 'tuicr-summary: reviewed 1/1 files, 2 comments added' >&2
+case "$MODE" in
+  quit) exit 0 ;;
+  malformed) echo '## Local tuicr Comments'; echo '1. `file:?` - broken'; echo '2. `file` - text'; exit 0 ;;
+esac
+cat "$STUB/export"
+if [ "$MODE" = fail ]; then exit 10; fi
