@@ -1765,3 +1765,153 @@ esac"#,
         assert_eq!(s.notices(), before);
     });
 }
+
+/// A second project also called home, with the same goals but its own queue.
+fn peer(s: &Scene) -> PathBuf {
+    let home = s.stage.dir.join("other/home");
+    fs::create_dir_all(&home).unwrap();
+    for file in ["queue.json", ".sandbox"] {
+        fs::copy(s.home().join(file), home.join(file)).unwrap();
+    }
+    home
+}
+
+#[test]
+fn inbox_here_skips_discovery_and_cards_of_unavailable_queues() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.edit("a", "status", json!("park"));
+        s.edit("a", "parked_at", json!(5));
+        s.edit("a", "park_reason", json!("Which format?"));
+        s.run("run");
+        let other = peer(s);
+        write_card(s, "First question");
+        s.run("card release card.json");
+        s.set("PEFLEET_HOME", other.to_str().unwrap());
+        s.run("run");
+        write_card(s, "Second question");
+        s.run("card release card.json");
+        let marker = other.join("loaded");
+        write(
+            &other.join("pefleet.conf"),
+            &format!("touch '{}'\n", marker.display()),
+        );
+
+        s.set("PEFLEET_HOME", "missing");
+        s.run("init");
+        write_card(s, "Unavailable project");
+        s.run("card prior card.json");
+        fs::rename(s.dir().join("missing"), s.dir().join("moved")).unwrap();
+        write_card(s, "Without a queue");
+        s.run("card loose card.json");
+        assert!(s.refused("inbox --here").contains("no queue at"));
+        s.set("PEFLEET_HOME", "other/../home");
+        let shown = s.run("inbox --here");
+        assert!(
+            shown.starts_with("SANDBOX ") && shown.contains("\ninbox --here\n2 need you"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("First question") && !shown.contains("Second question"),
+            "{shown}"
+        );
+        assert!(!shown.contains("Without a queue"), "{shown}");
+        assert!(!shown.contains("Unavailable project"), "{shown}");
+        assert!(!marker.exists());
+        let all = inbox(s);
+        for title in [
+            "First question",
+            "Second question",
+            "Without a queue",
+            "Unavailable project",
+        ] {
+            assert!(all.contains(title), "{all}");
+        }
+        assert!(marker.exists());
+
+        s.set("PEFLEET_HOME", other.to_str().unwrap());
+        write(&other.join("queue.json"), "{");
+        let shown = s.run("inbox --here");
+        assert!(
+            shown.contains("\n! ") && shown.contains("Second question"),
+            "{shown}"
+        );
+        assert!(!shown.contains("First question"), "{shown}");
+        s.set("PEFLEET_HOME", "../outside");
+        assert!(s.refused("inbox --here").contains("PEFLEET_HOME"));
+        s.unset("PEFLEET_HOME");
+        s.run("init");
+        assert!(
+            s.run("inbox --here")
+                .ends_with("inbox --here\nnothing needs you\n")
+        );
+        for bad in ["inbox --here --here", "inbox --all", "inbox --here extra"] {
+            s.refused(bad);
+        }
+    });
+}
+
+#[test]
+fn inbox_here_refreshes_and_answers_only_its_own_question() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "#12 waits for a review by bob", &[]);
+        s.run("tick");
+        let other = peer(s);
+        let (mut view, mut process) = s.view("inbox --here");
+        let screen = view.wait_until_it_shows("hidden: 1 waits for others");
+        assert!(screen.contains("pefleet inbox --here"), "{screen}");
+        send(&mut view, "h");
+        view.wait_until_it_shows("WAIT FOR OTHERS");
+        send(&mut view, "h");
+        view.wait_until_it_shows("h shows 1 that");
+        s.set("PEFLEET_HOME", other.to_str().unwrap());
+        write_card(s, "Other question");
+        assert!(s.run("card release card.json").contains("No inbox is open"));
+        s.forget("PEFLEET_HOME");
+        write_card(s, "Local question");
+        assert!(!s.run("card release card.json").contains("No inbox is open"));
+        let screen = view.wait_until_it_shows("Local question");
+        assert!(
+            screen.contains("1 needs you") && !screen.contains("Other question"),
+            "{screen}"
+        );
+        say_yes(&mut view, "Answer yes to");
+        view.wait_until_it_shows("Not read yet.");
+        assert_eq!(taken(s)["answer"], "yes");
+        s.run("card --close release --say 'Local report'");
+        view.wait_until_it_shows("Local report");
+        send(&mut view, "q");
+        assert_eq!(process.ends(), Some(0));
+        assert!(s.run("inbox --here").contains("Local report"));
+        assert!(s.run("card another card.json").contains("No inbox is open"));
+        s.set("PEFLEET_HOME", other.to_str().unwrap());
+        assert!(
+            s.refused("card --take release")
+                .contains("nobody has answered")
+        );
+        let shown = s.run("inbox --here");
+        assert!(
+            shown.contains("Other question") && !shown.contains("Local report"),
+            "{shown}"
+        );
+    });
+}
+
+#[test]
+fn inbox_here_approves_only_the_selected_gate() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let other = peer(s);
+        let before = read(&other.join("queue.json"));
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox --here");
+        say_yes(&mut view, "Next: again.");
+        s.wait_until("the selected gate opens", || {
+            s.step("search") == "3/3 again"
+        });
+        assert_eq!(read(&other.join("queue.json")), before);
+        assert!(!other.join("verdicts").exists());
+    });
+}

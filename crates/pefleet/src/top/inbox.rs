@@ -92,12 +92,13 @@ pub struct Answering<'a> {
 pub fn run(
     eyes: Vec<Eye>,
     sandbox: bool,
+    here: bool,
     local: fn(i64) -> String,
     show_diff: ShowDiff,
     answering: Option<Answering>,
 ) -> Result<End, String> {
     let mut source = Source::open(From::Looks(eyes))?;
-    let end = show(&mut source, sandbox, local, show_diff, answering)?;
+    let end = show(&mut source, sandbox, here, local, show_diff, answering)?;
     match source.broken {
         Some(why) if end == End::Left => Err(format!("inbox could not look any more: {why}")),
         _ => Ok(end),
@@ -107,6 +108,7 @@ pub fn run(
 fn show(
     source: &mut Source,
     sandbox: bool,
+    here: bool,
     local: fn(i64) -> String,
     show_diff: ShowDiff,
     answering: Option<Answering>,
@@ -132,6 +134,7 @@ fn show(
             clock: &local(now)[11..16],
             signs,
             sandbox,
+            here,
         };
         if screen.show(draw(&objects, &look, &mut reader)).is_err() {
             return Ok(why_gone(&screen));

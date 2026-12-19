@@ -65,6 +65,7 @@ impl View {
     fn draw(&mut self) -> Grid {
         let look = Look {
             sandbox: false,
+            here: false,
             size: self.size,
             now: self.now,
             clock: "23:41",
@@ -1975,4 +1976,25 @@ fn the_only_answer_for_a_worker_says_until_when_it_can_be_taken_back() {
         view.text()
             .contains("Its worker gets this with the next round.")
     );
+}
+
+#[test]
+fn inbox_here_keeps_the_scope_on_a_narrow_screen() {
+    for sandbox in [false, true] {
+        let look = Look {
+            sandbox,
+            here: true,
+            size: (40, 10),
+            now: NOW,
+            clock: "23:41",
+            signs: Signs::default(),
+        };
+        let text = draw(&[], &look, &mut Reader::default()).text();
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.contains("inbox --here") && first.contains("23:41"),
+            "{text}"
+        );
+        assert_eq!(first.contains("SANDBOX"), sandbox);
+    }
 }

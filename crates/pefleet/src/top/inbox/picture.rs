@@ -169,6 +169,7 @@ pub struct Look<'a> {
     pub clock: &'a str,
     pub signs: Signs,
     pub sandbox: bool,
+    pub here: bool,
 }
 
 pub fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
@@ -190,7 +191,12 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
     let (width, height) = look.size;
     let entries = &all.shown[..];
     let mut grid = Grid::new(width, height, BG);
-    let mut x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
+    let heading = match (look.here, width) {
+        (false, _) => "pefleet inbox",
+        (true, 0..60) => "inbox --here",
+        (true, _) => "pefleet inbox --here",
+    };
+    let mut x = grid.put(1, 0, heading, Style::bold(GREEN)) + 3;
     if look.sandbox {
         x = grid.put(x, 0, "SANDBOX", Style::bold(AMBER)) + 3;
     }

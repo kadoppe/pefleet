@@ -330,7 +330,11 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
 
 /// Everything that needs the person, from all queues. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
-    need_nothing("inbox", rest.len())?;
+    let here = match rest {
+        [] => false,
+        ["--here"] => true,
+        _ => return told("usage: inbox [--here]"),
+    };
     // Nothing gives an answer in the name of the person by accident, such as an agent that looks at a terminal.
     let is_of_agent = engine.is_of_agent();
     let sandbox = engine.settings.sandbox().cloned();
@@ -339,14 +343,30 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let git = engine.settings.git();
     let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
     // All that can ask or say something happens before there is a view.
-    let others = other_queues(&engine);
-    let own = need_queue(&engine).is_ok().then_some(engine.settings);
+    // Discovery runs the configuration of every queue it finds.
+    let (own, others) = if here {
+        need_queue(&engine)?;
+        (Some(engine.settings), Vec::new())
+    } else {
+        let others = other_queues(&engine);
+        (
+            need_queue(&engine).is_ok().then_some(engine.settings),
+            others,
+        )
+    };
     let (mut eyes, mut queues_here) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
         // So that a signal also ends what is asked about another queue
         settings.stop = Some(stop::listen());
         let home = match queues::home_of(&settings) {
+            Ok(home) if here => home
+                .to_str()
+                .ok_or_else(|| format!("{} is not UTF-8", home.display()))?
+                .to_owned(),
             Ok(home) => home.to_string_lossy().into_owned(),
+            Err(error) if here => {
+                return told(format!("cannot find {}: {error}", settings.home.display()));
+            }
             Err(error) => {
                 complain(&format!(
                     "pefleet: cannot find {}: {error}",
@@ -365,13 +385,19 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             look: Box::new(move |_| watcher.look()),
         });
     }
-    let all = cards()?;
-    let homes: Vec<String> = queues_here.iter().map(|(home, _)| home.clone()).collect();
-    eyes.push(top::Eye {
-        name: String::new(),
-        home: String::new(),
-        look: Box::new(move |_| inbox::others(&all, &homes)),
-    });
+    // The extra watcher includes every card outside the known homes.
+    let selected = if here {
+        Some(queues_here[0].0.clone())
+    } else {
+        let all = cards()?;
+        let homes: Vec<String> = queues_here.iter().map(|(home, _)| home.clone()).collect();
+        eyes.push(top::Eye {
+            name: String::new(),
+            home: String::new(),
+            look: Box::new(move |_| inbox::others(&all, &homes)),
+        });
+        None
+    };
     if top::has_terminal() {
         let places = answer::Places {
             cards: cards()?,
@@ -381,6 +407,14 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         let via = format!("inbox {terminal} (pid {})", std::process::id());
         let give = |entry: &Value, say: top::inbox::Say| {
             use top::inbox::Say;
+            // Answers to ordinary questions go straight to the shared card store.
+            if let Some(home) = &selected {
+                for part in [&entry["card"], &entry["verdict"]] {
+                    if !part.is_null() && part["home"].as_str() != Some(home.as_str()) {
+                        return Err("This entry does not belong to this queue.".into());
+                    }
+                }
+            }
             let say = match say {
                 Say::Yes => answer::Say::Yes,
                 Say::No => answer::Say::No,
@@ -418,10 +452,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             edit: &edit,
             pause: &pause,
         });
-        let _open = answering.and_then(|_| places.cards.hold_open());
+        let _open = answering.and_then(|_| places.cards.hold_open(selected.as_deref()));
         return ended(top::inbox::run(
             eyes,
             sandbox.is_some(),
+            here,
             local_time,
             &show_diff,
             answering,
@@ -433,6 +468,9 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             "SANDBOX {}: queues outside of it are not shown",
             sandbox.dir().display()
         ));
+    }
+    if here {
+        say("inbox --here");
     }
     say(text.trim_end());
     Ok(())
