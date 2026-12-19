@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use common::{Temp, write};
 use pefleet::drivers::codex::Codex;
-use pefleet::drivers::{Act, Call, Found, Harness, Mark, Permit, Request, Said, Tokens};
+use pefleet::drivers::{Act, Arrival, Call, Found, Harness, Mark, Permit, Request, Said, Tokens};
 use serde_json::{Value, json};
 
 fn codex(sessions: &Path) -> Codex {
@@ -122,6 +122,54 @@ fn the_session_is_the_newest_in_the_directory_with_the_token() {
         ..codex(&sessions)
     };
     assert_eq!(none.session(&dir, "abc1", None), None);
+}
+
+/// Codex writes the file of a session only when the first message is submitted, so a message after the time of typing is
+/// the sign that the text arrived, and no message at all that nothing was submitted.
+#[test]
+fn a_typed_text_has_arrived_once_a_message_with_it_is_recorded() {
+    let temp = Temp::new();
+    let (sessions, dir) = (temp.join("sessions"), temp.join("work"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let agent = codex(&sessions);
+    // 2026-12-18T10:00:05Z
+    let typed = 1_797_588_005;
+    let mark = Some("`abc1`");
+    assert_eq!(agent.arrival(&dir, mark, typed), Some(Arrival::Nothing));
+    // Before the time of typing, elsewhere, and in a subagent, which has a copy of the messages of its parent
+    let old = user("10:00:01", "Do it. `goal` and `abc1`");
+    let mut lines = vec![meta("10:00:00", "one", &dir, None), old];
+    let file = rollout(&sessions, "2026/12/18", "2026-12-18T10-00-00-one", &lines);
+    let asked = user("10:00:06", "Do it. `goal` and `abc1`");
+    let other = meta("10:00:00", "two", &temp.join("other"), None);
+    rollout(
+        &sessions,
+        "2026/12/18",
+        "2026-12-18T10-00-00-two",
+        &[other, asked.clone()],
+    );
+    let forked = meta("10:00:00", "three", &dir, Some("one"));
+    rollout(
+        &sessions,
+        "2026/12/18",
+        "2026-12-18T10-00-00-three",
+        &[forked, asked.clone()],
+    );
+    assert_eq!(agent.arrival(&dir, mark, typed), Some(Arrival::Nothing));
+    // The text of AGENTS.md comes first, as another message of the person.
+    lines.push(user("10:00:06", "# AGENTS.md instructions"));
+    write(&file, &lines.concat());
+    assert_eq!(agent.arrival(&dir, mark, typed), Some(Arrival::Other));
+    // A nudge has no mark, so any message counts.
+    assert_eq!(agent.arrival(&dir, None, typed), Some(Arrival::Arrived));
+    lines.push(asked);
+    write(&file, &lines.concat());
+    assert_eq!(agent.arrival(&dir, mark, typed), Some(Arrival::Arrived));
+    let none = Codex {
+        sessions: None,
+        ..codex(&sessions)
+    };
+    assert_eq!(none.arrival(&dir, mark, typed), None);
 }
 
 /// A compressed record is left alone, and so is a directory of a day that is too old.

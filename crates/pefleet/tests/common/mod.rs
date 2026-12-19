@@ -425,6 +425,14 @@ impl Stage {
         write(&self.stub.join("behavior").join(name), behavior);
     }
 
+    /// An agent of Codex in Herdr loses so many prompts while it comes up. See tests/fake-herdr.
+    pub fn comes_up(&self, name: &str, prompts: u32) {
+        write(
+            &self.stub.join("coming-up").join(name),
+            &format!("{prompts}\n"),
+        );
+    }
+
     /// Set what the terminal says about an agent.
     pub fn agent(&self, name: &str, state: &str) {
         write(&self.stub.join("agents").join(name), &format!("{state}\n"));

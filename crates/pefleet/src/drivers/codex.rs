@@ -16,14 +16,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
 use super::program::{End, Program};
 use super::records::{all_lines, contains, last_lines, record, seconds, whole_lines};
 use super::{
-    Act, Background, Build, Call, Found, Harness, LaunchSpec, Login, Look, Mark, Obstacle, Permit,
-    Probe, Request, Said, Tokens, Usage, last_words, not_found, version_in,
+    Act, Arrival, Background, Build, Call, Found, Harness, LaunchSpec, Login, Look, Mark, Obstacle,
+    Permit, Probe, Request, Said, Tokens, Usage, last_words, not_found, version_in,
 };
 
 pub struct Codex {
@@ -166,6 +167,38 @@ impl Harness for Codex {
         let mut files = files.filter(|file| is_of(file, dir));
         // The newest first
         files.find(|file| contains(file, &needle))
+    }
+
+    /// Codex writes the file of a session only once the first message is submitted, and each message as it is
+    /// submitted. So no message since then means that nothing was submitted.
+    fn arrival(&self, dir: &Path, mark: Option<&str>, since: i64) -> Option<Arrival> {
+        let sessions = self.sessions.as_ref()?;
+        let mut other = false;
+        for file in rollouts(sessions, None) {
+            if !is_newer(&file, since) || !is_of(&file, dir) {
+                continue;
+            }
+            for line in all_lines(&file) {
+                let Some(record) = record(&line) else {
+                    continue;
+                };
+                let payload = &record["payload"];
+                let is_message = record["type"] == "response_item"
+                    && payload["type"] == "message"
+                    && payload["role"] == "user";
+                if !is_message || time_of(&record).is_none_or(|at| at < since) {
+                    continue;
+                }
+                match mark {
+                    Some(mark) if !payload["content"].to_string().contains(mark) => other = true,
+                    _ => return Some(Arrival::Arrived),
+                }
+            }
+        }
+        Some(match other {
+            true => Arrival::Other,
+            false => Arrival::Nothing,
+        })
     }
 
     /// Subagents write to files of their own, so those count as well.
@@ -315,6 +348,15 @@ fn rollouts(sessions: &Path, since: Option<&Path>) -> Vec<PathBuf> {
         files.extend(here);
     }
     files
+}
+
+/// Was the file changed at that time or later, in seconds since 1970? A file whose time cannot be read counts.
+fn is_newer(file: &Path, since: i64) -> bool {
+    let changed = fs::metadata(file).and_then(|data| data.modified());
+    let seconds = changed
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    seconds.is_none_or(|seconds| i64::try_from(seconds.as_secs()).unwrap_or(i64::MAX) >= since - 1)
 }
 
 fn is_number(path: &Path) -> bool {

@@ -23,7 +23,7 @@ use pefleet_kernel::{
 
 use crate::beside::{Begun, Landed};
 use crate::checks::{Held, Locks};
-use crate::drivers::delivery::{Delivery, Pace, deliver};
+use crate::drivers::delivery::{Delivery, Pace, deliver_to};
 use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
 use crate::engine::{Engine, Failure, Fault, Refused, Settled, Trouble, now, say};
 use crate::extension::{self, Job};
@@ -562,12 +562,24 @@ impl Engine {
         };
         let handle = Handle::of(goal);
         let mut go_on = || self.is_still(id, &seen);
-        let delivery = deliver(
+        // An agent that records its messages tells by its record whether the request has arrived. The time is from before
+        // the first attempt, so that a message of the first one counts during the second.
+        let harness = self.settings.harness_for(goal);
+        let since = now();
+        let mut ask_record =
+            || facts::arrival(&*harness, goal, &prompt, since).unwrap_or(drivers::Arrival::Nothing);
+        let record: Option<&mut dyn FnMut() -> drivers::Arrival> =
+            match facts::arrival(&*harness, goal, &prompt, since) {
+                Some(_) => Some(&mut ask_record),
+                None => None,
+            };
+        let delivery = deliver_to(
             &*terminal,
             &handle.worker(),
             &prompt,
             &self.pace(),
             &mut go_on,
+            record,
             &mut |fact| {
                 if let drivers::Fact::Log(level, text) = fact {
                     self.note(id, level, &text);
@@ -585,6 +597,7 @@ impl Engine {
             Delivery::Blocked
             | Delivery::Unconfirmed
             | Delivery::NotRepeated
+            | Delivery::NotRecorded { .. }
             | Delivery::NotSent
             | Delivery::NoAnswer
             | Delivery::NotInFront { .. }

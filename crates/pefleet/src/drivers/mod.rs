@@ -441,6 +441,17 @@ impl Tool for UnclearNeed {
     }
 }
 
+/// What the record of an agent says about a text that was typed into its terminal. See [`Harness::arrival`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// A message of the person with the mark of the text is in the record.
+    Arrived,
+    /// No message of the person has been recorded since then, so nothing was submitted.
+    Nothing,
+    /// A message was recorded since then, but it is not the text.
+    Other,
+}
+
 /// What a terminal knows after it was told to type a request. Whether the request may be sent again depends on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendAnswer {
@@ -752,6 +763,14 @@ pub trait Harness: Send + Sync {
     /// The record of the session that was given the request with this token. `known` is one that was
     /// found for the same token before.
     fn session(&self, dir: &Path, token: &str, known: Option<&Path>) -> Option<PathBuf>;
+
+    /// What the agent has recorded since `since`, in seconds since 1970 of the system's clock, in a session that was
+    /// started in `dir` and not by another agent: a message of the person with `mark` in it, or any one if there is no
+    /// mark. `None` if this kind of agent keeps no such record that pefleet reads, or if its records must not be read.
+    /// Then only the terminal can tell whether a text has arrived.
+    fn arrival(&self, _dir: &Path, _mark: Option<&str>, _since: i64) -> Option<Arrival> {
+        None
+    }
 
     /// When something was recorded last, in seconds since 1970.
     fn last_record(&self, session: &Path) -> Option<i64>;

@@ -29,7 +29,13 @@
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
 #   no-tab-rename    if this file exists, tab rename fails
+#   kind/<name>      the kind of the agent, as agent start got it. Without it, claude
+#   coming-up/<name> how many more prompts an agent of Codex loses because it is still coming up. Each of them changes its
+#                    state, as the first screen of Codex does, and nothing is kept but an empty input line
+#   rollout/<name>   the record that an agent of Codex writes, once a prompt has arrived
 # It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
+# An agent of Codex records each prompt that arrives as Codex does, in the sessions below PEFLEET_CODEX_HOME. It writes the
+# file of the session only with the first one. Without PEFLEET_CODEX_HOME, or with the real one, it records nothing.
 # An agent without a name is stored under its pane ID.
 #
 # Behaviors:
@@ -55,7 +61,7 @@
 set -u
 STUB="${STUB:?STUB is not set}"
 # A test may have created some of them
-for d in agents out cwd behavior panes pane screen open; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
+for d in agents out cwd behavior panes pane screen open kind coming-up rollout; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
 call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
 [ ! -f "$STUB/unreachable" ] || err server_unavailable
@@ -66,6 +72,21 @@ first_line() { # first_line <file>: put its first line into LINE. Fails if there
 behavior() { if first_line "$STUB/behavior/$1"; then echo "$LINE"; else echo "done"; fi; }
 bump() { # bump <name> <status> <increment>
   local st seq; read -r st seq < "$STUB/agents/$1"; echo "$2 $((seq + $3))" > "$STUB/agents/$1"
+}
+codex_record() { # codex_record <name> <directory> <text>: what Codex records when a message arrives
+  local home="${PEFLEET_CODEX_HOME:-}" file at
+  [ -n "$home" ] && [ "$home" != "$HOME/.codex" ] || return 0
+  at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+  message() { jq -cn --arg at "$at" --arg text "$1" \
+    '{timestamp: $at, type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $text}]}}'; }
+  if first_line "$STUB/rollout/$1"; then file="$LINE"; else
+    file="$home/sessions/$(date -u +%Y/%m/%d)/rollout-$(date -u +%Y-%m-%dT%H-%M-%S)-$1.jsonl"
+    mkdir -p "${file%/*}"; echo "$file" > "$STUB/rollout/$1"
+    jq -cn --arg at "$at" --arg id "thread-$1" --arg cwd "$2" \
+      '{timestamp: $at, type: "session_meta", payload: {id: $id, cwd: $cwd, originator: "codex-tui"}}' > "$file"
+    message "# AGENTS.md instructions for $2" >> "$file"
+  fi
+  message "$3" >> "$file"
 }
 workspace() { # workspace <id> <worktree, as JSON>: write what workspace list says about it
   echo "{\"workspace_id\":\"$1\",\"tab_count\":1,\"pane_count\":1,\"worktree\":$2}" > "$STUB/open/$1"
@@ -135,8 +156,10 @@ case "${1:-} ${2:-}" in
     key=$(resolve "$3") || err agent_not_found
     read -r st seq < "$STUB/agents/$key"
     first_line "$STUB/pane/$key"; pane="$LINE"; first_line "$STUB/cwd/$key"; cwd="$LINE"
+    first_line "$STUB/kind/$key" || LINE=claude; kind="${LINE##*/}"
     jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$pane" --arg cwd "$cwd" \
-      '{result: {agent: {agent: "claude", name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
+      --arg kind "$kind" \
+      '{result: {agent: {agent: $kind, name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
         pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
   "agent list")
     [ ! -f "$STUB/down" ] || err server_unavailable
@@ -154,7 +177,7 @@ case "${1:-} ${2:-}" in
     if [ "$new" != "$key" ]; then
       [ ! -f "$STUB/agents/$new" ] || err agent_name_taken
       # What a test has already set for the new name stays
-      for f in out cwd behavior pane agents; do
+      for f in out cwd behavior pane agents kind coming-up rollout; do
         if [ -f "$STUB/$f/$key" ] && [ ! -f "$STUB/$f/$new" ]; then mv "$STUB/$f/$key" "$STUB/$f/$new"; fi
       done
       [ ! -f "$STUB/token.$key" ] || mv "$STUB/token.$key" "$STUB/token.$new"
@@ -162,8 +185,8 @@ case "${1:-} ${2:-}" in
     if [ -f "$STUB/after-rename" ]; then bash "$STUB/after-rename" "$3" "$4" || err timeout; fi
     echo '{"result":{}}' ;;
   "agent start")
-    name="$3"; pane=""; shift 3
-    while [ $# -gt 0 ]; do case "$1" in --pane) pane="$2"; shift 2 ;; *) shift ;; esac; done
+    name="$3"; pane=""; kind=claude; shift 3
+    while [ $# -gt 0 ]; do case "$1" in --pane) pane="$2"; shift 2 ;; --kind) kind="$2"; shift 2 ;; --) break ;; *) shift ;; esac; done
     [[ "$name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || err invalid_agent_name
     ends() { # what is left of an agent that has ended with an error: its last words and, in Herdr, the shell
       printf '%s\n' "repo on main" "❯ claude" "error: $1" "repo on main" "❯" > "$STUB/screen/$pane"
@@ -182,7 +205,7 @@ case "${1:-} ${2:-}" in
           "" "❯ 1. Yes, I trust this folder and its repository" "  2. No, exit" > "$STUB/out/$name"
         err agent_not_ready ;;
     esac
-    cat "$STUB/panes/$pane" > "$STUB/cwd/$name"; echo "$pane" > "$STUB/pane/$name"
+    cat "$STUB/panes/$pane" > "$STUB/cwd/$name"; echo "$pane" > "$STUB/pane/$name"; echo "$kind" > "$STUB/kind/$name"
     if first_line "$STUB/procinfo/$pane" && [ "$LINE" = 50 ]; then rm "$STUB/procinfo/$pane"; fi
     echo "idle 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"
     echo '{"result":{}}' ;;
@@ -192,12 +215,17 @@ case "${1:-} ${2:-}" in
     read -r st _ < "$STUB/agents/$name"
     [ "$st" = "blocked" ] && err agent_blocked
     [ ! -f "$STUB/unread" ] || { printf '%s\n' "$text" >> "$STUB/shell.log"; rm "$STUB/agents/$name"; exit 0; }
+    if first_line "$STUB/coming-up/$name" && [ "${LINE:-0}" -gt 0 ]; then
+      echo "$((LINE - 1))" > "$STUB/coming-up/$name"; echo "› Ask Codex to do anything" >> "$STUB/out/$name"
+      bump "$name" idle 1; exit 0
+    fi
     [ "$b" = "nodeliver" ] && exit 0
     # The token is in the prompt as `<id>` and `<token>`. A nudge has none, so use the previous one.
     token=$(sed -n "s/.*\`${id}\` and \`\([0-9a-f]*\)\`.*/\1/p" <<<"$text" | head -1)
     [ -n "$token" ] || token=$(cat "$STUB/token.$name" 2>/dev/null)
     printf '❯ %s\n' "$text" >> "$STUB/out/$name"
     cwd=$(cat "$STUB/cwd/$name")
+    if first_line "$STUB/kind/$name" && [ "${LINE##*/}" = codex ]; then codex_record "$name" "$cwd" "$text"; fi
     [ ! -f "$STUB/on-prompt" ] || (cd "$cwd" && bash "$STUB/on-prompt" "$token")
     case "$b" in
       make:*) mkdir -p "$(dirname "$cwd/${b#make:}")"; echo made > "$cwd/${b#make:}" ;;

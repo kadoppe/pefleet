@@ -738,6 +738,15 @@ between the paste and Enter would look like a change. The report also shows whet
 input line was sent along with the request. tmux cannot show that beforehand. Orca can, and then
 nothing is sent.
 
+An agent may also keep a record of the messages it gets, as Codex CLI does. Then the record decides,
+and the status is not looked at. Codex reads its terminal and changes its status in Herdr before it
+takes messages, and once lost the request that was typed then, while its new status looked like the
+sign of the request. Codex writes a message to its record as soon as it is submitted, so a record
+without any message since the request was typed shows that nothing was submitted, and the request is
+typed once more if the terminal allows that. If a message without the request is there, it is not,
+because the work could be done twice. If the request is not in the record after the last attempt,
+the goal is parked, and the log shows the last lines of the screen of the worker.
+
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
 right after starting is not started again. On Herdr, in a directory that was not trusted yet, the

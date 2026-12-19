@@ -79,3 +79,41 @@ fn a_worker_of_codex_waits_for_its_limit_and_holds_up_only_codex() {
         );
     });
 }
+
+/// Codex reads its terminal before it takes messages, and its start changes its state in Herdr. What is typed then is lost,
+/// as the request of a worker once was. Only its record tells that a request has arrived, so the request is typed again,
+/// and it is the first message of the session after the text of AGENTS.md.
+#[test]
+fn a_worker_of_codex_gets_its_request_after_its_start_has_lost_the_first() {
+    play_only_on("herdr", |s| {
+        s.run("add a A --agent-kind codex");
+        s.comes_up_slowly("a", 1);
+        s.run("tick");
+        assert_eq!(s.status("a"), "running", "{}", s.log());
+        assert_eq!(s.goal("a")["prompt_sends"], 2, "{}", s.log());
+        let token = s.goal("a")["token"].as_str().unwrap().to_string();
+        let messages = s.codex_messages("a");
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages[0].starts_with("# AGENTS.md"), "{messages:?}");
+        assert!(messages[1].contains(&format!("`{token}`")), "{messages:?}");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+    });
+}
+
+/// If the request is not in the record after the second attempt either, the goal does not wait for a stall to show it.
+#[test]
+fn a_worker_of_codex_whose_record_never_shows_its_request_is_parked_at_once() {
+    play_only_on("herdr", |s| {
+        s.run("add a A --agent-kind codex");
+        s.comes_up_slowly("a", 2);
+        s.run("tick");
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+        let log = s.log();
+        let why = "the agent has recorded no message with the request (typed twice)";
+        assert!(log.contains(why), "{log}");
+        let screen = "the screen of the worker ends with: › Ask Codex to do anything | › Ask Codex to do anything";
+        assert!(log.contains(screen), "{log}");
+        assert!(s.codex_messages("a").is_empty());
+    });
+}

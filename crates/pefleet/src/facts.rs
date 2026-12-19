@@ -19,7 +19,7 @@ use crate::cards::{Cards, Place as CardPlace};
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
 use crate::drivers::{
-    self, Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace,
+    self, Arrival, Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace,
 };
 use crate::files;
 use crate::queues::fingerprint;
@@ -196,6 +196,15 @@ pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
     let known = goal.text("transcript");
     let known = known.filter(|_| goal.get("transcript_token") == token);
     harness.session(Path::new(dir), token, known.map(Path::new))
+}
+
+/// What the record of the agent of a goal says about `text`, which was typed into its terminal at `since` or later: a
+/// message with the token of the goal if the text has it, or else any message. `None` if its kind of agent cannot tell.
+pub fn arrival(harness: &dyn Harness, goal: &Goal, text: &str, since: i64) -> Option<Arrival> {
+    let dir = alt(goal.get("workdir"), goal.get("cwd")).as_str()?;
+    let mark = goal.text("token").map(|token| format!("`{token}`"));
+    let mark = mark.filter(|mark| text.contains(mark.as_str()));
+    harness.arrival(Path::new(dir), mark.as_deref(), since)
 }
 
 /// For how long the worker has been silent, in seconds. `None` if nobody knows.

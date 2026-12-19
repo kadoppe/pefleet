@@ -5,7 +5,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use super::{
-    Fact, Level, Opening, Place, Presence, SendAnswer, StartError, Status, Tell, Terminal, Worker,
+    Arrival, Fact, Level, Opening, Place, Presence, SendAnswer, StartError, Status, Tell, Terminal,
+    Worker,
 };
 
 pub struct Pace {
@@ -160,6 +161,11 @@ pub enum Delivery {
     Refused(&'static str),
     /// Nothing was typed, because the request is longer than what the terminal takes. Says how much that is.
     TooLong(&'static str),
+    /// The agent keeps a record of the messages it gets, and the request is not in it after the last attempt.
+    NotRecorded {
+        /// How often it was typed
+        sends: u32,
+    },
     /// The caller did not want another attempt.
     Overtaken,
 }
@@ -179,7 +185,10 @@ impl Delivery {
         let why = self.reason(length)?;
         let is_open = matches!(
             self,
-            Delivery::Unconfirmed | Delivery::NotRepeated | Delivery::NotSent
+            Delivery::Unconfirmed
+                | Delivery::NotRepeated
+                | Delivery::NotSent
+                | Delivery::NotRecorded { .. }
         );
         Some(match is_open && length > SHOULD_FIT {
             true => format!(
@@ -213,6 +222,15 @@ impl Delivery {
                     words => format!("{why}: {words}"),
                 });
             }
+            Delivery::NotRecorded { sends } => {
+                let times = match sends {
+                    1 => "once",
+                    _ => "twice",
+                };
+                return Some(format!(
+                    "the agent has recorded no message with the request (typed {times})"
+                ));
+            }
             Delivery::Refused(why) => why,
             Delivery::TooLong(limit) => {
                 return Some(format!(
@@ -239,13 +257,58 @@ pub fn deliver(
     go_on: &mut dyn FnMut() -> bool,
     tell: Tell,
 ) -> Delivery {
+    deliver_to(terminal, worker, text, pace, go_on, None, tell)
+}
+
+/// The same as [`deliver`], for an agent that keeps a record of the messages it gets. `record` says what is in it since
+/// before the first attempt. Only that record then tells whether the text has arrived, and the status of the agent does
+/// not: an agent that is still coming up changes it by itself, and may lose what is typed meanwhile. A second attempt
+/// follows only if the record has no message at all since then, and if the terminal allows one.
+pub fn deliver_to(
+    terminal: &dyn Terminal,
+    worker: &Worker,
+    text: &str,
+    pace: &Pace,
+    go_on: &mut dyn FnMut() -> bool,
+    mut record: Option<&mut dyn FnMut() -> Arrival>,
+    tell: Tell,
+) -> Delivery {
+    let delivery = attempts(terminal, worker, text, pace, go_on, &mut record, tell);
+    if matches!(delivery, Delivery::NotRecorded { .. }) {
+        let screen = terminal.read(worker).unwrap_or_default();
+        let lines: Vec<&str> = screen
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let last = lines[lines.len().saturating_sub(SCREEN_LINES)..].join(" | ");
+        if !last.trim().is_empty() {
+            let text = format!("the screen of the worker ends with: {}", last.trim());
+            tell(Fact::Log(Level::Warn, text));
+        }
+    }
+    delivery
+}
+
+/// How many lines of the screen a person sees when a request is not in the record
+const SCREEN_LINES: usize = 5;
+
+fn attempts(
+    terminal: &dyn Terminal,
+    worker: &Worker,
+    text: &str,
+    pace: &Pace,
+    go_on: &mut dyn FnMut() -> bool,
+    record: &mut Option<&mut (dyn FnMut() -> Arrival + '_)>,
+    tell: Tell,
+) -> Delivery {
     let mut silent = 0;
     let mut typed = false;
+    let mut sends = 0;
     for attempt in 1..=2 {
         if !go_on() {
             return Delivery::Overtaken;
         }
-        match send_once(terminal, worker, text, pace) {
+        match send_once(terminal, worker, text, pace, record.as_deref_mut()) {
             Sent::Arrived { alone } => {
                 if !alone {
                     let text = "the prompt arrived together with other text, maybe a draft from the input line";
@@ -269,19 +332,24 @@ pub fn deliver(
             }
             Sent::NoSign { again } => {
                 typed = true;
+                sends += 1;
                 tell(Fact::Log(
                     Level::Warn,
                     format!("cannot confirm that the prompt arrived (attempt {attempt})"),
                 ));
                 if !again {
-                    return Delivery::NotRepeated;
+                    return match record {
+                        Some(_) => Delivery::NotRecorded { sends },
+                        None => Delivery::NotRepeated,
+                    };
                 }
             }
         }
     }
-    match silent {
-        2 => Delivery::NoAnswer,
-        _ => Delivery::Unconfirmed,
+    match (silent, record) {
+        (2, _) => Delivery::NoAnswer,
+        (_, Some(_)) => Delivery::NotRecorded { sends },
+        (_, None) => Delivery::Unconfirmed,
     }
 }
 
@@ -303,8 +371,15 @@ enum Sent {
     Silent,
 }
 
-/// Send a prompt and confirm from a change of the status that it arrived, unless the terminal knows better.
-fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) -> Sent {
+/// Send a prompt and confirm from a change of the status that it arrived, unless the terminal or the record of the agent
+/// knows better.
+fn send_once<'a>(
+    terminal: &dyn Terminal,
+    worker: &Worker,
+    text: &str,
+    pace: &Pace,
+    mut record: Option<&mut (dyn FnMut() -> Arrival + 'a)>,
+) -> Sent {
     let before = match terminal.state(worker) {
         Presence::Gone => return Sent::NotInFront,
         Presence::NoAnswer => return Sent::Silent,
@@ -327,8 +402,12 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
         SendAnswer::Refused(why) => return Sent::Refused(why),
         SendAnswer::TooLong(limit) => return Sent::TooLong(limit),
     };
+    let by_record = record.is_some();
+    let mut has_arrived = || record.as_deref_mut().map(|record| record());
     for _ in 0..pace.verify_secs {
         match terminal.state(worker) {
+            // The record decides.
+            Presence::Alive { .. } if by_record => {}
             // A short turn can finish before we see "working". A new marker means the prompt arrived.
             Presence::Alive { status, marker }
                 if matches!(status, Status::Working | Status::Blocked) || marker != before =>
@@ -336,10 +415,23 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
                 return Sent::Arrived { alone: true };
             }
             Presence::Alive { .. } | Presence::Gone => {}
-            // Each look could take as long as this one. What became of the text stays unknown.
-            Presence::NoAnswer => return Sent::NoSign { again: false },
+            // Each look could take as long as this one. What became of the text stays unknown, unless the record tells.
+            Presence::NoAnswer => {
+                return match has_arrived() {
+                    Some(Arrival::Arrived) => Sent::Arrived { alone: true },
+                    _ => Sent::NoSign { again: false },
+                };
+            }
+        }
+        if has_arrived() == Some(Arrival::Arrived) {
+            return Sent::Arrived { alone: true };
         }
         sleep(pace.second);
     }
-    Sent::NoSign { again }
+    match has_arrived() {
+        None | Some(Arrival::Nothing) => Sent::NoSign { again },
+        Some(Arrival::Arrived) => Sent::Arrived { alone: true },
+        // Something was submitted, so another attempt could give the same work twice.
+        Some(Arrival::Other) => Sent::NoSign { again: false },
+    }
 }

@@ -29,6 +29,7 @@ pefleet knows an agent by the name of its program, also in a path such as `/opt/
 |---|---|---|---|
 | Terminals | All four | Herdr and Rex. `add` refuses tmux and Orca, which learn the state of a worker from the hooks and the list of sessions of Claude Code | Herdr and Rex, if they can start it |
 | It gets a request, and declares completion | Yes | Yes. pefleet reads the declaration from the screen, as for every agent | Yes |
+| That a request has arrived | From the terminal, or from its hooks in tmux and Orca | From its record: a request that is not in it is typed once more, and the goal is parked if it is not there after that either. With `PEFLEET_TRANSCRIPT=0`, from the terminal | From the terminal |
 | Works, waits at a dialog, has ended | From the terminal, or from its hooks and list of sessions in tmux and Orca | From the terminal | From the terminal |
 | Transcript: stalls, a slow command, tokens, `state --work` | Yes, from `~/.claude/projects` | Yes, from the records in `~/.codex/sessions` of the last eight days. Older ones are compressed, and that worker counts as one [without a transcript](PATTERN.md#without-a-transcript) | No: [without a transcript](PATTERN.md#without-a-transcript) |
 | Waiting for the model, and for commands and agents in the background | Yes | No: Codex does not record them. A worker that thinks for long can get a nudge | No |
@@ -40,7 +41,7 @@ pefleet knows an agent by the name of its program, also in a path such as `/opt/
 | Which session ran a command of pefleet | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` | No |
 | `orchestrate` and the skills | Yes | No: the session of the person is always Claude Code | No |
 
-pefleet reads what Codex CLI 0.177.3 records, from its source. Codex promises none of it. If the form changes, its workers count as ones without a transcript, and nothing worse happens. `PEFLEET_CODEX_HOME` names another place than `~/.codex`, as `CODEX_HOME` does for Codex.
+pefleet reads what Codex CLI 0.177.3 records, from its source. Codex promises none of it. If the form changes, its workers count as ones without a transcript. And since pefleet then finds no request in the records, every request is typed twice and the goal is parked, with the reason that the agent has recorded no message with it. `PEFLEET_TRANSCRIPT=0` gets such workers going again, without a transcript. `PEFLEET_CODEX_HOME` names another place than `~/.codex`, as `CODEX_HOME` does for Codex.
 
 To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. Let it end with 0 if all went well, because the log warns you about any other exit code. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 

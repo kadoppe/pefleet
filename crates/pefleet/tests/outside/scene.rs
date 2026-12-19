@@ -674,6 +674,32 @@ exec git \"$@\"",
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
+    /// The worker of a goal is Codex in Herdr, and loses so many requests while it comes up, as the real one did once.
+    pub fn comes_up_slowly(&self, id: &str, requests: u32) {
+        self.stage.comes_up(&format!("pf-{id}"), requests);
+    }
+
+    /// The messages of the person in the records of Codex for the worker of a goal, as the stand-in for Herdr writes them
+    pub fn codex_messages(&self, id: &str) -> Vec<String> {
+        let Ok(file) = fs::read_to_string(self.stage.stub.join("rollout").join(format!("pf-{id}")))
+        else {
+            return Vec::new();
+        };
+        let lines = read(Path::new(file.trim()));
+        let records = lines
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let messages = records.filter(|record| record["payload"]["role"] == "user");
+        messages
+            .map(|record| {
+                record["payload"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    }
+
     /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open. If it has met a
     /// usage limit, the record is from after that.
     #[track_caller]

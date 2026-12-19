@@ -6,10 +6,10 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use common::{Stage, pace, root, script, warn, write};
-use pefleet::drivers::delivery::{Delivery, deliver};
+use pefleet::drivers::delivery::{Delivery, deliver, deliver_to};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Fact, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Arrival, Fact, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
     Terminal, Worker,
 };
 
@@ -173,6 +173,81 @@ fn terminal_that_only_says_yes_gets_one_more_attempt_after_the_wait() {
     assert_eq!(give(accepted, true), (ARRIVED, calls, 0));
     let calls = "ask look send look look ask look send look look".into();
     assert_eq!(give(accepted, false), (Delivery::Unconfirmed, calls, 2));
+}
+
+/// Send a request to an agent that records its messages, and that starts to work after a `send` in any case, as Codex
+/// seems to do while it comes up. `record` says what is in the record after so many sends. Gives back the result, the
+/// calls, and what was logged.
+fn give_to_recorder(
+    answers: &[SendAnswer],
+    record: fn(usize) -> Arrival,
+) -> (Delivery, String, Vec<Fact>) {
+    let terminal = Scripted {
+        answers: Mutex::new(answers.iter().copied().collect()),
+        works: true,
+        silent: &[],
+        calls: Mutex::default(),
+    };
+    let place = Place::default();
+    let worker = Worker {
+        name: "pf-a",
+        place: &place,
+    };
+    let sends = || {
+        let calls = terminal.calls.lock().unwrap();
+        calls.iter().filter(|call| **call == "send").count()
+    };
+    let mut ask = || record(sends());
+    let mut facts: Vec<Fact> = Vec::new();
+    let tell = &mut |fact| facts.push(fact);
+    let delivery = deliver_to(
+        &terminal,
+        &worker,
+        "Do it",
+        &pace(),
+        &mut || true,
+        Some(&mut ask),
+        tell,
+    );
+    let calls = terminal.calls.lock().unwrap().join(" ");
+    (delivery, calls, facts)
+}
+
+#[test]
+fn status_of_an_agent_that_records_its_messages_is_no_sign() {
+    let accepted = &[SendAnswer::Accepted; 2];
+    let (delivery, calls, facts) = give_to_recorder(accepted, |_| Arrival::Nothing);
+    assert_eq!(delivery, Delivery::NotRecorded { sends: 2 });
+    let looks = "look send look look look send look look words";
+    assert_eq!(calls, looks);
+    let screen = warn("the screen of the worker ends with: its last words");
+    assert_eq!(facts.last(), Some(&screen), "{facts:?}");
+    let why = "the agent has recorded no message with the request (typed twice)";
+    assert_eq!(delivery.failure("Do it").as_deref(), Some(why));
+}
+
+#[test]
+fn request_that_is_lost_while_the_agent_comes_up_is_typed_again() {
+    let accepted = &[SendAnswer::Accepted; 2];
+    let record = |sends| match sends {
+        2 => Arrival::Arrived,
+        _ => Arrival::Nothing,
+    };
+    let (delivery, calls, facts) = give_to_recorder(accepted, record);
+    assert_eq!(delivery, Delivery::Arrived { sends: 2 });
+    assert_eq!(calls, "look send look look look send look");
+    let first = warn("cannot confirm that the prompt arrived (attempt 1)");
+    assert_eq!(facts, [first]);
+}
+
+#[test]
+fn request_is_not_typed_again_once_the_agent_has_recorded_another_message() {
+    let accepted = &[SendAnswer::Accepted; 2];
+    let (delivery, calls, _) = give_to_recorder(accepted, |_| Arrival::Other);
+    assert_eq!(delivery, Delivery::NotRecorded { sends: 1 });
+    assert_eq!(calls, "look send look look words");
+    let why = "the agent has recorded no message with the request (typed once)";
+    assert_eq!(delivery.failure("Do it").as_deref(), Some(why));
 }
 
 #[test]
