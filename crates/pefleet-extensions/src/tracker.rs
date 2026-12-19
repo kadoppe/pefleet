@@ -3,6 +3,7 @@
 //!
 //! Strangers can have written the titles and texts. They are passed on as they are, and never become a word of a command.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 
 use serde::de::DeserializeOwned;
@@ -20,10 +21,15 @@ const ACCEPTED: &str = "PEFLEET_GITHUB_ACCEPTED";
 const CONFIG: &str = "PEFLEET_GITHUB_CONFIG";
 pub const SETTINGS: &[Setting] = &[(ISSUES, ""), (ACCEPTED, "accepted"), (CONFIG, "")];
 
-/// What every query asks about an issue. The first page of everything has no cursors. The query `MORE` gets the next ones
+const WHO: &str =
+    "fragment who on Actor { __typename login ... on Node { id } ... on User { databaseId } }";
+const OPEN: &str = "query($owner: String!, $name: String!, $page: String) {
+  repository(owner: $owner, name: $name) { nameWithOwner
+    issues(first: 100, after: $page, states: OPEN) { nodes { id author { ...who } } pageInfo { hasNextPage endCursor } } } }";
+
+/// What a full query asks about an issue. The first page of everything has no cursors. The query `MORE` gets the next ones
 /// of a single issue.
 const ISSUE: &str = "
-fragment who on Actor { __typename login ... on Node { id } ... on User { databaseId } }
 fragment issue on Issue { __typename id url state title body createdAt lastEditedAt
   repository { nameWithOwner } author { ...who } editor { ...who } labels(first: 100) { nodes { name } }
   userContentEdits(first: 50, after: $edits) { nodes { editedAt editor { ...who } } pageInfo { hasNextPage endCursor } }
@@ -75,6 +81,26 @@ struct PageInfo {
     has_next_page: bool,
     #[serde(deserialize_with = "given")]
     end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    /// For each connection, require progress whenever another page is promised.
+    fn check(&self, seen: &mut BTreeSet<String>) -> Result<(), End> {
+        if self.has_next_page {
+            let cursor = self.end_cursor.as_ref().ok_or_else(unexpected)?;
+            if cursor.is_empty() || !seen.insert(cursor.clone()) {
+                return Err(unexpected());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Authorship {
+    id: String,
+    #[serde(deserialize_with = "given")]
+    author: Option<Object<Actor>>,
 }
 
 /// A list with a part of what there is. A node that is `null` could hide something, so there is none.
@@ -178,6 +204,8 @@ struct Shown<'a> {
 struct Looked<'a> {
     me: Who,
     issues: Vec<Shown<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authored: Option<Vec<Shown<'a>>>,
 }
 
 /// The repository with the issues, and how to ask about it
@@ -209,13 +237,29 @@ pub fn run(world: &World) -> Result<Answer, End> {
             json::as_jq_writes(&shown(issue, &wanted)?)
         }
         Some("look") => {
+            let question = question_of(&question)?;
+            let authors: Option<BTreeSet<String>> = question
+                .get("authors")
+                .map(|value| {
+                    serde_json::from_value(value.clone())
+                        .map_err(|_| End::Broken("authors must be a list of IDs".into()))
+                })
+                .transpose()?;
             let (mut issues, me) = tracker.look(&question, &label)?;
             tracker.complete(&mut issues)?;
             let me: Option<Object<Actor>> = read(me)?;
-            let issues = issues.iter().map(|issue| shown(issue, &wanted));
+            let extra = authors
+                .as_ref()
+                .map(|ids| tracker.authored(ids, &issues))
+                .transpose()?;
+
             let looked = Looked {
                 me: who(me.as_ref())?,
-                issues: issues.collect::<Result<_, _>>()?,
+                issues: show_all(&issues, &wanted)?,
+                authored: extra
+                    .as_ref()
+                    .map(|list| show_all(list, &wanted))
+                    .transpose()?,
             };
             json::as_jq_writes(&looked)
         }
@@ -293,8 +337,11 @@ impl<'a> Tracker<'a> {
     }
 
     /// The issues that the question names, and with `accepted` also those with the label. Then who asks.
-    fn look(&self, question: &[u8], label: &str) -> Result<(Vec<Issue>, Value), End> {
-        let question = question_of(question)?;
+    fn look(
+        &self,
+        question: &serde_json::Map<String, Value>,
+        label: &str,
+    ) -> Result<(Vec<Issue>, Value), End> {
         let items = match question.get("items") {
             None | Some(Value::Null) => &vec![],
             Some(Value::Array(items)) => items,
@@ -311,16 +358,29 @@ impl<'a> Tracker<'a> {
             self.keep(&data, &["nodes"], true, &mut issues)?;
         }
         let accepted = question.get("accepted") == Some(&Value::Bool(true));
+        let expanded = question.contains_key("authors");
+        let mut seen = BTreeSet::new();
         let mut page = Value::Null;
         loop {
             let variables = json!({"owner": owner, "name": name, "label": label, "page": page});
-            let mut data = self.ask(LABELED, variables)?;
+            let mut data = self.query(LABELED, variables, !expanded)?;
             if !accepted {
                 return Ok((issues, data["viewer"].take()));
             }
+            let before = issues.len();
             self.keep(&data, &["repository", "issues", "nodes"], true, &mut issues)?;
+            // A named issue may be gone. Every entry on a labeled page must be accounted for.
+            if expanded {
+                let nodes = data["repository"]["issues"]["nodes"]
+                    .as_array()
+                    .ok_or_else(unexpected)?;
+                if issues.len() - before != nodes.len() {
+                    return Err(unexpected());
+                }
+            }
             let info = at(&data, &["repository", "issues", "pageInfo"])?;
             let info: Object<PageInfo> = read(info.clone())?;
+            info.check(&mut seen)?;
             if !info.has_next_page {
                 return Ok((issues, data["viewer"].take()));
             }
@@ -328,10 +388,70 @@ impl<'a> Tracker<'a> {
         }
     }
 
+    /// Scan only IDs and authors. Fetch full histories only for matches missing from the ordinary listing.
+    fn authored(&self, authors: &BTreeSet<String>, known: &[Issue]) -> Result<Vec<Issue>, End> {
+        if authors.is_empty() {
+            return Ok(vec![]);
+        }
+        let known: BTreeSet<_> = known.iter().map(|one| &one.id).collect();
+        let mut ids = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut page = None;
+        loop {
+            let variables = json!({"owner": self.owner, "name": self.name, "page": page});
+            let data = self.query(OPEN, variables, false)?;
+            let repository = &data["repository"];
+            let name = repository["nameWithOwner"]
+                .as_str()
+                .ok_or_else(unexpected)?;
+            if !name.eq_ignore_ascii_case(&format!("{}/{}", self.owner, self.name)) {
+                return Err(unexpected());
+            }
+            let found: Object<Page<Authorship>> = read(repository["issues"].clone())?;
+            for one in found.0.nodes {
+                if one.id.is_empty() {
+                    return Err(unexpected());
+                }
+                if !known.contains(&one.id) && authors.contains(&who(one.author.as_ref())?.id) {
+                    ids.insert(one.0.id);
+                }
+            }
+            let info = found.0.page_info.0;
+            info.check(&mut seen)?;
+            if !info.has_next_page {
+                break;
+            }
+            page = info.end_cursor;
+        }
+        let ids: Vec<_> = ids.into_iter().collect();
+        let mut issues = vec![];
+        for batch in ids.chunks(BATCH) {
+            let variables = json!({"owner":self.owner,"name":self.name,"ids":batch});
+            let data = self.query(ITEMS, variables, false)?;
+            self.keep(&data, &["nodes"], true, &mut issues)?;
+        }
+        self.complete(&mut issues)?;
+        // Missing, transferred or changed between the scan and the detail request.
+        if issues.iter().map(|one| &one.id).ne(&ids) {
+            return Err(unexpected());
+        }
+        for issue in &issues {
+            if issue.state != "OPEN" || !authors.contains(&who(issue.author.as_ref())?.id) {
+                return Err(unexpected());
+            }
+        }
+        Ok(issues)
+    }
+
     /// The data of the answer to a query with these variables. An issue that is gone is no failure: it is `null`, and then
     /// gh fails although there is an answer.
     fn ask(&self, query: &str, variables: Value) -> Result<Value, End> {
-        let body = json!({"query": format!("{query} {ISSUE}"), "variables": variables});
+        self.query(query, variables, true)
+    }
+
+    fn query(&self, query: &str, variables: Value, allow_gone: bool) -> Result<Value, End> {
+        let issue = if query == OPEN { "" } else { ISSUE };
+        let body = json!({"query": format!("{query} {WHO} {issue}"), "variables": variables});
         let args = [
             "api",
             "graphql",
@@ -358,9 +478,12 @@ impl<'a> Tracker<'a> {
             let errors = errors.and_then(Value::as_array);
             let not_found = |error: &Value| error.get("type") == Some(&json!("NOT_FOUND"));
             let only_gone = errors.is_some_and(|errors| errors.iter().all(not_found));
-            if data.is_none() || !only_gone {
+            if !allow_gone || data.is_none() || !only_gone {
                 return Err(later(gh::reason(&said.err)));
             }
+        }
+        if !allow_gone && answer.as_ref().is_some_and(|a| a.get("errors").is_some()) {
+            return Err(unexpected());
         }
         data.cloned().ok_or_else(unexpected)
     }
@@ -402,33 +525,37 @@ impl<'a> Tracker<'a> {
     fn complete(&self, issues: &mut Vec<Issue>) -> Result<(), End> {
         issues.sort_by(|one, other| one.id.cmp(&other.id));
         issues.dedup_by(|one, other| one.id == other.id);
-        loop {
-            let next = issues.iter().find(|issue| {
-                issue.user_content_edits.page_info.has_next_page
-                    || issue.timeline_items.page_info.has_next_page
-            });
-            let Some(issue) = next else {
-                return Ok(());
-            };
-            let variables = json!({
-                "ids": [issue.id],
-                "edits": issue.user_content_edits.page_info.end_cursor,
-                "events": issue.timeline_items.page_info.end_cursor,
-            });
-            let data = self.ask(MORE, variables)?;
-            let nodes = at(&data, &["nodes"])?.as_array().ok_or_else(unexpected)?;
-            let first = nodes.first().cloned().unwrap_or(Value::Null);
-            let more: Object<More> = read(first)?;
-            let more = more.0;
-            if let Some(issue) = issues.iter_mut().find(|issue| issue.id == more.id) {
+        for issue in issues {
+            let mut edits = BTreeSet::new();
+            let mut events = BTreeSet::new();
+            while issue.user_content_edits.page_info.has_next_page
+                || issue.timeline_items.page_info.has_next_page
+            {
+                issue.user_content_edits.page_info.check(&mut edits)?;
+                issue.timeline_items.page_info.check(&mut events)?;
+                let variables = json!({
+                    "ids": [issue.id],
+                    "edits": issue.user_content_edits.page_info.end_cursor,
+                    "events": issue.timeline_items.page_info.end_cursor,
+                });
+                let data = self.query(MORE, variables, false)?;
+                let more: Object<More> = read(data["nodes"][0].clone())?;
+                if issue.id != more.id {
+                    return Err(unexpected());
+                }
                 issue
                     .user_content_edits
                     .0
-                    .and_then(more.user_content_edits.0);
-                issue.timeline_items.0.and_then(more.timeline_items.0);
+                    .and_then(more.0.user_content_edits.0);
+                issue.timeline_items.0.and_then(more.0.timeline_items.0);
             }
         }
+        Ok(())
     }
+}
+
+fn show_all<'a>(issues: &'a [Issue], wanted: &str) -> Result<Vec<Shown<'a>>, End> {
+    issues.iter().map(|issue| shown(issue, wanted)).collect()
 }
 
 /// The issue as pefleet gets it. `wanted` is the label in lower case.

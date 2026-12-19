@@ -24,15 +24,35 @@ pub fn find(settings: &Settings, url: &str) -> Result<Issue, Failure> {
     Ok(issue)
 }
 
-/// These issues as they are now, and all open ones that count as accepted
-pub fn look(settings: &Settings, items: &[&str]) -> Result<Looked, Failure> {
-    let answer = ask(settings, "look", &json!({"items": items, "accepted": true}))?;
-    let looked = serde_json::from_value(answer);
-    let looked: Looked = looked.map_err(|why| broken(settings, "look", &why))?;
-    for issue in &looked.issues {
+/// The usual listing and, on request, additional issues by the given authors.
+pub fn look(
+    settings: &Settings,
+    items: &[&str],
+    authors: &[String],
+) -> Result<(Looked, Vec<Issue>), Failure> {
+    let mut question = json!({"items": items, "accepted": true});
+    if !authors.is_empty() {
+        question["authors"] = json!(authors);
+    }
+    let mut answer = ask(settings, "look", &question)?;
+    // An older tracker can ignore the question. Only an explicit array says it searched.
+    let authored: Vec<Issue> = if authors.is_empty() {
+        vec![]
+    } else {
+        let extra = answer.get_mut("authored").ok_or_else(|| {
+            Failure::Told(format!(
+                "{} did not return authored. It may not support searching by author",
+                settings.tracker
+            ))
+        })?;
+        serde_json::from_value(extra.take()).map_err(|why| broken(settings, "look", &why))?
+    };
+    let looked: Looked =
+        serde_json::from_value(answer).map_err(|why| broken(settings, "look", &why))?;
+    for issue in looked.issues.iter().chain(&authored) {
         sound(settings, issue)?;
     }
-    Ok(looked)
+    Ok((looked, authored))
 }
 
 /// The program, or why it cannot run

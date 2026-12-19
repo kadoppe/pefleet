@@ -94,6 +94,8 @@ issues() {
         | {data: ($base + {nodes: $nodes})} + (if all($nodes[]; .) then {} else {errors: [{type: "NOT_FOUND"}]} end)
       elif $v.label then {data: ($base + {viewer: {__typename: "User", login: "ada", id: "U_1", databaseId: 1}}
         | .repository.issues = ([$all[] | select(.state == "OPEN" and any(.labels[]; ascii_downcase == ($v.label | ascii_downcase)))] | page($v.page; 2) | .nodes |= map(shown)))}
+      elif ($v | has("page")) then {data: ($base
+        | .repository.issues = ([$all[] | select(.state == "OPEN") | {id,author}] | page($v.page; 2)))}
       else error("fake-gh: unsupported query") end' "$STUB/gh-issues.json") || exit 2
   echo "$answer"
   # An answer with errors makes the real one fail, also if there is data in it.

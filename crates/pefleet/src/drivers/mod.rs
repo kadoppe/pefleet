@@ -934,6 +934,8 @@ pub struct Tokens {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Background {
+    /// Text of the last reply if the turn ended and only background work remains.
+    pub finished: Option<String>,
     pub commands: std::collections::BTreeSet<String>,
     pub agents: std::collections::BTreeSet<String>,
 }

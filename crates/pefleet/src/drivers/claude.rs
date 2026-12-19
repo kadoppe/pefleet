@@ -7,7 +7,7 @@
 //!
 //! The scripts of the skill `give-feedback` in `claude-plugin/` know this format too, for what a person has typed.
 //!
-//! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
+//! The last line may still be written, so a malformed line cannot confirm that a reply has ended.
 
 mod activity;
 mod conversation;
@@ -434,6 +434,9 @@ impl Harness for ClaudeCode {
             // An agent that has ended goes on when it gets another message.
             open.agents.extend(text_of(&result["resumedAgentId"]));
         }
+        if !open.commands.is_empty() {
+            open.finished = finished_reply(session, self.tail);
+        }
         open
     }
 
@@ -443,6 +446,42 @@ impl Harness for ClaudeCode {
             None => vec![Found::Unknown; requests.len()],
         }
     }
+}
+
+/// Only the last turn counts. Stop at any sign of newer work, including a partial line.
+fn finished_reply(session: &Path, tail: usize) -> Option<String> {
+    let lines = last_lines(session, tail).ok()?;
+    let mut ended = false;
+    for line in lines.iter().rev() {
+        let entry = record(line)?;
+        if !is_own(&entry) {
+            return None;
+        }
+        match entry["type"].as_str()? {
+            "mode" | "file-history-snapshot" => continue,
+            "system" if !ended && entry["subtype"] == "turn_duration" => ended = true,
+            "assistant" if ended && entry["isApiErrorMessage"] != true => {
+                let message = &entry["message"];
+                if message["role"] != "assistant" || message["model"] == "<synthetic>" {
+                    return None;
+                }
+                let content = &message["content"];
+                if let Some(text) = content.as_str() {
+                    return Some(text.into());
+                }
+                let mut texts = Vec::new();
+                for part in content.as_array()? {
+                    if part["type"] != "text" {
+                        return None;
+                    }
+                    texts.push(part["text"].as_str()?);
+                }
+                return Some(texts.join("\n"));
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The name that a person has given to a session. It is recorded again and again, and the last one counts.

@@ -460,3 +460,93 @@ fn files_from_before_the_check_of_issues_are_no_reason_to_complain() {
         assert_eq!(said.trim(), "Added a, from https://x.invalid/1");
     });
 }
+
+#[test]
+fn candidates_use_the_same_trust_rule_as_add() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        s.run(&format!("add a A {ADD}"));
+        let before = queue(s);
+        let bob = json!({"id":"x:2","name":"bob"});
+        let eve = json!({"id":"x:9","name":"ada"});
+        let accepted = json!({"by":bob,"at":9000});
+        let edits = json!([{"by":eve,"at":9001}]);
+        let other = |n: u32, more: Value| {
+            let mut one = issue(&more);
+            one["item"] = json!(format!("x:i{n}"));
+            one["url"] = json!(format!("https://x.invalid/{n}"));
+            one
+        };
+        let taken = issue(&json!({}));
+        let labeled = other(2, json!({"accepted":accepted,"author":eve}));
+        let refused = other(3, json!({"accepted":accepted,"edits":edits}));
+        let written = other(4, json!({"edits":[{"by":bob,"at":1}]}));
+        let answer = json!({"me":bob,"issues":[taken,labeled,refused,taken],
+            "authored":[taken,labeled,refused,written,written,other(5,json!({"author":eve})),
+            other(6,json!({"edits":edits})),other(7,json!({"open":false}))]});
+        says(s, "look", &answer.to_string());
+        let text = s.run("issues --candidates");
+        assert_eq!(text.lines().count(), 4, "{text}");
+        assert!(text.contains("written by ada"));
+        assert!(read(&s.home().join("asked")).ends_with(
+            "look {\"items\":[\"x:i1\"],\"accepted\":true,\"authors\":[\"x:1\",\"x:2\"]}\n"
+        ));
+        let lines = s.run("issues --json --candidates");
+        let rows: Vec<Value> = lines
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0]["state"], "taken");
+        assert_eq!(rows[0]["goals"][0]["goal"], "a");
+        assert_eq!(rows[1]["state"], "accepted");
+        assert_eq!(rows[2]["state"], "refused");
+        assert_eq!(
+            rows[3],
+            json!({"item":"x:i4","url":"https://x.invalid/4","title":"Broken","state":"written","by":"ada","why":null,"goals":[]})
+        );
+        assert_eq!(queue(s), before);
+        says(s, "find", &other(4, json!({"edits":edits})).to_string());
+        assert!(
+            s.refused("add b B --from https://x.invalid/4")
+                .contains("changed it")
+        );
+    });
+}
+
+#[test]
+fn candidates_need_a_complete_answer_even_from_an_older_tracker() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        let mut answer = json!({"me":{"id":"x:1","name":"ada"},"issues":[issue(&json!({}))]});
+        says(s, "look", &answer.to_string());
+        let plain = s.run("issues --json");
+        assert!(plain.contains("Broken"));
+        let incomplete = || {
+            let said = s.refused("issues --candidates --json");
+            assert!(
+                said.contains("incomplete")
+                    && said.contains("pefleet issues")
+                    && !said.contains("Broken"),
+                "{said}"
+            );
+        };
+        incomplete();
+        for extra in [
+            Value::Null,
+            json!([{}]),
+            json!([issue(&json!({"item":""}))]),
+        ] {
+            answer["authored"] = extra;
+            says(s, "look", &answer.to_string());
+            incomplete();
+        }
+        answer["authored"] = json!([]);
+        says(s, "look", &answer.to_string());
+        assert_eq!(s.run("issues --candidates --json"), plain);
+        s.extension("tracker/down", "echo unavailable >&2; exit 30");
+        s.set("PEFLEET_TRACKER", "tracker/down");
+        let said = s.refused("issues --candidates");
+        assert!(said.contains("unavailable") && said.contains("incomplete"));
+    });
+}
