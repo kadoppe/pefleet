@@ -754,6 +754,41 @@
     "do": [{"log": "ACCEPT a: a person accepted the completion reached while parked"}, {"log": "DONE a"}]
   },
   {
+    "name": "accepted: the reply ended with a command still in the background",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {
+        "worker": "working",
+        "record": {"path": "/t", "last": 9879, "background": true, "finished": "done"},
+        "screen": "done",
+        "unmet": [],
+        "commit": "abc"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {"status": "done", "done_at": 10000, "accepted_by_human_at": 10000},
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [{"log": "ACCEPT a: a person accepted the completion reached while parked"}, {"log": "DONE a"}]
+  },
+  {
     "name": "accepted: the goal reserves what the next step needs",
     "now": 10000,
     "queue": {

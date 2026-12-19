@@ -88,7 +88,7 @@ fn pefleet_becomes_the_agent() {
     typed.unwrap();
     let pid = child.id().to_string();
     assert_eq!(child.wait().unwrap().code(), Some(7), "that of the agent");
-    let briefing = "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in DIR/repo/.pefleet. `pefleet help` lists the commands. If the person asks what slows them down, run `pefleet insights --json`.";
+    let briefing = include_str!("../texts/briefing.txt").trim_end();
     // The arguments for workers are not among them.
     let expected = [
         &pid,
@@ -229,4 +229,27 @@ fn what_is_missing_is_named() {
     let found = scene.run(&[]);
     assert!(found.err.contains("no queue at"), "{}", found.err);
     assert_eq!(scene.started(), None);
+}
+
+#[test]
+fn queue_delegation_on_start_and_resume() {
+    for question in [
+        "Draft a release workflow patch and automatic approval condition in scratch and run tests while the issue awaits approval.",
+        "Inspect the queue and prepare a card.",
+    ] {
+        let scene = Scene::new();
+        scene.runs(&json!([]));
+        let briefing = include_str!("../texts/briefing.txt").trim_end();
+        scene.run(&[question]);
+        assert_eq!(scene.started().unwrap()[6..], [briefing, question]);
+
+        scene.session(ID, Session::new(200, "t"), &[NAME]);
+        for words in [vec![question], vec!["--resume", ID, question]] {
+            scene.run(&words);
+            assert_eq!(
+                scene.started().unwrap()[5..],
+                ["--append-system-prompt", briefing, "--resume", ID, question]
+            );
+        }
+    }
 }

@@ -659,6 +659,9 @@ pub struct Transcript {
     /// Does a command run in the background?
     #[serde(default)]
     pub background: bool,
+    /// Declaration in the last finished reply while a command runs in the background.
+    #[serde(default)]
+    pub finished: Option<Screen>,
     /// Does an agent run in the background?
     #[serde(default)]
     pub agents: bool,

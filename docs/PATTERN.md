@@ -267,8 +267,8 @@ The status shown for an agent is not evidence of completion. When running the mi
 on Herdr, a worker finished, printed its declaration, and right after that showed a settings dialog
 that had nothing to do with the work. Its status became "blocked". Code that looks at the status
 first would hand a finished goal to a person. The orchestrator therefore checks the declaration and
-the artifacts first, and the status after that. The exception is a worker whose status is "working":
-it is still writing, so its output is not searched yet.
+the artifacts first, and the status after that. While the status is "working", the worker may still be
+writing. The orchestrator waits for signs that the reply has ended before accepting a declaration.
 
 ### Checks from outside
 
@@ -1044,8 +1044,12 @@ necessary and stays insufficient. Idle agents were seen with helper processes th
 taking those for commands would delay the detection of a stall until the longer limit.
 
 The reverse also happens. The terminal reports an agent as busy although it has written its last
-reply. If it has declared completion and the transcript is silent, without an open tool call or a
-background command, the declaration counts.
+reply. After the idle grace period of silence, a declaration counts if there are no open tool
+calls or background tasks. If a command still runs in the background, the worker must also
+have ended the turn with the same declaration as on the screen. Claude Code can record this
+with a turn duration after the reply. Without that evidence, or while waiting for the model
+or an agent, the worker still looks busy. A later request for a person takes precedence,
+including when a check returns.
 
 Agents started in the background are recorded in the same way, but they run inside the process of
 the worker. The second source does not exist for them, so the record alone decides. While such an

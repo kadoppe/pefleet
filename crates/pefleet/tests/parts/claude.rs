@@ -581,7 +581,9 @@ fn background_work_until_it_ends() {
     let file = t.join("s.jsonl");
     let background = |session: &Session| {
         write(&file, &session.text());
-        let Background { commands, agents } = claude.background(&file);
+        let Background {
+            commands, agents, ..
+        } = claude.background(&file);
         (commands, agents)
     };
     let session = Session::new(1, "0a1b")
@@ -603,6 +605,45 @@ fn background_work_until_it_ends() {
 
     let session = session.answers(10, "t7", json!({"resumedAgentId": "g1"}));
     assert_eq!(background(&session), (names(&[]), names(&["g1"])));
+}
+
+#[test]
+fn a_finished_reply_requires_the_end_of_the_latest_turn() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let reply = |session: Session| {
+        write(&file, &session.text());
+        claude.background(&file).finished
+    };
+    let start = || Session::new(1, "0a1b").answers(2, "t", json!({"backgroundTaskId": "b"}));
+    let over = json!({"type": "system", "subtype": "turn_duration"});
+    let end = || start().says(3, "done").has(over.clone());
+    let text = json!({"type":"text", "text":"done"});
+    let message = json!({"type":"assistant", "message":{"role":"assistant", "content":[text]}});
+    for extra in [
+        json!({"isSidechain":true}),
+        json!({"isApiErrorMessage":true}),
+        json!({"message":{"role":"assistant","model":"<synthetic>","content":"done"}}),
+        json!({"message":{"role":"assistant","content":[text, {"type":"tool_use"}]}}),
+    ] {
+        let mut bad = message.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert_eq!(reply(start().has(bad).has(over.clone())), None);
+    }
+    assert_eq!(reply(start().says(3, "done")), None);
+    assert_eq!(reply(end().asks(4)), None);
+    assert_eq!(reply(end().says(4, "wait")), None);
+    assert_eq!(reply(end().calls(4, "t2", "Read", json!({}))), None);
+    assert_eq!(reply(end().has(json!({"type":"user"}))), None);
+    assert_eq!(reply(end().has(json!({"type":"unknown"}))), None);
+    assert_eq!(reply(end()).as_deref(), Some("done"));
+    assert_eq!(
+        reply(start().has(message).has(over)).as_deref(),
+        Some("done")
+    );
 }
 
 #[test]

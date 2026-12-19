@@ -354,6 +354,10 @@ fn record(harness: &dyn Harness, goal: &Goal) -> Record {
         Some(Transcript {
             tools,
             background: !background.commands.is_empty(),
+            finished: background.finished.as_deref().and_then(|text| {
+                let mark = declaration(text, goal.id(), goal.text("token")?);
+                (mark != Screen::Nothing).then_some(mark)
+            }),
             agents: !background.agents.is_empty(),
             model,
             said,
@@ -379,14 +383,17 @@ fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
     let Some(token) = goal.text("token") else {
         return Some(Screen::Nothing);
     };
-    let screen = read_screen(settings, goal)?;
+    Some(declaration(&read_screen(settings, goal)?, goal.id(), token))
+}
+
+fn declaration(screen: &str, id: &str, token: &str) -> Screen {
     let human_mark = format!("{HUMAN_MARK}: {token}");
     let last = |mark: &str| {
         let lines = screen.split('\n').enumerate();
         lines.filter(|(_, line)| line.contains(mark)).last()
     };
-    let done = last(&format!("{DONE_MARK}: {} {token}", goal.id()));
-    Some(match (done, last(&human_mark)) {
+    let done = last(&format!("{DONE_MARK}: {id} {token}"));
+    match (done, last(&human_mark)) {
         (None, None) => Screen::Nothing,
         (Some(_), None) => Screen::Done,
         // If both are there, the later one is what the worker finally meant.
@@ -398,7 +405,7 @@ fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
                 after_done: done.is_some(),
             }
         }
-    })
+    }
 }
 
 /// What there is to read for whoever decides about a goal at its gate

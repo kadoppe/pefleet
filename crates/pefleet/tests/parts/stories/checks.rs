@@ -280,6 +280,29 @@ fn a_worker_that_asks_for_a_person_during_a_check_stops_the_goal() {
 }
 
 #[test]
+fn a_finished_question_vetoes_a_check_even_if_the_screen_still_says_done() {
+    story(|s| {
+        s.slow_check("exit 0");
+        s.add("a", &two_steps(), "");
+        s.run("tick");
+        let ask = || {
+            s.stage.agent("pf-a", "working 50");
+            let question = format!("PEFLEET_NEED_HUMAN: {} which file?", s.token("a"));
+            s.transcript("a", 1, |session| {
+                session
+                    .answers(0, "t", json!({"backgroundTaskId":"b1"}))
+                    .says(1, &question)
+                    .has(json!({"type":"system","subtype":"turn_duration"}))
+            });
+        };
+        s.during_check("tick", ask).unwrap();
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+        assert!(s.reason("a").contains("which file?"));
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+#[test]
 fn what_a_check_did_is_in_the_log_although_its_goal_is_done() {
     story(|s| {
         s.slow_check("echo 'moved it'");
