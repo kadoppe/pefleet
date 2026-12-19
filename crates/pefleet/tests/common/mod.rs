@@ -286,6 +286,8 @@ impl Stage {
         let dir = Temp::new();
         let stub = dir.join("stub");
         fs::create_dir(&stub).unwrap();
+        // The home of Codex, as after its first start. Its sessions come with the first one.
+        fs::create_dir(dir.join("codex")).unwrap();
         Stage {
             dir,
             stub,

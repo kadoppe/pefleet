@@ -281,10 +281,11 @@ pub fn deliver_to(
             .filter(|line| !line.trim().is_empty())
             .collect();
         let last = lines[lines.len().saturating_sub(SCREEN_LINES)..].join(" | ");
-        if !last.trim().is_empty() {
-            let text = format!("the screen of the worker ends with: {}", last.trim());
-            tell(Fact::Log(Level::Warn, text));
-        }
+        let text = match last.trim() {
+            "" => "the screen of the worker is empty, or the terminal does not show it".into(),
+            last => format!("the screen of the worker ends with: {last}"),
+        };
+        tell(Fact::Log(Level::Warn, text));
     }
     delivery
 }

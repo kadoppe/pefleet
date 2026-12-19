@@ -170,9 +170,14 @@ impl Harness for Codex {
     }
 
     /// Codex writes the file of a session only once the first message is submitted, and each message as it is
-    /// submitted. So no message since then means that nothing was submitted.
+    /// submitted. So no message since then means that nothing was submitted. But only if this is where the agent writes:
+    /// without the home of Codex, which it has from its first start, the agent writes somewhere else, as from a sandbox
+    /// of pefleet.
     fn arrival(&self, dir: &Path, mark: Option<&str>, since: i64) -> Option<Arrival> {
         let sessions = self.sessions.as_ref()?;
+        if !sessions.parent().is_some_and(Path::is_dir) {
+            return None;
+        }
         let mut other = false;
         for file in rollouts(sessions, None) {
             if !is_newer(&file, since) || !is_of(&file, dir) {

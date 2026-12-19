@@ -260,11 +260,13 @@ cat > "$steps" <<'JSON'
   { "name": "extend", "prompt": "Add a second line to greeting.txt: two\nThen run `git add greeting.txt`, and after that, as a command of its own, `git commit -m two`. Do nothing else." }
 ]
 JSON
+# The real agents write their records where they always do. Inside the sandbox, pefleet would look for them in it.
 prepared() {
   "$PEFLEET" init && cat > "$PEFLEET_HOME/pefleet.conf" <<CONF &&
 PEFLEET_BACKEND=$TERMINAL
 PEFLEET_AGENT_ARGS="--model haiku"
 PEFLEET_TRANSCRIPT_ROOT="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+PEFLEET_CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 PEFLEET_TICK_SECS=2
 PEFLEET_MIN_FREE_GB=0
 PEFLEET_DIALOG_SECS=30

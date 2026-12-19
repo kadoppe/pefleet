@@ -172,6 +172,23 @@ fn a_typed_text_has_arrived_once_a_message_with_it_is_recorded() {
     assert_eq!(none.arrival(&dir, mark, typed), None);
 }
 
+/// From a sandbox, pefleet looks for the records in a home of Codex that is not there, while the agent writes into its
+/// usual one. Then nobody can tell from the records, as in the first real run with this check, which typed the request
+/// twice and parked a goal whose worker had it.
+#[test]
+fn a_home_of_codex_that_is_not_there_tells_nothing() {
+    let temp = Temp::new();
+    let dir = temp.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let agent = codex(&temp.join("sandbox/codex/sessions"));
+    assert_eq!(agent.arrival(&dir, Some("`abc1`"), 0), None);
+    std::fs::create_dir_all(temp.join("sandbox/codex")).unwrap();
+    assert_eq!(
+        agent.arrival(&dir, Some("`abc1`"), 0),
+        Some(Arrival::Nothing)
+    );
+}
+
 /// A compressed record is left alone, and so is a directory of a day that is too old.
 #[test]
 fn only_the_plain_records_of_the_last_days_are_read() {

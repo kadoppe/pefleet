@@ -979,7 +979,8 @@ fn agent_of_somebody_else_is_found_and_renamed() {
     assert_eq!(handover.find("helper"), Err("agent_not_found".into()));
     handover.rename(NAME, None).unwrap();
     assert_eq!(handover.find(&pane).unwrap().name, None);
-    let left = fs::read_dir(&*stage.dir).unwrap().count();
+    let left = fs::read_dir(&*stage.dir).unwrap().flatten();
+    let left = left.filter(|entry| entry.file_name() != "codex").count();
     assert_eq!(left, 1, "only the state of the stand-ins is left");
 }
 

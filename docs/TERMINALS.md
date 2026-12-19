@@ -29,7 +29,7 @@ pefleet knows an agent by the name of its program, also in a path such as `/opt/
 |---|---|---|---|
 | Terminals | All four | Herdr and Rex. `add` refuses tmux and Orca, which learn the state of a worker from the hooks and the list of sessions of Claude Code | Herdr and Rex, if they can start it |
 | It gets a request, and declares completion | Yes | Yes. pefleet reads the declaration from the screen, as for every agent | Yes |
-| That a request has arrived | From the terminal, or from its hooks in tmux and Orca | From its record: a request that is not in it is typed once more, and the goal is parked if it is not there after that either. With `PEFLEET_TRANSCRIPT=0`, from the terminal | From the terminal |
+| That a request has arrived | From the terminal, or from its hooks in tmux and Orca | From its record: a request that is not in it is typed once more, and the goal is parked if it is not there after that either. With `PEFLEET_TRANSCRIPT=0`, or if the directory of `PEFLEET_CODEX_HOME` is not there, from the terminal | From the terminal |
 | Works, waits at a dialog, has ended | From the terminal, or from its hooks and list of sessions in tmux and Orca | From the terminal | From the terminal |
 | Transcript: stalls, a slow command, tokens, `state --work` | Yes, from `~/.claude/projects` | Yes, from the records in `~/.codex/sessions` of the last eight days. Older ones are compressed, and that worker counts as one [without a transcript](PATTERN.md#without-a-transcript) | No: [without a transcript](PATTERN.md#without-a-transcript) |
 | Waiting for the model, and for commands and agents in the background | Yes | No: Codex does not record them. A worker that thinks for long can get a nudge | No |
