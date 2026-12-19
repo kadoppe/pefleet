@@ -267,8 +267,8 @@ The status shown for an agent is not evidence of completion. When running the mi
 on Herdr, a worker finished, printed its declaration, and right after that showed a settings dialog
 that had nothing to do with the work. Its status became "blocked". Code that looks at the status
 first would hand a finished goal to a person. The orchestrator therefore checks the declaration and
-the artifacts first, and the status after that. The exception is a worker whose status is "working":
-it is still writing, so its output is not searched yet.
+the artifacts first, and the status after that. While the status is "working", the worker may still be
+writing. The orchestrator waits for signs that the reply has ended before accepting a declaration.
 
 ### Checks from outside
 
@@ -1044,8 +1044,12 @@ necessary and stays insufficient. Idle agents were seen with helper processes th
 taking those for commands would delay the detection of a stall until the longer limit.
 
 The reverse also happens. The terminal reports an agent as busy although it has written its last
-reply. If it has declared completion and the transcript is silent, without an open tool call or a
-background command, the declaration counts.
+reply. After the idle grace period of silence, a declaration counts if there are no open tool
+calls or background tasks. If a command still runs in the background, the worker must also
+have ended the turn with the same declaration as on the screen. Claude Code can record this
+with a turn duration after the reply. Without that evidence, or while waiting for the model
+or an agent, the worker still looks busy. A later request for a person takes precedence,
+including when a check returns.
 
 Agents started in the background are recorded in the same way, but they run inside the process of
 the worker. The second source does not exist for them, so the record alone decides. While such an
@@ -2309,6 +2313,12 @@ instructions before that, and they are updated in another way. So the file with 
 written it, and the first call of another one ends with this event. Its text has to be enough by itself, because the
 instructions of that agent are the old ones. A command that looks for what is missing cannot tell this: it changes
 nothing, so it does not know what was there before.
+
+A queue can also ask its daemon to notice when nobody waits. Only the person knows whether a queue needs that. One call of `wait` could just be a look at what happened. So the request is explicit, survives a change of session and stays in place between batches of work.
+
+The daemon samples the shared lock of a queue wait. It reads no events on behalf of the listener. A short absence is normal while the agent handles a result. Two minutes of awake time give it a chance to return. Even a forgotten wait holds the lock, so the notification can say only whether a wait was observed. The usual notification route can reach a person while no agent listens. The warning and recovery themselves stay out of the events of `wait`, or recovery would end the very wait that brought it about.
+
+The daemon records a gap before sending a warning. That avoids repeating it after a restart at the cost of possibly missing a notification if the daemon dies between the two. The record belongs to the queue but lives apart from the position of `wait`, which the listener replaces on its own and the person may reset.
 
 ### What the issue behind a goal says
 

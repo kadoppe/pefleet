@@ -175,6 +175,7 @@ fn rule_data() {
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
         if [
             "views.json",
+            "monitor.json",
             "problems.json",
             "insights.json",
             "issues.json",
@@ -1346,4 +1347,32 @@ fn pipeline_data() {
         }
     }
     assert!(wrong.is_empty(), "pipelines.json:\n{}", wrong.join("\n\n"));
+}
+
+#[test]
+fn monitor_data() {
+    use pefleet_kernel::monitor::{Listener, Notice, State, observe};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Sample {
+        name: String,
+        queue: Value,
+        before: State,
+        listener: Listener,
+        now: Time,
+        after: State,
+        notice: Notice,
+    }
+    let text = std::fs::read_to_string(format!("{SPEC}/monitor.json")).unwrap();
+    let samples: Vec<Sample> = serde_json::from_str(&text).unwrap();
+    assert!(!samples.is_empty());
+    for sample in samples {
+        let queue = Queue::from_json(sample.queue).expect(&sample.name);
+        assert_eq!(
+            observe(&queue, sample.before, sample.listener, sample.now),
+            (sample.after, sample.notice),
+            "{}",
+            sample.name
+        );
+    }
 }

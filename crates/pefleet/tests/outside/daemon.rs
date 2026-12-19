@@ -875,3 +875,86 @@ fn run_does_not_stay_for_work_that_was_pushed() {
         assert!(s.log().contains(&told), "{}", s.log());
     });
 }
+
+#[test]
+fn monitor_is_optional_and_finishing_clears_the_gap() {
+    play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        assert!(s.run("monitor status").contains("off"));
+        s.refused("monitor on extra");
+        let mut daemon = s.daemon();
+        s.wait_until("parked", || s.log().contains("RUN waiting"));
+        s.ahead(300);
+        let file = s.home().join("monitor.json");
+        assert!(!file.exists());
+        s.run("monitor on");
+        s.wait_until("first absence", || read(&file).contains("missing"));
+        let missing = read(&file);
+        s.run("monitor on");
+        assert_eq!(read(&file), missing);
+        s.run("monitor off");
+        s.ahead(600);
+        s.run("monitor on");
+        s.wait_until("new grace", || read(&file).contains("missing"));
+        s.run("done a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert!(read(&file).contains("ready"));
+        s.ahead(900);
+        assert_eq!(s.daemon().ends(), Some(0));
+        assert_eq!(s.notices_about("queue wait"), 0);
+        assert!(s.run("monitor status").contains("stopped"));
+    });
+}
+
+#[test]
+fn monitor_preserves_a_failed_attempt_and_rearms_after_idle() {
+    play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        let (path, calls) = (s.dir().join("fails"), s.dir().join("calls"));
+        script(
+            &path,
+            &format!("#!/bin/bash\necho \"$@\" >> '{}'\nexit 3", calls.display()),
+        );
+        s.set("PEFLEET_NOTIFY", path.to_str().unwrap());
+        s.run("monitor on");
+        for (count, id) in ["a", "b"].into_iter().enumerate() {
+            s.run(&format!("add {id} A"));
+            s.behave(id, "human");
+            let mut daemon = s.daemon();
+            s.wait_until("parked", || {
+                s.status(id) == "park" && read(&s.home().join("monitor.json")).contains("missing")
+            });
+            s.ahead(200 * (count as u32 + 1));
+            s.wait_until("attempt", || {
+                read(&calls).matches("no queue wait").count() > count
+            });
+            s.run(&format!("done {id}"));
+            assert_eq!(daemon.ends(), Some(0));
+            assert!(read(&s.home().join("monitor.json")).contains("ready"));
+        }
+        assert!(s.log().contains("failed with exit code 3"));
+        assert_eq!(read(&calls).matches("no queue wait").count(), 2);
+        assert!(read(&calls).contains("pefleet wait"));
+        assert!(!read(&calls).contains("queue wait resumed"));
+    });
+}
+
+#[test]
+fn monitor_rejects_a_damaged_or_linked_record() {
+    play_on_one_terminal(|s| {
+        let file = s.home().join("monitor.json");
+        let other = s.dir().join("other");
+        fs::write(&other, r#"{"version":1,"phase":"ready"}"#).unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        assert!(s.refused("monitor off").contains("monitor.json"));
+        assert!(file.is_symlink());
+        fs::remove_file(&file).unwrap();
+        for bad in ["broken", r#"{"version":2,"phase":"off"}"#] {
+            fs::write(&file, bad).unwrap();
+            assert!(s.refused("monitor on").contains("monitor.json"));
+            assert_eq!(read(&file), bad);
+        }
+    });
+}

@@ -111,6 +111,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     need_alone(&settings, words)?;
     // These run programs with a time limit, which do not get the signals for pefleet.
     let waits = [
+        "monitor",
         "tick",
         "run",
         "accept",
@@ -183,6 +184,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "insights" => show_insights(engine, rest),
         "issues" => issues::run(engine, rest),
         "preview" => sent::run(engine, rest),
+        "monitor" => monitoring(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -1978,5 +1980,50 @@ fn stop_daemon(engine: &Engine) -> Done {
             "Told the daemon (PID {pid}) to stop. It is still finishing something, such as a prompt that it is sending. If it never ends, another stop ends it at once"
         ),
     });
+    Ok(())
+}
+
+fn monitoring(engine: &Engine, words: &[&str]) -> Done {
+    use crate::monitor;
+    use pefleet_kernel::monitor::{Listener, State};
+
+    let home = &engine.settings.home;
+    need_queue(engine)?;
+    let state = match words {
+        ["on" | "off"] => {
+            engine.need_own_home().map_err(failure)?;
+            monitor::set(engine, words[0] == "on")?
+        }
+        ["status"] => monitor::read(home)?,
+        _ => return told("usage: monitor on|off|status"),
+    };
+    let phase = match state {
+        State::Off => "off".to_string(),
+        State::Ready => "on, ready".to_string(),
+        State::Missing { since } => format!("on, missing since {}", local_time(since)),
+        State::Alerted { since } => format!("on, alerted for the gap since {}", local_time(since)),
+    };
+    say(&format!("Monitoring (last recorded): {phase}"));
+    let listener = match monitor::listener(home) {
+        Ok(Listener::Present) => "present".to_string(),
+        Ok(Listener::Absent) => "absent".to_string(),
+        Ok(Listener::Unknown) => "unknown".to_string(),
+        Err(why) => format!("unknown ({why})"),
+    };
+    say(&format!("Queue listener now: {listener}"));
+    if daemon::running(home).is_some() {
+        say("Daemon: running");
+    } else {
+        say(&format!(
+            "Daemon: stopped. Checks need a running daemon. Start it with: {}",
+            engine.settings.command("start")
+        ));
+    }
+    if state != State::Off {
+        say(&format!(
+            "In the session looking after the queue, run after each result: {}",
+            engine.settings.command("wait")
+        ));
+    }
     Ok(())
 }

@@ -507,6 +507,13 @@ impl Scene {
         fs::rename(new, self.stage.stub.join("slept")).unwrap();
     }
 
+    /// Only the wall clock is this many seconds ahead. No sleep is recorded.
+    pub fn ahead(&self, secs: u32) {
+        let new = self.stage.stub.join("ahead.new");
+        write(&new, &secs.to_string());
+        fs::rename(new, self.stage.stub.join("ahead")).unwrap();
+    }
+
     // --- git ---
 
     /// From now on, when pefleet asks git the nth question with this text in it, this runs before git answers. It is for

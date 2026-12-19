@@ -171,6 +171,50 @@ fn at_work(s: &Scene, id: &str, behavior: &str) {
 }
 
 #[test]
+fn a_finished_reply_with_a_background_command_starts_the_next_step_once() {
+    story(|s| {
+        s.set("PEFLEET_IDLE_GRACE_SECS", "60");
+        s.behave("a", "working");
+        s.add(
+            "a",
+            &json!([{"name":"one","prompt":"A"}, {"name":"two","prompt":"B"}]),
+            "",
+        );
+        s.run("tick");
+        s.age("a", "started_at", 180);
+        let token = s.token("a");
+        s.finish("a");
+        s.stage.agent("pf-a", "working 50");
+        let reply = |session, mark: &str| {
+            starts_command(session)
+                .says(1, &format!("PEFLEET_DONE: a {mark}"))
+                .has(json!({"type":"system","subtype":"turn_duration"}))
+        };
+        s.transcript("a", 90, |session| reply(session, "old"));
+        s.run("tick");
+        s.transcript("a", 10, |session| reply(session, &token));
+        s.run("tick");
+        s.transcript("a", 90, |session| reply(session, &token).asks(2));
+        s.run("tick");
+        s.transcript("a", 90, |session| {
+            reply(
+                session.answers(0, "agent", json!({"isAsync":true,"agentId":"g1"})),
+                &token,
+            )
+        });
+        s.run("tick");
+        assert_eq!(s.prompts("a"), 1, "{}", s.log());
+        s.transcript("a", 90, |session| reply(session, &token));
+        s.run("tick");
+        assert_eq!(s.step("a"), 1, "{}", s.log());
+        assert_ne!(s.token("a"), token);
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.prompts("a"), 2, "{}", s.log());
+    });
+}
+
+#[test]
 fn a_command_in_the_background_is_no_stall_until_it_ends() {
     // The limit for an idle worker is another one than that for a busy one.
     for (behavior, limit) in [
