@@ -13,7 +13,7 @@ use crate::time;
 /// What is asked about each pull request. The newest 50 are enough, since only the last item of the person and what came
 /// after it count.
 const FIELDS: &str = "fragment answered on PullRequest { number state author { login }
-  commits(last: 1) { nodes { commit { committedDate } } }
+  commits(last: 1) { nodes { commit { committedDate author { user { login } } } } }
   timelineItems(last: 50, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes { __typename
     ... on IssueComment { createdAt author { login } }
     ... on PullRequestReview { state submittedAt author { login } } } } }";
@@ -59,6 +59,15 @@ struct Node {
 #[serde(rename_all = "camelCase")]
 struct Commit {
     committed_date: String,
+    /// Nobody if git names no account of GitHub
+    #[serde(deserialize_with = "given")]
+    author: Option<Object<CommitAuthor>>,
+}
+
+#[derive(Deserialize)]
+struct CommitAuthor {
+    #[serde(deserialize_with = "given")]
+    user: Option<Object<Login>>,
 }
 
 #[derive(Deserialize)]
@@ -103,7 +112,8 @@ pub fn query(host: &str, urls: &[&str]) -> Vec<String> {
 pub fn pulls_in(answer: &Value, urls: &[&str]) -> Option<Vec<Described>> {
     let unread = unread(answer.get("errors"))?;
     let data = answer.get("data")?.as_object()?;
-    let viewer = data.get("viewer")?.get("login")?.as_str()?;
+    let viewer = data.get("viewer").and_then(|viewer| viewer.get("login"));
+    let viewer = viewer.and_then(Value::as_str).unwrap_or_default();
     if viewer.is_empty()
         || unread
             .iter()
@@ -225,7 +235,15 @@ fn judged(since: i64, viewer: &str, pull: &Pull) -> Result<Move, String> {
                 .commit
                 .as_ref()
                 .ok_or("because GitHub could not give its newest commit")?;
-            Some(when(&commit.committed_date)?)
+            // Only one of the author: GitHub makes the commit of "Update branch" in the name of who presses it, and a bot or
+            // somebody else who pushes is no answer.
+            let by = commit
+                .author
+                .as_ref()
+                .and_then(|author| author.user.as_ref());
+            let by_author = by.is_some_and(|user| is(&user.login, author));
+            let at = when(&commit.committed_date)?;
+            by_author.then_some(at)
         }
         _ => return Err("because GitHub could not give its newest commit".into()),
     };
@@ -262,7 +280,9 @@ mod tests {
 
     fn pull(state: &str, items: &[Value], committed: Option<&str>) -> Pull {
         let commits = match committed {
-            Some(at) => json!([{"commit": {"committedDate": at}}]),
+            Some(at) => {
+                json!([{"commit": {"committedDate": at, "author": {"user": {"login": "bob"}}}}])
+            }
             None => json!([]),
         };
         let value = json!({"number": 7, "state": state, "author": {"login": "bob"},
@@ -370,6 +390,47 @@ mod tests {
             &pull("OPEN", &[comment("bob", "2026-12-14T10:30:00Z")], None),
         );
         assert_eq!(own.expect("an answer").text, "#7 is your own pull request");
+    }
+
+    #[test]
+    fn a_commit_of_somebody_else_is_no_answer() {
+        for by in [
+            json!({"user": {"login": "ada"}}),
+            json!({"user": {"login": "renovate"}}),
+            json!({"user": null}),
+            json!(null),
+        ] {
+            let commit =
+                json!([{"commit": {"committedDate": "2026-12-14T10:45:00Z", "author": by}}]);
+            let value = json!({"number": 7, "state": "OPEN", "author": {"login": "bob"}, "commits": {"nodes": commit},
+                "timelineItems": {"nodes": [comment("ada", "2026-12-14T10:30:00Z")]}});
+            let pushed = serde_json::from_value::<Object<Pull>>(value)
+                .expect("a pull request")
+                .0;
+            assert_eq!(says(&pushed).0, "others", "{by}");
+        }
+    }
+
+    #[test]
+    fn an_answer_with_errors_counts_without_what_they_name() {
+        let pull = json!({"number": 7, "state": "MERGED", "author": null, "commits": {"nodes": []},
+            "timelineItems": {"nodes": []}});
+        let urls = ["https://h/o/r/pull/7", "https://h/o/r/pull/8"];
+        let answer = |errors: Value| {
+            let answer = json!({"data": {"viewer": {"login": "ada"}, "p0": pull, "p1": pull}, "errors": errors});
+            let pulls = pulls_in(&answer, &urls).expect("an answer");
+            pulls.into_iter().map(|one| one.url).collect::<Vec<_>>()
+        };
+        assert_eq!(answer(json!(null)), urls);
+        assert_eq!(answer(json!([{"path": ["p1", "author"]}])), [urls[0]]);
+        assert!(answer(json!([{"path": ["viewer"]}])).is_empty());
+        assert!(answer(json!([{"message": "somewhere"}])).is_empty());
+        let without_viewer = json!({"data": {"viewer": null, "p0": pull}});
+        assert!(
+            pulls_in(&without_viewer, &urls[..1])
+                .expect("an answer")
+                .is_empty()
+        );
     }
 
     #[test]

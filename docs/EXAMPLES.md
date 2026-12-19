@@ -539,13 +539,13 @@ pr-123  gate    2/2 pick  -      -           waiting for review for 2s: read /ho
 
   If you have sent a review already, submit or delete it first. If you have submitted it, also say in the sentence that the comments were posted.
 - **Do you have a pending review there already,** for example one that you began in the browser? Then the script says so and sends nothing. Submit or delete it yourself. GitHub is said to allow only one for each person and pull request. Its [documentation](https://docs.github.com/en/rest/pulls/reviews) does not say that, nor whether its list of reviews shows yours while it is pending. If the list does not, the script cannot warn you. It then sends the review, and if GitHub refuses it, shows the answer.
-- **Have you asked the author something on GitHub?** With [`PEFLEET_FOLLOW=follow/github`](OPERATING.md#who-has-the-next-move), the goal then waits for the author: `list` says `others`, and `inbox` hides it. When the author answers, with a comment, a review, a reply in a thread or a new commit, it comes back to you, and NEXT MOVE says that the author has answered. An answer can change what the review rests on, so let the agent look again. It reads what has been said on the pull request:
+- **Have you asked the author something on GitHub?** With [`PEFLEET_FOLLOW=follow/github`](OPERATING.md#who-has-the-next-move), the goal then waits for the author: `list` says `others`, and `inbox` hides it. When the author answers, with a comment, a review, a reply in a thread or a new commit of theirs, it comes back to you, and NEXT MOVE says that the author has answered. An answer can change what the review rests on, so let the agent look again. It reads what has been said on the pull request:
 
   ```bash
   pefleet reject pr-123 "The author has answered. Look again in the light of the answer"
   ```
 
-  For this, the agent writes the address of the pull request into `reviewing.json` in the state of the goal. Older copies of the example do not, so copy `get`, `review-pr.md` and `review-pr.json` again. Without a follower, the goal waits for you all the time.
+  For this, the agent writes the address of the pull request into `reviewing.json` in the state of the goal. Older copies of the example do not, so copy `get`, `review-pr.md` and `review-pr.json` again. A goal that is at its gate already gets the file only when its agent runs `get` again, after a `reject`, unless you write it yourself. Without a follower, the goal waits for you all the time.
 - **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. Both files stay, so another review later needs another ID, such as `pr-123-2`. Send before you approve, because the script needs the worktree.
 
 **What is checked:** that the branch of the goal has no new commits, that git sees no changed files in its worktree, and the form of `comments.json`. pefleet does not notice anything else that the agent does. Your [rules for all steps](PIPELINES.md#prompt-files-and-rules) also reach this goal, so see that none of them asks for a commit or a push.

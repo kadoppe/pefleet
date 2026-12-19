@@ -404,7 +404,9 @@ fn get_names_the_pull_request_for_the_follower_and_prints_what_has_been_said() {
             {"id": 6, "user": {"login": "bob"}, "created_at": "2026-01-03T00:00:00Z", "path": "long.txt", "line": 10,
              "in_reply_to_id": 5, "body": "Yes, see the issue."},
             {"id": 7, "user": {"login": "bob"}, "created_at": "2026-01-04T00:00:00Z", "path": "new.txt", "line": null,
-             "original_line": 2, "body": "And this"}]),
+             "original_line": 2, "body": "And this"},
+            {"id": 8, "user": {"login": "bob"}, "created_at": "2026-01-05T00:00:00Z", "path": "gone.txt", "line": null,
+             "original_line": null, "body": "The whole file", "diff_hunk": "@@ much more @@"}]),
         );
         let state = s.goal_dir("pr-1").display().to_string();
         let said = with_gh(s, "pr-1", "theirs/get", &[URL, &state]);
@@ -427,6 +429,10 @@ Yes, see the issue.
 ### bob, 2026-01-04T00:00:00Z, comment 7 on new.txt line 2
 
 And this
+
+### bob, 2026-01-05T00:00:00Z, comment 8 on gone.txt
+
+The whole file
 ends with 0
 ";
         assert!(said.ends_with(shown), "{said}");

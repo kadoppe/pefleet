@@ -1304,3 +1304,64 @@ fn a_goal_with_pull_requests_of_its_own_is_followed_by_those_whatever_it_reviews
     );
     assert_eq!(goal.gh_calls("query answered("), 0);
 }
+
+#[test]
+fn goals_of_both_kinds_are_answered_together_and_only_their_own_pull_requests_tell_whether_it_can_tell()
+ {
+    let goal = followed(json!({}));
+    goal.git(&["branch", "theirs", "pefleet/a"]);
+    goal.pull("theirs", 30, "OPEN");
+    goal.change_pull(30, "url", json!(url(30)));
+    goal.change_pull(
+        30,
+        "answered",
+        json!({"items": [comment("ada", "2026-01-02T00:00:00Z")]}),
+    );
+    let dir = state_of(&goal, "b");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("reviewing.json"),
+        json!({ "url": url(30) }).to_string(),
+    )
+    .unwrap();
+    let said = look(&goal, &["a", "b"]);
+    let texts: Vec<(String, String)> = goals(&said)
+        .iter()
+        .map(|one| {
+            (
+                one["goal"].as_str().unwrap().into(),
+                one["next"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    let expected = [("a", "merge"), ("b", "others")].map(|(id, next)| (id.into(), next.into()));
+    assert_eq!(texts, expected, "{}", said.err);
+    // GitHub answers only about the one that b reviews: the goal with pull requests of its own cannot be told about, as
+    // before there were reviews.
+    let silent = "api graphql --hostname github.invalid -f query=query moves";
+    fs::write(goal.stub("gh-silent"), silent).unwrap();
+    let said = look(&goal, &["a", "b"]);
+    assert_eq!(said.code, Some(30), "{}{}", said.out, said.err);
+}
+
+#[test]
+fn a_newer_commit_of_the_author_is_an_answer_and_one_of_somebody_else_is_none() {
+    let asked = comment("ada", "2026-01-02T00:00:00Z");
+    let goal = reviewing(json!([
+        {"items": [asked], "committedDate": "2026-01-03T00:00:00Z"},
+        {"items": [asked], "committedDate": "2026-01-03T00:00:00Z", "committer": "eve"},
+    ]));
+    let answered = "answered:30@2026-01-03T00:00:00Z";
+    says(
+        &look(&goal, &["a"]),
+        "you",
+        answered,
+        "bob has answered on #30 since you wrote",
+    );
+    says(
+        &look(&goal, &["a"]),
+        "others",
+        "",
+        "#30 waits for bob to answer what you wrote",
+    );
+}

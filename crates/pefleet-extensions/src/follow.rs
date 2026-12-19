@@ -795,7 +795,9 @@ fn ask_github(
         return Ok((vec![], vec![]));
     }
     let calls: Vec<Vec<String>> = queries.iter().map(|(_, _, call)| call.clone()).collect();
-    let (mut described, mut reviewed, mut answered) = (Vec::new(), Vec::new(), false);
+    let (mut described, mut reviewed) = (Vec::new(), Vec::new());
+    // Whether GitHub has answered a query about pull requests of goals, and one about those that goals review
+    let mut answered = [false, false];
     for ((is_review, urls, _), printed) in queries.iter().zip(gh::all_at_once(world, &calls)) {
         let answer = serde_json::from_slice::<Value>(&printed.out).ok();
         let answer = answer.filter(|answer| answer.get("data").is_some_and(Value::is_object));
@@ -803,7 +805,7 @@ fn ask_github(
             *notes += &format!("cannot ask GitHub: {}\n", printed.reason);
             continue;
         };
-        answered = true;
+        answered[usize::from(*is_review)] = true;
         let read = match is_review {
             false => pulls_in(&answer, urls).map(|pulls| described.extend(pulls)),
             true => reviews::pulls_in(&answer, urls).map(|pulls| reviewed.extend(pulls)),
@@ -812,7 +814,9 @@ fn ask_github(
             *notes += "cannot ask GitHub: unexpected answer\n";
         }
     }
-    if !answered {
+    // As before the reviews: if nothing about the pull requests of goals has come, it cannot tell now.
+    let asked_moves = queries.iter().any(|(is_review, _, _)| !is_review);
+    if (asked_moves && !answered[0]) || !answered.iter().any(|one| *one) {
         return Err(End::Unanswered(notes.clone()));
     }
     Ok((described, reviewed))

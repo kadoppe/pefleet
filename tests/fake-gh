@@ -22,7 +22,8 @@
 #               of two. Also author (default U_1), opinions, requested (IDs), and pushed: the later pages have another commit.
 #               The mutations reply, talk, react and again change it. Who asks is U_1, which is github:1
 #   answered    for the query `answered` of follow/github about a pull request that a goal reviews: {author (default bob),
-#               items (its timeline, in the form of the API), committedDate (of its newest commit, none by default)}. An
+#               items (its timeline, in the form of the API), committedDate (of its newest commit, none by default),
+#               committer (the login of who made it, the author by default)}. An
 #               array as for moves. `viewer` is the login that asks, ada by default
 #   threads     the comments in threads of its reviews, for api repos/OWNER/REPOSITORY/pulls/N/comments, in the form of that
 #               API, which come in pages of two. comments and reviews of pr view are fields of the same names
@@ -106,7 +107,8 @@ answered() {
     | {data: ({viewer: {login: ([$prs[] | .viewer? // empty][0] // "ada")}} + ([$prs | to_entries[] | {key: "p\(.key)", value: (.value | if . == null then null else
         ((.answered | if type == "array" then .[0] else . end) // {}) as $a
         | {number: (.url | split("/") | last | tonumber), state, author: {login: ($a.author // "bob")},
-           commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate}}] else [] end)},
+           commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate,
+             author: {user: {login: ($a.committer // $a.author // "bob")}}}}] else [] end)},
            timelineItems: {nodes: ($a.items // [])}} end)}] | from_entries))}' "$prs" --args "${urls[@]}") || exit 2
   for arg in "${urls[@]}"; do next_of "$arg" answered; done
   echo "$answer"
