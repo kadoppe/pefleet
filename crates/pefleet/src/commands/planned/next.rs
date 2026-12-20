@@ -405,22 +405,10 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -
     new.goal
         .insert("from".into(), json!({"item":row.item,"url":url}));
     let advisory = checked(engine, &b, row, &issue, &snapshot["current"]).map_err(String::from)?;
-    ready(engine).map_err(String::from)?;
-    let mut latest = Vec::new();
-    inventory(engine, &b, &mut Value::Null, &mut latest).map_err(String::from)?;
-    if !latest.contains(row)
-        || latest
-            .iter()
-            .filter(|r| r.entry == row.entry || r.item == row.item || r.url == url)
-            .count()
-            != 1
-        || tracker::current(s, &b.selection, row)?.1 != snapshot["current"]
-        || tips(s, &queue)? != snapshot["tips"]
-        || b.steps(s).map_err(String::from)? != snapshot["steps"]
-        || revisions(s).map_err(String::from)? != commits
-        || !names::Local::read(s, &history.branches)
-            .and_then(|l| l.free(s, &id))
-            .map_err(String::from)?
+    recheck(engine, row, &snapshot)?;
+    if !names::Local::read(s, &history.branches)
+        .and_then(|l| l.free(s, &id))
+        .map_err(String::from)?
         || !same_daemon(s, &snapshot["context"])
     {
         return told("pipeline, checkout, name or daemon changed");
@@ -450,5 +438,43 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -
     let kept = policy::keep(s, &id, &reason, true, "add", now());
     finish(engine, engine.follow(added)).map_err(|_| format!("added {id}, check daemon log"))?;
     kept.map_err(|_| format!("added {id}, check fits.jsonl permissions"))?;
+    Ok(())
+}
+
+// Both issue checks and card checkers can take long enough for an edit,
+// a different assignment, or a change of the checkout or policy.
+pub(super) fn recheck(e: &Engine, row: &Row, snapshot: &Value) -> Done {
+    let s = &e.settings;
+    ready(e).map_err(String::from)?;
+    let b = binding(s)
+        .map_err(String::from)?
+        .ok_or_else(|| "missing Planned binding".to_owned())?;
+    if !b.enabled || context(s, &b) != snapshot["context"] || !same_daemon(s, &snapshot["context"])
+    {
+        return told("Planned binding or daemon changed");
+    }
+    let mut rows = Vec::new();
+    inventory(e, &b, &mut Value::Null, &mut rows).map_err(String::from)?;
+    if !rows.contains(row)
+        || rows
+            .iter()
+            .filter(|r| r.entry == row.entry || r.item == row.item || r.url == row.url)
+            .count()
+            != 1
+    {
+        return told("Planned membership changed");
+    }
+    let (issue, current) = tracker::current(s, &b.selection, row)?;
+    let (head, base) = revisions(s).map_err(String::from)?;
+    if current != snapshot["current"]
+        || admit(&issue, &s.tracker_people).is_err()
+        || tips(s, &e.store.read()?)? != snapshot["tips"]
+        || b.steps(s).map_err(String::from)? != snapshot["steps"]
+        || head != snapshot["head"]
+        || base != snapshot["base_commit"]
+    {
+        return told("issue, pipeline or checkout changed");
+    }
+    b.unchanged(s).map_err(String::from)?;
     Ok(())
 }

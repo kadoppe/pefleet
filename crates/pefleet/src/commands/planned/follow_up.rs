@@ -39,6 +39,8 @@ struct Receipt {
     revision: u64,
     phase: Phase,
     question: Option<Card>,
+    // Exact old card, including all answers, until its replacement is durable.
+    replacing: Option<Card>,
     until: Option<i64>,
     finding: Value,
     reviewed: Value,
@@ -79,6 +81,7 @@ impl Receipt {
             revision: 0,
             phase: Phase::Closed,
             question: None,
+            replacing: None,
             until: None,
             finding: Value::Null,
             reviewed: Value::Null,
@@ -111,12 +114,18 @@ impl Receipt {
         }
         let r: Self =
             serde_json::from_str(&private(s, &path).map_err(|_| CHECK)?).map_err(|_| CHECK)?;
+        let key = question(s, item)?;
         if r.version != 1
             || r.home != s.home
             || r.item != item
             || r.revision == 0
             || r.question.as_ref().is_some_and(|q| {
-                q.name != name(item)
+                q.name != key.name
+                    || q.home != key.home
+                    || q.dir != key.dir
+                    || q.goal.is_some()
+                    || q.to.is_some()
+                    || !q.answers.is_empty()
                     || q.from != SOURCE
                     || q.rest.get("planned_item") != Some(&json!(item))
             })
@@ -126,11 +135,42 @@ impl Receipt {
         Ok(Some(r))
     }
 
+    // Retry a torn card transition only when both versions are known. Never
+    // overwrite a later reply, even one to the question being retired.
+    fn recover(&mut self, e: &Engine, c: &cards::Cards, lock: &cards::Locked<'_>) -> ResultOf<()> {
+        let Some(old) = &self.replacing else {
+            return Ok(());
+        };
+        let key = question(&e.settings, &self.item)?;
+        let open = c.look(&key).map_err(|_| CHECK)?;
+        if open.as_ref() == Some(old)
+            && old.home == key.home
+            && old.name == key.name
+            && old.from == SOURCE
+            && old.goal.is_none()
+            && old.rest.get("planned_item") == key.rest.get("planned_item")
+        {
+            match &self.question {
+                Some(new) => lock.write(new).map_err(|_| CHECK)?,
+                None => lock.close(old, None, now()).map_err(|_| CHECK)?,
+            }
+        } else if open.map(without_answers) != self.question {
+            return Err(CHECK);
+        }
+        self.replacing = None;
+        self.save(e)
+    }
+
     fn remember(&mut self, open: Option<&Card>) {
         if !self.finding.is_null() || open.is_some_and(|q| !q.answers.is_empty()) {
             self.previous = json!({"phase":self.phase,"finding":self.finding,"answers":open.map(|q|&q.answers)});
         }
     }
+}
+
+fn without_answers(mut q: Card) -> Card {
+    q.answers.clear();
+    q
 }
 
 // Compare all fields except replies. A generic replacement with the same name is foreign.
@@ -139,8 +179,7 @@ fn read(s: &Settings, c: &cards::Cards, item: &str) -> ResultOf<(Option<Receipt>
     let receipt = Receipt::load(s, item)?;
     let open = c.look(&key).map_err(|_| CHECK)?;
     if let Some(q) = &open {
-        let mut bare = q.clone();
-        bare.answers.clear();
+        let bare = without_answers(q.clone());
         if receipt.as_ref().and_then(|r| r.question.as_ref()) != Some(&bare) {
             return Err(CHECK);
         }
@@ -217,7 +256,7 @@ pub(super) fn inspect(
             continue;
         }
         let row = &entries[&text(&result["entry"])];
-        let check = || -> ResultOf<Value> {
+        let mut check = || -> ResultOf<Value> {
             let (issue, current) = tracker::current(s, &b.selection, row)
                 .map_err(|_| "recheck Planned membership and access")?;
             admit(&issue, &s.tracker_people)
@@ -235,7 +274,9 @@ pub(super) fn inspect(
             let work = queue.issue_work(&s.kernel, now()).map_err(|_| CHECK)?;
             let mut view = assessment(work.get(&row.item).ok_or(CHECK)?, row, &issue)?;
             let c = cards::Cards::of(s.given.as_ref()).map_err(|_| CHECK)?;
-            let commits = if Receipt::load(s, &row.item)?
+            let prior = Receipt::load(s, &row.item)?;
+            let commits = if prior
+                .as_ref()
                 .is_some_and(|r| matches!(r.phase, Phase::Covered | Phase::Propose))
             {
                 Some(next::revisions(s)?)
@@ -247,6 +288,26 @@ pub(super) fn inspect(
             } else {
                 Some(c.lock(|| e.is_over()).map_err(|_| CHECK)?)
             };
+            if let Some(locked) = &lock {
+                present.insert(row.item.clone());
+                // The tracker, checkout and cards lock may all have taken time.
+                // Never publish over a newer admission or operator decision.
+                let latest = e.read().map_err(|_| CHECK)?;
+                if next::observations(&latest, row).map_err(|_| CHECK)? != snapshot {
+                    return Err("work changed during Planned inspection");
+                }
+                b.unchanged(s)?;
+                let current_receipt = Receipt::load(s, &row.item)?;
+                if prior.as_ref().map(|r| r.revision)
+                    != current_receipt.as_ref().map(|r| r.revision)
+                {
+                    return Err("decision changed during Planned inspection");
+                }
+                if prior.as_ref().is_some_and(|r| r.replacing.is_some()) {
+                    let mut current = current_receipt.ok_or(CHECK)?;
+                    current.recover(e, &c, locked)?;
+                }
+            }
             let (r, open) = read(s, &c, &row.item)?;
             let mut r = r.unwrap_or_else(|| Receipt::new(s, &row.item, &snapshot));
             let mut visible = open.is_some();
@@ -302,14 +363,15 @@ pub(super) fn inspect(
                     r.until = None;
                     let mut q = question(s, &row.item)?;
                     q.rest.insert("planned_notice".into(), json!(r.revision));
-                    q.text=Text::read(&json!({
+                    q.text = Text::read(&json!({
                         "title":"Check remaining work on a Planned issue",
                         "about":format!("{} was taken by {}. No linked work is open.",row.url,text(&result["by"])),
                         "decide":"Ask the personal operator to investigate, defer or decline. No reply here authorizes implementation.",
                         "recommend":format!("Check code, tests and pending changes. Run issues --planned --next {} --json",row.url),
                         "unsure":"Earlier goals may cover some or all of this issue. Missing history cannot settle it."
-                    }),false).map_err(|_|CHECK)?;
+                    }), false).map_err(|_| CHECK)?;
                     r.question = Some(q);
+                    r.replacing = open.clone();
                     r.save(e)?;
                 }
                 if idle && matches!(r.phase, Phase::Creating | Phase::Away) {
@@ -319,6 +381,7 @@ pub(super) fn inspect(
                             .map_err(|_| CHECK)?;
                     }
                     visible = true;
+                    r.replacing = None;
                     r.phase = Phase::Notice;
                     r.save(e)?;
                 } else if let Some(q) = &open
@@ -360,28 +423,41 @@ pub(super) fn inspect(
 fn retire(e: &Engine, present: &BTreeSet<String>) -> ResultOf<()> {
     let s = &e.settings;
     let c = cards::Cards::of(s.given.as_ref()).map_err(|_| CHECK)?;
-    let here = cards::Place::of(s).map_err(|_| CHECK)?;
-    for card in c.all().iter().filter(|q| here.has(q) && q.from == SOURCE) {
-        let item = card
-            .rest
-            .get("planned_item")
-            .and_then(Value::as_str)
-            .ok_or(CHECK)?;
-        if present.contains(item) {
-            continue;
+    // A missing or unreadable card cannot hide a proposal from a complete
+    // inventory. Visit every taken item, regardless of failures on other rows.
+    let queue = e.look().ok_or(CHECK)?;
+    let mut result = Ok(());
+    for taken in queue.taken().map_err(|_| CHECK)? {
+        if e.is_over() {
+            return Err(CHECK);
         }
-        let locked = c.lock(|| e.is_over()).map_err(|_| CHECK)?;
-        let (Some(mut r), Some(q)) = read(s, &c, item)? else {
-            continue;
-        };
-        if r.phase == Phase::Propose {
-            r.phase = Phase::Suspended;
-            r.save(e)?;
-        } else if r.phase == Phase::Notice && q.answers.is_empty() {
-            r.phase = Phase::Away;
-            r.save(e)?;
-            locked.close(&q, None, now()).map_err(|_| CHECK)?;
+        if !present.contains(taken.item) && retire_one(e, &c, taken.item).is_err() {
+            result = Err(CHECK);
         }
+    }
+    result
+}
+
+fn retire_one(e: &Engine, c: &cards::Cards, item: &str) -> ResultOf<()> {
+    let s = &e.settings;
+    if !s.home.join(file(item)).try_exists().map_err(|_| CHECK)? {
+        return Ok(());
+    }
+    let locked = c.lock(|| e.is_over()).map_err(|_| CHECK)?;
+    let Some(mut r) = Receipt::load(s, item)? else {
+        return Ok(());
+    };
+    if r.phase == Phase::Propose {
+        r.phase = Phase::Suspended;
+        r.save(e)?;
+    }
+    if r.phase == Phase::Notice
+        && let (_, Some(q)) = read(s, c, item)?
+        && q.answers.is_empty()
+    {
+        r.phase = Phase::Away;
+        r.save(e)?;
+        locked.close(&q, None, now()).map_err(|_| CHECK)?;
     }
     Ok(())
 }
@@ -443,6 +519,7 @@ pub(super) fn review(e: &Engine, row: &Row, snapshot: &Value, mut finding: Value
             card_check::Checked::Unknown(why) => complain(&why),
             card_check::Checked::Findings(why) => return told(&why),
         }
+        next::recheck(e, row, snapshot)?;
         Some(q)
     } else {
         None
@@ -496,15 +573,12 @@ pub(super) fn review(e: &Engine, row: &Row, snapshot: &Value, mut finding: Value
         q.rest.insert("planned_proposal".into(), json!(r.revision));
         q
     });
+    r.replacing = open;
     r.save(e).map_err(String::from)?;
-    if let Some(q) = &r.question {
+    if r.replacing.is_some() {
+        r.recover(e, &c, &lock).map_err(String::from)?;
+    } else if let Some(q) = &r.question {
         lock.write(q)?;
-    } else if let Some(q) = open {
-        lock.close(
-            &q,
-            Some("Recorded the Planned finding. No goal was added."),
-            now(),
-        )?;
     }
     Ok(())
 }

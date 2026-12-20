@@ -240,8 +240,13 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             need_named_terminal(&engine.settings)?;
             adopt::run(engine, rest)
         }
-        "card" if rest.first() == Some(&"--planned") => planned::next::review(engine, rest),
-        "card" => card::run(engine, rest),
+        "card" => {
+            if rest.first() == Some(&"--planned") {
+                planned::next::review(engine, rest)
+            } else {
+                card::run(engine, rest)
+            }
+        }
         "review" => review::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),

@@ -615,6 +615,11 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         }
     }
     // git can take long, so this comes before the lock. If it does not answer, nobody has read anything.
+    if (found.rest.contains_key("planned_notice") || found.rest.contains_key("planned_proposal"))
+        && worker(engine).is_some()
+    {
+        return told("only the personal operator can take a Planned answer");
+    }
     let fit = fit(engine, place, &found)?;
     let me = engine.asker();
     let locked = lock(engine, cards)?;

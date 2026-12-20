@@ -643,7 +643,7 @@ fn planned_next_checks_the_reviewed_base_even_when_head_stays_put() {
 
 const TRIAGE: &str = "card --planned https://x.invalid/1 slice.json";
 
-fn finding(s: &Scene, action: &str) {
+fn prepare_finding(s: &Scene, action: &str) {
     recommend(s);
     let path = s.dir().join("slice.json");
     let mut file: Value = serde_json::from_str(&read(&path)).unwrap();
@@ -653,6 +653,10 @@ fn finding(s: &Scene, action: &str) {
         "recommend":"Add the view only and check fixture rows.", "decide":"Start one local browser view goal.",
         "unsure":"Release unknown."});
     write(&path, &file.to_string());
+}
+
+fn finding(s: &Scene, action: &str) {
+    prepare_finding(s, action);
     s.run(TRIAGE);
 }
 
@@ -933,5 +937,91 @@ while [ ! -e release ]; do sleep 0.05; done"#,
             assert_eq!(adding.join().unwrap(), Some(1));
         });
         assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_review_a_missing_card_cannot_hide_a_departure() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        finding(s, "propose");
+        let (path, card) = crate::inbox::the_card(s);
+        fs::remove_file(&path).unwrap();
+        board(s, 0);
+        s.sleep(301);
+        s.wait_until("away", || report(s).contains("\"rows\":[]"));
+        write(&path, &card.to_string());
+        board(s, 1);
+        assert_eq!(snapshot(s)["decision"]["phase"], "suspended");
+    });
+}
+
+#[test]
+fn planned_review_only_the_operator_can_take_the_reply() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.run("add other A --fits Maintenance");
+        s.behave("other", "working");
+        s.run("tick");
+        s.transcript("other");
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        finding(s, "propose");
+        let take = format!(
+            "card --take {}",
+            crate::inbox::the_card(s).1["name"].as_str().unwrap()
+        );
+        crate::inbox::answer_in_the_file(s);
+        s.set("CLAUDE_CODE_SESSION_ID", "other");
+        assert!(s.refused(&take).contains("personal operator"));
+        s.set("CLAUDE_CODE_SESSION_ID", "");
+        assert!(s.run(&take).contains("Why?"));
+    });
+}
+
+#[test]
+fn planned_review_a_stop_between_receipt_and_card_recovers_the_exact_transition() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        let (path, old) = crate::inbox::the_card(s);
+        finding(s, "propose");
+        let new = crate::inbox::the_card(s).1;
+        // Restore the files as they stood just before the card replacement.
+        let receipt = s.home().join(format!(
+            "planned-follow-up-{}.json",
+            old["name"].as_str().unwrap().strip_prefix("pf-").unwrap()
+        ));
+        let mut record: Value = serde_json::from_str(&read(&receipt)).unwrap();
+        record["replacing"] = old.clone();
+        write(&receipt, &record.to_string());
+        write(&path, &old.to_string());
+        let previous = report(s);
+        s.sleep(301);
+        s.wait_until("next scan", || report(s) != previous);
+        assert_eq!(serde_json::from_str::<Value>(&read(&path)).unwrap(), new);
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_review_checks_membership_after_the_card_checker() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.set("PEFLEET_CARD_CHECK", "card/move");
+        s.extension(
+            "card/move",
+            r#"cat >/dev/null
+touch "$PEFLEET_HOME/moved""#,
+        );
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        prepare_finding(s, "propose");
+        s.refused(TRIAGE);
+        assert!(s.home().join("moved").exists());
+        assert_eq!(crate::inbox::the_card(s).1["planned_notice"], 1);
     });
 }
