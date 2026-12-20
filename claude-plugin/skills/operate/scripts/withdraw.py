@@ -53,7 +53,12 @@ def check(state, intent, home, goal, source, tracker, previous):
             require(need["why"] == "gate", "gate unavailable")
         if intent == "pause":
             require(g["status"] == "gate", "not at a gate")
-            return {"next": "pause" if need["paused_since"] is None else "paused"}
+            gate = {k: need[k] for k in ("gate", "since", "commit")}
+            paused = need["paused_since"] is not None
+            if before is not None:
+                require(before["gate"] == gate, "different gate visit")
+                require(paused or before["next"] != "paused", "pause ended")
+            return dict(scope=scope, gate=gate, next="paused" if paused else "pause")
         require(before is None or before["next"] == "remove-keep", "goal reappeared")
         require(g["status"] in ("gate", "pending", "park"), "check goal status")
         work = {k: g[k] for k in ("status", "step", "since", "branch", "worktree")}
@@ -72,16 +77,21 @@ def check(state, intent, home, goal, source, tracker, previous):
         if intent == "withdraw-close" and url and other["from"] == url:
             raise ValueError("another goal shares this issue")
 
-    result = dict(scope=scope, work=work, tip=work_tip(work))
+    result = dict(scope=scope, work=work, tip=work_tip(work), absent=not matches)
     if before is not None:
         require(before["work"] == work and before["tip"] == result["tip"], "work changed")
     next_step = "remove-keep" if matches else "verified"
     if intent == "withdraw-close":
         issue = json.loads(tracker)
-        require(url and issue and issue["url"] == url and issue["id"], "check issue identity")
+        if issue is None and not matches:
+            return dict(result, next="blocked", reason="issue unavailable",
+                        issue=before["issue"], state=before["state"])
+        require(url and issue and issue["url"] == url and isinstance(issue["id"], str)
+                and issue["id"], "check issue identity")
         result["issue"] = issue["id"]
         if before is not None:
             require(before["issue"] == issue["id"], "different issue")
+            require(before["state"] != "CLOSED" or issue["state"] != "OPEN", "issue reopened")
         require(issue["state"] in ("OPEN", "CLOSED"), "unknown issue state")
         result["state"] = issue["state"]
         if not matches and issue["state"] == "OPEN":

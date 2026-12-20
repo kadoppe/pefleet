@@ -47,8 +47,10 @@ fn refusal_and_ambiguity_leave_work_pending() {
         for (intent, next) in [("refuse", "leave"), ("unclear", "ask"), ("pause", "pause")] {
             assert_eq!(check(s, intent, "null", &Value::Null)["next"], next);
         }
+        let pause = check(s, "pause", "null", &Value::Null);
+        assert_eq!(check(s, "pause", "null", &pause)["next"], "pause");
         s.run("pause a");
-        assert_eq!(check(s, "pause", "null", &Value::Null)["next"], "paused");
+        assert_eq!(check(s, "pause", "null", &pause)["next"], "paused");
         assert_eq!(s.status("a"), "gate");
     });
 }
@@ -90,15 +92,16 @@ fn retry_only_the_issue_after_removal() {
         assert_eq!(run(OPEN, &plan)["next"], "remove-keep");
         s.run("rm a --keep");
         assert_eq!(run(OPEN, &Value::Null)["next"], "blocked");
-        assert_eq!(run("null", &plan)["next"], "blocked");
-        let retry = run(OPEN, &plan);
+        let offline = run("null", &plan);
+        assert_eq!(offline["next"], "blocked");
+        assert_eq!(offline["absent"], true);
+        let retry = run(OPEN, &offline);
         assert_eq!(retry["next"], "close");
         assert_eq!(run(&OPEN.replace("I1", "I2"), &retry)["next"], "blocked");
         assert_eq!(run(OPEN, &retry)["next"], "close");
-        assert_eq!(
-            run(&OPEN.replace("OPEN", "CLOSED"), &retry)["next"],
-            "verified"
-        );
+        let verified = run(&OPEN.replace("OPEN", "CLOSED"), &retry);
+        assert_eq!(verified["next"], "verified");
+        assert_eq!(run(OPEN, &verified)["next"], "blocked");
         s.run("add a Another");
         assert_eq!(run(OPEN, &retry)["next"], "blocked");
     });
