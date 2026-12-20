@@ -418,8 +418,8 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     }
     pages.part("NEXT MOVE", &next_move(value, now), INK);
     if card.is_object() {
-        pages.part("ABOUT", text_of(card, "about"), INK);
-        pages.part("DECIDE", text_of(card, "decide"), INK);
+        pages.part("WHY NOW AND CURRENT STATE", text_of(card, "about"), INK);
+        pages.part("DECIDE AND CONSEQUENCES", text_of(card, "decide"), INK);
         let options = words(card, "options").into_iter().zip(1..);
         let options: Vec<String> = options.map(|(text, n)| format!("{n}  {text}")).collect();
         pages.part("CHOOSE", &options.join("\n"), INK);
@@ -447,7 +447,12 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     let waiting: Vec<String> = waiting.map(|goal| entry.other(goal)).collect();
     pages.part("WAITING FOR THIS", &waiting.join(", "), INK);
     pages.part("WAITING FOR THIS", text_of(card, "blocks"), INK);
-    pages.part("MORE", &words(card, "more").join("\n"), INK);
+    let mut more = words(card, "more");
+    let url = text_of(&value["next"], "url");
+    if card.is_object() && !url.is_empty() && !more.contains(&url) {
+        more.push(url);
+    }
+    pages.part("MORE", &more.join("\n"), INK);
     if card.is_object() {
         put_where(&mut pages, entry, reading);
     } else {
@@ -681,7 +686,11 @@ fn next_move(value: &Value, now: i64) -> String {
     if let Some(since) = number(next, "since") {
         text += &format!(", for {}", ago(now - since));
     }
-    format!("{text}\n{}", text_of(next, "url"))
+    if value["card"].is_object() {
+        text
+    } else {
+        format!("{text}\n{}", text_of(next, "url"))
+    }
 }
 
 /// What the person has answered, and what has become of it

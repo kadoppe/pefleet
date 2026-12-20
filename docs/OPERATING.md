@@ -499,16 +499,86 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 #### Writing a card
 
-A card is a JSON object for somebody who has forgotten all of it:
+A person returning to a project should be able to decide from the card alone. Put the public facts in the worker's brief, even if your own notes explain the origin. A worker may never see those notes. If a question reveals a missing fact, answer it and include the clarification when rewriting the open card. Check the work and the scope of the decision again first.
+
+| Field | What the reader needs |
+| --- | --- |
+| `title` | One plain question about the outcome |
+| `about` (WHY NOW AND CURRENT STATE) | Who asked, why now, what works and what is done or blocked. Tell a request, an observation, an outside idea and a hypothetical example apart. Say when evidence is missing |
+| `decide` (DECIDE AND CONSEQUENCES) | What agreeing allows now and what still needs a decision. Compare the benefit and cost of each choice on the same terms, including waiting or declining when that matters |
+| `recommend` | Your choice and the fact behind it |
+| `unsure` | The main uncertainty and what could go wrong |
+
+For a simple choice, a short line per field is enough. Give exact commands and limits after the decision in `decide` if they define what is allowed. Put links and files in `more`. The card can point to longer evidence. Keep the reason for deciding on the card itself. Read the action labels in the inbox. For example, `y` may open a required review first. Rejecting at a gate can send work back, while leaving it unanswered keeps it waiting.
+
+**Two examples of questions outside a gate.** The situations are fictional.
+
+Before — “Select fixes? Two fixes conflict. Proceed?”
+
+After
+
+```text
+Draft a way to select individual review fixes?
+
+WHY NOW AND CURRENT STATE
+  We are planning the next review update.
+  Today the worker gets all comments together.
+  Raycast Agents’ Fix Selected inspired this idea.
+  Two fixes might conflict. We have no report of it.
+
+DECIDE AND CONSEQUENCES
+  Yes requests a design only. Choosing fixes could
+  save rework but adds a selection step.
+  No keeps one handoff and leaves any conflicts
+  for the worker to sort out.
+
+RECOMMENDED
+  Keep one handoff. We have no evidence that
+  rework costs more than the extra step.
+
+NOT SURE
+  We do not know how often people want a subset.
+```
+
+Before — “Retry the import test? Permission denied.”
+
+After
+
+```text
+Allow one test fixture outside scratch/?
+
+WHY NOW AND CURRENT STATE
+  Retries are already allowed. Setup stopped
+  before the test ran. It could only write in
+  scratch/ and tried to create fixtures/sample.csv.
+
+DECIDE AND CONSEQUENCES
+  Yes allows creating only fixtures/sample.csv
+  once. It would have prevented this refusal.
+  No keeps writes in scratch/ and delays the test
+  until setup can use that directory.
+  A retry alone hits the same limit.
+
+RECOMMENDED
+  Decline for now. Checking for a path setting
+  could avoid expanding write access.
+
+NOT SURE
+  Setup may require the fixed path. Allowing
+  the write does not guarantee a passing test.
+```
+
+Here the person controls the directory restriction. If a tool also needs permission, say so. An inbox answer cannot change the tool's permissions.
+
+**Writing the same card in two forms.** Here is the JSON:
 
 ```json
 {
   "title": "Let search include tags?",
-  "about": "People cannot find a page by its tag. You asked for this on Monday. Only the results of the search change.",
-  "decide": "May this go onto main? After a yes, it lands at once.",
-  "recommend": "Yes. I read the diff, and the tests pass with the setting on and off.",
-  "unsure": "Nobody has tried it on a site with more than 10,000 pages.",
-  "more": ["https://example.com/web/issues/12"]
+  "about": "You asked for tag search on Monday. Search checks only page text. The change is ready.",
+  "decide": "Yes lands tag search on main now. No sends it back and keeps text-only search.",
+  "recommend": "Yes. The tests pass with the setting on and off.",
+  "unsure": "Nobody has tried it on a site with more than 10,000 pages."
 }
 ```
 
@@ -524,8 +594,8 @@ The same without JSON, for an agent that writes it into the command. Each text b
 ```bash
 pefleet card --goal search --commit 3f2a9c1 - <<'CARD'
 title: Let search include tags?
-about: People cannot find a page by its tag. You asked for this on Monday.
-decide: May this go onto main? After a yes, it lands at once.
+about: You asked for tag search on Monday. Search checks only page text. The change is ready.
+decide: Yes lands tag search on main now. No sends it back and keeps text-only search.
 recommend: Yes. The tests pass with the setting on and off.
 unsure: Nobody has tried it on a site with more than 10,000 pages.
 CARD

@@ -139,6 +139,9 @@ fn the_worker_writes_the_card_that_is_missing_and_the_gate_stays_shut() {
 fn what_the_request_says_is_all_that_the_worker_needs() {
     play_on_one_terminal(|s| {
         asked(s);
+        let request = s.last_request("search");
+        assert!(request.contains("Say when evidence is missing"));
+        assert!(request.contains("including declining or waiting"));
         assert_eq!(
             write_as_the_request_says(s, &tip(s)),
             format!("card \"{TITLE}\" is ready for the gate look\n")
@@ -394,7 +397,7 @@ fn a_yes_in_the_view_waits_until_the_card_is_there() {
         write_as_the_request_says(s, &tip(s));
         s.finish("search");
         s.wait_until("the errand ends", || results(s, "search") == ["done"]);
-        view.wait_until_it_shows("ABOUT");
+        view.wait_until_it_shows("WHY NOW AND CURRENT STATE");
         say_yes(&mut view, "Next: again.");
         s.wait_until("the gate opens", || s.step("search") == "3/3 again");
     });

@@ -11,7 +11,7 @@
  Let search include tags?
  web/search · at await-review for 2h00 · 3f2a9c1 · by the session "web"
 
- ABOUT
+ WHY NOW AND CURRENT STATE
    The search only looks at the text of a page, so nobody finds one by its tag.
    You asked for this on Monday.
 
@@ -19,7 +19,7 @@
    「ＬＩＮＥ」ｎｏ１２３４５ｍｏＮＥＸＴｎｉＳＴＡＹｓｕｒｕ。 Without
    SEARCH_TAGS, all is as before.
 
- DECIDE
+ DECIDE AND CONSEQUENCES
    1. May this go onto main?
    2. May the setting be on from the start?
 

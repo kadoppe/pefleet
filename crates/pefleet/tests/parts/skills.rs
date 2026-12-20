@@ -744,3 +744,17 @@ fn both_plugins_ship_the_same_five_skills() {
     }
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn card_context_survives_the_brief_and_revisions() {
+    let skills = root().join("claude-plugin/skills");
+    let brief = read(&skills.join("add-goals/SKILL.md"));
+    let cards = read(&skills.join("operate/cards.md"));
+    for text in [&brief, &cards] {
+        assert!(text.contains("outside inspiration"));
+        assert!(text.contains("hypothetical examples"));
+    }
+    assert!(cards.contains("in `decide`"));
+    assert!(cards.contains("declining or waiting"));
+    assert!(cards.contains("include the clarification"));
+}
