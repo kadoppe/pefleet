@@ -288,6 +288,7 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
         "prompt".into(),
         json!(request.prompt(&issue, &id).map_err(String::from)?),
     );
+    new.goal.insert("project_entry".into(), json!(row.entry));
     new.goal.insert("requires_worktree".into(), json!(true));
     new.goal.insert("fits".into(), json!(reason));
     new.goal

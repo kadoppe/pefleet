@@ -436,6 +436,10 @@ fn planned_next_dashboard_reaches_one_worker() {
         }
         assert!(!request.contains("Terminal and browser"));
         assert_eq!(s.goal("dashboard-2")["ask_person"], true);
+        let progress = &queue(s)["taken"]["x:i1"]["progress"];
+        assert_eq!(progress["generation"], 3);
+        assert_eq!(progress["entry"], "1");
+        assert!(progress["whole"].is_null());
         assert_eq!(s.goal("dashboard-2")["fits"], "Maintenance");
         assert_eq!(s.goal("dashboard-2")["steps"][2]["name"], "await-review");
         s.run("stop");

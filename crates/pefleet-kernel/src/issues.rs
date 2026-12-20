@@ -416,7 +416,7 @@ impl Queue {
             } else if complete {
                 ("Done", "whole issue reviewed and finished")
             } else {
-                ("Review", "whole issue completion unconfirmed")
+                ("Building", "whole issue completion unconfirmed")
             };
             result.insert(
                 item.into(),

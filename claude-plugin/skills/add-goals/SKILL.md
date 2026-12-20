@@ -102,6 +102,10 @@ Report each confirmed title, URL and account. On exit 1 stop and explain. On exi
 
 One goal is one result that a person can look at and accept or refuse by itself. Split by result, not by layer or by file. If one half cannot be judged without the other, it is one goal.
 
+**Before any GitHub intake**, check actual sub-issues and overlapping goals and changes. Keep tests and implementation for one result together. For independently acceptable results, reuse existing GitHub sub-issues under the parent and have the operator create and link missing ones with separate permission. If a slice already landed, keep its commit and verification evidence in the parent notes. Split only the independent remainder. Never infer links from titles or counts. If access or scope is unclear, stop and report the gap.
+
+Keep the parent out of Planned. Resolve any active overlap first. Check each child's identity, trust, acceptance, policy and authorization separately. Have the operator place only authorized children in Planned. Let normal intake start each once. Do not also add them manually, repeat the parent or change the mirror grant. See “Split independent outcomes before intake” in ISSUES.md.
+
 **One feature is one goal, also across the design and the code.** Do not make one goal that ends after the design and another one that builds it: the second worker does not know what the first one learned, and the person approves the same thing twice. A gate after the design within the goal lets the person decide before any code is written.
 
 | Between two goals | Use |

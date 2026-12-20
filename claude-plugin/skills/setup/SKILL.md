@@ -57,7 +57,7 @@ Read this and do not ask for it:
 
 ## 4. Propose
 
-If `pefleet help` lists `--project-sync` and the owner asks for Project updates, follow “Mirror progress to a Project” in ISSUES.md. Stage disabled and show `pefleet issues --project-sync`. Only the owner enables writes. Never change account permissions or infer a grant from intake.
+If `pefleet help` lists `--project-sync` and the owner asks for Project updates, follow “Mirror progress to a Project” in ISSUES.md. Before enabling intake check for umbrella issues and follow “Split independent outcomes before intake”. Stage the mirror disabled and show `pefleet issues --project-sync`. Only the owner enables writes. Never change account permissions or infer a grant from intake.
 
 Only when asked for automatic intake and `pefleet help` lists `--planned`, follow “Start implementation from Planned” in ISSUES.md. Have the owner review the policy, permissions and entire backlog in `pefleet issues --planned` before enabling. Check proposed names too, since title words can appear in branches and logs. Leave the daemon start to the operator.
 

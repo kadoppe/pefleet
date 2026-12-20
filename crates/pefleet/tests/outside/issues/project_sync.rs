@@ -101,9 +101,15 @@ fn project_sync_review_rejection_approval_and_cleanup() {
         assert!(s.has_left("a"));
         assert!(s.run("issues --project-sync").contains("equal"));
         add(s, "b", "--again");
-        assert!(s.run("issues --project-sync").contains("Building"));
+        assert!(
+            s.run("issues --project-sync")
+                .contains("Done (d) -> Building (b)")
+        );
         s.run("done b");
-        assert!(s.run("issues --project-sync").contains("Review"));
+        assert!(
+            s.run("issues --project-sync")
+                .contains("Done (d) -> Building (b)")
+        );
     });
 }
 
@@ -282,5 +288,65 @@ fn project_sync_discards_a_proposal_when_the_worker_parks_during_inspection() {
         says(s, "mode", "");
         wait(s, "v");
         assert_eq!(moves(s), "v");
+    });
+}
+
+#[test]
+fn project_sync_partial_parent_and_independent_child() {
+    play_with_fake_clock(|s| {
+        setup(s, false, true);
+        s.steps(&json!([{"name":"work","prompt":"x"},{"name":"look","type":"gate"}]));
+        let review = |id: &str, start: &str, gate: &str| {
+            s.behave(id, "working");
+            let daemon = s.daemon();
+            wait(s, start);
+            s.wait_until("worker", || s.status(id) == "running" && s.has_request(id));
+            s.git(&format!(
+                "-C ../repo.worktrees/{id} commit --allow-empty -qm {id}"
+            ));
+            s.finish(id);
+            wait(s, gate);
+            daemon
+        };
+        add(s, "slice", "--steps-file steps.json");
+        let daemon = review("slice", "b", "bv");
+        s.run("approve slice");
+        wait(s, "bvb");
+        drop(daemon);
+        s.git("merge -q pefleet/slice");
+        s.run("tick");
+        s.run("tick");
+        assert!(s.has_left("slice"));
+        says(s, "child-option", "o");
+        says(s, "mode", "family");
+        s.run("add child A --fits approved --from https://github.com/ada/tools/issues/2 --steps-file steps.json");
+        let daemon = review("child", "bvbB", "bvbBV");
+        s.run("approve child --whole-issue");
+        wait(s, "bvbBVD");
+        drop(daemon);
+        assert_eq!(read(&s.home().join("option")), "b");
+        assert_eq!(read(&s.home().join("child-option")), "d");
+        s.git("merge -q pefleet/child");
+        // A separately authorized final integration on the parent.
+        add(s, "integration", "--again --steps-file steps.json");
+        let daemon = review("integration", "bvbBVD", "bvbBVDv");
+        // Wait for read-back before the operator edits the row.
+        s.wait_until("parent review receipt", || {
+            let state: Value =
+                serde_json::from_str(&read(&s.home().join("project-sync-state.json"))).unwrap();
+            state["pins"]["github:i"]["expected"] == "v"
+        });
+        drop(daemon);
+        says(s, "option", "o");
+        s.run("approve integration --whole-issue");
+        let daemon = s.daemon();
+        s.wait_until("manual override", || {
+            read(&s.home().join("project-sync-report.json")).contains("manual move")
+        });
+        drop(daemon);
+        assert_eq!(moves(s), "bvbBVDv");
+        says(s, "option", "v");
+        let _daemon = s.daemon();
+        wait(s, "bvbBVDvd");
     });
 }

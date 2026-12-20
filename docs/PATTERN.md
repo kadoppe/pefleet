@@ -2362,7 +2362,7 @@ An owner can bind one queue to a selection and an exact policy. The daemon then 
 
 ### When the board shows progress
 
-After admission only the queue decides what is under way. A watcher on each goal would race another watcher on the same issue and forget the result at cleanup. The daemon therefore compares one decision per item with the whole board in the background. The taken record counts admissions even when a name is reused. It remembers a personal assertion at review because finishing a piece says nothing about the remaining scope. A new admission invalidates that assertion.
+After admission only the queue decides what is under way. A watcher on each goal would race another watcher on the same issue and forget the result at cleanup. The daemon therefore compares one decision per item with the whole board in the background. The taken record counts admissions even when a name is reused. It remembers a personal assertion at review because finishing a piece says nothing about the remaining scope. A new admission invalidates that assertion. Unconfirmed work stays Building because Review means a decision is pending. Children have their own item identities. Their status cannot settle the parent.
 
 The [optional writer](ISSUES.md#mirror-progress-to-a-project) records its intent before dispatch so that a lost reply can be checked against the board. An unexplained change belongs to the operator. The final read and the assignment are separate requests. Locking the queue across them would delay workers and could never lock the board.
 

@@ -48,6 +48,16 @@ pefleet looks at the issue when you call `add`. It does not compare your prompt 
 
 **What this does not cover:** a program that uses the login of somebody in `PEFLEET_TRACKER_PEOPLE` can set the label in their name. If your agents work with your login, only their permissions keep them from that.
 
+## Split independent outcomes before intake
+
+Suppose the parent asks for a terminal dashboard and a browser dashboard. Each can ship on its own. Keep the implementation and tests for each dashboard together.
+
+1. **Operator or personal agent, before Planned.** Check the actual GitHub sub-issues under the parent, existing takers, open changes and landed evidence. A title, checklist or issue number cannot establish a relationship. If the terminal dashboard already landed, keep its commit and test evidence with the parent's history. Split only the browser work that remains. Keep private evidence in the parent goal notes.
+2. **Operator.** Reuse matching sub-issues. Create and link any missing independent outcomes in GitHub with separate authorization. Keep the umbrella out of Planned. Check each child's repository, scope, trust, acceptance and policy separately. Parent consent does not transfer. Check for overlapping work before placing each authorized child in Planned. If the parent is already running, resolve overlap first.
+3. **Daemon.** Normal Planned intake admits each eligible untaken child under its own stable item. Do not also add it manually or schedule the parent for the same work. The optional mirror only changes the configured field on an existing entry. It never reads a hierarchy into the queue, creates links or issues, posts evidence, closes issues or schedules follow-ups.
+
+A completed child can reach Done while a tracked parent stays Building. Review is for a real decision. At an existing parent review for distinct integration work, verify the entire parent against the delivered results, including older slices. No count of finished goals or children establishes completion. If there is no parent goal or gate, the operator reviews the evidence and moves the parent by hand. Do not start duplicate work to obtain a gate.
+
 ## Start implementation from Planned
 
 When you move an issue to Planned, the next scan can start a worker. **Enabling this also asks for every eligible issue already there.** Anyone who can change that field can schedule work and spend your worker budget. Restrict board access accordingly. The [author and acceptance rules](#whose-text-counts) still apply, including later edits. Filing permission stays separate.
@@ -123,7 +133,7 @@ This is optional even with automatic intake. The tracker only reads. A separate 
 
 An owner decision comes first, including a park, a dialog or a failure needing intervention. Waiting for a worker, resources, automatic checks or somebody else's review counts as Building. Any active goal takes precedence over old completions. The grouping key is the stable issue item. Names and numbers alone never identify the work.
 
-Only when the reviewed commits cover **the entire linked issue**, including earlier pieces, use `pefleet approve ID --whole-issue` at the last gate. Finish the usual review first. The option requires committed work, no other unfinished goal on the issue and no review bypass. It grants no write access. Work after that gate must still finish normally. A new admission invalidates the confirmation. Ordinary approval, a plan, a manual `done`, removal or uncertain completion leaves the issue in Review once work stops. Without a gate you can move it yourself. Done says nothing about release or issue closure.
+Only when the reviewed commits cover **the entire linked issue**, including earlier pieces, use `pefleet approve ID --whole-issue` at the last gate. Finish the usual review first. The option requires committed work, no other unfinished goal on the issue and no review bypass. It grants no write access. Work after that gate must still finish normally. A new admission invalidates the confirmation. Identify the scope in that same review, for example “this slice only” or “all of child #42”. Ordinary approval finishes a slice without confirming the issue. A partial or uncertain result, a plan, a manual `done` or removal leaves tracked work in Building unless a real decision is pending. There is no extra approval round. Without a gate you can move it yourself. Done says nothing about release or issue closure.
 
 ### Manual changes, recovery and disabling
 
@@ -135,7 +145,9 @@ To disable, run `pefleet stop`, wait for exit, set `enabled` to false in `projec
 
 ## Continue one Planned issue
 
-Suppose a goal delivered the terminal dashboard. You also asked for a separate browser view. Keep or place the issue in the bound Planned selection. Ask the personal `add-goals` agent “What remains on Planned #42?” for a read-only comparison. To request work, say “Implement only the browser view on Planned #42 once if still missing. Leave the terminal view alone.”
+First [split independent deliverables](#split-independent-outcomes-before-intake). Use a continuation for unfinished work within one outcome. For example, a taken browser dashboard issue already has its data source but lacks the view. Keep or place that taken issue in the bound Planned selection. Ask the personal `add-goals` agent “What remains on Planned #42?” for a read-only comparison. To request work, say “Implement only the browser view on Planned #42 once if still missing. Leave the terminal view alone.”
+
+Moving a mirrored entry back to Planned suspends writes. The move alone starts no repeat. After an authorized continuation is admitted, return the same entry to the preview's `expected` status to resume mirroring. If you cannot verify which entry to restore, leave it alone and check the history.
 
 The agent checks each requested outcome against earlier goals including cleaned ones, the actual code and tests, decisions and pending changes. A removed goal has unknown status. A checkbox, board status and even a finished goal cannot establish delivery. An open change covering the view takes precedence over old completions. The agent reports the evidence and uncertainty and recommends one action with a check. Work already covered needs no add. Recurring jobs need separate arrangements.
 
@@ -144,19 +156,19 @@ The agent checks each requested outcome against earlier goals including cleaned 
 ### Preview and select by hand
 
 1. Use the main checkout with the [Planned binding](#start-implementation-from-planned). Run `pefleet issues --planned --json` and check the full selection. Then run `pefleet issues --planned --next URL --json` with the exact taken issue URL. Both previews work with intake disabled. The second emits one **private** object including the policy, current issue, main checkout commit, issue history, takers, current goal prompts, blockers and a suggested ID. Keep it outside version control. Neither preview runs the issue check or reserves work.
-2. [Triage the issue](#triage-before-adding-a-goal). Check surviving briefs, history by ID and date, merged and reverted changes, current behavior, other branches and unlinked work. Check that the worker will use the code you reviewed. If the browser route is absent and the terminal test passes, specify just the browser change. Resolve unknowns that affect this choice first.
+2. [Triage the issue](#triage-before-adding-a-goal). Check surviving briefs, history by ID and date, merged and reverted changes, current behavior, other branches and unlinked work. Check that the worker will use the code you reviewed. If the browser route is absent and the data source test passes, specify just the browser change. Resolve unknowns that affect this choice first.
 3. Save a private regular JSON file owned by the queue owner (mode 600, at most 8 MiB). Replace the empty object below with the entire focused preview as read. All six texts are required. Their encoded brief fits in 32 KiB. The original issue size limit also applies. The worker receives the title, issue reference and scoped brief. Leave private records out of the texts.
 
 ```json
 {
   "version": 1,
   "snapshot": {},
-  "evidence": "Terminal test passes. The browser route returns 404 and has no handler.",
+  "evidence": "Data source test passes. The browser route returns 404 and has no handler.",
   "remaining": "A browser view of the queue",
   "uncertainty": "Release status unknown",
   "scope": "Add a read-only browser view using existing queue data",
-  "exclude": "Leave the terminal view unchanged",
-  "verify": "Check fixture rows, no mutations and the existing terminal test"
+  "exclude": "Leave the data source unchanged",
+  "verify": "Check fixture rows, no mutations and the existing data source test"
 }
 ```
 
