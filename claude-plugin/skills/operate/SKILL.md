@@ -1,14 +1,14 @@
 ---
 name: operate
-description: "Look after a queue of pefleet for a person: see how its goals are doing, start and stop the daemon, wait for events, judge results at gates, deal with parked goals, and report. Use when the person asks about the state of pefleet or its goals, wants to take over or run a queue, wants to approve, reject or resume a goal, or wants the pull requests of goals merged. Not for a worker that pefleet has started."
+description: "Look after a queue of pefleet for a person: see how its goals are doing, start and stop the daemon, wait for events, judge results at gates, deal with parked goals, and report. Use when the person asks about the state of pefleet or its goals, wants to take over or run a queue, wants to pause, withdraw, approve, reject or resume a goal, or wants the pull requests of goals merged. Not for a worker that pefleet has started."
 allowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)
 ---
 
 # Look after a queue of pefleet
 
-You do the looking, and the person decides. A goal that waits for a person blocks others, so deal with gates and parked goals before anything else.
+The person decides. Look at gates and parked goals first because others may wait for them.
 
-**Leave implementation and tests to queue workers**, even before adding a goal or in private scratch space. For a one-off change, ask the person to name it in a separate coding session. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, propose a new one, with the skill `add-goals`. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. You can inspect results, prepare cards and carry out authorized queue operations. Do not type into the terminal of a worker.
+**Leave implementation and tests to queue workers**, even before adding a goal or in private scratch space. For a one-off change, ask the person to name it in a separate coding session. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, propose a new one, with the skill `add-goals`. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. Inspect results, prepare cards and do what was authorized. Do not type into the terminal of a worker.
 
 ## Before you begin
 
@@ -35,6 +35,7 @@ On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until 
 
 | Read | When |
 |---|---|
+| [withdraw.md](withdraw.md) | Before acting on a refusal, deferral, withdrawal or request to close an issue |
 | [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, when the person remarks on one, asks about it or reviews it, before you judge a design, and when reviewers may have to be asked again |
 | [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
 | [cards.md](cards.md) | Before you ask the person to decide anything, when they have answered, also in the chat, and when you take over or your context was compacted, because an answer may still wait |
@@ -54,7 +55,7 @@ For a published release, if installed, use `github/release-receipt` only to prev
 - push, publish, or comment on or change a pull request. That includes telling a worker to, with `pefleet continue` or `approve --tell`: newer versions let such a text allow a push. Merge only [what the person has named](merge.md)
 - answer a permission or trust dialog, or give workers more permissions
 - stop or close what you did not start: daemons, workers, sessions, other programs
-- remove goals or worktrees, or edit `queue.json`. If `pefleet help` lists `rm <id> [--keep]`, `rm` also closes the worker and removes its worktree
+- close issues, remove goals or worktrees, or edit `queue.json`. If `pefleet help` lists `rm <id> [--keep]`, `rm` also closes the worker and removes its worktree
 - give an answer in `pefleet inbox`, or write into the directory of the cards or of the verdicts
 - `pefleet change` a goal that somebody else has added, see "Changing a goal in the queue" in the documentation, or put any goal ahead of others, with `add --first`, `change --first`, `--ahead-of`, `pefleet urgent ID` or `pefleet urgent ID --off`. Afterwards say who was passed or waits longer
 - if `pefleet help` lists `pause`: pause a goal at its gate with `pefleet pause ID`, or end that with `pefleet pause ID --off`. A paused goal gets no watcher and no errand, and `card --ask --all` leaves it out. Report paused goals with those that wait for the person
@@ -90,7 +91,7 @@ Run one `pefleet wait` at a time. Use a background command if it wakes you. In C
 4. Report: what needs the person, then what is running, then what is wrong. Look at the goals that wait before you report them, as [gate.md](gate.md) and [parked.md](parked.md) describe. If `pefleet help` lists `focus`, `pefleet focus` shows which themes go first. Say what is in focus, and if none of its goals is open, ask what comes next.
 5. If the person wants you to keep looking after the queue, go on with [waiting](#wait-without-polling). Otherwise say that nobody is watching it now.
 
-If `pefleet help` lists `orchestrate`, the person can use `pefleet orchestrate` to start a session like this one with a name that is easy to find. Nothing here depends on it.
+If listed in help, `pefleet orchestrate` starts a named session.
 
 ## The daemon
 

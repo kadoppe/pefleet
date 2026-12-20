@@ -724,10 +724,11 @@ fn both_plugins_ship_the_same_five_skills() {
         expected.insert(file);
     }
     for topic in [
-        "cards", "events", "gate", "merge", "parked", "repair", "slow", "update",
+        "cards", "events", "gate", "merge", "parked", "repair", "slow", "update", "withdraw",
     ] {
         expected.insert(format!("operate/{topic}.md"));
     }
+    expected.insert("operate/scripts/withdraw.py".to_owned());
     expected.insert("add-goals/scripts/file-issue.py".to_owned());
     for helper in [
         "common.jq",

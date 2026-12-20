@@ -735,6 +735,14 @@ This prints one JSON object. From then on, the person cannot take the answer bac
 - **Then close the card** with `--say` and what came of it, in at most 500 characters.
 - These keys [can still change](STABILITY.md#not-yet).
 
+### Withdrawing a goal
+
+“Don't land search” declines the change. The operator leaves the goal, work and issue alone. “Pause search” keeps the work pending at its gate. If “drop it” could mean either a pause or removal, the operator asks which. The [inbox keys](#everything-that-needs-you-in-one-place) keep their meanings. In particular, rejecting sends work back.
+
+“Withdraw search” asks the operator to [remove the goal](WORKTREES.md#removing-a-goal) with `pefleet rm search --keep`. Its goal directory goes away. The branch, worktree and worker stay. The worker can still run. Nothing lands and the issue stays as it was.
+
+“Withdraw search and close its issue #71” also authorizes closing the linked issue as not planned. The shared [operate skill](../claude-plugin/skills/operate/withdraw.md) checks the queue, source, dependencies and work before removal. Its read-only helper needs Python 3.9+ and Git. The operator checks that the goal is gone and the branch remains before closing the issue, then checks the tracker again. A closed card proves neither outcome. If the tracker fails after removal, only the issue remains to check and possibly close.
+
 ### Pausing a goal at its gate
 
 Sometimes work at a gate should rest for a while: the reviewer is away for a week, or a decision elsewhere comes first. Its [watchers](EXTENSIONS.md#watching-goals-that-wait) would go on looking at it in every round and sending its worker on errands for work that nobody looks at now. Pause it instead of sending it back or removing it:
