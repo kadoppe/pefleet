@@ -147,15 +147,19 @@ impl Land {
     }
 
     fn diff(&self, from: &str) -> Result<std::path::PathBuf, End> {
-        let bytes = self.git.read(args![
-            "diff",
-            "--no-ext-diff",
-            "--ignore-submodules=none",
-            from,
-            self.work,
-            "--"
-        ])?;
-        self.files.diff(&bytes)
+        let (path, mut file) = self.files.diff()?;
+        self.git.stream(
+            args![
+                "diff",
+                "--no-ext-diff",
+                "--ignore-submodules=none",
+                from,
+                self.work,
+                "--"
+            ],
+            |input| std::io::copy(input, &mut file),
+        )?;
+        Ok(path)
     }
 
     /// Repeat the merge independently. Only paths that Git could not merge

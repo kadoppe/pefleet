@@ -88,8 +88,7 @@ impl Merge<'_> {
             if self
                 .land
                 .git
-                .read(args!["cat-file", "blob", object])?
-                .contains(&0)
+                .stream(args!["cat-file", "blob", object], contains_nul)?
             {
                 return Ok(false);
             }
@@ -160,4 +159,17 @@ fn changes(diff: &[u8]) -> impl Iterator<Item = &[u8]> {
     lines(diff)
         .skip_while(|line| !line.starts_with(b"@@"))
         .filter(|line| matches!(line.first(), Some(b'+' | b'-')))
+}
+
+/// Drain even a binary blob so that Git can finish and report errors.
+fn contains_nul(input: &mut dyn std::io::Read) -> std::io::Result<bool> {
+    let mut buffer = [0; 8192];
+    let mut found = false;
+    loop {
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            return Ok(found);
+        }
+        found |= buffer[..n].contains(&0);
+    }
 }

@@ -162,7 +162,7 @@ impl Land {
         if trim(
             &self
                 .git
-                .ask(args!["-C", here, "rev-parse", "--is-inside-work-tree"])?
+                .quiet(args!["-C", here, "rev-parse", "--is-inside-work-tree"])?
                 .out,
         ) != b"true"
         {

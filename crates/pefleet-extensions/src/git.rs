@@ -213,9 +213,36 @@ impl Landing {
         Self(set)
     }
 
-    pub fn ask(&self, args: &[&OsStr]) -> Result<Output, End> {
-        run::with_diagnostics(OsStr::new("git"), args, &self.0)
+    pub fn quiet(&self, args: &[&OsStr]) -> Result<Output, End> {
+        run::output_of(OsStr::new("git"), args, &self.0, b"")
             .map_err(|e| End::Broken(e.to_string()))
+    }
+
+    pub fn ask(&self, args: &[&OsStr]) -> Result<Output, End> {
+        let mut out = Vec::new();
+        let (status, _) = run::stream(OsStr::new("git"), args, &self.0, |input| {
+            input.read_to_end(&mut out)
+        })
+        .map_err(|e| End::Broken(e.to_string()))?;
+        Ok(Output {
+            code: status.code(),
+            out,
+            err: String::new(),
+            has_read_all: true,
+        })
+    }
+
+    pub fn stream<T>(
+        &self,
+        args: &[&OsStr],
+        read: impl FnOnce(&mut dyn std::io::Read) -> std::io::Result<T>,
+    ) -> Result<T, End> {
+        let (status, value) = run::stream(OsStr::new("git"), args, &self.0, read)
+            .map_err(|e| End::Broken(e.to_string()))?;
+        if !status.success() {
+            return Err(End::No);
+        }
+        Ok(value)
     }
 
     pub fn change(&self, args: &[&OsStr], action: Option<OsString>) -> Result<Output, End> {

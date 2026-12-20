@@ -575,10 +575,12 @@ impl LandingFiles {
         ((40..=64).contains(&id.len()) && id.bytes().all(hex)).then(|| id.to_owned())
     }
 
-    pub fn diff(&self, bytes: &[u8]) -> Result<PathBuf, End> {
+    /// Truncate before asking Git so a failed diff cannot leave an older patch here.
+    pub fn diff(&self) -> Result<(PathBuf, fs::File), End> {
         let path = self.0.join("landing.diff");
-        fs::write(&path, bytes).map_err(|e| End::Broken(format!("{}: {e}", path.display())))?;
-        Ok(path)
+        let file =
+            fs::File::create(&path).map_err(|e| End::Broken(format!("{}: {e}", path.display())))?;
+        Ok((path, file))
     }
 
     /// A crash between writing this and parking the goal must never count as acceptance.

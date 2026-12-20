@@ -149,8 +149,24 @@ impl Land {
         assert_eq!(fs::read(self.g.state("landing.diff")).unwrap(), out.stdout);
     }
     fn meddle(&mut self, at: &str, action: &str) {
+        self.intercept(
+            at,
+            &format!(r#"(cd "$REPO" && {action}) >/dev/null 2>&1 || exit 1"#),
+        );
+    }
+
+    fn intercept(&mut self, at: &str, action: &str) {
         let git = self.g.path("bin/git");
-        fs::write(&git,format!("#!/bin/bash\nexport PATH=\"$ORIGINAL\"\ncase \" $* \" in *' {at} '*) (cd \"$REPO\" && {action}) >/dev/null 2>&1 || exit 1 ;; esac\nexec git \"$@\"\n")).unwrap();
+        let script = format!(
+            r#"#!/bin/bash
+export PATH="$ORIGINAL"
+case " $* " in
+    *' {at} '*) {action} ;;
+esac
+exec git "$@"
+"#
+        );
+        fs::write(&git, script).unwrap();
         fs::set_permissions(git, fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::var_os("PATH").unwrap();
         self.check
@@ -733,4 +749,31 @@ fn changed_trunk_invalidates_receipt() {
     l.git("merge --ff-only pefleet/a^");
     l.stays(20, "Look again");
     l.lands();
+}
+
+#[test]
+fn failed_remote_listing_leaves_foreign_work_for_review() {
+    let mut l = dependent();
+    l.intercept("remote", "exit 1");
+    l.stays(20, "not from this goal and not on main");
+}
+
+#[test]
+fn failed_checkout_probe_only_says_what_the_person_can_do() {
+    let mut l = Land::new();
+    l.intercept("--is-inside-work-tree", "echo missing >&2; exit 1");
+    l.stays(20, "git does not say where its files are");
+}
+
+#[test]
+fn failed_diff_does_not_leave_an_old_patch_or_issue_a_receipt() {
+    let mut l = Land::new();
+    l.g.commit("a", "extra");
+    l.tested();
+    let path = l.g.state("landing.diff");
+    fs::write(&path, "old").unwrap();
+    l.intercept("diff --no-ext-diff", "echo partial; exit 1");
+    l.stays(1, "");
+    assert_eq!(fs::read(path).unwrap(), b"partial\n");
+    assert!(!l.g.state("shown").exists());
 }

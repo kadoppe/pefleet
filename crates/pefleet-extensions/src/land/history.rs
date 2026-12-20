@@ -29,7 +29,9 @@ impl Land {
         let mut theirs = Vec::new();
         if !sources.is_empty() {
             let mut known = vec![self.trunk.clone()];
-            for remote in lines(&self.git.read(args!["remote"])?) {
+            // Remote tracking refs can only explain more commits. If listing
+            // remotes fails, the unexplained commits still require a person.
+            for remote in lines(&self.git.ask(args!["remote"])?.out) {
                 let name = OsString::from_vec(message!(
                     "refs/remotes/",
                     OsStr::from_bytes(remote),
