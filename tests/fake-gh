@@ -55,6 +55,38 @@
 # plain arrays there, and the last two come in pages of two, as the list of issues does.
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+# Only the release receipt scenes have this repository. The second page holds the new comment.
+if [ -f "$STUB/receipt.json" ]; then
+  set -e
+  [ "$*" = 'api graphql --hostname github.com --input -' ]
+  input=$(cat)
+  echo "$input" >> "$STUB/requests"
+  data="$STUB/receipt.json"
+  case "$(jq -r .query <<<"$input")" in
+    *addComment*)
+      jq -e '.variables.id == "I42"' <<<"$input" >/dev/null
+      [ ! -f "$STUB/refuse" ]
+      jq --argjson req "$input" '.data as $d | .data.repository.issue.comments.nodes =
+        [{id:"C1",body:$req.variables.body,author:$d.viewer}]' "$data" > "$data.tmp"
+      mv "$data.tmp" "$data"
+      [ ! -f "$STUB/lost" ]
+      jq '{data:{addComment:{commentEdge:{node:(.data.repository.issue.comments.nodes[0]+{issue:{id:"I42"}})}}}}' "$data" ;;
+    *closeIssue*)
+      jq -e '.variables.id == "I42"' <<<"$input" >/dev/null
+      [ ! -f "$STUB/no-close" ]
+      jq '.data.repository.issue.state="CLOSED"' "$data" > "$data.tmp"
+      mv "$data.tmp" "$data"
+      jq '{data:{closeIssue:{issue:{id:"I42",state:"CLOSED",stateReason:"COMPLETED"}}}}' "$data" ;;
+    *)
+      if jq -e '.variables.cursor=="next"' <<<"$input" >/dev/null; then
+        [ ! -f "$STUB/page-error" ]
+        cat "$data"
+      else
+        jq '.data.repository.issue.comments={nodes:[],pageInfo:{hasNextPage:true,endCursor:"next"}}' "$data"
+      fi ;;
+  esac
+  exit 0
+fi
 # The real one prints this in the environment of a coding agent, after some calls about a pull request. It is the last
 # thing on stderr, and behind a refused merge too. Not if the connection broke. This one prints it after more calls than
 # gh 2.107 does, such as queries, so that no script relies on which ones these are.

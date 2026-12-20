@@ -38,11 +38,10 @@ use crate::daemon;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
 use crate::files;
 use crate::flock;
+use crate::monitor::WAITING;
 
 const POSITION: &str = "wait.json";
 const OURS: &str = env!("CARGO_PKG_VERSION");
-/// Held for as long as somebody waits. Not the file above, because saving replaces that one.
-const WAITING: &str = "wait.lock";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.";
 /// What an entry says about a goal that somebody has taken over at such a gate
@@ -214,8 +213,7 @@ pub fn hint(engine: &Engine) -> Option<String> {
     }
     // The command has done its work, so a queue that cannot be read now is no failure of it.
     let queue = engine.store.read().ok()?;
-    let is_done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
-    if queue.goals().iter().all(is_done) {
+    if !queue.has_unfinished_goals() {
         return None;
     }
     let wait = engine.settings.command("wait");

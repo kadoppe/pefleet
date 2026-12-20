@@ -22,10 +22,11 @@
 // Before `main`, so that the program never sees the variable and cannot pass it on
 __attribute__((constructor)) static void stay_here(void) { unsetenv(NAMED_BY); }
 
-static time_t slept(void) {
+// A separate advance of the wall clock leaves the difference between the sleep clocks alone.
+static time_t offset(const char *name) {
   char path[1024], text[32] = "";
   const char *stub = getenv("STUB");
-  if (!stub || snprintf(path, sizeof path, "%s/slept", stub) >= (int)sizeof path) return 0;
+  if (!stub || snprintf(path, sizeof path, "%s/%s", stub, name) >= (int)sizeof path) return 0;
   int file = open(path, O_RDONLY | O_CLOEXEC);
   if (file < 0) return 0;
   ssize_t size = read(file, text, sizeof text - 1);
@@ -38,7 +39,8 @@ static time_t slept(void) {
 static int fake_gettime(clockid_t clock, struct timespec *time) {
   int result = clock_gettime(clock, time); // the real one: what this library calls itself is not replaced
   int goes_on = clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC || clock == CLOCK_MONOTONIC_RAW;
-  if (result == 0 && goes_on) time->tv_sec += slept();
+  if (result == 0 && goes_on) time->tv_sec += offset("slept");
+  if (result == 0 && clock == CLOCK_REALTIME) time->tv_sec += offset("ahead");
   return result;
 }
 
@@ -51,7 +53,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 
 int clock_gettime(clockid_t clock, struct timespec *time) {
   int result = (int)syscall(SYS_clock_gettime, clock, time);
-  if (result == 0 && (clock == CLOCK_REALTIME || clock == CLOCK_BOOTTIME)) time->tv_sec += slept();
+  if (result == 0 && (clock == CLOCK_REALTIME || clock == CLOCK_BOOTTIME)) time->tv_sec += offset("slept");
+  if (result == 0 && clock == CLOCK_REALTIME) time->tv_sec += offset("ahead");
   return result;
 }
 

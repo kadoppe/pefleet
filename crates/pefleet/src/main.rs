@@ -64,7 +64,17 @@ fn main() -> ExitCode {
         }
         Err(why) => return fail(Failure::Told(why)),
     }
-    let loaded = match settings::load(&given, daemon::kept) {
+    let expected = match &given.arguments[..] {
+        [flag, home, command, ..]
+            if flag == settings::EXPECT_HOME && (command == "accept" || command == "review") =>
+        {
+            let home = home.to_string_lossy().into_owned();
+            given.arguments.drain(..2);
+            Some(home)
+        }
+        _ => None,
+    };
+    let loaded = match settings::load_for(&given, daemon::kept, expected) {
         Ok(loaded) => loaded,
         Err(Stop::Failure(why)) => return fail(Failure::Told(why)),
         Err(Stop::Exit(code)) => return exit(code),

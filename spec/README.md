@@ -11,9 +11,13 @@ Three rules that are easy to miss:
   and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
   So does `check_over`, and not even that if nobody needs the check any more. Then `check_answered` is taken as well.
 
+## Queue monitoring
+
+Each case in `monitor.json` gives the `queue`, the monitoring state `before`, the observed `listener` (present, absent or unknown) and `now` in Unix seconds. The result is the state `after` and the `notice` (none, loss, recovery or ended). A phase of missing or alerted carries the time `since` when absence was first observed. Off and ready carry no time. No goal changes.
+
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
+Every file except `monitor.json`, `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
 
 ```json
 {
@@ -217,7 +221,7 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 
 ## `insights.json`
 
-This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or both of `looks`, what is found when somebody looks at a period, and `compares`, what is found when somebody compares two.
+This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or more of `looks` for a period, `compares` for two periods and `retro` for a review with an empty current queue. Each entry of `retro` gives the signal, zero-based step index and occurrence count in report order.
 
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
 `index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.

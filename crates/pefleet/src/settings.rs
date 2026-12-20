@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
@@ -220,6 +220,12 @@ pub type Kept = fn(&Path) -> Option<PathBuf>;
 /// The settings are those for the directory in [`Settings::cwd`]. It is up to the caller to go there, because the
 /// directory belongs to the whole process.
 pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
+    load_for(given, kept, None)
+}
+
+/// A command started by a view must still find the same directory, even if a link
+/// or the repository's choice of home has changed. Check before running pefleet.conf.
+pub fn load_for(given: &Given, kept: Kept, expected: Option<String>) -> Result<Loaded, Stop> {
     let place = place::find(given).map_err(Stop::Failure)?;
     // Before anything in there is used
     let refused = place.refuse_tracked().err();
@@ -227,6 +233,7 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
         return Err(Stop::Failure(why.clone()));
     }
     let home = place.home.clone();
+    check_home(&home, expected.as_deref()).map_err(Stop::Failure)?;
     let sandbox = Sandbox::of(given).map_err(Stop::Failure)?;
     let moved = !is_same(&place.cwd, &given.dir);
     // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from
@@ -303,6 +310,9 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     if let Some(sandbox) = sandbox {
         settings.stay_in(sandbox).map_err(Stop::Failure)?;
     }
+    // The configuration can itself change PEFLEET_HOME.
+    settings.expected_home = expected;
+    settings.check_home().map_err(Stop::Failure)?;
     settings.executable = lasting(&given.executable, &given.dir);
     // A daemon lives on, and so may what it starts. A person who answers a notification is not the agent that has
     // started the daemon. The settings keep what was given, for this command itself.
@@ -533,6 +543,8 @@ struct Elsewhere {
 pub struct Settings {
     /// `PEFLEET_HOME`
     pub home: PathBuf,
+    /// Set only while a view or a command on its behalf is bound to one queue.
+    pub(crate) expected_home: Option<String>,
     /// `PEFLEET_DIR`, where the files are that come with pefleet
     pub dir: PathBuf,
     /// pefleet itself, for programs that have to call it
@@ -609,7 +621,42 @@ pub struct Settings {
     values: BTreeMap<String, OsString>,
 }
 
+/// Private argument for a command that must resolve its own settings again.
+/// Passing PEFLEET_HOME instead would bypass the check for tracked files.
+pub const EXPECT_HOME: &str = "--expect-inbox-home";
+
+const HOME_CHANGED: &str = "The queue has changed. Reopen the inbox.";
+
+fn home_id(real: &Path) -> Result<String, String> {
+    let meta = real.metadata().map_err(|_| HOME_CHANGED)?;
+    let name = real
+        .to_str()
+        .ok_or_else(|| format!("{} is not UTF-8", real.display()))?;
+    Ok(format!("{}:{}:{name}", meta.dev(), meta.ino()))
+}
+
+fn check_home(path: &Path, expected: Option<&str>) -> Result<(), String> {
+    if let Some(expected) = expected
+        && home_id(&path.canonicalize().map_err(|_| HOME_CHANGED)?)? != expected
+    {
+        return Err(HOME_CHANGED.into());
+    }
+    Ok(())
+}
+
 impl Settings {
+    pub(crate) fn keep_home(&mut self, canonical: &Path) -> Result<(), String> {
+        self.expected_home = Some(home_id(canonical)?);
+        Ok(())
+    }
+
+    pub(crate) fn check_home(&self) -> Result<(), String> {
+        if self.expected_home.is_none() {
+            return Ok(());
+        }
+        check_home(&self.cwd.join(&self.home), self.expected_home.as_deref())
+    }
+
     /// `set` has the variables of the shell. An empty one counts as unset.
     pub fn from_values(cwd: PathBuf, set: BTreeMap<String, OsString>) -> Result<Settings, String> {
         Settings::with_project(cwd, set, InUse::default(), project::Values::new())
@@ -676,6 +723,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            expected_home: None,
             sandbox: None,
             is_terminal_named: given("PEFLEET_BACKEND").is_some(),
             elsewhere: None,
