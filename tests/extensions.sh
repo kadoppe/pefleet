@@ -249,7 +249,7 @@ test_land_does_not_ask_once_the_rejected_work_has_landed_in_a_new_form() {
 }
 
 # --- Running the tests --------------------------------------------------------
-# As in tests/run.sh, a test fails only through an assertion or a crash, and not through the code of its last command
+# A test fails only through an assertion or a crash, and not through the code of its last command
 whole_test() {
   own_directory
   # extensions/start looks for the program beside the pefleet that runs the extension

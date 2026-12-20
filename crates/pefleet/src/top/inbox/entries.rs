@@ -25,6 +25,8 @@ const LOCKED: &str = "This terminal was opened by an agent, so nothing can be an
 pub const CHANGED: &str = "The work has changed while you were reading, so look at it again. y works after d for the diff, or after j, k, g or G.";
 /// The rank of what was answered. All before it needs the person.
 pub const ANSWERED: i64 = 3;
+/// The rank of closed reports.
+pub const CLOSED: i64 = 4;
 /// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
 pub const FOR_OTHERS: i64 = 5;
 pub const FOR_WORKER: i64 = 6;
@@ -46,9 +48,21 @@ pub struct Entry<'a> {
 }
 
 impl Entry<'_> {
-    /// Another stop of the same goal is news.
+    /// A stop can get a different card or a reply from the worker. The card ID leaves out
+    /// the person's answers, and two questions can have the same name and second.
     pub fn news(&self) -> String {
-        format!("{} {:?}", self.key, self.since)
+        // On undo, the row still shows the time of the answer. Remember the question.
+        let since = if self.was_answered() {
+            number(&self.value["needs_person"], "since")
+                .or_else(|| number(&self.value["card"], "asked_at"))
+        } else {
+            self.since
+        };
+        let reply = replies(self.value).next().map(|said| &said["errand"]);
+        format!(
+            "{} {since:?} {} {} {reply:?}",
+            self.key, self.value["needs_person"]["gate"], self.value["id"]
+        )
     }
 
     fn why(&self) -> &str {
@@ -616,15 +630,20 @@ fn in_short(given: &Value) -> String {
     }
 }
 
-/// What the worker was asked at this gate, the latest first. It speaks for itself here, as in a card that it has written.
+/// The latest first. The worker can still change what it says on the current errand.
+fn replies(value: &Value) -> impl Iterator<Item = &Value> {
+    let current = &value["question"]["errand"];
+    list(value, "talk")
+        .iter()
+        .rev()
+        .filter(move |said| !current.is_string() || said["errand"] != *current)
+}
+
+/// What the worker was asked at this gate. It speaks for itself here, as in a card that it has written.
 fn put_talk(pages: &mut Pages, value: &Value, now: i64) {
     let question = &value["question"];
-    let said = list(value, "talk").iter().rev();
-    // The worker can still change what it says on this errand.
-    let is_over =
-        |said: &&Value| !question["errand"].is_string() || said["errand"] != question["errand"];
-    let said: Vec<&Value> = said.filter(is_over).collect();
-    if !question.is_object() && said.is_empty() {
+    let mut said = replies(value).peekable();
+    if !question.is_object() && said.peek().is_none() {
         return;
     }
     pages.heading("YOU ASKED");

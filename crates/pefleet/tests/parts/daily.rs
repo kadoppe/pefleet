@@ -1325,7 +1325,7 @@ fn steps_with_tests(workflow: &str) -> Vec<(String, BTreeSet<String>)> {
             *step += &format!("{text}\n");
         }
     }
-    let tests = ["cargo test", "tests/run.sh", "tests/extensions.sh"];
+    let tests = ["cargo test", "tests/extensions.sh"];
     steps.retain(|(step, _)| tests.iter().any(|test| step.contains(test)));
     steps
 }
@@ -1336,7 +1336,7 @@ fn tests_run_with_the_same_variables_in_a_release_as_in_ci() {
     // Those that are meant for the tests, and say which executable they are about or what has to be there
     let meant = ["FAKE_CLOCK", "PEFLEET_BEFORE", "PEFLEET_UNDER_TEST"];
     let meant = BTreeSet::from(meant.map(String::from));
-    for (name, count) in [("ci.yml", 5), ("release.yml", 4)] {
+    for (name, count) in [("ci.yml", 4), ("release.yml", 3)] {
         let steps = steps_with_tests(&workflow(name));
         assert_eq!(steps.len(), count, "{name}: {steps:?}");
         for (step, variables) in steps {
@@ -1353,6 +1353,38 @@ fn tests_run_with_the_same_variables_in_a_release_as_in_ci() {
         .map(|step| step.1.len())
         .collect();
     assert_eq!(found, [3, 1]);
+}
+
+/// Each build gets the outside tests once. The tests choose their own terminals.
+#[test]
+fn the_outside_tests_run_on_the_release_build_and_on_each_unpacked_archive() {
+    for (name, job, program) in [
+        (
+            "ci.yml",
+            "outside",
+            "PEFLEET_UNDER_TEST: ${{ github.workspace }}/target/release/pefleet",
+        ),
+        (
+            "release.yml",
+            "suite",
+            r#"PEFLEET_UNDER_TEST="$RUNNER_TEMP/unpacked/pefleet""#,
+        ),
+    ] {
+        let text = workflow(name);
+        let (_, rest) = text.split_once(&format!("\n  {job}:\n")).unwrap();
+        let job = rest.split("\n\n").next().unwrap();
+        assert!(job.contains("uses: ./.github/actions/bash-3.2"));
+        assert!(!job.contains("backend:"));
+        let steps: Vec<_> = job
+            .split("\n      - ")
+            .filter(|step| step.contains("cargo test -p pefleet --test outside"))
+            .collect();
+        assert_eq!(steps.len(), 1, "{job}");
+        assert!(
+            steps[0].contains(program) && !steps[0].contains("if:"),
+            "{job}"
+        );
+    }
 }
 
 /// Otherwise a job would build or test what `main` has, and not the commit that is released.

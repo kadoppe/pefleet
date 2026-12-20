@@ -930,7 +930,7 @@ mod tests {
         events.map(|e| (e.event, e.goal, e.text)).collect()
     }
 
-    /// `tests/run.sh` has the entries that real goals lead to. These are the ones that are hard to get there.
+    /// `tests/outside/wait.rs` has the entries that real goals lead to. These are the ones that are hard to get there.
     #[test]
     fn only_the_start_of_an_entry_says_what_it_is() {
         for (entry, event, goal, text) in [

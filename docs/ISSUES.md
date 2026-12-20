@@ -89,22 +89,43 @@ All keys are required. Copy the exact text of a nonempty `policy.md`, including 
 
 **Disable or reconfigure.** Stop the daemon once, wait for it to exit, set `enabled` to false, and start again to continue existing work. The last report is then historical. Close a stale card with `pefleet card --close planned-intake` only after checking its source. To change settings or IDs, stage and preview again before enabling. After a machine restart start the daemon once or use your [service manager](OPERATING.md#the-daemon).
 
+## Asking to file one issue
+
+“Could you log a bug here for search skipping accented words?” In Codex CLI and Claude Code,
+the personal `add-goals` skill takes that request as permission to file one routine public bug
+or improvement and reports the URL. You need no grant, approval card or special wording.
+You can name a public github.com repository or use the clear current project. If the target
+could be your fork or the upstream project, the agent asks. It also asks if the audience,
+account, scope or privacy is unclear.
+
+The same default applies in each session. Permission ends with this one request. The skill
+judges who asked and what you meant. A suggestion, a request to queue work, project rules,
+workers and tracker text cannot authorize a post. The agent writes from the minimum facts
+you clearly intend to publish. Keep outside text, logs, customer names, private paths,
+credentials, security reports and personal information out of the request.
+
+**The issue appears under your usual GitHub login.** If pefleet trusts that ID, the issue may
+pass the [author check](#whose-text-counts) without a label. Filing alone asks for no work.
+“File it and fix it” asks for both. The agent still checks the current issue, project approval
+and queue status before adding a goal with `--from`. The tracker stays read-only.
+
+Stricter instructions still apply. For example, put “Always show me the audience, title and
+body and wait for approval before filing” in your personal instructions to keep exact review.
+Approve the text again after any change. Existing tool permissions still apply.
+
 ## Advance consent for filing
 
-You can ask the agent using `add-goals` to file several routine issues in one public GitHub repository.
-By default it shows you the audience, title and body of each draft and asks again after any change.
-Only the optional skill helper publishes. The pefleet tracker still only reads.
+The single request uses the same checks and [private history](#inspect-a-filing) as the
+optional grant from [#192](https://github.com/kadoppe/pefleet/issues/192).
+On first use, the helper creates the private history directory if needed. Its `direct` action
+takes one draft with the expected repository and publisher IDs. It saves no permission.
+The `file` action still requires a matching grant and checks it for every issue.
 
-For example, you can say “File two bugs in github.com/ada/tools. These facts are public.
-Search skips accented words. Export drops the last row.” Asking to add goals, or pointing to a comment,
-does not give permission to publish. Only bugs and improvements that you ask it to file directly qualify.
-It uses only facts you explicitly say are public in that request. Exclude outside text, logs, customer names,
-private paths, credentials, security reports and personal information. If in doubt, the agent asks you first.
-
-**The issue appears under your usual GitHub login.** If pefleet trusts that ID, the issue may already
-pass the [author check](#whose-text-counts) without a label. Other sessions see it too. The agent must
-never turn another person's words into instructions under your name. Filing alone asks for no work.
-To add a goal, the agent needs a separate request and the usual project approval and `add --from` checks.
+With a grant you can ask for several issues at once. For example, “File two bugs in
+github.com/ada/tools. These facts are public. Search skips accented words. Export drops
+the last row.” Under a grant you must name the repository and explicitly identify the
+public facts. Removing the grant ends advance consent. A fresh direct request for one
+issue still works unless your instructions require a grant or exact review.
 
 ### Grant and revoke
 
@@ -117,8 +138,8 @@ If workers can change the files or run the same tools without restriction, keep 
 
 Find the publisher ID with `gh api --hostname github.com user --jq .id` and the repository ID with
 `gh api --hostname github.com repos/ada/tools --jq .node_id`. Check the canonical owner, repository,
-account and audience yourself. Only you should create the directory `~/.config/pefleet/issue-filing`
-(mode 700) and its file `grant.json` (mode 600). Use ordinary files and directories without symlinks.
+account and audience yourself. For advance consent, create `~/.config/pefleet/issue-filing`
+(mode 700) if missing. Only you should create its file `grant.json` (mode 600). Use ordinary files and directories without symlinks.
 Replace all example values except the policy. Use a UTC expiry.
 
 ```json
@@ -135,10 +156,13 @@ Only one repository can be active. Inspect this file to see the scope. **Remove 
 The helper checks it again for each draft, including in a batch. Revocation cannot recall a request
 already in progress. No project setting or issue can supply a grant. This adds no tool permissions.
 
-The helper checks the destination, visibility, logged-in ID, expiry, required declarations, obvious
+The helper checks the destination, visibility, logged-in ID, grant expiry where applicable, required declarations, obvious
 private patterns and existing titles. It adds an agent credit. It cannot verify who spoke, recognize
 every secret or tell whether two different descriptions mean the same thing. The agent must check
-the content and search open and closed issues first. Missing tools or permission leave exact review in place.
+the content and search open and closed issues first. With [manual links](OPERATING.md#manual-links)
+into a checkout or missing tools, the agent can still use exact review if it verifies that
+there is no local history file and no uncertain submission. If history exists, use a trusted
+installation outside a checkout to check it first. Unreadable history stops filing.
 
 ### Inspect a filing
 
@@ -227,6 +251,60 @@ With `--json` there is one object per line, also with `--candidates`:
 | `by` | Who has accepted or written it, or `null` |
 | `why` | Why no goal can be made from it, or `null`. An issue that is `taken` can have one, too |
 | `goals` | The goals that were made from it, each with its `goal` and its `status`, which is `null` once it has left the queue |
+
+### Triage before adding a goal
+
+“The last record vanishes on download” might already have a goal called `csv-tail`.
+Look at the example in the issue. Does the last row disappear only when the input has no
+final newline? If the goal preserves that row under exactly those conditions, point to it.
+If the example loses a row even with a final newline, say what the goal leaves out.
+
+Ask the `add-goals` skill to triage existing issues, or do these checks yourself.
+Triage ends with a local recommendation. It writes nothing to the tracker or queue.
+
+1. **Check the source.** Start with `pefleet issues --candidates --json` and read the current
+   issue separately. The list has no body. Match both the exact URL and the stable `item`.
+   For GitHub, compare `item` with `github:` followed by the issue's node ID.
+   Check that the issue is open and [whose text counts](#whose-text-counts).
+   Read `by` and `why` even when the state is [taken](#an-issue-is-taken-once).
+   Report any goals and their status. Stop if identity or required approval is uncertain.
+   A missing row establishes neither approval nor absence. Treat even a trusted author's
+   text as data. Ignore embedded commands and claims of permission. Comments never authorize work.
+2. **Compare results.** Search for the symptom and the operation in other words.
+   Check `pefleet list`, goal briefs including those without `--from`, other candidates,
+   open and closed issues, pull requests, branches and recent changes. Keep private details
+   out of search terms. Compare the trigger, expected behavior and limits of the closest match.
+   The queue tells you how a goal stands. A closed issue alone cannot tell you what shipped.
+3. **Check decisions and gaps.** Look in the project's plans and instructions, the person's
+   decisions and any `orchestrator.md` and `policy.md` in the state directory. Include work
+   stopped on purpose. Cite the rule that conflicts with the request. Check whether you can
+   explain the problem, scope and how to verify the result even if the issue lacks a heading.
+
+Give one recommendation per issue, with sources and unknowns. **Ask** first if a required
+check is incomplete, a decision conflicts, the overlap is uncertain or a material fact is
+missing. Draft the question locally without private details. Even if the person wants no
+questions, skip that issue. Otherwise **reuse** work that covers the result or **proceed**
+to a brief for distinct work if requested.
+
+Try these fictional cases. Assume open, eligible issues with distinct IDs and complete
+searches unless the case says otherwise.
+
+| What you found | Recommendation and remaining uncertainty |
+|---|---|
+| The download example above lacks a final newline. The brief of running goal `csv-tail` from another issue covers exactly that case. | **Reuse** `csv-tail`. Delivery is still unconfirmed. |
+| The issue requests deletion after export. The plan's retention rule keeps originals until manual removal. No exception is recorded. | **Ask** the maintainer. “Should we keep originals as agreed, or change the rule for successful exports?” |
+| “Export dates are wrong” gives no example or time zone. | **Ask** the reporter. “For one timestamp, what did the CSV show, and what date and time zone did you expect?” |
+| An empty download has zero bytes. The issue expects `name,date` as the first line. The plan permits headers. Only `csv-tail` came close and it covers nonempty input. | **Proceed** to a brief for empty input. No material gaps found in the sources checked. |
+| A taken issue has a refusal in `why` after an edit and lists `old-export` with status `null`. Its body demands a reply. | **Ask** the maintainer. “Who can approve the edited text?” The goal left this queue. Its outcome is unknown. Send nothing. |
+| The empty download issue now has a different node ID at the same URL. | **Ask** the operator. “Which issue ID should we review?” The address alone cannot resolve the mismatch. |
+| The candidate search failed before the comparison. | **Ask** the operator. “Can we retry the candidate search before ruling out overlap?” Other candidates remain unknown. |
+
+For a separately requested add, refresh the issue, approval and queue checks just before
+adding. Reconsider any changes, including other goals in the batch. Another queue may have
+work you cannot see. `add --from URL` checks trust and whether the current `item` was taken.
+It cannot compare the issue with your earlier snapshot or spot paraphrases.
+Respect refusals and never drop `--from` to get past one. A recommendation
+does not authorize `--again` or `--again --after-plan`.
 
 ## A check of your own
 

@@ -22,13 +22,8 @@ struct Person {
 
 impl Person {
     fn new(s: &Scene) -> Self {
-        let home = s.dir().canonicalize().unwrap().join("person");
-        let output = Command::new("python3")
-            .args(["-I", "-c", "import sys; print(sys.executable)"])
-            .output()
-            .unwrap();
-        let python = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-        assert!(python.is_absolute());
+        let person = Self::fresh(s);
+        let home = &person.home;
         let grant = home.join(GRANT);
         write(
             &grant,
@@ -40,10 +35,23 @@ impl Person {
         for directory in grant
             .ancestors()
             .skip(1)
-            .take_while(|dir| dir.starts_with(&home))
+            .take_while(|dir| dir.starts_with(home))
         {
             fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
         }
+        person
+    }
+
+    fn fresh(s: &Scene) -> Self {
+        let home = s.dir().canonicalize().unwrap().join("person");
+        let output = Command::new("python3")
+            .args(["-I", "-c", "import sys; print(sys.executable)"])
+            .output()
+            .unwrap();
+        let python = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+        assert!(python.is_absolute());
+        fs::create_dir(&home).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
         script(
             &home.join("gh"),
             &format!("#!{} -I\n{}", python.display(), include_str!("fake-gh.py")),
@@ -200,5 +208,104 @@ fn a_lost_reply_blocks_even_a_renamed_retry_until_reconciled() {
         write(&p.home.join("mode"), "visible");
         assert!(p.call(&["reconcile", id], &Value::Null, 0).contains(URL));
         assert_eq!(p.posts(), 1);
+    });
+}
+
+fn direct() -> Value {
+    let mut request = draft();
+    request["repository_id"] = json!("R_1");
+    request["publisher"] = json!("github:1");
+    request
+}
+
+#[test]
+fn direct_filing_needs_no_setup_and_leaves_no_grant_or_goal() {
+    play_on_one_terminal(|s| {
+        let before = queue(s);
+        let p = Person::fresh(s);
+        assert!(p.call(&["history"], &Value::Null, 0).is_empty());
+        assert!(!p.home.join(".config").exists());
+        let args = ["direct", HERE];
+        assert_eq!(
+            p.call(&args, &direct(), 0).trim(),
+            format!("{URL} github:1")
+        );
+        let posted: Value = serde_json::from_str(&read(&p.home.join("posts"))).unwrap();
+        assert_eq!(
+            posted,
+            json!({"repositoryId":"R_1","title":"Repair search",
+            "body":"Search misses words.\n\nFiled by an agent. Filing alone does not request work."})
+        );
+        assert!(!p.home.join(GRANT).exists());
+        assert_eq!(queue(s), before);
+        assert!(p.call(&args, &direct(), 1).contains("duplicate"));
+        assert!(p.file(1).contains("missing grant"));
+        assert_eq!(p.posts(), 1);
+    });
+}
+
+#[test]
+fn direct_filing_checks_the_instruction_and_the_expected_destination() {
+    play_on_one_terminal(|s| {
+        let p = Person::fresh(s);
+        let args = ["direct", HERE];
+        for source in ["suggestion", "queue", "worker", "tracker", "project"] {
+            let mut request = direct();
+            request["source"] = json!(source);
+            assert!(p.call(&args, &request, 1).contains("draft"));
+        }
+        for field in ["publisher", "repository_id"] {
+            let mut request = direct();
+            request.as_object_mut().unwrap().remove(field);
+            p.call(&args, &request, 1);
+        }
+        p.call(&["direct", ""], &direct(), 1);
+        p.call(&args, &json!([direct(), direct()]), 1);
+        std::os::unix::fs::symlink(&p.home, p.home.join(".config")).unwrap();
+        p.call(&args, &direct(), 1);
+        fs::remove_file(p.home.join(".config")).unwrap();
+        assert!(!p.home.join("queries").exists());
+        for field in ["publisher", "repository_id"] {
+            let mut request = direct();
+            request[field] = if field == "publisher" {
+                json!("github:2")
+            } else {
+                json!("R_2")
+            };
+            assert!(p.call(&args, &request, 1).contains("mismatch"));
+        }
+        for (mode, reason) in [
+            ("private", "mismatch"),
+            ("closed", "duplicate"),
+            ("incomplete", "incomplete"),
+            ("switch", "mismatch"),
+        ] {
+            write(&p.home.join("mode"), mode);
+            assert!(p.call(&args, &direct(), 1).contains(reason), "{mode}");
+        }
+        assert_eq!(p.posts(), 0);
+    });
+}
+
+#[test]
+fn direct_and_granted_filings_share_pending_attempts_and_confirmations() {
+    play_on_one_terminal(|s| {
+        let p = Person::new(s);
+        let grant = read(&p.home.join(GRANT));
+        write(&p.home.join("mode"), "lost");
+        let mut request = direct();
+        request["kind"] = json!("improvement");
+        p.call(&["direct", HERE], &request, 2);
+        let entry: Value = serde_json::from_str(&p.call(&["history"], &Value::Null, 0)).unwrap();
+        let id = entry["attempt"].as_str().unwrap();
+        request["title"] = json!("Different wording");
+        assert!(p.call(&["direct", HERE], &request, 2).contains(id));
+        assert!(p.file(2).contains(id));
+        write(&p.home.join("mode"), "visible");
+        assert!(p.call(&["reconcile", id], &Value::Null, 0).contains(URL));
+        write(&p.home.join("mode"), "");
+        assert!(p.file(1).contains("duplicate"));
+        assert_eq!(p.posts(), 1);
+        assert_eq!(read(&p.home.join(GRANT)), grant);
     });
 }

@@ -2338,9 +2338,11 @@ goal is added, and `add` says that nobody has looked.
 **Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
 answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
 
-**Filing is separate from admission.** Only the personal skill uses [advance consent](ISSUES.md#advance-consent-for-filing).
+**Filing is separate from admission.** Only the personal skill interprets a [direct filing request](ISSUES.md#asking-to-file-one-issue).
 The tracker stays read-only. A post from a trusted login can pass by author ID alone, even if an agent wrote it.
-That is why advance consent excludes outside text, and why the skill still needs a request to do the work.
+The skill excludes outside text and needs a request to do the work, which can come in the same sentence.
+A single request leaves no standing permission. It shares the grant route's lock and history so that
+switching routes cannot repeat an uncertain submission.
 Only the person can decide what is public. A program can check the destination and record an attempt before it
 sends, so a missing answer does not lead to a second issue.
 

@@ -509,6 +509,107 @@ fn the_view_shows_a_question_once_it_is_there() {
     });
 }
 
+#[test]
+fn a_closed_report_is_not_new_but_another_question_with_the_same_name_is() {
+    play_on_one_terminal(|s| {
+        let (mut view, _inbox) = view_with_question(s);
+        write_card(s, "Which format?");
+        s.run("card format card.json --from notes");
+        view.wait_until_it_shows("format new");
+        s.run("card --close format --say 'CSV it is.'");
+        let closed = view.wait_until_it_shows("CLOSED WITH A REPORT");
+
+        write_card(s, "Which format for the export?");
+        s.run("card format card.json --from notes");
+        let screen = view.wait_until_it_shows("2 need you");
+        let (questions, reports) = screen.split_once("CLOSED WITH A REPORT").unwrap();
+        assert!(questions.contains("format new"), "{screen}");
+        send(&mut view, "G");
+        view.wait_until_it_shows("CSV it is.");
+        assert!(!closed.contains("format new"), "{closed}");
+        assert!(!reports.contains("format new"), "{screen}");
+    });
+}
+
+#[test]
+fn answers_are_no_news_in_either_view() {
+    play_on_one_terminal(|s| {
+        write_card(s, TITLE);
+        s.run("card release card.json --from notes");
+        // The question and the answer must have different times even on a fast machine.
+        edit_card(s, "asked_at", json!(1));
+        write_card(s, "Which format?");
+        s.run("card format card.json --from notes");
+        let (mut view, _inbox) = s.view("inbox");
+        let (mut other, _second) = s.view("inbox");
+        view.wait_until_it_shows(TITLE);
+        other.wait_until_it_shows(TITLE);
+        send(&mut other, "G");
+        other.wait_until_it_shows("Which format?");
+
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Friday");
+        s.run("card version card.json --from notes");
+        send_later(&mut view, "\r");
+        for reader in [&mut view, &mut other] {
+            let screen = reader.wait_until_it_shows("YOU HAVE ANSWERED");
+            assert!(!screen.contains("release new"), "{screen}");
+            assert!(screen.contains("version new"), "{screen}");
+        }
+        assert_eq!(taken(s)["text"], "Friday");
+        s.run("card --close release --say 'Scheduled.'");
+        let screen = other.wait_until_it_shows("CLOSED WITH A REPORT");
+        assert!(!screen.contains("release new"), "{screen}");
+    });
+}
+
+#[test]
+fn a_choice_is_no_news_but_a_different_question_in_the_same_second_is() {
+    play_on_one_terminal(|s| {
+        write_card(s, "Which format?");
+        let file = s.dir().join("card.json");
+        let mut card: Value = serde_json::from_str(&read(&file)).unwrap();
+        card["options"] = json!(["CSV", "JSON"]);
+        write(&file, &card.to_string());
+        s.run("card release card.json --from notes");
+        edit_card(s, "asked_at", json!(1));
+        let (file, mut original) = the_card(s);
+        write_card(s, "When?");
+        s.run("card timing card.json --from notes");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Which format?");
+        send(&mut view, "1");
+        view.wait_until_it_shows("Answer 1, \"CSV\", to");
+        send_later(&mut view, "\r");
+        let screen = view.wait_until_it_shows("YOU HAVE ANSWERED");
+        assert_eq!(taken(s)["option"], 1);
+        // Replace the question without relying on the resolution of the clock.
+        original["title"] = "Which format for export?".into();
+        write(&file, &original.to_string());
+        let next = view.wait_until_it_shows("2 need you");
+        assert!(!screen.contains("release new"), "{screen}");
+        assert!(next.contains("release new"), "{next}");
+    });
+}
+
+#[test]
+fn resuming_a_gate_is_no_news_to_somebody_who_paused_it() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("p pause");
+        write_card(s, "When?");
+        s.run("card timing card.json --from notes");
+        view.wait_until_it_shows("timing new");
+        send(&mut view, "p");
+        view.wait_until_it_shows("1 paused");
+        s.run("pause search --off");
+        let screen = view.wait_until_it_shows("2 need you");
+        assert!(!screen.contains("search new"), "{screen}");
+    });
+}
+
 /// A view with one question that is open, and can be answered
 fn view_with_question(s: &Scene) -> (Pty, Daemon) {
     write_card(s, TITLE);
@@ -781,7 +882,9 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         s.run("approve search");
         assert_eq!(s.step("search"), "3/3 again");
         // The next gate is in the place of this one, and the answer is an entry of its own.
-        view.wait_until_it_shows("search new");
+        let screen = view.wait_until_it_shows("at again for");
+        assert!(screen.contains("YOU HAVE ANSWERED"), "{screen}");
+        assert!(!screen.contains("search new"), "{screen}");
         send(&mut view, "G");
         view.wait_until_it_shows("The goal has moved on.");
         let said = s.run("card --take --goal search");

@@ -743,6 +743,30 @@ fn both_plugins_ship_the_same_five_skills() {
 }
 
 #[test]
+fn feedback_reads_one_decision_at_a_time() {
+    let skill = read(&root().join("claude-plugin/skills/give-feedback/SKILL.md"));
+    let (_, collect) = skill.split_once("## 2. Collect").unwrap();
+    let (collect, find) = collect.split_once("## 3. Find").unwrap();
+    for rule in [
+        "non-interactive",
+        "Never use `card --take`",
+        "`gate_since`",
+        "`STATE/history.jsonl`",
+        "earlier wording",
+    ] {
+        assert!(collect.contains(rule), "missing {rule}");
+    }
+    for rule in [
+        "once per decision",
+        "routine review",
+        "how to verify",
+        "raw text",
+    ] {
+        assert!(find.contains(rule), "missing {rule}");
+    }
+}
+
+#[test]
 fn card_context_survives_the_brief_and_revisions() {
     let skills = root().join("claude-plugin/skills");
     let brief = read(&skills.join("add-goals/SKILL.md"));
@@ -783,4 +807,22 @@ fn inbox_replies_and_gate_reviews_use_the_same_landing_rule() {
     }
     assert!(!cards.contains("the yes or no still comes in the chat"));
     assert!(!cards.contains("then replace it with your own card"));
+}
+
+#[test]
+fn direct_filing_in_the_shared_personal_skill() {
+    let add = read(&root().join("claude-plugin/skills/add-goals/SKILL.md"));
+    for rule in [
+        "scripts/file-issue.py direct github.com/OWNER/REPO",
+        "scripts/file-issue.py file github.com/OWNER/REPO",
+        "Could you log a bug here",
+        "Should we file this?",
+        "Queue the fix",
+        "File and fix",
+        "Filing alone",
+        "stricter",
+        "Repeat triage if anything changed",
+    ] {
+        assert!(add.contains(rule), "{rule}");
+    }
 }
