@@ -1931,3 +1931,35 @@ fn inbox_home_changes_during_refresh() {
         view.wait_until_it_shows("The queue has changed");
     });
 }
+
+#[test]
+fn card_context_keeps_both_old_forms_and_their_choices() {
+    play_on_one_terminal(|s| {
+        let lines = "title: Keep the sample?\nabout: Demo ended.\ndecide: Choose its fate.\noptions: Keep it\nDelete it\nyes: 1\nrecommend: Reuse it.\nunsure: Date unknown.";
+        let card = json!({
+            "title": "Keep the sample?", "about": "Demo ended.", "decide": "Choose its fate.",
+            "options": ["Keep it", "Delete it"], "yes": 1,
+            "recommend": "Reuse it.", "unsure": "Date unknown."
+        });
+        for input in [lines.to_string(), card.to_string()] {
+            write(&s.dir().join("sample"), &input);
+            s.run("card demo sample");
+            let text = inbox(s);
+            let order = [
+                "Keep the sample?",
+                "WHY NOW AND CURRENT STATE",
+                "Demo ended.",
+                "DECIDE AND CONSEQUENCES",
+                "Choose its fate.",
+                "CHOOSE",
+                "1  Keep it",
+                "2  Delete it",
+                "Reuse it.",
+                "Date unknown.",
+            ];
+            let positions =
+                order.map(|s| text.find(s).unwrap_or_else(|| panic!("no {s} in\n{text}")));
+            assert!(positions.is_sorted(), "{text}");
+        }
+    });
+}

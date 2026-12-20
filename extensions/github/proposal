@@ -4,6 +4,7 @@
 # pefleet-needs: gh pefleet>=0.14
 # pefleet-changes: asks a person about comments, answers them on GitHub, and asks for another review
 # Usage, with the variables that a check gets:
+#   proposal choices            lists or verifies proposed changes from inbox JSON on stdin, without writing
 #   proposal ask NAME           asks the person, with the card in the file of the proposal
 #   proposal take NAME          reads the answer, and notes in the file what it means
 #   proposal settle NAME FILE   does what needs no worker, or no worker any more: reply, 👀, another review, close the card

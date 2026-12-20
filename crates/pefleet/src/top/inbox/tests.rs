@@ -478,7 +478,7 @@ fn doubts_about_a_card_stand_above_its_text() {
         text.find(what)
             .unwrap_or_else(|| panic!("no {what} in\n{text}"))
     };
-    assert!(at("! The work has changed since this was written.") < at("ABOUT"));
+    assert!(at("! The work has changed since this was written.") < at("WHY NOW AND CURRENT STATE"));
     // Yellow is hard to read on white, so only the mark has it.
     let grid = view.draw();
     let shown = grid.text();
@@ -1996,5 +1996,38 @@ fn inbox_here_keeps_the_scope_on_a_narrow_screen() {
             "{text}"
         );
         assert_eq!(first.contains("SANDBOX"), sandbox);
+    }
+}
+
+#[test]
+fn card_context_precedes_links_even_on_a_narrow_screen() {
+    let mut view = View::new((50, 60));
+    let entry = &mut view.entries(0)[0];
+    let url = "https://example.org/review";
+    entry["next"] = json!({"text": "Changes requested", "url": url, "since": NOW});
+    entry["card"]["about"] = "Tags are ignored.".into();
+    entry["card"]["more"] = json!([]);
+    entry["fit"] = "changed".into();
+    view.draw();
+    let narrow = view.press(Key::Enter);
+    let printed = in_words(&[&view.objects[0]], NOW);
+    for text in [narrow, printed] {
+        let order = [
+            "Let search include tags?",
+            "The work has changed",
+            "Changes requested",
+            "WHY NOW AND CURRENT STATE",
+            "Tags are ignored.",
+            "DECIDE AND CONSEQUENCES",
+            "May this go onto main?",
+            "RECOMMENDED",
+            "NOT SURE",
+            "MORE",
+            url,
+            "pefleet approve search",
+        ];
+        let positions = order.map(|s| text.find(s).unwrap_or_else(|| panic!("no {s} in\n{text}")));
+        assert!(positions.is_sorted(), "{text}");
+        assert_eq!(text.matches(url).count(), 1);
     }
 }

@@ -5,6 +5,8 @@
 //! reply that was posted without an answer from GitHub is found by its last line. Copies of the old script read and write
 //! the same files, so each note reads the file again and changes only its own part of it, as the script did with jq.
 
+pub(super) mod choices;
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,6 +29,20 @@ const PROGRAM: &str = "github/comments";
 
 const USAGE: &str = "usage: proposal ask|take NAME | settle NAME FILE";
 
+fn same_text(a: &Value, b: &Value) -> bool {
+    [
+        "title",
+        "about",
+        "decide",
+        "recommend",
+        "unsure",
+        "options",
+        "yes",
+    ]
+    .iter()
+    .all(|k| same(&a[*k], &b[*k]))
+}
+
 /// What can be done about a card
 pub enum Step {
     /// Ask the person, with the card in the file.
@@ -41,6 +57,9 @@ pub enum Step {
 /// `github/proposal ask|take NAME`, or `settle NAME FILE`
 pub fn run(world: &World) -> Result<Answer, End> {
     let args = world.args();
+    if args == [OsStr::new("choices")] {
+        return choices::run(world);
+    }
     let [what, name, rest @ ..] = &args[..] else {
         return Err(End::Broken(USAGE.into()));
     };
@@ -202,26 +221,7 @@ impl<'a> Card<'a> {
             Some(Ok(answered)) => answered,
             Some(Err(_)) => return false,
         };
-        let texts = |card: &Value| -> Option<Value> {
-            let keys = [
-                "title",
-                "about",
-                "decide",
-                "recommend",
-                "unsure",
-                "options",
-                "yes",
-            ];
-            let card = jq::at(card, "card")?;
-            let texts = keys
-                .iter()
-                .map(|key| Some((key.to_string(), jq::at(card, key)?.clone())));
-            Some(Value::Object(texts.collect::<Option<Map<_, _>>>()?))
-        };
-        match (texts(&self.file()), texts(&answered)) {
-            (Some(mine), Some(theirs)) => same(&mine, &theirs),
-            _ => false,
-        }
+        same_text(&self.file()["card"], &answered["card"])
     }
 
     fn ask(&self) -> Done {
@@ -293,8 +293,12 @@ impl<'a> Card<'a> {
             );
             return Err(End::Person(why.into_bytes()).into());
         }
+        if answer.get("selection_v1").is_some() {
+            choices::check(&self.file(), &answer)?;
+        }
         // A new answer begins anew. What was pushed stays.
         self.note(|file| {
+            choices::check(file, &answer).ok()?;
             if same(jq::path(file, &["decided", "at"])?, &answer["at"]) {
                 return Some(());
             }
@@ -328,9 +332,12 @@ impl<'a> Card<'a> {
                 Value::Null | Value::Bool(false) => json!(""),
                 said => said.clone(),
             };
-            let decided = json!({"answer": answer["answer"], "option": answer["option"], "action": action, "text": text,
+            let mut decided = json!({"answer": answer["answer"], "option": answer["option"], "action": action, "text": text,
                 "at": answer["at"], "earlier": earlier});
             let file = file.as_object_mut()?;
+            if let Some(value) = answer.get("selection_v1") {
+                decided["selection_v1"] = value.clone();
+            }
             file.insert("decided".into(), decided);
             file.insert("carried".into(), Value::Null);
             file.insert("done".into(), Value::Null);
@@ -382,15 +389,16 @@ impl<'a> Card<'a> {
             return Ok(());
         }
         let file = self.file();
+        choices::check(&file, &file["decided"])?;
         let Some(body) = reply_to(&file)
             .ok_or_else(|| End::Broken(format!("cannot read {}", self.path.display())))?
         else {
             return Ok(());
         };
-        let kind = self.get(&["thread", "kind"]);
+        let kind = raw(&file["thread"]["kind"]);
         let subject = match kind.as_str() {
-            "thread" => self.get(&["thread", "id"]),
-            _ => self.get(&["pr", "id"]),
+            "thread" => raw(&file["thread"]["id"]),
+            _ => raw(&file["pr"]["id"]),
         };
         let variables = json!({"subject": subject, "body": body});
         let mutation = match kind.as_str() {

@@ -470,7 +470,9 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 ##### Yes and no at a gate
 
-`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `a` sends a text to the agent that has written the card, and `?` a question to the worker. With both, the gate stays shut. If the gate [needs a review](GATES.md#gates-that-need-a-review), `y` opens that until you have finished it.
+`y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `?` asks the worker a question. On an ordinary review card, `a` leaves a text for the agent looking after the queue. Neither key opens the gate. If the gate [needs a review](GATES.md#gates-that-need-a-review), `y` opens that until you have finished it.
+
+**You can also write “Go ahead”** when a card asks whether to land a change locally. The daemon applies a confirmed `y` itself. For a text, the agent reads your reply with `pefleet card --take`, reviews the work independently and checks that the same goal still waits at the same gate for that commit and action. Even on a worker's card, your clear answer suffices once review requirements are met and no comments wait. You need not repeat it in chat. A later correction takes precedence, a new commit needs a new decision, and a local yes gives no permission to push, publish, delete or grant further access.
 
 At a [gate for questions](GATES.md#gates-for-questions), `y` takes all recommendations of the worker. `a` and `n` do the same: your text goes to the worker, which puts the answers into its result. Below your text, it gets the questions and recommendations of the card once more.
 
@@ -501,16 +503,86 @@ A no needs only the same gate and a daemon, because sending work back is right a
 
 #### Writing a card
 
-A card is a JSON object for somebody who has forgotten all of it:
+A person returning to a project should be able to decide from the card alone. Put the public facts in the worker's brief, even if your own notes explain the origin. A worker may never see those notes. If a question reveals a missing fact, answer it and include the clarification when rewriting the open card. Check the work and the scope of the decision again first.
+
+| Field | What the reader needs |
+| --- | --- |
+| `title` | One plain question about the outcome |
+| `about` (WHY NOW AND CURRENT STATE) | Who asked, why now, what works and what is done or blocked. Tell a request, an observation, an outside idea and a hypothetical example apart. Say when evidence is missing |
+| `decide` (DECIDE AND CONSEQUENCES) | What agreeing allows now and what still needs a decision. Compare the benefit and cost of each choice on the same terms, including waiting or declining when that matters |
+| `recommend` | Your choice and the fact behind it |
+| `unsure` | The main uncertainty and what could go wrong |
+
+For a simple choice, a short line per field is enough. Give exact commands and limits after the decision in `decide` if they define what is allowed. Put links and files in `more`. The card can point to longer evidence. Keep the reason for deciding on the card itself. Read the action labels in the inbox. For example, `y` may open a required review first. Rejecting at a gate can send work back, while leaving it unanswered keeps it waiting.
+
+**Two examples of questions outside a gate.** The situations are fictional.
+
+Before — “Select fixes? Two fixes conflict. Proceed?”
+
+After
+
+```text
+Draft a way to select individual review fixes?
+
+WHY NOW AND CURRENT STATE
+  We are planning the next review update.
+  Today the worker gets all comments together.
+  Raycast Agents’ Fix Selected inspired this idea.
+  Two fixes might conflict. We have no report of it.
+
+DECIDE AND CONSEQUENCES
+  Yes requests a design only. Choosing fixes could
+  save rework but adds a selection step.
+  No keeps one handoff and leaves any conflicts
+  for the worker to sort out.
+
+RECOMMENDED
+  Keep one handoff. We have no evidence that
+  rework costs more than the extra step.
+
+NOT SURE
+  We do not know how often people want a subset.
+```
+
+Before — “Retry the import test? Permission denied.”
+
+After
+
+```text
+Allow one test fixture outside scratch/?
+
+WHY NOW AND CURRENT STATE
+  Retries are already allowed. Setup stopped
+  before the test ran. It could only write in
+  scratch/ and tried to create fixtures/sample.csv.
+
+DECIDE AND CONSEQUENCES
+  Yes allows creating only fixtures/sample.csv
+  once. It would have prevented this refusal.
+  No keeps writes in scratch/ and delays the test
+  until setup can use that directory.
+  A retry alone hits the same limit.
+
+RECOMMENDED
+  Decline for now. Checking for a path setting
+  could avoid expanding write access.
+
+NOT SURE
+  Setup may require the fixed path. Allowing
+  the write does not guarantee a passing test.
+```
+
+Here the person controls the directory restriction. If a tool also needs permission, say so. An inbox answer cannot change the tool's permissions.
+
+**Writing the same card in two forms.** Here is the JSON:
 
 ```json
 {
   "title": "Let search include tags?",
-  "about": "People cannot find a page by its tag. You asked for this on Monday. Only the results of the search change.",
-  "decide": "May this go onto main? After a yes, it lands at once.",
-  "recommend": "Yes. I read the diff, and the tests pass with the setting on and off.",
-  "unsure": "Nobody has tried it on a site with more than 10,000 pages.",
-  "more": ["https://example.com/web/issues/12"]
+  "about": "You asked for tag search on Monday. Search checks only page text. The change is ready.",
+  "decide": "Yes lands tag search on main now. No sends it back and keeps text-only search.",
+  "recommend": "Yes. The tests pass with the setting on and off.",
+  "unsure": "Nobody has tried it on a site with more than 10,000 pages."
 }
 ```
 
@@ -526,8 +598,8 @@ The same without JSON, for an agent that writes it into the command. Each text b
 ```bash
 pefleet card --goal search --commit 3f2a9c1 - <<'CARD'
 title: Let search include tags?
-about: People cannot find a page by its tag. You asked for this on Monday.
-decide: May this go onto main? After a yes, it lands at once.
+about: You asked for tag search on Monday. Search checks only page text. The change is ready.
+decide: Yes lands tag search on main now. No sends it back and keeps text-only search.
 recommend: Yes. The tests pass with the setting on and off.
 unsure: Nobody has tried it on a site with more than 10,000 pages.
 CARD
@@ -537,7 +609,7 @@ CARD
 - `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
-- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Before a [gate for questions](GATES.md#gates-for-questions), it still counts while the goal is parked, and `accept` takes the goal to the gate. Whoever looks after the queue replaces it after reading the work. A goal without a card goes on all the same, for example if the worker could not write one, but not before a [gate for questions](GATES.md#gates-for-questions). You can [ask for it](#asking-the-worker-for-a-card) then.
+- **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Before a [gate for questions](GATES.md#gates-for-questions), it still counts while the goal is parked, and `accept` takes the goal to the gate. Whoever looks after the queue replaces it after reading the work unless you have already [answered the local landing question](#yes-and-no-at-a-gate). A goal without a card goes on all the same, for example if the worker could not write one, but not before a [gate for questions](GATES.md#gates-for-questions). You can [ask for it](#asking-the-worker-for-a-card) then.
 - **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. A second one is for the same command with `PEFLEET_HOME=` before it, which the request uses if you have set that variable, or if the goal works in another repository than that of the queue. Both are also there with the path of pefleet in place of its name.
 - **The request names the path of pefleet if the name could lead to another one,** as in `/path/to/pefleet card --goal search`. An older version may not understand what the request asks for. The name alone is used only if every `pefleet` in the `PATH` of pefleet itself is the one that writes the request. Workers can have another `PATH`, and [`doctor`](REFERENCE.md#check-or-doctor) sees only its own. If yours get one with another pefleet that the daemon does not have in its `PATH`, put that directory at the end of the `PATH` in `pefleet.conf`. Then requests name the path. If yours get none, put pefleet into their `PATH`.
 - **Some workers do not have this permission:** one that you have taken over with `adopt`, one that was started before the update to this version, one that was started by a pefleet at another path, if the request names the path, and [another agent](REFERENCE.md#settings) than Claude Code. Allow them the command in the way of that agent, if it asks. `PEFLEET_AGENT_ARGS` can contain the option for it, but no blanks within a word. The permission also does not work if the command names a `PEFLEET_HOME` or a pefleet with a parenthesis in its path, or in Orca with one of `$`, `` ` ``, `"`, `!`, `'` and `\`, or if you name the same directory in another way, such as through a link, while a worker lives. If the agent asks and nobody answers, the goal stops [at a dialog](#a-worker-at-a-dialog).
@@ -813,6 +885,13 @@ PEFLEET_ERRAND_NEW_WORKER=1   # otherwise nothing happens once the worker is gon
 | Leave it alone | Nothing is changed or posted. The comments get the 👀 |
 | `a` and a text | The worker does what the text says. Its new reply comes back as a card, and is posted only after another yes |
 | `a` and `reply: ...` | Your own words are posted as they are |
+
+**To ask for several fixes together**, press `f` on a proposal with a change. This requires the shipped watcher, check and helper. You can still answer each card separately. The list starts empty of marks and covers one queue, goal, pull request and reviewed commit. Only unanswered proposals with a change and its reply count.
+
+- Move with `j` and `k`, toggle a fix with `x` and press Enter to read the marked threads, changes and replies. Space and `b` page through the text. Backspace returns to the list. Esc cancels without recording anything.
+- At the end press `y` to request the changes, push and replies described above. Inbox checks the selected proposals, local branch and pull request again before recording any answers. If it cannot check them, it stops. The usual wait for other answers still applies.
+- Each answer is saved separately. On failure the report shows where writing stopped. After an interruption, check the answered cards and open a fresh selection for the rest. Answers already recorded can reach the worker even if later ones failed. You can take each back until it is read.
+- If the pull request moves before the watcher hands off the selected changes, the old answers no longer count. Look for new proposals on the updated revision. If no round remains, handle the threads yourself. Once work has begun, the usual rules below apply. Avoid switching to an older version while selected answers wait, as it lacks this check.
 
 You have read all that is posted, except for these fixed parts: `Answered by an agent` before the words of the worker, the address of a comment that is in no thread, `Changed in` with the commit, and a line that GitHub does not show, by which pefleet finds its reply again.
 

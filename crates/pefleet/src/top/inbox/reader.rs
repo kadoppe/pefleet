@@ -152,6 +152,7 @@ pub struct Order {
 /// What has to be done outside of the view after a key
 #[derive(Debug, PartialEq)]
 pub enum Act {
+    Select,
     Nothing,
     Leave,
     /// The list is another one now.
@@ -169,6 +170,7 @@ pub enum Act {
 /// What the person has chosen, what they have seen, and what they are about to answer
 #[derive(Default)]
 pub struct Reader {
+    pub selection: Option<super::selection::Selection>,
     /// A name and not a place, because the list moves
     pub chosen: Option<String>,
     pub at: usize,
@@ -497,6 +499,7 @@ impl Reader {
         self.open = true;
         let is_for_pefleet = entry.is_for_pefleet();
         let say = match key {
+            'f' if entry.value["selectable"] == true => return Act::Select,
             'r' if entry.can_be_reviewed() => return Act::Review(Order::default()),
             'y' if entry.opens_review_first() && !entry.offers("back") => {
                 return Act::Review(Order::default());

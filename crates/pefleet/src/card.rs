@@ -651,13 +651,18 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
         (last.taken_at, last.taken_by) = (Some(now()), me.clone());
     }
     let text = &card.text;
-    let shown = json!({
+    let mut shown = json!({
         "name": card.name, "goal": card.goal, "with": card.with, "answer": answer.answer, "option": answer.option,
         "text": answer.text, "own": me.is_some() && card.by == me, "worker": card.worker,
         "at": answer.at, "taken_at": answer.taken_at, "via": answer.via, "fit": fit,
         "card": {"title": text.title, "about": text.about, "decide": text.decide,
             "recommend": text.recommend, "unsure": text.unsure, "options": text.options, "yes": text.yes},
     });
+    if wish.to.is_some()
+        && let Some(selection) = answer.rest.get("selection_v1")
+    {
+        shown["selection_v1"] = selection.clone();
+    }
     // In this order: if this ends in between, the answer is printed again, and not lost.
     let mut out = std::io::stdout();
     writeln!(out, "{shown:#}")

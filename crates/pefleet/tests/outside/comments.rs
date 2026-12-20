@@ -226,3 +226,187 @@ fn what_the_person_has_typed_is_done_and_its_reply_is_shown_first() {
         assert!(sent(s).contains("It is longer now."), "{}", sent(s));
     });
 }
+
+fn choices(s: &mut Scene) -> (Pty, Daemon) {
+    commented(s);
+    let pulls: Value =
+        serde_json::from_str(&fs::read_to_string(s.stage.stub.join("gh.json")).unwrap()).unwrap();
+    let mut talk = pulls[0]["talk"].clone();
+    let mut proposals = vec![];
+    for i in 1..=4 {
+        let mut row = talk["threads"][0].clone();
+        row["id"] = json!(format!("T{i}"));
+        row["comments"][0]["id"] = json!(format!("C{i}"));
+        row["comments"][0]["body"] = json!(format!("Please fix {i}"));
+        if i == 1 {
+            talk["threads"][0] = row;
+        } else {
+            talk["threads"].as_array_mut().unwrap().push(row);
+        }
+        let mut p = proposal();
+        p["id"] = json!(format!("T{i}"));
+        p["do"] = json!("answer");
+        p["replies"]["change"] = json!(format!("{}Last line {i}", "A line.\n".repeat(18)));
+        proposals.push(p);
+    }
+    s.change_pull(12, "talk", talk);
+    s.behave("a", "working");
+    s.run("tick");
+    write(
+        &s.goal_dir("a").join("pr-proposals.json"),
+        &json!({"threads": proposals}).to_string(),
+    );
+    s.finish("a");
+    s.run("tick");
+    for name in ["github/comments", "github/answers"] {
+        fs::remove_file(s.home().join("extensions").join(name)).unwrap();
+    }
+    let (mut view, daemon) = inbox(s, "Follow the proposal for alice on #12?");
+    send_later(&mut view, "f");
+    view.wait_until_it_shows("0 of 4 selected");
+    (view, daemon)
+}
+
+fn records(s: &Scene) -> Vec<(std::path::PathBuf, Value)> {
+    fs::read_dir(s.stage.dir.join("state/cards"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_file() && e.file_name().to_string_lossy().contains("-card-pr12-"))
+        .map(|e| {
+            (
+                e.path(),
+                serde_json::from_slice(&fs::read(e.path()).unwrap()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn preview(view: &mut Pty) {
+    send_later(view, "xjxjx\r");
+    view.wait_until_it_shows("push");
+    send_later(view, "G");
+    view.wait_until_it_shows("Last line");
+    view.wait_until_it_shows("y confirm");
+}
+
+#[test]
+fn selected_fixes_can_be_cancelled_and_only_marked_changes_are_answered() {
+    play_on_one_terminal(|s| {
+        let (mut view, _daemon) = choices(s);
+        preview(&mut view);
+        send_later(&mut view, "\x1b");
+        view.wait_until_it_shows("y as 1");
+        assert!(records(s).iter().all(|(_, c)| c["answers"].is_null()));
+        send_later(&mut view, "f");
+        view.wait_until_it_shows("0 of 4 selected");
+        preview(&mut view);
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("3 recorded");
+        let cards = records(s);
+        assert_eq!(cards.len(), 4);
+        assert_eq!(
+            cards
+                .iter()
+                .filter(|(_, c)| c["answers"][0]["option"] == 2)
+                .count(),
+            3
+        );
+        assert_eq!(
+            cards.iter().filter(|(_, c)| c["answers"].is_null()).count(),
+            1
+        );
+        s.run("tick");
+        assert_eq!(s.goal("a")["errands"].as_array().unwrap().len(), 1);
+        assert_eq!(changes(s), "");
+        s.change_pull(12, "headRefOid", json!(commit(s)));
+        s.run("tick");
+        assert!(report(s).contains("revision changed"), "{}", report(s));
+        assert_eq!(changes(s), "");
+    });
+}
+
+#[test]
+fn selected_fixes_recheck_proposals_and_exclude_other_revisions() {
+    play_on_one_terminal(|s| {
+        let (mut view, _daemon) = choices(s);
+        preview(&mut view);
+        let change = |card: &Value, revision: Option<usize>| {
+            let file = s
+                .home()
+                .join("proposals")
+                .join(format!("{}.json", card["name"].as_str().unwrap()));
+            let mut p: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            p["proposal"]["replies"]["change"] = json!("Changed");
+            if let Some(i) = revision {
+                p["commit"] = json!(format!("{i:040}"));
+                p["heads"]["pefleet/a"] = p["commit"].clone();
+            }
+            write(&file, &p.to_string());
+        };
+        for (_, card) in records(s) {
+            change(&card, None);
+        }
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("Nothing recorded");
+        assert!(records(s).iter().all(|(_, c)| c["answers"].is_null()));
+        send_later(&mut view, "\x1b");
+        for (i, (_, card)) in records(s).iter().enumerate() {
+            change(card, Some(i));
+        }
+        send_later(&mut view, "f");
+        view.wait_until_it_shows("0 of 1 selected");
+    });
+}
+
+#[test]
+fn selected_fixes_report_a_partial_write_and_do_not_repeat_it() {
+    play_on_one_terminal(|s| {
+        let (mut view, daemon) = choices(s);
+        let screen = view.screen();
+        let mut cards = records(s);
+        cards.sort_by_key(|(_, c)| screen.find(c["name"].as_str().unwrap()).unwrap());
+        let second = &cards[1].0;
+        let obstruction = second.with_file_name(format!(
+            ".{}.{}",
+            second.file_stem().unwrap().to_str().unwrap(),
+            daemon.pid()
+        ));
+        fs::create_dir(&obstruction).unwrap();
+        preview(&mut view);
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("1 recorded");
+        view.wait_until_it_shows("failed");
+        view.wait_until_it_shows("unattempted");
+        assert_eq!(
+            records(s)
+                .iter()
+                .filter(|(_, c)| c["answers"].is_array())
+                .count(),
+            1
+        );
+        send_later(&mut view, "\x1b");
+        // Wait for the recorded card to move out of the unanswered group before navigating.
+        view.wait_until_it_shows("YOU HAVE ANSWERED");
+        send_later(&mut view, "gj");
+        send_later(&mut view, "f");
+        view.wait_until_it_shows("0 of 3 selected");
+        fs::remove_dir(obstruction).unwrap();
+        preview(&mut view);
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("3 recorded");
+        assert!(
+            records(s)
+                .iter()
+                .all(|(_, card)| card["answers"].as_array().unwrap().len() == 1)
+        );
+        s.behave("a", "working");
+        s.run("tick");
+        let decided: Value =
+            serde_json::from_slice(&fs::read(s.goal_dir("a").join("pr-decided.json")).unwrap())
+                .unwrap();
+        let actions = decided["cards"].as_array().unwrap();
+        assert_eq!(actions.len(), 4);
+        assert!(actions.iter().all(|card| card["action"] == "change"));
+        assert_eq!(changes(s), "");
+    });
+}

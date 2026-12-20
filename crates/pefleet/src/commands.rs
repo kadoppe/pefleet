@@ -461,7 +461,17 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             check()?;
             answer::pause(&places, entry, on)
         };
+        let choices = |entry: &Value| {
+            check()?;
+            answer::selection::list(&places, entry)
+        };
+        let submit = |shown: &Value| {
+            check()?;
+            answer::selection::submit(&places, shown, &via)
+        };
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
+            choices: &choices,
+            submit: &submit,
             give: &give,
             open: &open,
             edit: &edit,

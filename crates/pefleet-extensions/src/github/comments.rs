@@ -96,12 +96,13 @@ pub fn run(world: &World) -> Result<Answer, End> {
         files: vec![],
         was_over: vec![],
         to_do: vec![],
+        selected: vec![],
     };
     look.run()
 }
 
 /// Is it what github/pr writes?
-fn is_list_of_prs(prs: &Value) -> bool {
+pub(super) fn is_list_of_prs(prs: &Value) -> bool {
     let Value::Array(prs) = prs else {
         return false;
     };
@@ -144,6 +145,8 @@ struct Look<'a> {
     was_over: Vec<String>,
     /// The files of cards whose decision needs a worker
     to_do: Vec<PathBuf>,
+    /// Decisions to check again immediately before giving them to the worker.
+    selected: Vec<(PathBuf, Value)>,
 }
 
 impl<'a> Look<'a> {
@@ -438,6 +441,18 @@ impl<'a> Look<'a> {
                             get(&kept, &["decided", "action"]),
                             &[&json!("change"), &json!("text"), &json!("again")],
                         );
+                    if needs_worker && !newer && kept["decided"].get("selection_v1").is_some() {
+                        proposal::choices::check(&kept, &kept["decided"])?;
+                        if !proposal::choices::current(&kept, &pr) {
+                            self.close(
+                                &name,
+                                "The revision changed or the thread is no longer current. Check the thread if no proposal follows.",
+                                "differs",
+                            )?;
+                            continue;
+                        }
+                        self.selected.push((file.clone(), kept));
+                    }
                     if needs_worker {
                         if !newer {
                             self.to_do.push(file);
@@ -500,6 +515,11 @@ impl<'a> Look<'a> {
                     .and_then(|read| documents(&read))
                     .ok_or_else(|| cannot_read(file))?
                 {
+                    if let Some((_, seen)) = self.selected.iter().find(|(path, _)| path == file)
+                        && *seen != kept
+                    {
+                        return Err(cannot_read(file));
+                    }
                     cards.push(
                         decided_card(&kept).ok_or_else(|| {
                             End::Broken(format!("cannot read {}", file.display()))
@@ -805,6 +825,41 @@ impl<'a> Look<'a> {
         self.send(one, false, &goal, &errand_do, &errand_propose)
     }
 
+    /// Reading all the cards can take much of a round. A later round will close
+    /// stale cards and propose again, or retry if the service was unavailable.
+    fn verify_selected(&self) -> Result<(), End> {
+        let mut fresh = std::collections::BTreeMap::new();
+        for (path, seen) in &self.selected {
+            let url = seen["pr"]["url"]
+                .as_str()
+                .ok_or_else(|| cannot_read(path))?;
+            let branch = self
+                .live
+                .iter()
+                .find(|p| p["url"] == url)
+                .and_then(|p| p["branch"].as_str())
+                .ok_or_else(|| cannot_read(path))?;
+            if !fresh.contains_key(url) {
+                fresh.insert(url, open_comments::read(&open_comments::world(), url)?);
+            }
+            let pr = &fresh[url];
+            if pr["draft_review"] == true
+                || !proposal::choices::current(seen, pr)
+                || !proposal::choices::local_matches(seen, branch)?
+            {
+                return Err(End::Later(format!(
+                    "Check the reviewed revision and open threads on {url} again"
+                )));
+            }
+        }
+        for (path, seen) in &self.selected {
+            if state::document(path).as_ref() != Some(seen) {
+                return Err(cannot_read(path));
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::type_complexity, reason = "the two errands as they were made")]
     fn send(
         &self,
@@ -819,6 +874,7 @@ impl<'a> Look<'a> {
                 let (key, text, decided) = errand_do
                     .as_ref()
                     .expect("an errand that is wanted is made");
+                self.verify_selected()?;
                 let mut decided = crate::json::as_jq_writes(decided);
                 decided.push(b'\n');
                 write_file(&self.state.join("pr-decided.json"), &decided)?;

@@ -2014,6 +2014,8 @@ the person decides about each thread. Only then is something changed, and only a
 card. It compares the card with its own file first, because a worker could have written to either. This avoids
 accidents and is no lock: the worker has the login of the person.
 
+Several changes confirmed together still have one answer per thread. The provider knows which option is a change and which revision and reply it covers. It gives inbox the option and a fingerprint of the proposal. The watcher checks that fingerprint again because the proposal can change even after the card has been answered. A changed head before dispatch needs a new decision. This leaves the timing and recovery of individual answers in one place.
+
 Whether a comment is dealt with is not in a list of pefleet's, but on GitHub, as a 👀 of the person. They can set it
 or take it away by hand, the reviewer sees it, and no second record can differ from it. The reply goes out before the 👀.
 A crash in between leaves a reply without its mark, and the last line of the reply says which decision it belongs to, so
@@ -2335,6 +2337,12 @@ goal is added, and `add` says that nobody has looked.
 
 **Whose text counts is another question.** It decides what an agent is told to do, so the kernel answers it, and a missing
 answer is a no. It also comes first, so that the program never gets the text of somebody who does not count.
+
+**Filing is separate from admission.** Only the personal skill uses [advance consent](ISSUES.md#advance-consent-for-filing).
+The tracker stays read-only. A post from a trusted login can pass by author ID alone, even if an agent wrote it.
+That is why advance consent excludes outside text, and why the skill still needs a request to do the work.
+Only the person can decide what is public. A program can check the destination and record an attempt before it
+sends, so a missing answer does not lead to a second issue.
 
 **One feature is one goal.** An agent that adds goals can end one goal after the design, and build it in a second one from
 the same issue. The second worker starts without what the first one learned, and the person approves the same thing
