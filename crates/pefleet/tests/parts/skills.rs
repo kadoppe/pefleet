@@ -644,6 +644,108 @@ fn queue_delegation_in_both_skills() {
 }
 
 #[test]
+fn both_plugins_ship_the_same_five_skills() {
+    use serde_json::{Value, json};
+    use std::os::unix::fs::PermissionsExt;
+
+    let manifest = |file: &str| {
+        let path = root().join(file);
+        assert!(path.is_file() && !path.is_symlink(), "{file}");
+        serde_json::from_str::<Value>(&read(&path)).unwrap()
+    };
+    let catalog = manifest(".agents/plugins/marketplace.json");
+    let claude = manifest(".claude-plugin/marketplace.json");
+    for list in [&catalog, &claude] {
+        assert_eq!(list["name"], "pefleet");
+        assert_eq!(list["plugins"].as_array().unwrap().len(), 1);
+        assert_eq!(list["plugins"][0]["name"], "pefleet");
+    }
+    let entry = &catalog["plugins"][0];
+    assert_eq!(entry["source"]["source"], "local");
+    assert_eq!(entry["source"]["path"], "./claude-plugin");
+    assert_eq!(entry["source"]["path"], claude["plugins"][0]["source"]);
+    assert_eq!(entry["policy"]["installation"], "AVAILABLE");
+    assert_eq!(entry["policy"]["authentication"], "ON_INSTALL");
+
+    let mut shared = manifest("claude-plugin/.claude-plugin/plugin.json");
+    assert_eq!(shared["name"], "pefleet");
+    assert!(shared.get("version").is_none());
+    assert!(shared.get("skills").is_none());
+    shared["skills"] = json!("./skills/");
+    assert_eq!(manifest("claude-plugin/.codex-plugin/plugin.json"), shared);
+
+    // A link into the checkout may work there and break in the installed copy.
+    fn inventory(dir: &Path) -> BTreeSet<String> {
+        let mut files = BTreeSet::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            if kind.is_dir() {
+                for file in inventory(&entry.path()) {
+                    files.insert(format!("{name}/{file}"));
+                }
+            } else {
+                assert!(kind.is_file(), "not a regular file: {:?}", entry.path());
+                files.insert(name);
+            }
+        }
+        files
+    }
+
+    let package = root().join("claude-plugin");
+    assert!(!package.is_symlink());
+    // A portable manifest here would take precedence over the Codex one checked above.
+    assert!(!package.join("plugin.json").try_exists().unwrap());
+    let skills = package.join("skills");
+    assert!(!skills.is_symlink());
+    let actual = inventory(&skills);
+    let mut expected = BTreeSet::new();
+    for name in ["add-goals", "give-feedback", "learn", "operate", "setup"] {
+        let file = format!("{name}/SKILL.md");
+        let text = read(&skills.join(&file));
+        let header = text
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap()
+            .0;
+        let names: Vec<_> = header
+            .lines()
+            .filter_map(|line| line.strip_prefix("name: "))
+            .collect();
+        assert_eq!(names, [name], "{file}");
+        assert!(
+            header.lines().any(|line| line
+                .strip_prefix("description: ")
+                .is_some_and(|s| !s.trim().is_empty())),
+            "{file}"
+        );
+        expected.insert(file);
+    }
+    for topic in [
+        "cards", "events", "gate", "merge", "parked", "repair", "slow", "update",
+    ] {
+        expected.insert(format!("operate/{topic}.md"));
+    }
+    for helper in [
+        "common.jq",
+        "private.jq",
+        "private.sh",
+        "sessions.jq",
+        "sessions.sh",
+    ] {
+        let file = format!("give-feedback/scripts/{helper}");
+        if helper.ends_with(".sh") {
+            let mode = skills.join(&file).metadata().unwrap().permissions().mode();
+            assert_ne!(mode & 0o100, 0, "{file}");
+        }
+        expected.insert(file);
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn inbox_replies_and_gate_reviews_use_the_same_landing_rule() {
     let operate = root().join("claude-plugin/skills/operate");
     let cards = read(&operate.join("cards.md"));

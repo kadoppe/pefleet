@@ -82,6 +82,8 @@ Usage: pefleet <command> [arguments]
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
+  recap --since TIME [--until TIME]
+                           show current decisions and changes in this queue since e.g. 8h ago or "YYYY-MM-DD HH:MM"
   retro [--follow]         review repeated trouble privately. With --follow, watch for new completions and removals
   insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
                            show what goals under way waited for in a period, who had it, and what may be worth a

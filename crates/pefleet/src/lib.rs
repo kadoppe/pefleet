@@ -48,6 +48,7 @@ pub mod preview;
 mod project;
 mod queue_check;
 mod queues;
+mod recap;
 pub mod request;
 mod review;
 mod reviews;

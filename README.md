@@ -85,9 +85,9 @@ If git asks who you are, or the goal is parked, see [If the quick start stops](d
 
 ## Skills for Codex CLI
 
-[Link the five skills](docs/OPERATING.md#skills-for-codex-cli) from a checkout of pefleet and restart Codex. Set `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf` and run `pefleet orchestrate`. Ask `$operate` to look after the queue. To return to a closed conversation, run `pefleet orchestrate resume UUID` with its thread ID. Without the setting you get Claude Code. Choose workers separately with `PEFLEET_AGENT_KIND`.
+[Install the five skills as one plugin](docs/OPERATING.md#skills-for-codex-cli) or use the manual links there and restart Codex. Set `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf` and run `pefleet orchestrate`. Select `pefleet:operate` in the skill picker to look after the queue. To return to a closed conversation, run `pefleet orchestrate resume UUID` with its thread ID. Without the setting you get Claude Code. Choose workers separately with `PEFLEET_AGENT_KIND`.
 
-A [real Codex worker](docs/TERMINALS.md#what-has-been-tested) has run in Herdr. Starting and resuming your own session have been tested with a stand-in only. The skills still need a real Codex trial.
+A [real Codex worker](docs/TERMINALS.md#what-has-been-tested) has run in Herdr. Starting and resuming your own session have been tested with a stand-in only. Skill discovery was checked offline. Using the skills in a live conversation remains untested.
 
 ## Skills for Claude Code
 

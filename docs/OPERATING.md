@@ -18,7 +18,7 @@ For a one-off exception, check for overlapping goals and open a separate coding 
 
 ### Talking to Codex CLI
 
-Have `codex` on your PATH and [link the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.
+Have `codex` on your PATH and [install the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.
 
 ```bash
 pefleet orchestrate
@@ -110,6 +110,57 @@ pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importe
 
 ### Skills for Codex CLI
 
+Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
+
+Install pefleet separately. Updating the binary leaves the skills alone. The [table below](#skills-for-claude-code) describes the five skills and their requirements. Choose one way to install them. If you already use links, read [Switching from links](#switching-from-links) first.
+
+#### Install the plugin
+
+These commands were tried with Codex CLI 0.179.0. Check `codex plugin --help` and `codex plugin marketplace --help` on other versions. If your client or policy does not allow plugin installation, use [manual links](#manual-links).
+
+This follows `main` on GitHub. Only register it if you trust future instructions and scripts from this repository. [Codex can refresh configured plugins even when disabled](https://developers.openai.com/plugins/build/plugins). To review each change first, use manual links to a reviewed checkout.
+
+1. Run `codex plugin marketplace list`. If `pefleet` is already there, the root path alone cannot tell you who supplies it. For a user registration, check just `[marketplaces.pefleet]` in `~/.codex/config.toml` (or under `CODEX_HOME`). Expect `source_type = "git"`, `source = "https://github.com/kadoppe/pefleet.git"` and `ref = "main"`. Skip the add command in step 2 if it matches. Stop if it is another source or you are unsure.
+2. Register the source once and look for `pefleet@pefleet` in the catalog.
+
+   ```bash
+   codex plugin marketplace add https://github.com/kadoppe/pefleet.git --ref main
+   codex plugin list --marketplace pefleet
+   ```
+
+3. A fresh registration shows `not installed`. Install the plugin and check for `installed, enabled`. Keep the installed root path printed by the first command. The list shows the marketplace source path.
+
+   ```bash
+   codex plugin add pefleet@pefleet
+   codex plugin list --marketplace pefleet
+   ```
+
+4. Restart Codex and open a fresh conversation. Type `$` and select the skill. CLI 0.179.0 reported `pefleet:setup`, `pefleet:learn`, `pefleet:add-goals`, `pefleet:operate` and `pefleet:give-feedback` for both the plugin and links. If your client shows bare names such as `operate`, use the entry it offers. Check the path of the loaded `SKILL.md` if in doubt.
+
+#### Update or remove the plugin
+
+Run `codex plugin marketplace upgrade pefleet` to refresh this Git snapshot. If the command fails, stop and resolve the error. Two old copies can still match. In 0.179.0 this also replaced the installed skills. There is no separate `codex plugin upgrade` in that version. Check `codex plugin list --marketplace pefleet` and compare the installed `skills/operate/SKILL.md` and its companions with those under the listed source. For example, set `source_dir` to the listed plugin source and `installed_dir` to the installed plugin root and run `diff -r "$source_dir/skills" "$installed_dir/skills"`. No output and exit status zero mean the files agree. The version stayed `local` across changes.
+
+Restart Codex and call the skill in a fresh conversation. Old instructions can stay in a conversation. If you still see old text, check for leftover links and the path Codex loaded. If the snapshot is current but the installed files differ, check your client's help. You can remove and add the plugin again after saving any local changes and settings. It will be unavailable until installation succeeds.
+
+To uninstall, run `codex plugin remove pefleet@pefleet`. This removes the installed copy. The catalog still lists it. To stop tracking the source too, run `codex plugin marketplace remove pefleet`. Restart Codex and check that the skills are gone.
+
+**What was tried.** In a disposable home with a local Git repository standing in for GitHub, a fresh Codex app-server listed all five enabled skills and showed a changed description after upgrade. The installed text and helper files matched the source. Removal, switching from links and restoring them were checked too. No live account, interactive picker, GitHub download or in-session reload was tested.
+
+#### Switching from links
+
+Before installing, check `add-goals`, `give-feedback`, `learn`, `operate` and `setup` under `~/.agents/skills`. For each existing name, check that it is a link and record the exact path and target for rollback. For example:
+
+```bash
+test -L "$HOME/.agents/skills/operate" && readlink "$HOME/.agents/skills/operate"
+```
+
+Only if it points to the corresponding skill in your known pefleet checkout, use `unlink "$HOME/.agents/skills/operate"` for that link. Substitute each name separately. Leave other files, directories, broken links and uncertain targets alone. Resolve conflicts before proceeding. Keep the checkout. Install the plugin only after detaching the old pefleet links. Restart and check for one copy of each skill from the installed root.
+
+To undo the switch, uninstall any installed copy first. Recreate each recorded link with `ln -s "$target" "$link"` only after checking both `test ! -e "$link"` and `test ! -L "$link"`. Restart and check the paths again.
+
+#### Manual links
+
 Use a dedicated checkout of pefleet that you trust and keep in place. The binary update does not install skills. The following links the same directories that the Claude plugin uses into [Codex's user skills directory](https://developers.openai.com/codex/skills/). They apply to all projects. Run the block in Bash. If you already have such a checkout, skip the clone and set `source_dir` to its `claude-plugin/skills` directory.
 
 ```bash
@@ -133,7 +184,7 @@ Use a dedicated checkout of pefleet that you trust and keep in place. The binary
 )
 ```
 
-Restart Codex and ask for `$setup`, `$learn`, `$add-goals`, `$operate` or `$give-feedback`. The [table below](#skills-for-claude-code) shows what they do. Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
+Restart Codex and choose the skill as above.
 
 Check a link with `readlink "$HOME/.agents/skills/operate"`. To update, run `git pull --ff-only` in the dedicated checkout and restart Codex. To remove a skill, check its link first and use `unlink "$HOME/.agents/skills/operate"` for that link, substituting the skill name. If a name is already taken, leave the existing skill alone until you have decided which to keep.
 
@@ -335,6 +386,8 @@ Two minutes after the end that Claude Code has named, pefleet tells the waiting 
 You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone). At a gate that its pipeline has marked, the title says that it needs a [quick decision](PIPELINES.md#quick-decisions), and `list` names these goals below its table.
 
 **On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and pefleet needs it there for workers in Rex and tmux. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
+
+After a break, [`pefleet recap --since 8h`](REPORTS.md#returning-to-a-queue) shows what still needs you and what finished or moved in this queue, even if the monitor already reported it.
 
 To see all that waits for you, with what it is about, use [`pefleet inbox`](#everything-that-needs-you-in-one-place).
 

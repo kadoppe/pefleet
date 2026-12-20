@@ -483,7 +483,7 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
 enum Left {
     Nothing,
     /// The entry of the goal, as pefleet has written it down
-    Entry(PathBuf),
+    Entry(PathBuf, Option<i64>),
     /// A file of that name that is not from pefleet
     Other(PathBuf),
 }
@@ -500,7 +500,12 @@ fn left_of(settings: &Settings, id: &str) -> Left {
         Err(_) => return Left::Nothing,
     };
     if found["id"] == id && found["status"] == "done" {
-        Left::Entry(file)
+        Left::Entry(
+            file,
+            found["done_at"]
+                .as_i64()
+                .max(found["marked_by_human_at"].as_i64()),
+        )
     } else {
         Left::Other(file)
     }
@@ -509,8 +514,16 @@ fn left_of(settings: &Settings, id: &str) -> Left {
 /// The directory with the files of a goal that has left the queue after it was over, if there is one
 pub fn left_behind(settings: &Settings, id: &str) -> Option<PathBuf> {
     match left_of(settings, id) {
-        Left::Entry(file) => file.parent().map(Path::to_path_buf),
+        Left::Entry(file, _) => file.parent().map(Path::to_path_buf),
         Left::Nothing | Left::Other(_) => None,
+    }
+}
+
+/// A saved result can belong to an earlier goal of the same name.
+pub fn saved_result(settings: &Settings, id: &str, at: i64) -> Option<PathBuf> {
+    match left_of(settings, id) {
+        Left::Entry(file, Some(done)) if done == at => Some(file),
+        _ => None,
     }
 }
 
