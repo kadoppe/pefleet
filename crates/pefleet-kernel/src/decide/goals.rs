@@ -146,7 +146,9 @@ impl Work<'_> {
             }
         }
         let (item, url) = (item.to_string(), url.to_string());
-        self.queue.take(&item, &url, id, self.now);
+        self.queue
+            .take(&item, &url, id, self.now)
+            .map_err(Refusal::no)?;
         Ok(Some(url))
     }
 

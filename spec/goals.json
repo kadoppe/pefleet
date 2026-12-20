@@ -86,6 +86,15 @@
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
+    "name": "reusing a cleaned ID still advances the issue record",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "reuse": 1, "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "reuse": 2, "at": 5}}},
+    "do": [{"reply": "Added a, from https://x.invalid/1"}]
+  },
+  {
     "name": "no second goal from an issue whose goal only planned the work: it reached its last step, a gate, without a commit of its own",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "approvals": [{"gate": "look", "at": 7, "source": "human", "via": "cli"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
@@ -210,7 +219,7 @@
     "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/0", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
     "added": [{"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5, "reuse": 1}}},
     "do": [{"reply": "Added a, from https://x.invalid/1"}]
   },
   {

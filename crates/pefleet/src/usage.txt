@@ -30,6 +30,8 @@ Usage: pefleet <command> [arguments]
                                                  policy.md in the directory that check prints
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
+  add --planned-next FILE --from URL --again --fits REASON
+                           add one reviewed slice from a taken Planned issue. See Goals from issues
   adopt <id> <prompt> --branch NAME --at STEP [...]
                            take over existing work at a later step. Options:
                              --pipeline NAME, --steps-file JSON (one of them is required)
@@ -49,6 +51,8 @@ Usage: pefleet <command> [arguments]
                            show open issues that are accepted or were taken. With --candidates also show those
                            written and edited only by people on the list. With --planned preview the selection
                            in planned.json instead. Reads only. Needs PEFLEET_TRACKER
+  issues --planned --next URL --json
+                           read the private snapshot for one taken issue, including other goal prompts
   preview <id> [--step STEP]
                            show the request with which a step begins, and whose words each part is: those of the
                            goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about the

@@ -195,7 +195,7 @@ impl Local {
 }
 
 // Escape data inside each JSON string, keeping the original value recoverable.
-fn quoted(value: &str) -> String {
+pub(super) fn quoted(value: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for c in json!(value).to_string().chars() {

@@ -93,6 +93,38 @@ In preview and in the report, match entries by `item`. The `goal` of an eligible
 
 **Disable or reconfigure.** Stop the daemon once, wait for it to exit, set `enabled` to false, and start again to continue existing work. The last report is then historical. Close a stale card with `pefleet card --close planned-intake` only after checking its source. To change settings or IDs, stage and preview again before enabling. After a machine restart start the daemon once or use your [service manager](OPERATING.md#the-daemon).
 
+## Continue one Planned issue
+
+Suppose a goal delivered the terminal dashboard. You also asked for a separate browser view. Keep or place the issue in the bound Planned selection. Ask the personal `add-goals` agent “What remains on Planned #42?” for a read-only comparison. To request work, say “Implement only the browser view on Planned #42 once if still missing. Leave the terminal view alone.”
+
+The agent checks each requested outcome against earlier goals including cleaned ones, the actual code and tests, decisions and pending changes. A removed goal has unknown status. A checkbox, board status and even a finished goal cannot establish delivery. An open change covering the view takes precedence over old completions. The agent reports the evidence and uncertainty and recommends one action with a check. Work already covered needs no add. Recurring jobs need separate arrangements.
+
+**Only an explicit request starts a continuation.** For a clear authorized outcome the agent adds it directly. For a material choice it recommends one scope in inbox. A yes covers just that proposal once. The personal agent must be available to handle the reply and check again. Declining or withdrawing ends that suggestion. A missing or changed proposal needs fresh direction. The daemon never acts on suggestions. Leaving the issue in Planned, moving it back, editing it or reopening it never starts another goal. The usual first-time intake still applies to every eligible untaken entry.
+
+### Preview and select by hand
+
+1. Use the main checkout with the [Planned binding](#start-implementation-from-planned). Run `pefleet issues --planned --json` and check the full selection. Then run `pefleet issues --planned --next URL --json` with the exact taken issue URL. Both previews work with intake disabled. The second emits one **private** object including the policy, current issue, main checkout commit, issue history, takers, current goal prompts, blockers and a suggested ID. Keep it outside version control. Neither preview runs the issue check or reserves work.
+2. [Triage the issue](#triage-before-adding-a-goal). Check surviving briefs, history by ID and date, merged and reverted changes, current behavior, other branches and unlinked work. Check that the worker will use the code you reviewed. If the browser route is absent and the terminal test passes, specify just the browser change. Resolve unknowns that affect this choice first.
+3. Save a private regular JSON file owned by the queue owner (mode 600, at most 8 MiB). Replace the empty object below with the entire focused preview as read. All six texts are required. Their encoded brief fits in 32 KiB. The original issue size limit also applies. The worker receives the title, issue reference and scoped brief. Leave private records out of the texts.
+
+```json
+{
+  "version": 1,
+  "snapshot": {},
+  "evidence": "Terminal test passes. The browser route returns 404 and has no handler.",
+  "remaining": "A browser view of the queue",
+  "uncertainty": "Release status unknown",
+  "scope": "Add a read-only browser view using existing queue data",
+  "exclude": "Leave the terminal view unchanged",
+  "verify": "Check fixture rows, no mutations and the existing terminal test"
+}
+```
+
+4. With Planned intake enabled and its daemon running, authorize **this file** with `pefleet add --planned-next FILE --from URL --again --fits REASON` in that order. Give the specific policy reason. Review the actual file first. Anyone allowed to run add can authorize work. The command checks facts, not whether the brief or consent is sound. Keep that authority away from workers.
+5. Check `pefleet list` and `pefleet state`. The new goal keeps the issue link and uses the usual name selection, limits, checks and human review. Other work can keep it pending. A lost reply or launch failure calls for checking the queue, including taken history, before any further action.
+
+The command checks current membership, trust and edits, the project check, policy and pipeline again. Open or parked work on the same issue, plan-only history and conflicting links block admission. A changed checkout commit, issue, binding or queue work can invalidate the snapshot. A suggested name can change. Even manual `add --again` checks whether another take won during its tracker read. A later intentional manual repeat remains possible. Remote changes after the final read, older writers, restored backups and other queues are outside this protection. Discard old proposals on restore. To stop continuations, withdraw outstanding requests and decline pending suggestions. [Disabling intake](#start-implementation-from-planned) blocks new Planned adds. Manage already admitted work in the queue.
+
 ## Asking to file one issue
 
 “Could you log a bug here for search skipping accented words?” In Codex CLI and Claude Code,

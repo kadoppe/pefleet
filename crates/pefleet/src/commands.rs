@@ -838,6 +838,9 @@ fn pull_request_here(settings: &Settings, cwd: &str, branch: &str, address: &str
 
 fn add(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
+    if let ["--planned-next", rest @ ..] = words {
+        return planned::next::add(engine, rest);
+    }
     let NewGoal {
         mut goal,
         place,
@@ -857,13 +860,28 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         goal.insert("fits".into(), json!(fit.reason));
     }
     let mut remark = None;
+    // The item is known only after find. A concurrent repeat may already
+    // have left the queue by the time the issue check returns.
+    let observed = if again.again {
+        Some(engine.store.read()?.to_json()["taken"].take())
+    } else {
+        None
+    };
     // Before the lock, because the tracker and the check can take their time
     if let Some(url) = from {
         let issue = issues::admitted(&engine.settings, &url, &id)?;
         goal.insert("from".into(), issue.from);
         remark = issue.remark;
     }
-    let added = settle_add(engine, &id, goal, place, again, |_| Ok(()))?;
+    let added = settle_add(engine, &id, goal, place, again, |before, after| {
+        if let Some(observed) = &observed {
+            let item = text(&after.goal(&id).expect("new goal").get("from")["item"]);
+            if observed[&item] != before.to_json()["taken"][&item] {
+                return told("issue history changed during add, check its goals first");
+            }
+        }
+        Ok(())
+    })?;
     // As soon as the goal is in the queue
     if let Some(fit) = fits {
         keep_fit(&engine.settings, &id, &fit, "add");
@@ -886,11 +904,11 @@ fn settle_add(
     goal: Map,
     place: Option<Spot>,
     again: Again,
-    before_write: impl Fn(&Queue) -> Done,
+    before_write: impl Fn(&Queue, &Queue) -> Done,
 ) -> Result<crate::engine::Settled, Failure> {
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
-    let mut files_exist = |queue: &Queue| {
-        before_write(queue)?;
+    let mut files_exist = |before: &Queue, queue: &Queue| {
+        before_write(before, queue)?;
         unused(&engine.settings, id)?;
         let goal = queue.goal(id);
         let missing = files::missing(&engine.settings, goal).into_iter();
@@ -911,7 +929,7 @@ fn settle_add(
         again: again.again,
         after_plan: again.after_plan,
     };
-    let added = engine.settle(&event, &mut files_exist);
+    let added = engine.settle_checked(&event, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),
