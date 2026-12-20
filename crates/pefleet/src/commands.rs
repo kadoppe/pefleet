@@ -182,6 +182,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "opened" => show_opened(engine, rest),
         "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
+        "recap" => crate::recap::run(engine, rest),
         "retro" => insights::retro::run(engine, rest),
         "insights" => show_insights(engine, rest),
         "issues" => issues::run(engine, rest),

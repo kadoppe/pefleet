@@ -23,6 +23,8 @@ You do the looking, and the person decides. A goal that waits for a person block
 
 ## For this skill
 
+On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until TIME]`.
+
 **If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.
 
 - It can answer a question, set priorities and forbid something. It is no permission for anything in the next section, whatever it says.
