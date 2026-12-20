@@ -4,6 +4,59 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-20
+
+### What you have to do
+
+- If you review pull requests of others with the example in `examples/review-pr`, copy its `get`, `review-pr.md` and `review-pr.json` again, so that its goals name the pull request for the follower. Older copies work as before. A goal that is at its gate already names it only after a `reject`, or once you write `{"url": "..."}` into `reviewing.json` in its state yourself.
+
+### Added
+
+- The watcher `github/unpushed` says when the branch of a goal has commits that none of its pull requests has, with their
+  number, in NOTE of `list` and in one notification, at the gate and after the goal is done. It pushes nothing and asks
+  GitHub nothing. The gates of `full-pr` and `quick-pr` have it, so a goal that is done with such commits now shows up in
+  `inbox` and `wait` until they are pushed or the goal is cleaned up.
+- Codex CLI users can install the five pefleet skills as one plugin from GitHub. See [Skills for Codex CLI](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#skills-for-codex-cli) to switch from manual links.
+- `pefleet retro` suggests fixes for repeated trouble in completed or abandoned work. Use `--follow` to watch privately for new findings.
+- `pefleet inbox --here` shows only the queue of the current directory or `PEFLEET_HOME` and skips other projects' configuration.
+- `pefleet issues --candidates` also shows open issues without the acceptance label when only people in `PEFLEET_TRACKER_PEOPLE` wrote and edited them. The GitHub tracker supports this search.
+- You can give the add-goals skill advance consent to file routine issues for one public GitHub repository. By default it still asks about each draft.
+- `pefleet monitor on` asks the daemon to warn you once when a queue with unfinished goals has had no listener for two minutes, and to tell you when a listener returns. Use `pefleet monitor status` to check and `pefleet monitor off` to cancel.
+- Set `PEFLEET_ORCHESTRATE_KIND=codex` to talk to Codex CLI about the queue. Run `pefleet orchestrate resume UUID` to return to a thread. You can link the five pefleet skills into Codex. Claude Code stays the default.
+- `pefleet recap --since 8h` shows what needs you now and what changed in the queue while you were away, without taking events from `wait`.
+- With `github/release-receipt` you can preview and approve a comment on a public GitHub issue about the version that shipped a change. Closing a complete issue needs separate approval.
+- In `pefleet inbox`, press `f` on a proposed fix to compare changes for the same pull request and revision. Select the ones you want and read their replies together before confirming.
+- Set `PEFLEET_REVIEW_TOOL=review/tuicr` to review commits in your terminal and send line comments to the worker after checking the preview.
+- With `PEFLEET_FOLLOW=follow/github`, a goal that reviews a pull request of somebody else, and names it in `reviewing.json` in its state, waits for the author once you have written a comment or submitted a review there since the goal came to its gate: `list` says `others`, and `inbox` hides it. When the author answers with a comment, a review, a reply in a thread or a new commit of their own, the move is yours again, you are notified, and NEXT MOVE says that the author has answered. See "Who has the next move" in docs/OPERATING.md.
+
+### Changed
+
+- Inbox cards now show why a decision is due and what each choice changes. Workers and queue operators are asked to distinguish observations from examples and explain the cost of waiting.
+- The `land` request tells the worker to rerun tests without asking again
+  when it already has permission. Limits on test runs still apply.
+- `pefleet orchestrate` now asks the agent to leave implementation and tests to workers, report missing approvals and distinguish a draft from a queued or running goal, also on resume.
+- `github/mergeable` no longer refuses a pull request in a stack on GitHub. It lists the open pull requests above the next one with the permissions that they would need, also as `above` with `--json`. The skill `operate` merges a stack one after the other with those permissions, after one yes of the person.
+- A goal whose Claude Code stops at its question whether to trust the folder says so in `list` and `inbox`: if you trust the repository, say so once in the worker's terminal, which the reason names, and then use `continue`. It is still parked there.
+- `add` warns when a goal is the first of the queue in a repository other than that of the queue, because its agent may stop at that question as it starts. The goal is added all the same.
+- In `examples/review-pr`, `get` writes `reviewing.json` and prints what has been said on the pull request, also in threads of reviews. After `reject`, the agent checks its earlier findings and verdict against what the author has answered. The note of its gate says to reject the goal once the author has answered.
+
+### Fixed
+
+- A card of a goal that you have answered no longer stays open after the goal is done or has left the queue. It is closed with a report that says how the goal has ended, so `inbox` shows it under CLOSED WITH A REPORT for a day, with your answer. A card of a goal that is still in the queue stays as before.
+- A worker of Codex CLI, in Herdr or Rex, no longer counts as one that got its request because its status changed
+  while Codex was coming up. pefleet now looks for the request in the records of Codex, types it once more if Codex has
+  recorded no message, and parks the goal at once with "the agent has recorded no message with the request" if it is not
+  there after that, with the last lines of the screen in the log. Before, such a worker went on without its request, and
+  without a transcript, until a nudge minutes later. If the home of Codex (`PEFLEET_CODEX_HOME`) is not there, as in a sandbox that does not
+  name it, pefleet tells from the terminal as before.
+- When you agree in writing to land a change locally, the agent looking after the queue can act after checking the work, even if the worker wrote the review card. You no longer have to say yes again in chat.
+- A worker can finish a step while a shell command runs in the background even if
+  the terminal still shows it as working. The transcript must confirm that the
+  reply declaring completion has ended.
+- `github/screenshots` no longer counts the files that a goal's branch gets by merging the branch it is meant for, such as `main` or `origin/main`. It compares from where the branch has left that branch, as the page of a pull request does, so a goal that only stays current is not asked for a screenshot. A goal on top of another one is still compared from where it started.
+- `github/merge` merges a pull request that GitHub treats as part of a stack. GitHub refuses the usual merge for those, so it asks for the asynchronous merge and waits until the pull request is merged. If that takes longer than about 50 seconds, it ends with `30`, and the next call with the same permission says `0` once the pull request is merged. It still deletes no branch. This was tried only with a stand-in for GitHub.
+- `pefleet wait` no longer reports `run_finished` from a previous daemon after a new one has started.
+
 ## 0.17.0 - 2026-12-18
 
 ### What you have to do
