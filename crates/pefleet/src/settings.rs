@@ -1439,7 +1439,9 @@ mod tests {
                 _ => {}
             }
         }
-        let gone = WITHOUT_A_ROW.iter().filter(|name| !Settings::is_known(name));
+        let gone = WITHOUT_A_ROW
+            .iter()
+            .filter(|name| !Settings::is_known(name));
         problems.extend(gone.map(|name| {
             format!(
                 "{name} is no setting any more. Remove it from WITHOUT_A_ROW in {}.",
