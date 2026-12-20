@@ -78,19 +78,61 @@ impl Request {
     }
 }
 
-fn head(s: &Settings) -> Result<String, Problem> {
+// Only a daemon that started with Planned enabled writes this file, in
+// its own copy of shipped files. Never use a previous scan as authority.
+const CONTEXT: &str = "planned-context.json";
+
+fn context(s: &Settings, b: &Binding) -> Value {
+    json!({
+        "binding": b, "worktree": s.kernel.worktree, "root": s.worktrees().root,
+        "prefix": s.kernel.branch_prefix, "base": s.base, "cwd": s.cwd,
+        "tracker": s.tracker, "people": s.tracker_people, "check": s.issue_check
+    })
+}
+
+pub(super) fn record_context(engine: &Engine, b: &Binding) {
+    let s = &engine.settings;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(s.dir.join(CONTEXT))
+    {
+        Ok(file) if serde_json::to_writer(&file, &context(s, b)).is_ok() => (),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+        _ => engine.log("WARN cannot record Planned settings for continuations"),
+    }
+}
+
+fn same_daemon(s: &Settings, expected: &Value) -> bool {
+    daemon::kept(&s.home).is_some_and(|kept| {
+        kept == s.dir
+            && private(s, kept.join(CONTEXT))
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .as_ref()
+                == Some(expected)
+    })
+}
+
+fn revisions(s: &Settings) -> Result<(String, String), Problem> {
     let git = s.git();
     let repo = Repo {
         git: &git,
         dir: &s.cwd,
     };
     let main = repo.main_checkout().ok_or("cannot find main checkout")?;
-    Repo {
+    let repo = Repo {
         git: &git,
         dir: &main,
-    }
-    .commit("HEAD")
-    .ok_or("cannot check HEAD")
+    };
+    let head = repo.commit("HEAD").ok_or("cannot check HEAD")?;
+    let base = if s.base == "HEAD" {
+        head.clone()
+    } else {
+        repo.commit(&s.base).ok_or("cannot check configured base")?
+    };
+    Ok((head, base))
 }
 
 /// Include work without issue links. The agent judges overlap, the command only
@@ -194,24 +236,22 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
     let id = local
         .choose(s, &history.ids, &names::title(&issue.title), &issue)
         .map_err(String::from)?;
-    let commit = head(s).map_err(String::from)?;
+    let commits = revisions(s).map_err(String::from)?;
     snapshot["version"] = json!(1);
     snapshot["enabled"] = json!(b.enabled);
-    snapshot["binding"] = json!(b);
+    snapshot["context"] = context(s, &b);
     snapshot["steps"] = steps;
     snapshot["queue"] = json!(s.home);
-    snapshot["head"] = json!(commit);
-    snapshot["tracker"] = json!(s.tracker);
-    snapshot["people"] = json!(s.tracker_people);
-    snapshot["check"] = json!(s.issue_check);
+    snapshot["head"] = json!(commits.0);
+    snapshot["base_commit"] = json!(commits.1);
     snapshot["current"] = answer;
     let Some((mut request, reason)) = request else {
         snapshot["suggested"] = json!(id);
         say(&snapshot.to_string());
         return Ok(());
     };
-    if !b.enabled || daemon::running(&s.home).is_none() {
-        return told("need enabled Planned intake and a running daemon");
+    if !b.enabled || !same_daemon(s, &snapshot["context"]) {
+        return told("need enabled Planned intake and a running daemon with matching settings");
     }
     if let Some(why) = items(&snapshot["blockers"]).first() {
         return told(text(why));
@@ -229,6 +269,10 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
         &[
             &id,
             "Planned slice",
+            "--branch",
+            &launch::branch_of(s, None, &id),
+            "--base",
+            &s.base,
             "--pipeline",
             &b.pipeline,
             "--ask-person",
@@ -244,17 +288,18 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
         "prompt".into(),
         json!(request.prompt(&issue, &id).map_err(String::from)?),
     );
+    new.goal.insert("requires_worktree".into(), json!(true));
     new.goal.insert("fits".into(), json!(reason));
     new.goal
         .insert("from".into(), json!({"item":row.item,"url":url}));
     let advisory = checked(engine, &b, row, &issue, &snapshot["current"]).map_err(String::from)?;
     ready(engine).map_err(String::from)?;
     if b.steps(s).map_err(String::from)? != snapshot["steps"]
-        || head(s).map_err(String::from)? != commit
+        || revisions(s).map_err(String::from)? != commits
         || !names::Local::read(s, &history.branches)
             .and_then(|l| l.free(s, &id))
             .map_err(String::from)?
-        || daemon::running(&s.home).is_none()
+        || !same_daemon(s, &snapshot["context"])
     {
         return told("pipeline, checkout, name or daemon changed");
     }

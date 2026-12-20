@@ -152,6 +152,7 @@ To change what a goal waits for, its prompt, its theme, its steps or its place, 
 | `after` | Array of dependencies: `"<id>"` or `"<id>@<step>"` |
 | `resources` | Array of resource names |
 | `base` | Ref the branch starts from |
+| `requires_worktree` | A Planned continuation sets this to true. Launch stops if worktrees have since been disabled |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
 | `pull_request` | The address of the pull request that the goal [works on](WORKTREES.md#working-on-a-pull-request-that-exists), from `add --pr`. It needs `branch`, the branch of that pull request. Absent if the goal opens its own |
 | `agent_kind` | The agent of this goal. Defaults to `PEFLEET_AGENT_KIND` and is fixed at launch |

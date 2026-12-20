@@ -1,4 +1,4 @@
-//! Owner-authorized automatic add. Only the daemon writes. Preview shares the inventory,
+//! Owner-authorized intake. Only the daemon acts on scans. Preview shares the inventory,
 //! identity checks and trust decision, but runs no project check and settles no event.
 use super::*;
 use crate::{
@@ -27,7 +27,7 @@ struct Binding {
     pipeline: String,
 }
 
-fn private(settings: &Settings, name: &str) -> std::io::Result<String> {
+fn private(settings: &Settings, name: impl AsRef<Path>) -> std::io::Result<String> {
     use std::io::Read;
     let mut file = OpenOptions::new()
         .read(true)
@@ -72,7 +72,10 @@ pub(super) fn job(settings: &Settings) -> Option<rounds::Intake> {
             return;
         }
         let scan = match &initial {
-            Ok(Some(b)) => scan(engine, b, false),
+            Ok(Some(b)) => {
+                next::record_context(engine, b);
+                scan(engine, b, false)
+            }
             _ => Scan::failed("repair planned.json and restart the daemon"),
         };
         if ready(engine).is_ok() {
@@ -408,7 +411,6 @@ fn process(
         history.ids.insert(chosen);
         return Ok("eligible");
     }
-    ready(engine)?;
     let advisory = checked(engine, b, row, &issue, &snapshot)?;
     ready(engine)?;
     if b.steps(s)? != *steps {

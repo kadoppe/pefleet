@@ -394,7 +394,14 @@ fn snapshot(s: &Scene) -> Value {
 fn recommend(s: &Scene) {
     use std::os::unix::fs::PermissionsExt;
     let file = s.dir().join("slice.json");
-    write(&file,&json!({"version":1,"snapshot":snapshot(s),"scope":"Add browser view only","exclude":"Keep terminal unchanged","verify":"GET returns fixture rows","evidence":"Terminal is present and GET is missing","remaining":"Browser route","uncertainty":"Release unknown"}).to_string());
+    let request = json!({
+        "version": 1, "snapshot": snapshot(s),
+        "scope": "Add browser view only", "exclude": "Keep terminal unchanged",
+        "verify": "GET returns fixture rows",
+        "evidence": "Terminal is present and GET is missing",
+        "remaining": "Browser route", "uncertainty": "Release unknown"
+    });
+    write(&file, &request.to_string());
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
@@ -503,6 +510,34 @@ jq '.text="changed"' find > newer && mv newer find"#,
         let _live = s.daemon();
         s.wait_until("taken", || report(s).contains("taken"));
         recommend(s);
+        // A refusal ends the suggestion. A later, separately requested
+        // proposal still needs current evidence after its own yes.
+        for (name, key, answer) in [("old-view", "n", "no"), ("new-view", "y", "yes")] {
+            use crate::inbox::{send, send_later};
+            let card = json!({
+                "title":"Add the browser view?",
+                "about":"The terminal dashboard is present.",
+                "decide":"Start one browser view for the dashboard, retaining the terminal.",
+                "recommend":"Show read-only fixture rows.",
+                "unsure":"The original goal has left the queue."
+            });
+            write(&s.dir().join("question.json"), &card.to_string());
+            s.run(&format!("card {name} question.json"));
+            let (mut view, _inbox) = s.view("inbox --here");
+            view.wait_until_it_shows("y yes");
+            send(&mut view, key);
+            view.wait_until_it_shows(&format!("Answer {answer} to"));
+            send_later(&mut view, "\r");
+            view.wait_until_it_shows("Not read yet.");
+            let take = format!("card --take {name}");
+            let reply: Value = serde_json::from_str(&s.run(&take)).unwrap();
+            assert_eq!(reply["answer"], answer);
+            s.refused(&take);
+            assert_eq!(queue(s)["goals"], json!([]));
+            if answer == "no" {
+                s.run(&format!("card --close {name}"));
+            }
+        }
         assert!(s.refused(TAKE).contains("changed"));
         assert!(s.home().join("checked").exists());
         s.refused(TAKE);
@@ -547,6 +582,56 @@ fi"#,
             fs::remove_dir(s.home().join("held")).unwrap();
             fs::remove_file(s.home().join("release")).unwrap();
         }
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_next_checks_the_daemon_workspace() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.set("PEFLEET_WORKTREE", "0");
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        let mut live = s.daemon();
+        s.wait_until("incompatible daemon", || !report(s).is_empty());
+        s.set("PEFLEET_WORKTREE", "1");
+        recommend(s);
+        assert!(s.refused(TAKE).contains("daemon"));
+        assert_eq!(queue(s)["goals"], json!([]));
+        s.run("stop");
+        live.ends();
+        let mut compatible = s.daemon();
+        s.wait_until("compatible daemon", || {
+            report(s).contains(r#""problem":null"#)
+        });
+        recommend(s);
+        s.run(TAKE);
+        assert_eq!(s.goal("dashboard-2")["branch"], "pefleet/dashboard-2");
+        s.run("stop");
+        compatible.ends();
+        s.set("PEFLEET_WORKTREE", "0");
+        s.set("PEFLEET_MAX_PARALLEL", "1");
+        s.run("tick");
+        assert_eq!(s.status("dashboard-2"), "park");
+        assert_eq!(s.starts("dashboard-2"), 0);
+    });
+}
+
+#[test]
+fn planned_next_checks_the_reviewed_base_even_when_head_stays_put() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.git("branch integration");
+        write(&s.dir().join("views"), "terminal\nbrowser\n");
+        s.git("add views");
+        s.git("commit -qm both");
+        s.set("PEFLEET_BASE", "integration");
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        let _live = s.daemon();
+        s.wait_until("taken", || report(s).contains("taken"));
+        recommend(s);
+        s.git("branch -f integration HEAD");
+        assert!(s.refused(TAKE).contains("changed"));
         assert_eq!(queue(s)["goals"], json!([]));
     });
 }
