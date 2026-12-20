@@ -18,7 +18,7 @@ For a one-off exception, check for overlapping goals and open a separate coding 
 
 ### Talking to Codex CLI
 
-Have `codex` on your PATH and [link the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.
+Have `codex` on your PATH and [install the skills](#skills-for-codex-cli). For one session try `PEFLEET_ORCHESTRATE_KIND=codex pefleet orchestrate`. To keep this choice, put `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf`. Then you can use these forms, replacing UUID with your thread ID and MODEL with a model name.
 
 ```bash
 pefleet orchestrate
@@ -110,6 +110,57 @@ pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importe
 
 ### Skills for Codex CLI
 
+Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
+
+Install pefleet separately. Updating the binary leaves the skills alone. The [table below](#skills-for-claude-code) describes the five skills and their requirements. Choose one way to install them. If you already use links, read [Switching from links](#switching-from-links) first.
+
+#### Install the plugin
+
+These commands were tried with Codex CLI 0.179.0. Check `codex plugin --help` and `codex plugin marketplace --help` on other versions. If your client or policy does not allow plugin installation, use [manual links](#manual-links).
+
+This follows `main` on GitHub. Only register it if you trust future instructions and scripts from this repository. [Codex can refresh configured plugins even when disabled](https://developers.openai.com/plugins/build/plugins). To review each change first, use manual links to a reviewed checkout.
+
+1. Run `codex plugin marketplace list`. If `pefleet` is already there, the root path alone cannot tell you who supplies it. For a user registration, check just `[marketplaces.pefleet]` in `~/.codex/config.toml` (or under `CODEX_HOME`). Expect `source_type = "git"`, `source = "https://github.com/kadoppe/pefleet.git"` and `ref = "main"`. Skip the add command in step 2 if it matches. Stop if it is another source or you are unsure.
+2. Register the source once and look for `pefleet@pefleet` in the catalog.
+
+   ```bash
+   codex plugin marketplace add https://github.com/kadoppe/pefleet.git --ref main
+   codex plugin list --marketplace pefleet
+   ```
+
+3. A fresh registration shows `not installed`. Install the plugin and check for `installed, enabled`. Keep the installed root path printed by the first command. The list shows the marketplace source path.
+
+   ```bash
+   codex plugin add pefleet@pefleet
+   codex plugin list --marketplace pefleet
+   ```
+
+4. Restart Codex and open a fresh conversation. Type `$` and select the skill. CLI 0.179.0 reported `pefleet:setup`, `pefleet:learn`, `pefleet:add-goals`, `pefleet:operate` and `pefleet:give-feedback` for both the plugin and links. If your client shows bare names such as `operate`, use the entry it offers. Check the path of the loaded `SKILL.md` if in doubt.
+
+#### Update or remove the plugin
+
+Run `codex plugin marketplace upgrade pefleet` to refresh this Git snapshot. If the command fails, stop and resolve the error. Two old copies can still match. In 0.179.0 this also replaced the installed skills. There is no separate `codex plugin upgrade` in that version. Check `codex plugin list --marketplace pefleet` and compare the installed `skills/operate/SKILL.md` and its companions with those under the listed source. For example, set `source_dir` to the listed plugin source and `installed_dir` to the installed plugin root and run `diff -r "$source_dir/skills" "$installed_dir/skills"`. No output and exit status zero mean the files agree. The version stayed `local` across changes.
+
+Restart Codex and call the skill in a fresh conversation. Old instructions can stay in a conversation. If you still see old text, check for leftover links and the path Codex loaded. If the snapshot is current but the installed files differ, check your client's help. You can remove and add the plugin again after saving any local changes and settings. It will be unavailable until installation succeeds.
+
+To uninstall, run `codex plugin remove pefleet@pefleet`. This removes the installed copy. The catalog still lists it. To stop tracking the source too, run `codex plugin marketplace remove pefleet`. Restart Codex and check that the skills are gone.
+
+**What was tried.** In a disposable home with a local Git repository standing in for GitHub, a fresh Codex app-server listed all five enabled skills and showed a changed description after upgrade. The installed text and helper files matched the source. Removal, switching from links and restoring them were checked too. No live account, interactive picker, GitHub download or in-session reload was tested.
+
+#### Switching from links
+
+Before installing, check `add-goals`, `give-feedback`, `learn`, `operate` and `setup` under `~/.agents/skills`. For each existing name, check that it is a link and record the exact path and target for rollback. For example:
+
+```bash
+test -L "$HOME/.agents/skills/operate" && readlink "$HOME/.agents/skills/operate"
+```
+
+Only if it points to the corresponding skill in your known pefleet checkout, use `unlink "$HOME/.agents/skills/operate"` for that link. Substitute each name separately. Leave other files, directories, broken links and uncertain targets alone. Resolve conflicts before proceeding. Keep the checkout. Install the plugin only after detaching the old pefleet links. Restart and check for one copy of each skill from the installed root.
+
+To undo the switch, uninstall any installed copy first. Recreate each recorded link with `ln -s "$target" "$link"` only after checking both `test ! -e "$link"` and `test ! -L "$link"`. Restart and check the paths again.
+
+#### Manual links
+
 Use a dedicated checkout of pefleet that you trust and keep in place. The binary update does not install skills. The following links the same directories that the Claude plugin uses into [Codex's user skills directory](https://developers.openai.com/codex/skills/). They apply to all projects. Run the block in Bash. If you already have such a checkout, skip the clone and set `source_dir` to its `claude-plugin/skills` directory.
 
 ```bash
@@ -133,7 +184,7 @@ Use a dedicated checkout of pefleet that you trust and keep in place. The binary
 )
 ```
 
-Restart Codex and ask for `$setup`, `$learn`, `$add-goals`, `$operate` or `$give-feedback`. The [table below](#skills-for-claude-code) shows what they do. Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
+Restart Codex and choose the skill as above.
 
 Check a link with `readlink "$HOME/.agents/skills/operate"`. To update, run `git pull --ff-only` in the dedicated checkout and restart Codex. To remove a skill, check its link first and use `unlink "$HOME/.agents/skills/operate"` for that link, substituting the skill name. If a name is already taken, leave the existing skill alone until you have decided which to keep.
 
@@ -365,6 +416,10 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
 
+For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
+
+If the queue is missing at startup, the command fails. If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
+
 The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 With a [follower](#who-has-the-next-move), a gate is in the list only if the next move is yours. One that waits for others, for CI or for its worker is hidden, with or without a card, and the first line counts it: `4 need you · hidden: 25 wait for others, 3 for workers`. `h` shows what is hidden, and hides it again. Without a follower, nobody can say whose move it is, so every gate is listed.
@@ -378,7 +433,7 @@ With a [follower](#who-has-the-next-move), a gate is in the list only if the nex
 - **If the follower is broken,** or has said nothing for more than three times `PEFLEET_WATCH_SECS`, what it has said last still counts, and a line with `!` at the top says so. Look with `h` then.
 - **REVIEW** is there as soon as you have opened a goal in your [review tool](GATES.md#reviewing-in-a-tool-of-your-own), above the text of the card. It has the address, says whether the work has changed since, and later what came of the review.
 - **A card goes by itself** when its goal leaves the gate, or goes on after it was parked. A question that is about no goal stays until it is closed. If it has the name of a goal beside its own, it goes when that goal is done or no longer in the queue. One with an answer stays until an agent has read that, or until its goal is done or no longer in the queue. Then it goes under CLOSED WITH A REPORT, which says how the goal has ended, and keeps your answer.
-- **Which queues:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate. A queue with which you only try something belongs into a [sandbox](REFERENCE.md#trying-things-in-a-sandbox), so that it is not listed here.
+- **Which queues without `--here`:** that of the directory that you are in, and those that [`top --all`](REPORTS.md#several-queues) shows, so their `pefleet.conf` runs at the start here too. Start `inbox` again to see a new queue. If a queue is not shown or cannot be read, its cards are there all the same, with a warning that nobody can see how the goal is now. One from a worker can then be there before its goal is at the gate. A queue with which you only try something belongs into a [sandbox](REFERENCE.md#trying-things-in-a-sandbox), so that it is not listed here.
 - **The colors are those of your terminal:** its background, its text, and green, yellow and red from its palette, so a light scheme works as well as a dark one. Nothing is said by a color alone: what you must not miss has a `!` before it. With `NO_COLOR`, there are only bold and dim characters.
 - If its output goes to a program or a file, it prints everything once and ends. What is hidden has a line each at the end.
 
@@ -490,7 +545,7 @@ CARD
 - **To read cards in your language,** set it in `pefleet.conf`, such as `PEFLEET_CARD_LANGUAGE=Japanese`. `pefleet card --language` tells it to the agent, and the skill `operate` lets the agent ask. pefleet does not check in which language a card is. Its own texts stay English, also the headings in `inbox`. Lines of Japanese end between phrases, and inside one only if it is longer than a line.
 - If you have [a checker for the text of cards](#a-checker-for-the-text-of-cards), it can refuse one. `--as-is` stores the card without it.
 - **A program that asks** has to say so with `--to`, and can let its question end with a goal. See [Asking a person](EXTENSIONS.md#asking-a-person).
-- `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no `inbox` is open that takes answers, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
+- `--from` says where to answer in the chat. Otherwise it is the name of the project, or of the directory. If no open `inbox` can take an answer to this card, `card` says so. It also says if `inbox` hides the goal because the next move is not the person's. What they have to decide now is then a question about no goal, which is always listed.
 - You get a notification for a new question about no goal, but not for a new text of it.
 - **Cards are private, but they are not a safe.** They are in `~/.local/state/pefleet/cards`, or below `XDG_STATE_HOME`, where only your user can read them. One that is over is in `closed/` there for another 30 days. So write no secrets into them, and none into an answer.
 

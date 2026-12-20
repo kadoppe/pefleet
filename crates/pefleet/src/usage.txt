@@ -84,6 +84,7 @@ Usage: pefleet <command> [arguments]
                            that they used
   recap --since TIME [--until TIME]
                            show current decisions and changes in this queue since e.g. 8h ago or "YYYY-MM-DD HH:MM"
+  retro [--follow]         review repeated trouble privately. With --follow, watch for new completions and removals
   insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
                            show what goals under way waited for in a period, who had it, and what may be worth a
                            change. Without --since, it is about the last 24 hours. --compare-since shows its
@@ -96,11 +97,12 @@ Usage: pefleet <command> [arguments]
                            terminal has. --from shows what `state` has written to FILE.
                            --all shows all queues as `state --all` does, and tab chooses one.
                            --terminal-colors uses the colors that you have chosen for your terminal, as `inbox` does
-  inbox                    show everything in your queues that needs you, on the whole screen, with the text of its
+  inbox [--here]           show everything in your queues that needs you, on the whole screen, with the text of its
                            card, and answer there. A yes or no at a gate goes to pefleet, and the rest to the agent.
                            Gates at which a follower says that somebody else has the next move are only counted, and
                            h shows them. r opens a gate, or the change of a parked goal, in your review tool, if
-                           PEFLEET_REVIEW_TOOL names one. Without a terminal, it is printed once
+                           PEFLEET_REVIEW_TOOL names one. Without a terminal, it is printed once.
+                           --here uses only the queue of this directory or PEFLEET_HOME and skips discovery
   card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as

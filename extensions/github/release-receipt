@@ -1,0 +1,6 @@
+#!/bin/sh
+# For a person: preview and approve a release comment on an issue. See docs/ISSUES.md.
+# pefleet-needs: gh git
+# pefleet-changes: posts a release comment and can close the issue with separate approval
+# It is written in Rust: crates/pefleet-extensions/src/github/release_receipt.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/release-receipt "$@"

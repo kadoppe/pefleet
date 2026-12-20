@@ -23,6 +23,7 @@ mod suite;
 mod time;
 mod tracker;
 mod trunk;
+mod tuicr;
 mod world;
 
 use std::io::{self, Write};
@@ -31,7 +32,7 @@ use std::process::ExitCode;
 use answer::{Answer, End};
 use github::{
     answers, ask_again, ci, comments, conflicts, covers, merge, mergeable, open_comments, pr,
-    proposal, screenshots, unpushed,
+    proposal, release_receipt, screenshots, unpushed,
 };
 use world::{Setting, World};
 
@@ -160,6 +161,13 @@ const EXTENSIONS: &[Extension] = &[
         run: proposal::run,
     },
     Extension {
+        name: "github/release-receipt",
+        needs: &["gh", "git"],
+        changes: Some("posts a release comment and can close the issue with separate approval"),
+        settings: &[],
+        run: release_receipt::run,
+    },
+    Extension {
         name: "github/screenshots",
         needs: &["gh"],
         changes: None,
@@ -193,6 +201,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: review::SETTINGS,
         run: review::ran,
+    },
+    Extension {
+        name: "review/tuicr",
+        needs: &["tuicr"],
+        changes: None,
+        settings: &[],
+        run: tuicr::run,
     },
     Extension {
         name: "split/check",
