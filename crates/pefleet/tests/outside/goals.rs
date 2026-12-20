@@ -19,7 +19,7 @@ fn add_waits_for_the_owner_of_the_lock_and_recovers_a_dead_owners_lock() {
         fs::create_dir(&lock).unwrap();
         let mut add = s.in_background("add a A");
         // The owner may still be writing its PID. Give add time to try again in both cases.
-        let owner = std::process::id().to_string();
+        let owner = format!("{}\n", std::process::id());
         for known in [false, true] {
             if known {
                 write(&pid, &owner);
@@ -35,7 +35,7 @@ fn add_waits_for_the_owner_of_the_lock_and_recovers_a_dead_owners_lock() {
         assert_eq!(s.status("a"), "pending");
         assert!(!lock.exists());
 
-        write(&pid, &add.pid().to_string());
+        write(&pid, &format!("{}\n", add.pid()));
         s.run("add b B");
         assert_eq!(s.status("b"), "pending");
         assert!(!lock.exists());
