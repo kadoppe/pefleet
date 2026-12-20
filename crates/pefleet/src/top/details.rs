@@ -355,18 +355,20 @@ fn recent(object: &Value, name: &str) -> Vec<String> {
         .rev()
         .filter(|event| text(event, "goal") == name)
     {
-        let (kind, what) = match text(event, "event") {
+        let step = text(event, "step");
+        let (kind, line) = match text(event, "event") {
             "remove" | "reset" => break,
-            "fix" => ("check", "check asked for a fix at"),
-            "reject" => ("reject", "sent back to"),
-            "errand" => ("errand", "started errand at"),
-            "return" => ("errand", "returned from errand at"),
+            // On a done goal the return can name the last step instead of the gate.
+            "return" => ("errand", "returned from errand".into()),
+            _ if step.is_empty() => continue,
+            "fix" => ("check", format!("check asked for a fix at {step}")),
+            "reject" => ("reject", format!("sent back to {step}")),
+            "errand" => ("errand", format!("started errand at {step}")),
             _ => continue,
         };
-        let step = text(event, "step");
-        if !step.is_empty() && !seen.contains(&kind) {
+        if !seen.contains(&kind) {
             seen.push(kind);
-            lines.push(format!("{what} {step}"));
+            lines.push(line);
         }
     }
     lines

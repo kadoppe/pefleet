@@ -110,7 +110,7 @@ fn goal_details_show_the_branch_and_recent_events_of_this_goal() {
             {"goal":"first","event":"remove","at":now-50},
             {"goal":"first","event":"fix","step":"build","at":now-40},
             {"goal":"first","event":"errand","step":"review","at":now-30},
-            {"goal":"first","event":"return","step":"review","at":now-20},
+            {"goal":"first","event":"return","step":"land","at":now-20},
             {"goal":"first","event":"reject","step":"impl","at":now-10},
             {"goal":"other","event":"reject","step":"wrong","at":now}
         ]);
@@ -123,16 +123,21 @@ fn goal_details_show_the_branch_and_recent_events_of_this_goal() {
         for line in [
             "BRANCH   feature/search",
             "check asked for a fix at build",
-            "returned from errand at review",
+            "returned from errand",
             "sent back to impl",
         ] {
             assert!(screen.contains(line), "{line} missing in\n{screen}");
         }
+        assert!(!screen.contains("returned from errand at land"));
+        assert!(!screen.contains("started errand at review"));
         assert!(!screen.contains("sent back to old"));
         assert!(!screen.contains("sent back to wrong"));
+        report["wire"].as_array_mut().unwrap().truncate(4);
         report["goals"][0]["next_move"] = json!({"url":"https://example.org/pull/7"});
         write(&file, &report.to_string());
         let screen = view.wait_until_it_shows("LINK     https://example.org/pull/7");
         assert!(!screen.contains("BRANCH"));
+        assert!(screen.contains("started errand at review"));
+        assert!(!screen.contains("sent back to old"));
     });
 }
