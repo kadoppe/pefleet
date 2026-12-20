@@ -642,3 +642,32 @@ fn queue_delegation_in_both_skills() {
     assert!(add.contains("prepare issues and cards"));
     assert!(!operate.contains("a single action that the person has named"));
 }
+
+#[test]
+fn inbox_replies_and_gate_reviews_use_the_same_landing_rule() {
+    let operate = root().join("claude-plugin/skills/operate");
+    let cards = read(&operate.join("cards.md"));
+    let gate = read(&operate.join("gate.md"));
+    let rule = "(gate.md#written-consent-to-land-locally)";
+    assert!(cards.contains(rule));
+    assert!(gate.contains("(#written-consent-to-land-locally)"));
+    let section = gate
+        .split_once("## Written consent to land locally")
+        .unwrap()
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    for check in [
+        "card --take",
+        "worker",
+        "since",
+        "commit",
+        "REVIEW",
+        "later",
+    ] {
+        assert!(section.contains(check), "missing {check} in {rule}");
+    }
+    assert!(!cards.contains("the yes or no still comes in the chat"));
+    assert!(!cards.contains("then replace it with your own card"));
+}
