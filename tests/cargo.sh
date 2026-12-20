@@ -33,7 +33,7 @@ jq -r 'select(.executable and .profile.test) | "\(.target.name) (\(.target.kind[
 [ -s "$out/programs" ] || { echo "cargo has built no tests" >&2; exit 1; }
 tr '\n' '\0' < "$out/programs" > "$out/arguments"
 
-# On macOS, /usr/bin/git only looks up the real one and starts it. tests/run.sh does the same and says more
+# On macOS, /usr/bin/git only looks up the real one and starts it. Use the real one directly
 if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
   PATH="$(dirname "$real"):$PATH"
 fi

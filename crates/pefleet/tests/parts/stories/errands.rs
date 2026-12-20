@@ -1,7 +1,7 @@
 //! Watching goals that wait, and the errands that a watcher finds for their workers
 //!
 //! What a daemon does with an errand when it stops or is killed, and what happens when a second process sends one, is
-//! still tested in `tests/run.sh`. Errands that need a new worker are in `outside/errands.rs`.
+//! tested in `outside/errands.rs`, along with errands that need a new worker.
 
 use std::fs;
 

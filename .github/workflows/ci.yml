@@ -65,31 +65,7 @@ jobs:
       - run: cargo build --locked -p pefleet-extensions
       - run: tests/extensions.sh
 
-  # One job for each group of tests/run.sh, so that they run at the same time. The general one is about no terminal,
-  # and the others have the tests about theirs. Only a release runs the general ones on more than one terminal. Each
-  # job builds for itself: that takes less time than to wait for another job and fetch its executable.
-  suite:
-    name: Suite, ${{ matrix.group }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-        group: [general, herdr, rex, tmux, orca]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: cargo build --release --locked
-      - uses: ./.github/actions/bash-3.2
-        if: runner.os == 'macOS'
-      - run: tests/run.sh --group ${{ matrix.group }}
-        env:
-          PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
-
-  # The same executable with the tests from outside in Rust. The job "rust" runs them too, but against a debug build. They
-  # also call shipped extensions, so pefleet-extensions has to be built too, which happens without any -p.
+  # The rust job tests a debug build. Test the release build too, including the shipped extensions.
   outside:
     name: Outside, release build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -107,7 +83,7 @@ jobs:
         if: runner.os == 'macOS'
       - run: cargo test -p pefleet --test outside --locked
         env:
-          PEFLEET_UNDER_TEST: ${{ github.workspace }}/target/release/pefleet   # absolute, unlike for tests/run.sh
+          PEFLEET_UNDER_TEST: ${{ github.workspace }}/target/release/pefleet
           FAKE_CLOCK: required
 
   # An older release begins with a queue, and this version goes on with it: the newest one, and 0.10.0 for those who skip

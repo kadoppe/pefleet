@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::super::field::{Field, Typed};
 use super::super::object::{number, text as text_of};
-use super::entries::{CHANGED, CLOSED, Entries, Entry, FOR_WORKER, PAUSED, Reading};
+use super::entries::{CHANGED, Entries, Entry, FOR_WORKER, PAUSED, Reading};
 use super::{Give, Opened, Say};
 use crate::screen::Key;
 
@@ -230,11 +230,20 @@ impl Reader {
             at.elapsed() < ON_ITS_WAY && all.each().any(|entry| is_as_before(entry, sent))
         });
         // What is there at the start is not new.
-        let at_start = || entries.iter().map(Entry::news).collect();
+        let at_start = || {
+            entries
+                .iter()
+                .filter(|entry| entry.needs_person())
+                .map(Entry::news)
+                .collect()
+        };
         let seen = self.seen.get_or_insert_with(at_start);
         // What waits for somebody else is new once it comes back to the person.
-        let elsewhere = entries.iter().chain(&all.hidden);
-        for entry in elsewhere.filter(|entry| entry.waits_elsewhere()) {
+        // A pause leaves the same decision with the person.
+        for entry in all
+            .each()
+            .filter(|entry| entry.waits_elsewhere() && !entry.is_paused())
+        {
             seen.remove(&entry.news());
         }
         let here = |key: &String| entries.iter().position(|entry| entry.key == *key);
@@ -312,7 +321,7 @@ impl Reader {
             }
         }
         let chosen = entries.get(self.at);
-        let chosen = chosen.filter(|entry| !entry.waits_elsewhere());
+        let chosen = chosen.filter(|entry| entry.needs_person() || entry.is_paused());
         seen.extend(chosen.map(Entry::news));
         self.compare(entries.get(self.at));
     }
@@ -345,7 +354,7 @@ impl Reader {
 
     pub fn is_new(&self, entry: &Entry) -> bool {
         let seen = self.seen.as_ref();
-        entry.rank < CLOSED && seen.is_some_and(|seen| !seen.contains(&entry.news()))
+        entry.needs_person() && seen.is_some_and(|seen| !seen.contains(&entry.news()))
     }
 
     pub fn reading(&self) -> Reading<'_> {
@@ -669,6 +678,10 @@ impl Reader {
                 self.last = None;
                 if let Some(entry) = to_take_back {
                     self.sent.retain(|(sent, _)| sent.key != entry.key);
+                    // They can move on before the open question is on screen again.
+                    if let Some(seen) = &mut self.seen {
+                        seen.insert(entry.news());
+                    }
                     // The person sees what they can answer anew.
                     if self.chosen.as_ref() != Some(&entry.key) {
                         self.chosen = Some(entry.key.clone());
