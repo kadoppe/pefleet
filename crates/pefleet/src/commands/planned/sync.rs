@@ -96,7 +96,17 @@ impl Grant {
         entry: Option<&str>,
         change: Option<Value>,
     ) -> ResultOf<Value> {
-        let path = self.check(e)?;
+        self.send(e, &self.check(e)?, cursor, entry, change)
+    }
+
+    fn send(
+        &self,
+        e: &Engine,
+        path: &Path,
+        cursor: &Value,
+        entry: Option<&str>,
+        change: Option<Value>,
+    ) -> ResultOf<Value> {
         let op = if change.is_some() {
             "assign"
         } else {
@@ -106,7 +116,7 @@ impl Grant {
             "building":self.building,"review":self.review,"done":self.done,"cursor":cursor,"entry":entry,"change":change});
         let out = extension::ask_once(
             &e.settings,
-            &path,
+            path,
             op,
             &q.to_string(),
             Duration::from_secs(20),
@@ -169,9 +179,34 @@ impl Receipts {
             if saved.grant != pin {
                 return Err("restore the original binding or restage sync while stopped");
             }
+            let targets = [&g.building, &g.review, &g.done];
+            let mut entries = BTreeSet::new();
+            for (item, pin) in &saved.pins {
+                let w = work.get(item).ok_or(STORAGE)?;
+                if pin.entry.is_empty()
+                    || !entries.insert(&pin.entry)
+                    || saved.historical.contains_key(item)
+                    || (pin.expected != g.selection.option && !targets.contains(&&pin.expected))
+                    || pin.pending.as_ref().is_some_and(|(target, generation)| {
+                        !targets.contains(&target)
+                            || *target == pin.expected
+                            || *generation > w.generation
+                    })
+                {
+                    return Err(STORAGE);
+                }
+            }
+            if saved
+                .historical
+                .iter()
+                .any(|(item, generation)| work.get(item).is_none_or(|w| w.generation < *generation))
+            {
+                return Err(STORAGE);
+            }
             return Ok(saved);
         }
-        if s.home.join(MARKER).symlink_metadata().is_ok() {
+        if !matches!(s.home.join(MARKER).symlink_metadata(),Err(err) if err.kind()==ErrorKind::NotFound)
+        {
             return Err(STORAGE);
         }
         let historical = work
@@ -263,13 +298,20 @@ impl Mirror {
             .and_then(|w| reconcile(e, g, w, false, &mut scan))
         {
             scan.problem = Some(why);
+            scan.complete = false;
         }
         self.last = if scan.problem.is_none() {
             current.ok()
         } else {
             None
         };
-        self.due = now() + 300;
+        let more = scan.rows.iter().any(|r| r["reason"] == "next batch");
+        self.due = now()
+            + if more && scan.problem.is_none() {
+                1
+            } else {
+                300
+            };
         if ready(e).is_ok() {
             publish(e, &scan);
         }
@@ -292,8 +334,33 @@ pub(in crate::commands) fn preview(e: &Engine, args: &[&str]) -> Done {
     if json {
         report::show(&scan, true)
     } else {
-        for line in std::iter::once(&scan.header).chain(&scan.rows) {
-            say(&visible(line.to_string().as_bytes()));
+        say(&format!(
+            "Project status preview (read only) {}",
+            scan.header
+        ));
+        for row in &scan.rows {
+            let field = |key: &str| row[key].as_str().unwrap_or("-");
+            let w = &row["work"];
+            let mut line = format!(
+                "{} {} {} {}  {} ({})",
+                field("action"),
+                field("entry"),
+                field("item"),
+                field("url"),
+                field("old_name"),
+                field("old")
+            );
+            if row["action"] == "change" {
+                line += &format!(" -> {} ({})", field("target_name"), field("target"));
+            }
+            line += &format!("  {}", field("reason"));
+            if let Some(expected) = row["expected"].as_str() {
+                line += &format!("  expected {expected}");
+            }
+            if let Some(goals) = w["goals"].as_str() {
+                line += &format!("  {goals}  {}  {}", text(&w["target"]), text(&w["reason"]));
+            }
+            say(&visible(line.as_bytes()));
         }
         say(&format!(
             "{} entries, complete = {}",
@@ -312,7 +379,6 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
     scan.header = json!({"type":"binding","grant":g});
     let (names, mut rows) = g.inventory(e)?;
     scan.header["names"] = names.clone();
-    scan.complete = true;
     let mut keys = BTreeSet::new();
     let mut duplicate = BTreeSet::new();
     let mut missing: BTreeSet<_> = work.keys().cloned().collect();
@@ -328,7 +394,7 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
         let id = text(&r["entry"]);
         (id <= state.after, id)
     });
-    let mut budget = 20;
+    let mut changes = Vec::new();
     for row in rows {
         let item = text(&row["item"]);
         missing.remove(&item);
@@ -383,37 +449,12 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
                     "manual move, restore expected status to resume"
                 } else if &pin.expected == target {
                     "equal"
-                } else if preview {
-                    out["action"] = json!("change");
-                    w.reason
-                } else if budget == 0 {
+                } else if changes.len() == 20 {
                     "next batch"
                 } else {
-                    pin.pending = Some((target.clone(), w.generation));
-                    state.after = entry.clone();
-                    state.save(e)?;
-                    budget -= 1;
-                    let result = dispatch(e, g, &row, w, target, &names);
-                    let pin = state.pins.get_mut(&item).ok_or(STORAGE)?;
-                    match result {
-                        Ok(changed) => {
-                            pin.pending = None;
-                            if changed {
-                                pin.expected = target.clone();
-                                out["action"] = json!("changed");
-                                w.reason
-                            } else {
-                                out["action"] = json!("deferred");
-                                "changed before dispatch"
-                            }
-                        }
-                        Err(why) => {
-                            out["action"] = json!("blocked");
-                            out["reason"] = json!(why);
-                            scan.rows.push(out);
-                            return Err(why);
-                        }
-                    }
+                    out["action"] = json!("change");
+                    changes.push((scan.rows.len(), row.clone(), w, target));
+                    w.reason
                 }
             }
         } else {
@@ -426,10 +467,30 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
         let w = &work[&item];
         let pinned = state.pins.get(&item).map(|p| &p.entry).or(w.entry.as_ref());
         let blocked = pinned.is_some() && !state.historical.contains_key(&item);
-        scan.rows.push(json!({"type":"entry","item":item,"entry":pinned,"work":w,"action":if blocked{"blocked"}else{"skip"},"reason":"missing entry"}));
+        scan.rows.push(json!({"type":"entry","item":item,"entry":pinned,"url":w.url,"work":w,"action":if blocked{"blocked"}else{"skip"},"reason":"missing entry"}));
     }
-    if !preview {
-        state.save(e)?;
+    scan.complete = true;
+    if preview {
+        return Ok(());
+    }
+    // Pin all observed identities before even the first request can time out.
+    state.save(e)?;
+    for (index, row, w, target) in changes {
+        let out = &mut scan.rows[index];
+        let result = dispatch(e, g, &mut state, &row, w, target, &names);
+        match result {
+            Ok(true) => out["action"] = json!("changed"),
+            Ok(false) => {
+                out["action"] = json!("deferred");
+                out["reason"] = json!("changed before dispatch");
+            }
+            Err(why) => {
+                out["action"] = json!("blocked");
+                out["reason"] = json!(why);
+                scan.complete = false;
+                return Err(why);
+            }
+        }
     }
     Ok(())
 }
@@ -437,6 +498,7 @@ fn reconcile(e: &Engine, g: &Grant, work: &Work, preview: bool, scan: &mut Scan)
 fn dispatch(
     e: &Engine,
     g: &Grant,
+    state: &mut Receipts,
     row: &Value,
     w: &WorkOnIssue,
     target: &str,
@@ -453,12 +515,31 @@ fn dispatch(
     {
         return Ok(false);
     }
+    state.after = entry.into();
+    state.pins.get_mut(item).ok_or(STORAGE)?.pending = Some((target.into(), w.generation));
+    state.save(e)?;
+    // Keep known pre-send failures distinct from ambiguous replies.
+    let valid = g
+        .check(e)
+        .and_then(|path| Ok((path, work(e, false)?.get(item) == Some(w))));
+    let path = match valid {
+        Ok((path, true)) => path,
+        other => {
+            state.pins.get_mut(item).ok_or(STORAGE)?.pending = None;
+            state.save(e)?;
+            return other.map(|_| false);
+        }
+    };
     let change = json!({"expected":row["option"],"target":target});
-    let answer = g.request(e, &Value::Null, Some(entry), Some(change));
+    let answer = g.send(e, &path, &Value::Null, Some(entry), Some(change));
     let mut expected = row.clone();
     expected["option"] = json!(target);
     // A lost response can still have changed the board.
     if inspect()?["rows"] == json!([expected]) {
+        let pin = state.pins.get_mut(item).ok_or(STORAGE)?;
+        pin.pending = None;
+        pin.expected = target.into();
+        state.save(e)?;
         return Ok(true);
     }
     answer?;

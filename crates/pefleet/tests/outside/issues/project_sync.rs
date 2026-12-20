@@ -171,3 +171,116 @@ fn project_sync_rejects_a_changed_identity_on_a_later_field_page() {
         assert!(moves(s).is_empty());
     });
 }
+
+#[test]
+fn project_sync_a_failed_recheck_never_claims_a_manual_move() {
+    play_on_one_terminal(|s| {
+        setup(s, false, true);
+        add(s, "a", "");
+        s.behave("a", "working");
+        says(s, "mode", "no_inspect");
+        let daemon = s.daemon();
+        s.wait_until("failed recheck", || {
+            read(&s.home().join("project-sync-report.json")).contains("blocked")
+        });
+        drop(daemon);
+        assert!(moves(s).is_empty());
+        says(s, "mode", "");
+        says(s, "option", "b");
+        s.run("done a");
+        assert!(s.run("issues --project-sync").contains("manual move"));
+    });
+}
+
+#[test]
+fn project_sync_a_review_can_confirm_work_admitted_before_the_upgrade() {
+    play_on_one_terminal(|s| {
+        setup(s, false, true);
+        s.steps(&json!([{"name":"work","prompt":"x"},{"name":"look","type":"gate"}]));
+        add(s, "a", "--steps-file steps.json");
+        let mut old = queue(s);
+        old["taken"]["github:i"]
+            .as_object_mut()
+            .unwrap()
+            .remove("progress");
+        says(s, "queue.json", &old.to_string());
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        let daemon = s.daemon();
+        wait(s, "v");
+        s.run("approve a --whole-issue");
+        wait(s, "vd");
+        drop(daemon);
+    });
+}
+
+#[test]
+fn project_sync_stale_approval_cannot_confirm_a_shortened_pipeline() {
+    play_on_one_terminal(|s| {
+        setup(s, false, true);
+        let pipeline = s.home().join("pipelines/mine.json");
+        fs::create_dir_all(pipeline.parent().unwrap()).unwrap();
+        let mut steps = json!([{"name":"work","prompt":"x"},{"name":"look","type":"gate"},{"name":"land","prompt":"land"}]);
+        write(&pipeline, &steps.to_string());
+        add(s, "a", "--pipeline mine");
+        s.behave("a", "commit:change");
+        s.run("tick");
+        s.run("tick");
+        steps.as_array_mut().unwrap().pop();
+        write(&pipeline, &steps.to_string());
+        s.before_git(
+            "refs/heads/pefleet/a",
+            1,
+            r#""$PEFLEET" change a --pipeline mine >/dev/null"#,
+        );
+        s.refused("approve a --whole-issue");
+        assert_eq!(s.step("a"), "2/2 look");
+        assert_eq!(s.status("a"), "gate");
+    });
+}
+
+#[test]
+fn project_sync_stale_receipt_cannot_claim_a_move_to_planned() {
+    play_on_one_terminal(|s| {
+        setup(s, false, true);
+        add(s, "a", "");
+        s.behave("a", "working");
+        let daemon = s.daemon();
+        wait(s, "b");
+        drop(daemon);
+        let path = s.home().join("project-sync-state.json");
+        let mut state: Value = serde_json::from_str(&read(&path)).unwrap();
+        state["pins"]["github:i"]["expected"] = json!("b");
+        state["pins"]["github:i"]["pending"] = json!(["o", 1]);
+        write(&path, &state.to_string());
+        says(s, "option", "o");
+        assert!(
+            s.refused("issues --project-sync")
+                .contains("project-sync-state.json")
+        );
+    });
+}
+
+#[test]
+fn project_sync_discards_a_proposal_when_the_worker_parks_during_inspection() {
+    play_on_one_terminal(|s| {
+        setup(s, false, true);
+        add(s, "a", "");
+        s.behave("a", "working");
+        assert!(
+            s.run("issues --project-sync")
+                .contains("Planned (o) -> Building (b)")
+        );
+        says(s, "mode", "pause");
+        let _daemon = s.daemon();
+        s.wait_until("inspection", || {
+            s.home().join("inspecting").exists() && s.has_request("a")
+        });
+        s.worker_exits("a");
+        s.wait_until("parked worker", || s.status("a") == "park");
+        says(s, "mode", "");
+        wait(s, "v");
+        assert_eq!(moves(s), "v");
+    });
+}

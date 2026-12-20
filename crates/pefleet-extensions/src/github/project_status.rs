@@ -59,6 +59,20 @@ pub fn run(world: &World) -> Result<Answer, End> {
             {
                 return Err(bad());
             }
+            let grant = json!({
+                "version":1,"enabled":true,"writer":"github/project-status",
+                "selection":b,"host":q.host,"repo":q.repo,"viewer":q.viewer,
+                "building":q.building,"review":q.review,"done":q.done
+            });
+            if !crate::state::project_assignment(
+                world,
+                &grant,
+                &entry,
+                &change.expected,
+                &change.target,
+            ) {
+                return Err(bad());
+            }
             let input = json!({"projectId":b["project"],"itemId":entry,"fieldId":b["field"],"value":{"singleSelectOptionId":change.target}});
             let reply=t.document("mutation($input:UpdateProjectV2ItemFieldValueInput!){updateProjectV2ItemFieldValue(input:$input){projectV2Item{id}}}",json!({"input":input}),false)?;
             if reply["updateProjectV2ItemFieldValue"]["projectV2Item"]["id"] != entry {

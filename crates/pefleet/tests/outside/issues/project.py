@@ -2,6 +2,7 @@
 """One issue on page two. Reject every write except a status assignment."""
 import json
 import sys
+import time
 from pathlib import Path
 
 home = Path(__file__).parent
@@ -11,8 +12,12 @@ query = request["query"]
 mode = (home / "mode").read_text() if (home / "mode").exists() else ""
 with (home / "calls").open("a") as log:
     print(query, file=log)
-if mode == "down":
+if mode == "down" or (mode == "no_inspect" and "entry" in args):
     sys.exit(1)
+if mode == "pause" and "entry" in args:
+    (home / "inspecting").touch()
+    while (home / "mode").read_text() == "pause":
+        time.sleep(0.02)
 option = home / "option"
 repo = dict(id="r", nameWithOwner="ada/tools")
 end = dict(hasNextPage=False, endCursor=None)

@@ -773,3 +773,24 @@ fn planned_reads_the_bound_field_and_rechecks_the_entry_before_use() {
     .unwrap();
     assert_ne!(ask(&goal, "find", &q).code, Some(0));
 }
+
+#[test]
+fn project_status_requires_a_private_grant_even_with_a_well_formed_assignment() {
+    let g = goal();
+    let q = json!({"host":"github.com","repo":"o/r","viewer":"U","building":"B","review":"V","done":"D",
+        "selection":{"project":"P","repository":"R","field":"F","option":"O"},
+        "cursor":null,"entry":"A","change":{"expected":"O","target":"B"}});
+    fs::write(
+        g.stub("gh-answer"),
+        json!({"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{"id":"A"}}}}).to_string(),
+    )
+    .unwrap();
+    let mut command = g.command("extensions", "github/project-status");
+    command
+        .env_remove("PEFLEET_GOAL_ID")
+        .env("PEFLEET_HOME", g.path("state"))
+        .arg("assign");
+    let said = Said::with_input(&mut command, q.to_string().as_bytes());
+    assert_ne!(said.code, Some(0));
+    assert_eq!(g.gh_calls("graphql"), 0);
+}

@@ -1,4 +1,5 @@
 #!/bin/sh
+# It is written in Rust: crates/pefleet-extensions/src/github/project_status.rs
 # pefleet-needs: gh
 # pefleet-changes: updates one existing Project status
 #   PEFLEET_GITHUB_ISSUES     owner/repository or host/owner/repository

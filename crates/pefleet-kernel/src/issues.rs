@@ -241,7 +241,12 @@ impl Queue {
     }
 
     pub fn issue_group(&self, id: &str) -> Option<Value> {
-        Some(self.group(self.goal(id)?.get("from")["item"].as_str()?))
+        let item = self.goal(id)?.get("from")["item"].as_str()?;
+        let scope: Vec<_> = self
+            .linked(item)
+            .map(|g| json!([g.get("steps"), g.get("prompt")]))
+            .collect();
+        Some(json!([self.group(item), scope]))
     }
 
     pub(crate) fn confirm_issue(
@@ -256,8 +261,7 @@ impl Queue {
             .ok_or("--whole-issue needs --from")?
             .to_owned();
         let mut p = self.progress(&item)?;
-        if self.group(&item) != *seen
-            || p.generation == 0
+        if self.issue_group(id).as_ref() != Some(seen)
             || commit.is_empty()
             || g.get("base_commit") == commit
             || g.only_planned()
@@ -275,6 +279,8 @@ impl Queue {
         {
             return Err("--whole-issue needs the final review of committed work and no other unfinished goal on this issue".into());
         }
+        // A personal review can establish new evidence for an older admission.
+        p.generation = p.generation.max(1);
         p.whole = Some(Coverage {
             goal: id.into(),
             commit: commit.into(),

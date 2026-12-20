@@ -523,3 +523,43 @@ impl Receipt {
         self.dir.sync_all()
     }
 }
+
+/// A status assignment needs both the owner's exact grant and an outstanding
+/// intent from the queue. A JSON request on its own authorizes nothing.
+pub fn project_assignment(
+    world: &World,
+    grant: &Value,
+    entry: &str,
+    expected: &str,
+    target: &str,
+) -> bool {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let Some(home) = world.home().map(PathBuf::from) else {
+        return false;
+    };
+    let private = |name: &str| -> Option<Value> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(home.join(name))
+            .ok()?;
+        let m = file.metadata().ok()?;
+        // SAFETY: geteuid takes no arguments and has no preconditions.
+        if !m.is_file() || m.mode() & 0o077 != 0 || m.uid() != unsafe { libc::geteuid() } {
+            return None;
+        }
+        serde_json::from_reader(file).ok()
+    };
+    let Some(state) = private("project-sync-state.json") else {
+        return false;
+    };
+    let mut pinned = grant.clone();
+    pinned["enabled"] = Value::Bool(false);
+    state["grant"] == pinned
+        && state["pins"].as_object().is_some_and(|pins| {
+            pins.values().any(|p| {
+                p["entry"] == entry && p["expected"] == expected && p["pending"][0] == target
+            })
+        })
+        && private("project-sync.json").as_ref() == Some(grant)
+}

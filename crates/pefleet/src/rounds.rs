@@ -734,7 +734,7 @@ impl Engine {
                 match self.next(&queue, &outlook, &staying) {
                     Next::Finish if listening => {
                         if !waiting {
-                            self.log("RUN waiting for Planned issues");
+                            self.log("RUN waiting for Project changes");
                             waiting = true;
                         }
                     }
