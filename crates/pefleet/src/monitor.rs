@@ -76,7 +76,8 @@ fn load(home: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
     {
         return Err(bad("expected a regular file".into()));
     }
-    let record = serde_json::from_reader(file).map_err(|error| bad(error.to_string()))?;
+    let record = serde_json::from_reader(std::io::BufReader::new(file))
+        .map_err(|error| bad(error.to_string()))?;
     Ok(Some(record))
 }
 
@@ -178,18 +179,22 @@ impl Monitor {
             self.interrupted();
             return Ok(Notice::None);
         }
+        let revision = delivery::revision(home);
         let evidence = || -> Result<_, String> {
             let (_, d) = delivery::load(home)?;
             let live = listener(home)?;
             let follow = live == Listener::Present
                 && flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())?;
             let seen = if let Some(p) = &d.pending {
-                if follow
-                    && d.collected
-                        .as_ref()
-                        .is_some_and(|r| self.pending.as_ref() == Some(&r.id))
+                if let Some(receipt) = &d.collected
+                    && follow
+                    && self.pending.as_ref() != Some(&p.id)
                 {
-                    Listener::Progress(p.at)
+                    Listener::Next {
+                        offered: p.at,
+                        collected: receipt.at,
+                        previous: self.pending.as_ref() == Some(&receipt.id),
+                    }
                 } else {
                     Listener::Pending(p.at)
                 }
@@ -198,11 +203,15 @@ impl Monitor {
             } else {
                 live
             };
-            Ok((seen, d.pending.map(|p| p.id)))
+            Ok((
+                seen,
+                d.pending.map(|p| p.id),
+                Some((live == Listener::Present, follow)),
+            ))
         };
-        let (seen, pending) = evidence().unwrap_or_else(|why| {
+        let (seen, pending, reader) = evidence().unwrap_or_else(|why| {
             *warning = Some(why);
-            (Listener::Broken, None)
+            (Listener::Broken, None, None)
         });
         let prior = if self.continuous {
             before
@@ -220,7 +229,11 @@ impl Monitor {
         if engine.is_over() || read(home)? != before {
             return Ok(Notice::None);
         }
-        if evidence().unwrap_or((Listener::Broken, None)) != (seen, pending.clone()) {
+        if revision != delivery::revision(home)
+            || reader.is_some_and(|(present, follow)| {
+                !flock::same_reader(&home.join(WAITING), present, follow).unwrap_or(false)
+            })
+        {
             return Ok(Notice::None);
         }
         self.pending = pending;

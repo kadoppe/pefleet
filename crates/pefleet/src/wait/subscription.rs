@@ -3,7 +3,9 @@ use super::{
     Delivery, Engine, Event, File, OURS, Offer, PAUSE, Position, Read, State, delivery, monitor,
     now, sleep,
 };
-use std::io;
+use std::io::{self, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::FileTypeExt;
 
 pub(super) fn checkpoint(
     engine: &Engine,
@@ -45,7 +47,7 @@ pub(super) fn offer(
 pub(super) fn send(engine: &Engine, offer: &Offer, bounded: bool) -> Result<(), String> {
     let events = serde_json::to_string(&offer.events).map_err(|e| e.to_string())?;
     let line = format!("{{\"events\":{events},\"batch\":\"{}\"}}\n", offer.id);
-    write_line(engine, &line, bounded)?;
+    write_line(engine, &line, bounded, Some(&offer.id))?;
     if bounded {
         return Ok(());
     }
@@ -72,6 +74,7 @@ pub(super) fn timeout(engine: &Engine, event: &Event) -> Result<(), String> {
         engine,
         &format!("{{\"events\":[{}],\"batch\":null}}\n", event.json()),
         true,
+        None,
     )
 }
 
@@ -98,26 +101,54 @@ fn writable(engine: &Engine, timeout: i32) -> Result<bool, String> {
     Ok(fd.revents & libc::POLLOUT != 0)
 }
 
-fn write_line(engine: &Engine, line: &str, bounded: bool) -> Result<(), String> {
-    let mut bytes = line.as_bytes();
-    while !bytes.is_empty() {
-        if !writable(engine, 500)? {
-            if bounded || monitor::read(&engine.settings.home)? == State::Off {
-                return Err("queue listener output stalled".into());
+/// A subscription owns the write end of its pipe. Do not change a terminal's flags.
+fn output() -> io::Result<File> {
+    let file = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    if file.metadata()?.file_type().is_fifo() {
+        // SAFETY: stdout is open, F_GETFL has no argument and F_SETFL takes an integer.
+        unsafe {
+            let flags = libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFL);
+            if flags < 0
+                || libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0
+            {
+                return Err(io::Error::last_os_error());
             }
-            continue;
         }
-        // One writer on a dedicated pipe. Keep each write within the POSIX minimum PIPE_BUF.
-        let size = bytes.len().min(512);
-        // SAFETY: the slice contains at least size initialized bytes and remains live.
-        let written = unsafe { libc::write(libc::STDOUT_FILENO, bytes.as_ptr().cast(), size) };
-        if written <= 0 {
-            return Err(format!(
-                "cannot deliver queue events: {}",
-                io::Error::last_os_error()
-            ));
+    }
+    Ok(file)
+}
+
+fn write_line(engine: &Engine, line: &str, bounded: bool, id: Option<&str>) -> Result<(), String> {
+    let error = |e: io::Error| format!("cannot deliver queue events: {e}");
+    let mut out = output().map_err(error)?;
+    let mut bytes = line.as_bytes();
+    let home = &engine.settings.home;
+    while !bytes.is_empty() {
+        if writable(engine, 500)? {
+            match out.write(bytes) {
+                Ok(0) => return Err("queue listener output closed".into()),
+                Ok(count) => {
+                    bytes = &bytes[count..];
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(error(e)),
+            }
         }
-        bytes = &bytes[written as usize..];
+        if bounded || monitor::read(home)? == State::Off {
+            return Err("queue listener output stalled".into());
+        }
+        // A recipient can still confirm the original while its replay is blocked.
+        // End this stream rather than appending another batch to a partial line.
+        if delivery::load(home)?
+            .1
+            .pending
+            .as_ref()
+            .map(|p| p.id.as_str())
+            != id
+        {
+            return Err("batch changed during replay. Reconnect the queue listener".into());
+        }
     }
     Ok(())
 }

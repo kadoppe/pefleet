@@ -46,6 +46,14 @@ pub struct Delivery {
     pub collected: Option<Receipt>,
 }
 
+/// Replacing the cursor changes its inode. Check it again without decoding a
+/// possibly large batch under the queue lock.
+pub fn revision(home: &Path) -> Option<(u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = home.join(FILE).symlink_metadata().ok()?;
+    Some((m.dev(), m.ino(), m.mtime(), m.mtime_nsec()))
+}
+
 pub fn load(home: &Path) -> Result<(Option<Position>, Delivery), String> {
     let Some(mut record) = super::load(home, FILE)? else {
         return Ok((None, Delivery::default()));

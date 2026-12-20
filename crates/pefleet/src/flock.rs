@@ -36,12 +36,12 @@ pub fn is_held(path: &Path) -> bool {
 
 /// Distinguish an unreadable lock from a listener that is gone.
 pub fn probe(path: &Path) -> io::Result<bool> {
-    held(path, libc::LOCK_EX)
+    held(path, libc::LOCK_EX, true)
 }
 
 /// Only an exclusive subscriber excludes a shared reader.
 pub fn exclusive(path: &Path) -> io::Result<bool> {
-    held(path, libc::LOCK_SH)
+    held(path, libc::LOCK_SH, true)
 }
 
 /// Ordinary readers can overlap. A subscription needs the cursor to itself.
@@ -56,13 +56,19 @@ pub fn reader(path: &Path, follow: bool) -> io::Result<File> {
         return Err(io::Error::other("expected a regular lock file"));
     }
     let mode = if follow { libc::LOCK_EX } else { libc::LOCK_SH };
-    if busy(&file, mode)? {
+    if busy(&file, mode, true)? {
         return Err(io::Error::other("another queue listener is active"));
     }
     Ok(file)
 }
 
-fn held(path: &Path, mode: libc::c_int) -> io::Result<bool> {
+/// Revalidate a sample under the queue lock without sleeping.
+pub fn same_reader(path: &Path, present: bool, follow: bool) -> io::Result<bool> {
+    Ok(held(path, libc::LOCK_EX, false)? == present
+        && (!present || held(path, libc::LOCK_SH, false)? == follow))
+}
+
+fn held(path: &Path, mode: libc::c_int, retry: bool) -> io::Result<bool> {
     let file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -74,15 +80,18 @@ fn held(path: &Path, mode: libc::c_int) -> io::Result<bool> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("expected a regular lock file"));
     }
-    busy(&file, mode)
+    busy(&file, mode, retry)
 }
 
-fn busy(file: &File, mode: libc::c_int) -> io::Result<bool> {
+fn busy(file: &File, mode: libc::c_int, retry: bool) -> io::Result<bool> {
     // Somebody else who looks has it for a moment too, and whoever is there keeps it.
     for _ in 0..3 {
         match flock(file, mode | libc::LOCK_NB) {
             Ok(()) => return Ok(false),
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                if !retry {
+                    return Ok(true);
+                }
                 thread::sleep(Duration::from_millis(10))
             }
             Err(error) => return Err(error),

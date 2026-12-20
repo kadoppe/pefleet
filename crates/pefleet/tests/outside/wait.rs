@@ -516,14 +516,22 @@ fn follow_warns_for_uncollected_output_even_across_restart() {
         s.set("PEFLEET_WAIT_HUMAN", "1");
         s.run("add a A");
         s.behave("a", "human");
-        s.run("monitor on");
-        let daemon = s.daemon();
-        s.wait_until("park", || s.log().contains("RUN waiting"));
-        assert_eq!(news(s), "park a");
+        s.set("PEFLEET_MAX_PARALLEL", "4");
         crate::inbox::write_card(s, "Release?");
         s.run("card release card.json");
-        add_gated(s, "b");
-        add_gated(s, "c");
+        for id in ["b", "c"] {
+            add_gated(s, id);
+            s.behave(id, "working");
+        }
+        s.run("monitor on");
+        let daemon = s.daemon();
+        s.wait_until("park with both workers running", || {
+            s.status("a") == "park" && s.status("b") == "running" && s.status("c") == "running"
+        });
+        assert_eq!(news(s), "park a");
+        // No more operator commands until the independent warning.
+        s.finish("b");
+        s.finish("c");
         crate::inbox::answer_in_the_file(s);
         s.wait_until("gates", || {
             s.status("b") == "gate" && s.status("c") == "gate"
@@ -569,5 +577,86 @@ fn follow_warns_for_uncollected_output_even_across_restart() {
         assert_eq!(pending, poll(s));
         assert_eq!(s.notices_about("queue wait resumed"), 1);
         assert_eq!(s.notices_about("uncollected"), 1);
+    });
+}
+
+#[test]
+fn receipt_between_daemons_starts_a_new_grace_even_with_more_news() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("monitor on");
+        let daemon = s.daemon();
+        s.wait_until("park", || s.log().contains("RUN waiting"));
+        let park = poll(s);
+        s.sleep(300);
+        s.wait_until("wake", || {
+            read(&s.home().join("queue.json")).contains("slept")
+        });
+        assert_eq!(s.notices_about("uncollected"), 0);
+        s.ahead(180);
+        s.wait_until("alert", || s.notices_about("uncollected") == 1);
+        drop(daemon);
+        ack(s, &park);
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        crate::inbox::answer_in_the_file(s);
+        let (mut child, path) = s.in_background_to(FOLLOW, "between");
+        s.wait_until("next offer", || read(&path).contains('\n'));
+        let _daemon = s.daemon();
+        s.wait_until("daemon has sampled", || {
+            s.log().matches("RUN waiting").count() >= 2
+        });
+        sleep(Duration::from_secs(1));
+        assert_eq!(s.notices_about("queue wait resumed"), 1);
+        s.ahead(400);
+        s.wait_until("new alert", || s.notices_about("uncollected") == 2);
+        assert!(child.is_running());
+        ack(s, &serde_json::from_str(&read(&path)).unwrap());
+        s.wait_until("scanning after receipt", || {
+            s.notices_about("queue wait resumed") == 2
+        });
+        child.signal(libc::SIGSTOP);
+        s.ahead(600);
+        s.wait_until("stalled scan", || {
+            s.notices_about("stalled queue listener") == 1
+        });
+        child.signal(libc::SIGCONT);
+        s.wait_until("scan resumed", || {
+            s.notices_about("queue wait resumed") == 3
+        });
+    });
+}
+
+#[test]
+fn receipt_ends_a_blocked_replay() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("monitor on");
+        assert!(poll(s)["batch"].is_null());
+        write(
+            &s.home().join("pefleet.log"),
+            &"2026-12-13 10:00:00 PARK z: why\n".repeat(2200),
+        );
+        let batch = poll(s);
+        let (mut stream, _pipe) = s.unread_pipe(FOLLOW);
+        s.wait_until("replaying", || {
+            s.run("monitor status").contains("present (follow)")
+        });
+        ack(s, &batch);
+        s.wait_until("blocked replay released", || !stream.is_running());
+        assert!(poll(s)["batch"].is_null());
+    });
+}
+
+#[test]
+fn receipt_mode_keeps_daemon_absence_across_short_calls() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("monitor on");
+        assert!(poll(s)["batch"].is_null());
+        gone_longer(s, 120);
+        assert_eq!(poll(s)["events"][0]["event"], "no_daemon");
     });
 }

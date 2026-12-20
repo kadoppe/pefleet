@@ -20,7 +20,13 @@ pub enum Listener {
     Unknown,
     Scan(Time),
     Pending(Time),
-    Progress(Time),
+    /// A live subscription has offered another batch. The last receipt
+    /// may be for the batch seen last round or for a later one.
+    Next {
+        offered: Time,
+        collected: Time,
+        previous: bool,
+    },
     Broken,
 }
 
@@ -78,7 +84,22 @@ pub fn observe(queue: &Queue, state: State, listener: Listener, now: Time) -> (S
     let (since, loss) = match listener {
         Unknown => return (state.interrupted(), Notice::None),
         Present => return (Ready, recovered),
-        Listener::Progress(at) => return (Missing { since: at.min(now) }, recovered),
+        Listener::Next {
+            offered,
+            collected,
+            previous,
+        } => {
+            // After a restart there is no previous sample. An older receipt
+            // cannot clear this gap just because the listener reconnected.
+            let during_gap = match state {
+                Missing { since } | Alerted { since } => since < collected && collected <= offered,
+                _ => false,
+            };
+            if (previous || during_gap) && fresh(queue, offered, now) {
+                return (Missing { since: offered }, recovered);
+            }
+            (offered, Notice::Uncollected)
+        }
         Listener::Scan(at) if fresh(queue, at, now) => return (Ready, recovered),
         Listener::Scan(at) => (at, Notice::Stalled),
         Listener::Pending(at) => (at, Notice::Uncollected),

@@ -215,6 +215,7 @@ fn scan(
             let text = nothing_new(&engine.store.read()?, config, daemon, now());
             let timeout = Event::new("timeout", None, now(), text);
             if follow {
+                subscription::checkpoint(engine, &position, &mut delivery)?;
                 return Ok(subscription::timeout(engine, &timeout)?);
             }
             events.push(timeout);
