@@ -4,6 +4,24 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-20
+
+### Added
+
+- A queue can start implementation from Planned issues in one GitHub Project. Preview the backlog with `pefleet issues --planned` before enabling it. The daemon then stays up while idle and reports blockers in the inbox.
+
+### Changed
+
+- In Codex CLI and Claude Code, `give-feedback` can use inbox questions and replies to spot unclear decisions. It counts repeated questions about one decision only once.
+- In Codex CLI and Claude Code, asking `add-goals` to file one routine bug or improvement in a clear public GitHub repository now suffices without a second approval. Stricter instructions still apply. Ask for the fix too if you want work to start.
+- Before adding a goal from an existing issue, the `add-goals` skill now shows what work overlaps, which decisions apply and what still needs an answer. It drafts questions locally.
+
+### Fixed
+
+- `pefleet inbox` no longer marks a card as `new` when you answer it or resume a gate you paused. A different question under the same name or a reply from the worker can still be `new`.
+- When an open `pefleet inbox` refreshes, cards in CLOSED WITH A REPORT no longer show `new`.
+- The operate skill distinguishes withdrawing a goal from pausing it or declining a change. It checks that the branch remains and verifies issue closure when you request it.
+
 ## 0.18.0 - 2026-12-20
 
 ### What you have to do
