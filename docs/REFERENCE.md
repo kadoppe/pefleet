@@ -7,6 +7,8 @@
 | `init` | Create an empty queue |
 | `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file). With `--from URL`, it is about [an issue](ISSUES.md), which no goal was made from before. `--again` allows another one, and `--again --after-plan` one after a goal from it that [only planned the work](ISSUES.md#after-a-goal-that-only-planned). With `--pr URL` and `--branch`, it [works on that pull request](WORKTREES.md#working-on-a-pull-request-that-exists) and opens none. It is refused if the branch is not here, or not where its remote-tracking branch is |
 | `issues [--candidates \| --planned \| --project-sync] [--json]` | With `--project-sync`, [preview Project status changes](ISSUES.md#mirror-progress-to-a-project) using the separate private `project-sync.json` grant. With `--planned`, [preview the bound project](ISSUES.md#start-implementation-from-planned) from the private file `$PEFLEET_HOME/planned.json`. In its JSON entries, use `item` for identity. The proposed `goal` can change until added and can be empty when blocked. Otherwise show the open [issues](ISSUES.md#what-issues-shows) that are accepted or were taken. With `--candidates`, also show those written and edited only by people in `PEFLEET_TRACKER_PEOPLE` |
+| `issues --planned --next URL --json` | Read a [private snapshot](ISSUES.md#continue-one-planned-issue) for one taken issue. Includes policy and goal prompts |
+| `add --planned-next FILE --from URL --again --fits REASON` | Authorize [one more outcome](ISSUES.md#continue-one-planned-issue) from that snapshot. Requires enabled intake and a running daemon |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](WORKTREES.md#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](TEAM.md#what-wins) of something of the project |
@@ -150,6 +152,7 @@ To change what a goal waits for, its prompt, its theme, its steps or its place, 
 | `after` | Array of dependencies: `"<id>"` or `"<id>@<step>"` |
 | `resources` | Array of resource names |
 | `base` | Ref the branch starts from |
+| `requires_worktree` | A Planned continuation sets this to true. Launch stops if worktrees have since been disabled |
 | `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
 | `pull_request` | The address of the pull request that the goal [works on](WORKTREES.md#working-on-a-pull-request-that-exists), from `add --pr`. It needs `branch`, the branch of that pull request. Absent if the goal opens its own |
 | `agent_kind` | The agent of this goal. Defaults to `PEFLEET_AGENT_KIND` and is fixed at launch |
@@ -214,7 +217,7 @@ Beside `goals`, there are seven more keys of pefleet:
 - `usage_limit` says in `told` when you were last notified of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit), and of which end, for each kind of agent. Whether a limit holds is not in there, but follows from the goals.
 - `follow` says when the [follower](OPERATING.md#who-has-the-next-move) was last asked (`at`), and why it was broken the last time (`broken`), if it was.
 - `focus` is an array with the [themes](CONCEPTS.md#themes-and-the-focus) whose goals go first, the most important one first. It is absent if there is none.
-- `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, since when it is there (`at`), and the IDs of those that [only planned the work](ISSUES.md#after-a-goal-that-only-planned) and have left the queue (`plans`). Nothing ever takes one out. Optional `progress` records the admission generation, automatic Project entry ID, reviewed whole scope and outcomes after removal. Automatic goals also carry `project_entry`. Missing evidence cannot establish completion.
+- `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, since when it is there (`at`), and the IDs of those that [only planned the work](ISSUES.md#after-a-goal-that-only-planned) and have left the queue (`plans`). The optional `reuse` counts additions that reused a recorded ID since this counter was introduced. An absent counter means zero. Nothing ever takes one out. Optional `progress` records the admission generation, automatic Project entry ID, reviewed whole scope and outcomes after removal. Automatic goals also carry `project_entry`. Missing evidence cannot establish completion.
 
 ## Where the state is
 

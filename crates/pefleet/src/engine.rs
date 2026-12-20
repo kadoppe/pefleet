@@ -300,10 +300,19 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
+        self.settle_checked(event, &mut |_, after| before_write(after))
+    }
+
+    /// Check the observation on which a command was based against the locked queue.
+    pub(crate) fn settle_checked(
+        &self,
+        event: &Event,
+        before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
+    ) -> Result<Settled, Refused> {
         let settled = loop {
             let refused = |why| Refused::NoQueue(Fault::write(why));
             let lock = self.lock().map_err(refused)?;
-            let settled = self.settle_in(&lock, event, before_write);
+            let settled = self.settle_checked_in(&lock, event, before_write);
             drop(lock);
             match settled {
                 // The second look comes without the lock, for which others wait.
@@ -326,6 +335,15 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
+        self.settle_checked_in(lock, event, &mut |_, after| before_write(after))
+    }
+
+    fn settle_checked_in(
+        &self,
+        lock: &Locked,
+        event: &Event,
+        before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
+    ) -> Result<Settled, Refused> {
         // The time comes first. So no sleep is in it that the queue does not know of.
         let now = now();
         self.write_sleep_in(lock)?;
@@ -335,7 +353,7 @@ impl Engine {
             effects,
             own,
         } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
-        before_write(&queue)?;
+        before_write(&before, &queue)?;
         if queue != before {
             #[expect(
                 clippy::disallowed_methods,

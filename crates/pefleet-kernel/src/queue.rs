@@ -189,18 +189,29 @@ impl Queue {
 
     /// Note that a goal was made from an issue. Nothing ever takes that back. The caller has seen that the record can
     /// be read.
-    pub(crate) fn take(&mut self, item: &str, url: &str, goal: &str, now: Time) {
+    pub(crate) fn take(
+        &mut self,
+        item: &str,
+        url: &str,
+        goal: &str,
+        now: Time,
+    ) -> Result<(), String> {
         let about = object_at(object_at(&mut self.top, "taken"), item);
         about.insert("url".into(), url.into());
         match about.get_mut("goals") {
             // One that was removed can have had the same ID.
-            Some(Value::Array(goals)) if goals.iter().any(|known| known == goal) => {}
+            Some(Value::Array(goals)) if goals.iter().any(|known| known == goal) => {
+                let count = about.get("reuse").and_then(Value::as_u64).unwrap_or(0);
+                let next = count.checked_add(1).ok_or("issue reuse count overflow")?;
+                about.insert("reuse".into(), next.into());
+            }
             Some(Value::Array(goals)) => goals.push(goal.into()),
             _ => {
                 about.insert("goals".into(), vec![goal].into());
             }
         }
         about.entry("at").or_insert(now.into());
+        Ok(())
     }
 
     pub(crate) fn save_progress(&mut self, item: &str, p: &crate::issues::Progress) {
@@ -358,6 +369,7 @@ const TAKEN: &[(&str, Type)] = &[(
         ("url", Type::Text),
         ("goals", Type::Texts),
         ("plans", Type::Texts),
+        ("reuse", Type::Position),
         ("at", Type::Number),
     ]),
 )];

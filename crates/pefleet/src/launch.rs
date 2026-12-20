@@ -86,6 +86,9 @@ impl Engine {
     fn launch_goal(&self, mut queue: Queue, id: &str) -> Chain<Queue> {
         let goal = goal_in(&queue, id)?;
         let mut seen = goal.stamp();
+        if goal.get("requires_worktree") == true && !self.settings.kernel.worktree {
+            return self.failed(queue, id, &seen, "this goal requires worktrees");
+        }
         let cwd = goal.text("cwd").map(PathBuf::from);
         let cwd = cwd.unwrap_or_else(|| self.settings.cwd.clone());
         if !cwd.is_dir() {

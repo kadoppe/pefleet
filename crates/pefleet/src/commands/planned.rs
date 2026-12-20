@@ -1,4 +1,4 @@
-//! Owner-authorized automatic add. Only the daemon writes. Preview shares the inventory,
+//! Owner-authorized intake. Only the daemon acts on scans. Preview shares the inventory,
 //! identity checks and trust decision, but runs no project check and settles no event.
 use super::*;
 use crate::{
@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::OpenOptionsExt;
 
 mod names;
+pub(super) mod next;
 mod report;
 pub(super) mod sync;
 
 type Problem = &'static str;
 const CONFIG: &str = "planned.json";
 
-#[derive(serde::Deserialize, PartialEq)]
+#[derive(serde::Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Binding {
     enabled: bool,
@@ -27,7 +28,7 @@ struct Binding {
     pipeline: String,
 }
 
-fn private(settings: &Settings, name: &str) -> std::io::Result<String> {
+fn private(settings: &Settings, name: impl AsRef<Path>) -> std::io::Result<String> {
     use std::io::Read;
     let mut file = OpenOptions::new()
         .read(true)
@@ -79,7 +80,10 @@ pub(super) fn job(settings: &Settings) -> Option<rounds::Intake> {
         if intake && now() >= due {
             due = now() + 300;
             let scan = match &initial {
-                Ok(Some(b)) => scan(engine, b, false),
+                Ok(Some(b)) => {
+                    next::record_context(engine, b);
+                    scan(engine, b, false)
+                }
                 _ => Scan::failed("repair planned.json and restart the daemon"),
             };
             if ready(engine).is_ok() {
@@ -96,6 +100,9 @@ pub(super) fn job(settings: &Settings) -> Option<rounds::Intake> {
 }
 
 pub(super) fn preview(engine: &Engine, args: &[&str]) -> Done {
+    if let ["--planned", "--next", url, "--json"] = args {
+        return next::preview(engine, url);
+    }
     let json = match args {
         ["--planned"] => false,
         ["--planned", "--json"] | ["--json", "--planned"] => true,
@@ -419,22 +426,7 @@ fn process(
         history.ids.insert(chosen);
         return Ok("eligible");
     }
-    ready(engine)?;
-    if let Some(name) = &s.issue_check {
-        issue_check::program(s, name).map_err(|_| "missing issue check")?;
-    }
-    let advisory = match issue_check::look(s, &issue) {
-        Ok((pefleet_kernel::Answer::Fine, _)) => false,
-        Ok((pefleet_kernel::Answer::Fix, _)) => true,
-        Ok((pefleet_kernel::Answer::Person, _)) => {
-            return Err("project issue check refused, review the issue");
-        }
-        _ => return Err("issue check failed, check configuration"),
-    };
-    let (current, again) = read()?;
-    if snapshot != again || admit(&current, &s.tracker_people).is_err() {
-        return Err("issue changed during admission");
-    }
+    let advisory = checked(engine, b, row, &issue, &snapshot)?;
     ready(engine)?;
     if b.steps(s)? != *steps {
         return Err("home or pipeline changed");
@@ -464,7 +456,7 @@ fn process(
     if !names::Local::read(s, &history.branches)?.free(s, id)? {
         return refused("goal name occupied during scan");
     }
-    let added = settle_add(engine, id, new.goal, new.place, new.again, |after| {
+    let added = settle_add(engine, id, new.goal, new.place, new.again, |_, after| {
         b.unchanged(s).map_err(String::from)?;
         if engine.is_over() {
             return told("stopped");
@@ -505,4 +497,34 @@ fn process(
     } else {
         "added"
     })
+}
+
+/// Both routes require a working check and a second bound tracker read.
+fn checked(
+    engine: &Engine,
+    b: &Binding,
+    row: &Row,
+    issue: &Issue,
+    snapshot: &Value,
+) -> Result<bool, Problem> {
+    let s = &engine.settings;
+    ready(engine)?;
+    if let Some(name) = &s.issue_check {
+        issue_check::program(s, name).map_err(|_| "missing issue check")?;
+    }
+    let advisory = match issue_check::look(s, issue) {
+        Ok((pefleet_kernel::Answer::Fine, _)) => false,
+        Ok((pefleet_kernel::Answer::Fix, _)) => true,
+        Ok((pefleet_kernel::Answer::Person, _)) => {
+            return Err("project issue check refused, review the issue");
+        }
+        _ => return Err("issue check failed, check configuration"),
+    };
+    ready(engine)?;
+    let (current, again) = tracker::current(s, &b.selection, row)
+        .map_err(|_| "recheck membership, issue identity and tracker access")?;
+    if snapshot != &again || admit(&current, &s.tracker_people).is_err() {
+        return Err("issue changed during admission");
+    }
+    Ok(advisory)
 }

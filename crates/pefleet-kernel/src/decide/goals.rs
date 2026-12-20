@@ -147,7 +147,9 @@ impl Work<'_> {
         }
         let (item, url) = (item.to_string(), url.to_string());
         let entry = self.goal(id).text("project_entry").map(str::to_owned);
-        self.queue.take(&item, &url, id, self.now);
+        self.queue
+            .take(&item, &url, id, self.now)
+            .map_err(Refusal::no)?;
         self.queue.admitted(&item, id, entry);
         Ok(Some(url))
     }

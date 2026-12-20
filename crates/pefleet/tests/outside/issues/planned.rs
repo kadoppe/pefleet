@@ -369,3 +369,269 @@ fi"#,
         assert_eq!(queue(s)["goals"].as_array().unwrap().len(), 1);
     });
 }
+
+const NEXT: &str = "issues --planned --next https://x.invalid/1 --json";
+const TAKE: &str =
+    "add --planned-next slice.json --from https://x.invalid/1 --again --fits Maintenance";
+
+fn dashboard(s: &mut Scene, enabled: bool) {
+    configure(s, enabled);
+    board(s, 1);
+    says(
+        s,
+        "find",
+        &issue(&json!({"title":"Dashboard","text":"Terminal and browser. {{unsafe}}"})).to_string(),
+    );
+    s.run(&format!("add dashboard Terminal {ADD} --fits Maintenance"));
+    s.run("rm dashboard");
+}
+
+fn snapshot(s: &Scene) -> Value {
+    serde_json::from_str(&s.run(NEXT)).unwrap()
+}
+
+// The personal agent supplies this conclusion after inspecting the fixture.
+fn recommend(s: &Scene) {
+    use std::os::unix::fs::PermissionsExt;
+    let file = s.dir().join("slice.json");
+    let request = json!({
+        "version": 1, "snapshot": snapshot(s),
+        "scope": "Add browser view only", "exclude": "Keep terminal unchanged",
+        "verify": "GET returns fixture rows",
+        "evidence": "Terminal is present and GET is missing",
+        "remaining": "Browser route", "uncertainty": "Release unknown"
+    });
+    write(&file, &request.to_string());
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn planned_next_dashboard_reaches_one_worker() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.run(&format!(
+            "add first Terminal {ADD} --again --fits Maintenance"
+        ));
+        s.behave("first", "commit:terminal.txt");
+        s.run("tick");
+        s.run("tick");
+        s.git("merge -q pefleet/first");
+        s.run("tick");
+        s.run("tick");
+        assert!(s.has_left("first"));
+        let mut daemon = s.daemon();
+        s.wait_until("old selection", || report(s).contains("taken"));
+        assert!(s.git("ls-tree --name-only HEAD").contains("terminal.txt"));
+        recommend(s);
+        s.behave("dashboard-2", "working");
+        s.run(TAKE);
+        s.wait_until("browser worker", || s.has_request("dashboard-2"));
+        let request = s.last_request("dashboard-2");
+        for part in [
+            "Add browser view only",
+            "Keep terminal unchanged",
+            "GET returns fixture rows",
+        ] {
+            assert!(request.contains(part), "{request}");
+        }
+        assert!(!request.contains("Terminal and browser"));
+        assert_eq!(s.goal("dashboard-2")["ask_person"], true);
+        assert_eq!(s.goal("dashboard-2")["fits"], "Maintenance");
+        assert_eq!(s.goal("dashboard-2")["steps"][2]["name"], "await-review");
+        s.run("stop");
+        daemon.ends();
+        let _live = s.daemon();
+        s.refused(TAKE);
+        assert_eq!(
+            queue(s)["taken"]["x:i1"]["goals"],
+            json!(["dashboard", "first", "dashboard-2"])
+        );
+        assert_eq!(s.starts("dashboard-2"), 1);
+    });
+}
+
+#[test]
+fn planned_next_reports_gaps_and_does_not_schedule_covered_work() {
+    play_on_one_terminal(|s| {
+        dashboard(s, false);
+        let old = snapshot(s);
+        assert_eq!(old["takers"][0]["status"], Value::Null);
+        assert_eq!(old["takers"][0]["goal"], "dashboard");
+        assert_eq!(old["enabled"], false);
+        write(&s.dir().join("views"), "terminal\nbrowser\n");
+        s.git("add views");
+        s.git("commit -qm both");
+        let covered = snapshot(s);
+        assert_ne!(old["head"], covered["head"]);
+        assert!(s.git("show HEAD:views").contains("browser"));
+        assert!(report(s).is_empty());
+        assert_eq!(queue(s)["goals"], json!([]));
+        recommend(s);
+        s.refused(TAKE);
+        says(s, "down", "");
+        s.refused(NEXT);
+    });
+}
+
+#[test]
+fn planned_next_blocks_open_work_and_replay_after_cleanup() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        let _live = s.daemon();
+        s.wait_until("taken", || report(s).contains("taken"));
+        recommend(s);
+        s.run(TAKE);
+        assert_eq!(s.status("dashboard-2"), "pending");
+        let original = read(&s.dir().join("slice.json"));
+        recommend(s);
+        assert!(s.refused(TAKE).contains("open"));
+        s.edit("dashboard-2", "status", json!("park"));
+        recommend(s);
+        assert!(s.refused(TAKE).contains("open"));
+        s.run("rm dashboard-2");
+        write(&s.dir().join("slice.json"), &original);
+        s.refused(TAKE);
+        recommend(s);
+        s.run(TAKE);
+        assert_eq!(s.status("dashboard-3"), "pending");
+    });
+}
+
+#[test]
+fn planned_next_rechecks_edits_and_acceptance() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        check(
+            s,
+            r#"cd "$PEFLEET_HOME" || exit 1
+jq '.text="changed"' find > newer && mv newer find"#,
+        );
+        let _live = s.daemon();
+        s.wait_until("taken", || report(s).contains("taken"));
+        recommend(s);
+        // A refusal ends the suggestion. A later, separately requested
+        // proposal still needs current evidence after its own yes.
+        for (name, key, answer) in [("old-view", "n", "no"), ("new-view", "y", "yes")] {
+            use crate::inbox::{send, send_later};
+            let card = json!({
+                "title":"Add the browser view?",
+                "about":"The terminal dashboard is present.",
+                "decide":"Start one browser view for the dashboard, retaining the terminal.",
+                "recommend":"Show read-only fixture rows.",
+                "unsure":"The original goal has left the queue."
+            });
+            write(&s.dir().join("question.json"), &card.to_string());
+            s.run(&format!("card {name} question.json"));
+            let (mut view, _inbox) = s.view("inbox --here");
+            view.wait_until_it_shows("y yes");
+            send(&mut view, key);
+            view.wait_until_it_shows(&format!("Answer {answer} to"));
+            send_later(&mut view, "\r");
+            view.wait_until_it_shows("Not read yet.");
+            let take = format!("card --take {name}");
+            let reply: Value = serde_json::from_str(&s.run(&take)).unwrap();
+            assert_eq!(reply["answer"], answer);
+            s.refused(&take);
+            assert_eq!(queue(s)["goals"], json!([]));
+            if answer == "no" {
+                s.run(&format!("card --close {name}"));
+            }
+        }
+        assert!(s.refused(TAKE).contains("changed"));
+        assert!(s.home().join("checked").exists());
+        s.refused(TAKE);
+        says(
+            s,
+            "find",
+            &issue(&json!({"author":{"id":"x:3","name":"eve"},"text":"secret"})).to_string(),
+        );
+        assert!(!s.refused(NEXT).contains("secret"));
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_next_and_manual_again_share_a_fence() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        check(
+            s,
+            r#"cd "$PEFLEET_HOME" || exit 1
+if mkdir held 2>/dev/null; then
+  while [ ! -e release ]; do sleep 0.05; done
+fi"#,
+        );
+        let _live = s.daemon();
+        s.wait_until("taken", || report(s).contains("taken"));
+        let manual = format!("add dashboard Again {ADD} --again --fits Maintenance");
+        for (slow, fast, winner) in [
+            (TAKE, manual.as_str(), "dashboard"),
+            (manual.as_str(), TAKE, "dashboard-2"),
+        ] {
+            recommend(s);
+            thread::scope(|scope| {
+                let t = scope.spawn(|| s.try_run(slow));
+                s.wait_until("check", || s.home().join("held").exists());
+                s.run(fast);
+                s.run(&format!("rm {winner}"));
+                says(s, "release", "");
+                assert_eq!(t.join().unwrap(), Some(1));
+            });
+            fs::remove_dir(s.home().join("held")).unwrap();
+            fs::remove_file(s.home().join("release")).unwrap();
+        }
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_next_checks_the_daemon_workspace() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.set("PEFLEET_WORKTREE", "0");
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        let mut live = s.daemon();
+        s.wait_until("incompatible daemon", || !report(s).is_empty());
+        s.set("PEFLEET_WORKTREE", "1");
+        recommend(s);
+        assert!(s.refused(TAKE).contains("daemon"));
+        assert_eq!(queue(s)["goals"], json!([]));
+        s.run("stop");
+        live.ends();
+        let mut compatible = s.daemon();
+        s.wait_until("compatible daemon", || {
+            report(s).contains(r#""problem":null"#)
+        });
+        recommend(s);
+        s.run(TAKE);
+        assert_eq!(s.goal("dashboard-2")["branch"], "pefleet/dashboard-2");
+        s.run("stop");
+        compatible.ends();
+        s.set("PEFLEET_WORKTREE", "0");
+        s.set("PEFLEET_MAX_PARALLEL", "1");
+        s.run("tick");
+        assert_eq!(s.status("dashboard-2"), "park");
+        assert_eq!(s.starts("dashboard-2"), 0);
+    });
+}
+
+#[test]
+fn planned_next_checks_the_reviewed_base_even_when_head_stays_put() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        s.git("branch integration");
+        write(&s.dir().join("views"), "terminal\nbrowser\n");
+        s.git("add views");
+        s.git("commit -qm both");
+        s.set("PEFLEET_BASE", "integration");
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        let _live = s.daemon();
+        s.wait_until("taken", || report(s).contains("taken"));
+        recommend(s);
+        s.git("branch -f integration HEAD");
+        assert!(s.refused(TAKE).contains("changed"));
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}

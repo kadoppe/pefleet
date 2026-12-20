@@ -18,6 +18,8 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - No secrets in a card.
 - After an answer in the chat to a question without a goal: `pefleet card --close NAME`.
 
+For a proposal to continue a taken Planned issue, follow [the continuation checks](../add-goals/planned.md) before acting. Only the personal agent handles these questions. The automatic `planned-intake` notice never grants permission.
+
 **If `pefleet help` lists `card --take`,** the person can answer in `pefleet inbox`, and this counts too:
 
 - Everything that they have to decide is a card, also what is about no goal: a push, a release, a question about a design. Name in `decide` exactly what you do after a yes: the command, the branch and the commit, or the tag. If there are several ways, put them into `options`. Otherwise put the title so that a yes means: do it.
