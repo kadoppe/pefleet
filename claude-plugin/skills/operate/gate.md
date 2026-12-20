@@ -28,6 +28,12 @@ For a refusal or a possible withdrawal, follow [withdraw.md](withdraw.md) first.
 
    `pefleet ask` needs the daemon. While the worker answers, `approve` is refused, and `reject` would cancel the question. `pefleet list` says how far it is, and why there is no answer if there is none.
 
+## Scope at the final review
+
+State scope in the existing final review question. Name the linked issue and say whether approval covers a slice or the entire issue. Check actual child links, earlier changes, tests and outstanding work. A child can finish independently. Never infer parent completion from counts. A slice returns to Building. Review means someone must decide now. Do not request a second approval or schedule a parent just to move its card.
+
+If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the final review when the owner explicitly confirms that the work covers the entire linked issue. A yes to an explicit whole-scope review suffices. Use ordinary approval for a generic yes or a slice. Never combine it with a review bypass. Use `pefleet issues --project-sync` to explain a skip or troubleshoot the project-sync inbox notice. See “Mirror progress to a Project” in ISSUES.md.
+
 ## Written consent to land locally
 
 Suppose the worker's card asks whether to land this change locally. Read the person's `answer` and `text` from a successful `pefleet card --take NAME` against `card.decide`. “Go ahead” or “Adelante” (Spanish for “Go ahead”) can settle that question. Judge the meaning in context. The worker's recommendation never grants permission.
@@ -35,7 +41,7 @@ Suppose the worker's card asks whether to land this change locally. Read the per
 - “Can this land?” asks a question. Answer it. “No” rules out approval and by itself orders no rework. For “Yes, if …” verify the condition first and follow point 6 for requested changes. Ask only for what is missing. If “that one” could mean either of two goals, ask which one.
 - Do points 1–3 yourself. Check that `fit` is `now` and the goal, target branch and actual steps after approval match the question. Local consent covers no push, publication, deletion or extra permission.
 - Just before acting, compare `goal`, `gate`, `since` and `commit` in `pefleet gates` with your notes from before `--take`. Never carry a yes to another stop. Recheck the actual branch tip and files too. If the commit or files changed, review the new work and get fresh consent. Check REVIEW in `pefleet inbox` and follow [the review rules](#a-review-in-a-tool-of-the-person). Wait for required reviews, open reviews, pending comments or an errand to be resolved. If you cannot verify a fact, wait.
-- Check the queue, inbox and chat for a later correction (“Wait” cancels “Go ahead”) or a decision already pending or applied. Never repeat it. If the person clearly agreed and all checks pass, use `pefleet approve ID` once. Neither the wording nor the worker's authorship calls for another card or a yes in chat.
+- Check the queue, inbox and chat for a later correction (“Wait” cancels “Go ahead”) or a decision already pending or applied. Never repeat it. If the person clearly agreed and all checks pass, follow [scope at the final review](#scope-at-the-final-review) and approve once. Use `pefleet approve ID --whole-issue` for explicit confirmation of the entire linked issue at that review, or `pefleet approve ID` for local landing alone. Neither the wording nor the worker's authorship calls for another card or a yes in chat.
 
 ## A gate for questions
 
@@ -48,10 +54,6 @@ A gate with `only_if_asked` in its step in `queue.json` is there because the wor
 ## A review in a tool of the person
 
 If `pefleet help` lists `review` and `PEFLEET_REVIEW_TOOL` is set, the person opens the work with `r` in `pefleet inbox`. Say so once. If they ask you to open it, use `pefleet review ID`, with `--part NAME` for one part of a split goal, and give them the address that it prints. If it says that the open review is about older work, ask them before you add `--again`: that ends the review, and what they have not finished there does not come along. The same goes for `pefleet review ID --end`. Never start the tool itself, and write no address into a card. If they finish with comments, the goal goes back by itself, or the inbox says why not. If they finish without any, that is no approval yet: they still say yes. Comments that wait go to the worker only with `n` in the inbox, and not with `approve` or `reject`. So before you use one of these, look at REVIEW in `pefleet inbox`: if comments wait or a review is open, tell the person, and let them decide there. If a command says that nobody gets the comments, tell them too, with the file that it names.
-
-State scope in the existing final review question. Name the linked issue and say whether approval covers a slice or the entire issue. Check actual child links, earlier changes, tests and outstanding work. A child can finish independently. Never infer parent completion from counts. A slice returns to Building. Review means someone must decide now. Do not request a second approval or schedule a parent just to move its card.
-
-If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the final review when the owner explicitly confirms that the work covers the entire linked issue. A yes to an explicit whole-scope review suffices. Use ordinary approval for a generic yes or a slice. Never combine it with a review bypass. Use `pefleet issues --project-sync` to explain a skip or troubleshoot the project-sync inbox notice. See “Mirror progress to a Project” in ISSUES.md.
 
 **If `pefleet gates` shows `needs_review` as `true`, a yes to you is not enough:** `approve` is refused until the person has finished a review of this commit without comments that wait. Tell them that `y` in `pefleet inbox` opens it, or open it with `pefleet review ID`, and wait. Use `pefleet approve ID --without-review` only if they have said for this goal, in so many words, that it goes on without a review. A yes to a card is not that, nor is a refusal that names the option. Do not use `done` in its place.
 
