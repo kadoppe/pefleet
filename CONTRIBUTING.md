@@ -35,44 +35,28 @@ cargo test --workspace
 # The same, but eight test programs side by side, which takes much less time
 tests/cargo.sh
 
+# Build both programs before testing pefleet alone or running the scripts below
+cargo build
+
 # Only one crate, the tests in one file of tests/parts, or those of the parts with "lock" in their name
 cargo test -p pefleet-kernel
 cargo test -p pefleet --test parts terminals::
 cargo test -p pefleet --test parts lock
 
-# The whole program from outside, as far as these tests are in Rust, or only those with "park" in their name
+# The whole program from outside, or only those with "park" in their name
 cargo test -p pefleet --test outside
 cargo test -p pefleet --test outside park
 
 # The extensions that are written in Rust
 cargo test -p pefleet-extensions
 
-# Both programs, pefleet and pefleet-extensions, which the scripts with tests do not build
-cargo build
-
-# The extensions that are still scripts, which need no pefleet
+# The extensions that are still scripts
 tests/extensions.sh
-
-# The others: those about a terminal on each stand-in, and the general ones once
-tests/run.sh
-
-# Only one of the groups: general, herdr, rex, tmux or orca
-tests/run.sh --group tmux
-
-# Every test on one terminal
-tests/run.sh --all-on tmux
-
-# Only tests with "park" or "adopt" in their name
-tests/run.sh park adopt
-
-# All tests, with a list of the ten slowest at the end
-tests/run.sh --slowest 10
-
-# One at a time instead of as many as there are cores, if a slow machine makes tests fail
-TEST_JOBS=1 tests/run.sh
 ```
 
-`tests/run.sh` tests `target/debug/pefleet` as it is, so build it again after a change. `cargo test -p pefleet` builds it too, so do not call it while `tests/run.sh` runs, which fails then. The tests take as long with a release build, and that one costs far more time to make, so only CI and the release test it. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
+The outside tests start the executable that Cargo just built. To test another one, set `PEFLEET_UNDER_TEST` to its absolute path. Keep its shipped files beside it. A wrapper has to start pefleet with `exec`. Leave release builds to CI and the release workflow.
+
+**If you maintain a test driver**, run the workspace tests and `tests/extensions.sh`. On older branches that track `tests/run.sh`, also run that script after `cargo build`, with no build running at the same time. Check the tree at the commit under test (for example, `git ls-tree --name-only HEAD -- tests/run.sh`). If the lookup fails or a tracked script is missing or not executable, stop. On newer branches Cargo runs the outside tests on the terminals they need. There is no extra pass per terminal.
 
 **`cargo build` makes two programs.** The second one, `pefleet-extensions`, is behind the shipped extensions that are [written in Rust](docs/ARCHITECTURE.md#the-extensions-in-rust), and some tests of pefleet run these. `cargo test -p pefleet` does not build it, so run `cargo build` before, also after a change in `crates/pefleet-extensions`. Otherwise you test an old one, or a test fails with `pefleet-extensions is missing`. `cargo test --workspace` builds both.
 
@@ -85,29 +69,30 @@ PEFLEET_BEFORE=/path/to/pefleet-0.10.0-aarch64-apple-darwin/pefleet \
 
 The older program meets the stand-ins of today, and until `s.update()` a test can use only what 0.10.0 has. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal, but only for that older release. If 0.10.0 cannot work with the stand-ins at all any more, put the oldest release that can into the job `update` in `ci.yml`, and say why there.
 
-`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/fake-cards`, `tests/lib.sh` or the file itself, or an extension in Rust that a script calls. No other change can make it fail. The tests in `crates/pefleet-extensions` use the first two stand-ins too. A few tests in `tests/run.sh` use these files too, so it does not replace them.
+`tests/extensions.sh` takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/fake-cards`, `tests/lib.sh` or the file itself, or an extension in Rust that a script calls. No other change can make it fail. The tests in `crates/pefleet-extensions` use the first two stand-ins too.
 
-`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up, and it puts bash 3.2 first in `PATH`, as CI does. In the tests that it runs, git knows no name of a person, as on the Linux machines of CI. If a busy machine makes tests fail, `cargo test` is the calmer way.
+`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it also calls the real git instead of `/usr/bin/git`, which only looks that one up, and it puts bash 3.2 first in `PATH`, as CI does. In the tests that it runs, git knows no name of a person, as on the Linux machines of CI. If a busy machine makes tests fail, `cargo test` is the calmer way.
 
-**The tests can run in a session of an agent.** The commands that they play get neither `CLAUDE_CODE_SESSION_ID` nor `CODEX_THREAD_ID`, nor the variable of any other agent by which pefleet tells which session ran a command. `Stage::command` removes these by the names that the agents give, and `tests/run.sh` unsets them. A test that wants a session sets one. The sandbox of Codex CLI lets no command run `/bin/ps`, which some tests call on purpose, so these fail there: `an_errand_whose_sender_is_killed_while_it_sends_fails` and `a_review_that_nobody_needs_ends_with_its_tool` in `crates/pefleet/tests/outside`, `the_daemon_is_called_by_the_name_that_was_typed` in `crates/pefleet/tests/parts`, and `a_server_that_is_no_child_is_ended` in `crates/pefleet-extensions`. The sandbox covers everything that `cargo test` starts, so let Codex run that command outside of its sandbox when it asks, or run these tests again by name outside of it, as in `cargo test -p pefleet --test outside an_errand_whose_sender`.
+**The tests can run in a session of an agent.** The commands that they play get neither `CLAUDE_CODE_SESSION_ID` nor `CODEX_THREAD_ID`, nor the variable of any other agent by which pefleet tells which session ran a command. `Stage::command` removes these by the names that the agents give. A test that wants a session sets one. The sandbox of Codex CLI lets no command run `/bin/ps`, which some tests call on purpose, so these fail there: `an_errand_whose_sender_is_killed_while_it_sends_fails` and `a_review_that_nobody_needs_ends_with_its_tool` in `crates/pefleet/tests/outside`, `the_daemon_is_called_by_the_name_that_was_typed` in `crates/pefleet/tests/parts`, and `a_server_that_is_no_child_is_ended` in `crates/pefleet-extensions`. The sandbox covers everything that `cargo test` starts, so let Codex run that command outside of its sandbox when it asks, or run these tests again by name outside of it, as in `cargo test -p pefleet --test outside an_errand_whose_sender`.
 
-At the end, `tests/run.sh` and `tests/extensions.sh` name the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
+At the end, `tests/extensions.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
 Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first. Only `tests/cargo.sh` does that by itself:
 
 ```bash
 dir=$(mktemp -d)
 ln -s /bin/bash "$dir/bash"
-PATH="$dir:$PATH" tests/run.sh
+PATH="$dir:$PATH" tests/extensions.sh
 ```
 
-While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/extensions.sh` and `tests/run.sh` without any arguments:
+While you work, run the tests that your change can affect. Before you open a pull request, run these:
 
 ```bash
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 tests/cargo.sh --locked        # or cargo test --workspace --locked
-shellcheck path/to/script    # every script that you changed. tests/run.sh and tests/extensions.sh need -x -S warning
+tests/extensions.sh
+shellcheck path/to/script    # every script that you changed. tests/extensions.sh needs -x -S warning
 ```
 
 The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is missing, as on most Macs, they pass without testing anything, and only `--nocapture` shows that. CI has it on Linux. `packaging/try-deb.sh` installs and removes a package in a container, as the release workflow does. Its first lines say how to start it.
@@ -116,7 +101,7 @@ The tests in which the machine sleeps give pefleet another clock with a library,
 
 All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. The name `pefleet` leads the agent to a stand-in for an older one, so it is a no if the request does not lead it to the pefleet that is tested, or if it has not written the card for the gate. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it, but the Mac of the maintainer can do it [at night](#real-runs-at-night).
 
-GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. The tests from outside also run against a release build. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list.
+GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. The tests from outside also run against a release build. The release workflow runs them against each unpacked archive.
 
 **To try something out in a copy of the repository,** make the copy below `target/scratch/` with `git clone`, and build there too. It has only what you have committed. git ignores that directory, and it goes away with the worktree. Do not use `cp`: the copy of a worktree has no repository of its own, so git in it would work on yours.
 
@@ -140,12 +125,12 @@ A sandbox does not replace the terminal. To start workers, name a stand-in from 
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.
-  - A driver or a stand-in for a terminal: also run `tests/run.sh --all-on` with the name of that terminal, before the review. Without the option, the general tests run only on the stand-in for Herdr.
+  - A driver or a stand-in for a terminal: run `cargo test -p pefleet --test parts terminals::` and `cargo test -p pefleet --test outside` before the review.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - An extension in Rust: `crates/pefleet-extensions/tests/outside/`, which starts the small file as pefleet does, with the same stand-ins. If it has an example in `examples/extensions/`, that one is run too and has to give the same answer. Older tests of `gate/*` are in `crates/pefleet/tests/outside/extensions.rs`. A decision that needs no process is tested next to the code.
   - What pefleet does with a goal from round to round, if neither the terminal nor what a command prints is the subject: `crates/pefleet/tests/parts/stories/`, with a file for each subject. It looks like a test from outside and costs a quarter of the CPU time, because nothing starts pefleet or a stand-in for a terminal. The top of `mod.rs` there says what does not work there.
-  - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
+  - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside).
 - **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **Nothing that breaks what people use in scripts.** [docs/STABILITY.md](docs/STABILITY.md) says what may not change. The files in `crates/pefleet/tests/promised/` stand for these people: **one that was in a release is never edited.** A version before a release, such as `1.2.3-rc.1`, does not count. Something new that is promised gets a new one, whose name begins like that of another file of its kind, such as `check-` or `names-`. `cargo test` tries all of them, and `packaging/promised.sh` compares them with the newest release. CI runs both.
 - **The skills** in `claude-plugin/skills/`, in the same change, if an agent should use what is new, such as a command, an option, an event of `wait` or a setting. What no skill names is not used. Say when to use it, as [Changing the skills](claude-plugin/README.md#changing-the-skills) describes. If agents need not know it, put it into the list in `crates/pefleet/tests/parts/skills.rs`, with the reason. `cargo test` finds what is in neither. Look at the skills too if you change a command or a key. They use some that are not promised: `list`, `next`, `issues`, `allow`, `times`, `insights --json`, `base_commit`, `feedback` and the text of a goal in `queue.json`, the IDs in `history.jsonl`, and the words at the beginning of a line of the log. `give-feedback` reads the sessions of Claude Code with a script of its own, so a change of their format concerns that too.
@@ -215,17 +200,7 @@ Some things to know:
 - To give a program another `PATH`, begin with `path()` from `common`, or with `path()` of the stage, and not with the `PATH` of the tests. Those put `tests/not-real` first: under the names of the real terminals and agent, it holds a stand-in that fails, so that a test without the setting of a stand-in cannot reach the real one.
 - Write a program that the test needs with `extension`, or with `script` from `common`. On Linux, one that is still open for writing cannot be started.
 
-**In `tests/run.sh`, the name says the same:**
-
-| The name begins with | The test runs |
-|---|---|
-| `terminal_test_` | on every terminal, like `play` |
-| `test_` | once, like `play_on_one_terminal`. This group is called "general". It runs on the stand-in for Herdr, but nothing in it is a test of Herdr |
-| `herdr_test_`, `rex_test_`, `tmux_test_`, `orca_test_` | only on this terminal, because only that one can do it or the test needs it |
-
-If a general test is added, removed or renamed, the script runs nothing until `GENERAL_TESTS` is changed too, and says to what. Before you do that, ask yourself whether the new test is about the terminal.
-
-**Moving a test from `tests/run.sh`:** the tests there move to Rust [in steps](https://github.com/kadoppe/pefleet/issues/60), until that script is gone. You need not wait for the step if you have to change a test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one. If it was a general one, `GENERAL_TESTS` changes too.
+Use `play_only_on("rex", |s| { ... })` for a test specific to Rex, and likewise for the other terminals.
 
 ## The dependencies
 
@@ -454,11 +429,10 @@ packaging/                   the steps of the daily release, the Homebrew formul
                              tap-update.yml is the workflow with which the tap fetches a new version.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side
-tests/run.sh                 more tests for the whole program, in bash
 tests/real-run.sh            one tiny goal with the real terminal and agent, for a maintainer. Only this and the next have no stand-ins
 tests/nightly-real-run.sh    the same for what is on GitHub, which hears the answer. packaging/ has a template to start it at night
 tests/extensions.sh          tests for the scripts in extensions/, without pefleet
-tests/lib.sh                 what these two share
+tests/lib.sh                 helpers for tests/extensions.sh
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-tmux              stand-in for tmux

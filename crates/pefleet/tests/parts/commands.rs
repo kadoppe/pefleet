@@ -1,5 +1,5 @@
 //! Commands that get wrong arguments, or a queue that cannot be read. `texts.rs` has what they print otherwise,
-//! and `tests/run.sh` what they do.
+//! and the tests in `outside/` what they do.
 
 use crate::common;
 
