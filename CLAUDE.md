@@ -22,7 +22,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 - Check that each new test fails without your change ([more](CONTRIBUTING.md#what-a-change-needs)).
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
 - Try things by hand only in a sandbox ([how](CONTRIBUTING.md#trying-it-by-hand)).
-- Keep builds (`CARGO_TARGET_DIR`), test logs and repository copies below `target/scratch/`. Leave `TMPDIR` at the system default for disposable test directories outside checkouts ([how](CONTRIBUTING.md#building-and-testing)).
+- Keep builds, logs and clones under `target/scratch/`. Leave `TMPDIR` at its system default for tests ([how](CONTRIBUTING.md#building-and-testing)).
 - Never use `pkill` or `killall` ([why](CONTRIBUTING.md#building-and-testing)).
 - Write everything in the repository in English ([more](CONTRIBUTING.md#code-and-scripts)).
 - Put nothing private into files or commit messages ([more](CONTRIBUTING.md#commits)).
