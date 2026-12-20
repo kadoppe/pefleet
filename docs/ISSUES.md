@@ -118,7 +118,10 @@ already in progress. No project setting or issue can supply a grant. This adds n
 The helper checks the destination, visibility, logged-in ID, grant expiry where applicable, required declarations, obvious
 private patterns and existing titles. It adds an agent credit. It cannot verify who spoke, recognize
 every secret or tell whether two different descriptions mean the same thing. The agent must check
-the content and search open and closed issues first. Missing tools or permission leave exact review in place.
+the content and search open and closed issues first. With [manual links](OPERATING.md#manual-links)
+into a checkout or missing tools, the agent can still use exact review if it verifies that
+there is no local history file and no uncertain submission. If history exists, use a trusted
+installation outside a checkout to check it first. Unreadable history stops filing.
 
 ### Inspect a filing
 

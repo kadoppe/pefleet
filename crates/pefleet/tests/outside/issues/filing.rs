@@ -51,6 +51,7 @@ impl Person {
         let python = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
         assert!(python.is_absolute());
         fs::create_dir(&home).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
         script(
             &home.join("gh"),
             &format!("#!{} -I\n{}", python.display(), include_str!("fake-gh.py")),
