@@ -743,6 +743,30 @@ fn both_plugins_ship_the_same_five_skills() {
 }
 
 #[test]
+fn feedback_reads_one_decision_at_a_time() {
+    let skill = read(&root().join("claude-plugin/skills/give-feedback/SKILL.md"));
+    let (_, collect) = skill.split_once("## 2. Collect").unwrap();
+    let (collect, find) = collect.split_once("## 3. Find").unwrap();
+    for rule in [
+        "non-interactive",
+        "Never use `card --take`",
+        "`gate_since`",
+        "`STATE/history.jsonl`",
+        "earlier wording",
+    ] {
+        assert!(collect.contains(rule), "missing {rule}");
+    }
+    for rule in [
+        "once per decision",
+        "routine review",
+        "how to verify",
+        "raw text",
+    ] {
+        assert!(find.contains(rule), "missing {rule}");
+    }
+}
+
+#[test]
 fn card_context_survives_the_brief_and_revisions() {
     let skills = root().join("claude-plugin/skills");
     let brief = read(&skills.join("add-goals/SKILL.md"));

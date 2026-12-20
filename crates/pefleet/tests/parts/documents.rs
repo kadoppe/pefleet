@@ -306,6 +306,18 @@ fn what_a_daily_run_may_call_is_what_the_skill_calls() {
         rest.is_some_and(|rest| rest.ends_with(end) && (rule.contains('*') || rest.is_empty()))
     };
     let (_, own) = skill.split_once("\n## For this skill\n").unwrap();
+    // Only the two display commands in the attended section may be absent from the daily rules.
+    let (before_inbox, inbox) = own
+        .split_once("### Read the inbox with the person present")
+        .unwrap();
+    let (inbox, after_inbox) = inbox.split_once("### Match the evidence").unwrap();
+    assert!(inbox.contains("skip these two commands in unattended runs"));
+    let own = format!(
+        "{before_inbox}{}{after_inbox}",
+        inbox
+            .replace("`pefleet inbox --here`", "")
+            .replace("`pefleet ask ID`", "")
+    );
     // The one with "@me" is for after filing, when somebody is there.
     let begins = ["pefleet ", "printenv ", "gh issue list ", "gh issue view "];
     let is_call =
