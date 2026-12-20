@@ -247,6 +247,36 @@ fn in_the_view_a_question_goes_to_the_worker_and_its_answer_comes_back() {
     });
 }
 
+#[test]
+fn asking_is_no_news_but_the_workers_reply_is() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        s.behave("search", "working");
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("? ask");
+        write_card(s, "When?");
+        s.run("card timing card.json --from notes");
+        view.wait_until_it_shows("timing new");
+        send(&mut view, "?");
+        view.wait_until_it_shows("Ask the worker of search");
+        send_later(&mut view, QUESTION);
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Its worker has been answering it for");
+        send(&mut view, "G");
+        let screen = view.wait_until_it_shows("When?");
+        assert!(!screen.contains("search new"), "{screen}");
+        s.wait_until("the errand is sent", || {
+            s.goal("search")["errand"]["sent_at"].is_number()
+        });
+        answer_as_the_request_says(s, ANSWER);
+        s.finish("search");
+        view.wait_until_it_shows("search new");
+        send(&mut view, "g");
+        view.wait_until_it_shows(ANSWER);
+    });
+}
+
 /// The file that `inbox` writes for an answer, for the stop where the goal is
 fn file_of_inbox(s: &Scene, goal: &str, verdict: &str, text: &str) -> (String, String) {
     let since = s.goal(goal)["gate_since"].clone();
