@@ -183,3 +183,70 @@ fn stopping_it_ends_the_programs_and_shows_what_they_said() {
         "the program went on"
     );
 }
+
+#[test]
+fn temporary_directories_must_be_outside_checkouts() {
+    use std::env;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    // Run just the fixture constructor in a fresh process. Other tests share our environment.
+    if env::var_os("PEFLEET_TEST_TEMP_PROBE").is_some() {
+        eprintln!("creating a fixture");
+        let temp = Temp::new();
+        assert_eq!(
+            temp.parent().unwrap(),
+            env::temp_dir().canonicalize().unwrap()
+        );
+        return;
+    }
+
+    let tree = Temp::new();
+    let repo = tree.join("repo");
+    common::repository(&repo);
+    common::run_git(&repo, &["worktree", "add", "--detach", "../linked"]);
+    assert!(tree.join("linked/.git").is_file());
+    symlink(repo.join("sub"), tree.join("into")).unwrap();
+    fs::create_dir(tree.join("repo sibling")).unwrap();
+    symlink(tree.join("repo sibling"), repo.join("out")).unwrap();
+    for kind in ["pipelines", "extensions", "prompts"] {
+        fs::create_dir_all(tree.join("distribution").join(kind)).unwrap();
+    }
+
+    let mut failures = Vec::new();
+    for (name, valid) in [
+        ("repo/sub", false),
+        ("into", false),
+        ("linked/sub", false),
+        ("distribution", false),
+        ("repo/out", true),
+    ] {
+        let base = tree.join(name);
+        write(&base.join("keep"), "untouched");
+        let dir = scene();
+        let wrapper = command(&dir, &[("example", "exit 0")], "exit 0", "exit 0");
+        let mut direct = Command::new(env::current_exe().unwrap());
+        direct
+            .args([
+                "--exact",
+                "side_by_side::temporary_directories_must_be_outside_checkouts",
+                "--nocapture",
+            ])
+            .env("PEFLEET_TEST_TEMP_PROBE", "1");
+        for (runner, mut cmd) in [("direct", direct), ("wrapper", wrapper)] {
+            let result = cmd.env("TMPDIR", &base).output().unwrap();
+            let text = String::from_utf8_lossy(&result.stderr);
+            if runner == "direct" {
+                assert!(text.contains("creating a fixture"), "{result:?}");
+            }
+            if result.status.success() != valid
+                || (!valid && !text.contains("unset TMPDIR"))
+                || (runner == "wrapper" && dir.join("calls").exists() != valid)
+            {
+                failures.push(format!("{runner} with {name}: {result:?}"));
+            }
+            assert_eq!(read(&base.join("keep")), "untouched");
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

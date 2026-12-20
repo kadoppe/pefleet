@@ -6,6 +6,9 @@
 
 pub mod pty;
 
+#[path = "../../../../tests/fixture.rs"]
+mod fixture;
+
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -61,6 +64,7 @@ pub struct Temp(PathBuf);
 
 impl Temp {
     pub fn new() -> Self {
+        fixture::check_tmpdir(&root());
         static COUNT: AtomicU32 = AtomicU32::new(0);
         loop {
             let n = COUNT.fetch_add(1, Ordering::Relaxed);

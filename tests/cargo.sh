@@ -24,6 +24,7 @@ for word in "$@"; do
 done
 cd "$(dirname "$0")/.." || exit 1
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
+"$BASH" tests/check-tmpdir.sh "${TMPDIR:-/tmp}" || exit 1
 out=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-cargo.XXXXXX") || exit 1
 trap 'rm -rf "${out:?}"' EXIT
 

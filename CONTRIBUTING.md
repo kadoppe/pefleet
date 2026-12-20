@@ -28,6 +28,10 @@ If nothing got in the way, write “none” for the obstacle. Otherwise, fix it 
 
 You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
 
+Leave `TMPDIR` at its system default for these directories, or choose a short path outside checkouts. A test can find a parent repository or pick up its shipped files. Even a symlink into a checkout has this problem. If the tests warn about `TMPDIR`, unset it for the run or choose another directory. Long paths can also push text off a simulated screen.
+
+Keep builds, logs and repository copies under `target/scratch/`. To put Cargo output there, set `export CARGO_TARGET_DIR="$PWD/target/scratch/build"` at the repository root. The scripts and examples below still look in `target/debug`. In a fresh checkout with no `target/debug`, link it to the build with `ln -s scratch/build/debug target/debug` after building.
+
 ```bash
 # The parts of the program
 cargo test --workspace

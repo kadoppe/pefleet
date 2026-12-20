@@ -1,6 +1,9 @@
 //! The goal `a` as an extension finds it: its branch, its worktree, its state, and its pull requests on GitHub, which is
 //! `tests/fake-gh`. `tests/extensions.sh` has the same for the extensions that are still scripts.
 
+#[path = "../../../../tests/fixture.rs"]
+mod fixture;
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -29,6 +32,7 @@ pub struct Temp(PathBuf);
 
 impl Temp {
     pub fn new() -> Self {
+        fixture::check_tmpdir(&root());
         static COUNT: AtomicU32 = AtomicU32::new(0);
         loop {
             let n = COUNT.fetch_add(1, Ordering::Relaxed);
