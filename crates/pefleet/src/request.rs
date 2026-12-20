@@ -750,7 +750,7 @@ title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
 decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
-unsure: the main uncertainty and what could go wrong
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
