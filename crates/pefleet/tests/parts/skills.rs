@@ -39,13 +39,13 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Command,
-        &["state"],
-        "for programs that show the queue. An agent has `list` and `gates`",
-    ),
-    (
-        Kind::Command,
         &["extension new"],
         "writing an extension is a work of its own, and docs/EXTENSIONS.md has all of it",
+    ),
+    (
+        Kind::Option,
+        &["state --all", "state --span", "state --work"],
+        "withdrawal checks only the current queue and needs no activity history",
     ),
     (
         Kind::Option,
@@ -129,12 +129,7 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
-        &[
-            "issues --json",
-            "opened --json",
-            "times --json",
-            "wait --json",
-        ],
+        &["opened --json", "times --json", "wait --json"],
         "for programs",
     ),
     (
@@ -724,10 +719,11 @@ fn both_plugins_ship_the_same_five_skills() {
         expected.insert(file);
     }
     for topic in [
-        "cards", "events", "gate", "merge", "parked", "repair", "slow", "update",
+        "cards", "events", "gate", "merge", "parked", "repair", "slow", "update", "withdraw",
     ] {
         expected.insert(format!("operate/{topic}.md"));
     }
+    expected.insert("operate/scripts/withdraw.py".to_owned());
     expected.insert("add-goals/scripts/file-issue.py".to_owned());
     for helper in [
         "common.jq",
