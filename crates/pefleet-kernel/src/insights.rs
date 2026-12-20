@@ -1146,3 +1146,5 @@ fn about_the_limit(found: &Insights, config: &Config) -> Option<Suggestion> {
     let raised = u64::try_from(config.max_parallel).is_ok_and(|now| now > limit);
     (ready * 2 > found.slots.full_secs && !raised).then_some(Suggestion::RaiseLimit { limit })
 }
+
+pub mod retro;

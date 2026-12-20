@@ -82,6 +82,7 @@ Usage: pefleet <command> [arguments]
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
+  retro [--follow]         review repeated trouble privately. With --follow, watch for new completions and removals
   insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]
                            show what goals under way waited for in a period, who had it, and what may be worth a
                            change. Without --since, it is about the last 24 hours. --compare-since shows its
@@ -134,6 +135,7 @@ Usage: pefleet <command> [arguments]
   review <id> --end [--part NAME]
                            end the open reviews of a goal
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
+  monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news

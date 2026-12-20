@@ -1,0 +1,6 @@
+#!/bin/sh
+# Review tool: tuicr. See docs/GATES.md for the confirmation step.
+# pefleet-needs: tuicr
+# pefleet-review: terminal
+# It is written in Rust: crates/pefleet-extensions/src/tuicr.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" review/tuicr "$@"

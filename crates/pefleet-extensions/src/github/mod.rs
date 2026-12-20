@@ -12,6 +12,7 @@ pub mod mergeable;
 pub mod open_comments;
 pub mod pr;
 pub mod proposal;
+pub mod release_receipt;
 mod request;
 pub mod screenshots;
 pub mod unpushed;

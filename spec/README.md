@@ -11,9 +11,13 @@ Three rules that are easy to miss:
   and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
   So does `check_over`, and not even that if nobody needs the check any more. Then `check_answered` is taken as well.
 
+## Queue monitoring
+
+Each case in `monitor.json` gives the `queue`, the monitoring state `before`, the observed `listener` (present, absent or unknown) and `now` in Unix seconds. The result is the state `after` and the `notice` (none, loss, recovery or ended). A phase of missing or alerted carries the time `since` when absence was first observed. Off and ready carry no time. No goal changes.
+
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
+Every file except `monitor.json`, `states.json`, `views.json`, `problems.json`, `insights.json`, `issues.json`, `cards.json` and `pipelines.json` is an array of cases:
 
 ```json
 {
@@ -82,6 +86,10 @@ the record goes away, and the log says so. Nothing else happens.
 and those for a person do not. `sleep.json` has the cases about it.
 
 `disk` is about no goal either. It says in `rooms` how many bytes are `free` on each disk, which is named by a `path` on it. One is missing if nobody knows. If one has less than `min_free` of `config`, the key `disk` of the queue gets `path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until that disk has a fifth more than the limit. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
+
+When `background` is true, `record.finished` can give the declaration in the last finished reply
+in the same form as `screen`. Without it, a worker that still looks busy cannot finish on the
+strength of a screen declaration while a command runs in the background.
 
 A `record` can say in `said` what the model has said last: `{"answer": {"at": 1}}`, or `{"limit": {"at": 1, "until": 2}}` if it has reached a usage limit. `until` is missing if the agent does not say when that ends. The goal then gets the key `usage_limit` and waits. `limit.json` has the cases about it. `agent` of `config` stands for the program with its arguments. Only goals with the same one, the same `agent_kind` and the same `agent_args` share a limit. A goal without `agent_kind` has `agent_kind` of `config`.
 
@@ -213,7 +221,7 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 
 ## `insights.json`
 
-This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or both of `looks`, what is found when somebody looks at a period, and `compares`, what is found when somebody compares two.
+This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or more of `looks` for a period, `compares` for two periods and `retro` for a review with an empty current queue. Each entry of `retro` gives the signal, zero-based step index and occurrence count in report order.
 
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
 `index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.

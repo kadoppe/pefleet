@@ -2306,6 +2306,56 @@
     ]
   },
   {
+    "name": "a new question while working with a background command vetoes a good check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 9999, "background": true, "model": true}, "screen": {"human": "which one?", "after_done": true}}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "needs a human decision: which one?", "parked_at": 10000},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: needs a human decision: which one?"},
+      {"notify": {"title": "pefleet: a is parked", "body": "needs a human decision: which one?"}}
+    ]
+  },
+  {
     "name": "the same before the check has begun",
     "now": 10000,
     "queue": {

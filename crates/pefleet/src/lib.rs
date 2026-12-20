@@ -36,6 +36,7 @@ mod issue_check;
 mod issues;
 mod launch;
 mod list;
+mod monitor;
 mod opened;
 mod options;
 mod orchestrate;

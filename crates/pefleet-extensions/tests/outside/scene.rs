@@ -454,7 +454,7 @@ impl Goal {
         command.spawn().unwrap()
     }
 
-    fn command(&self, dir: &str, extension: &str) -> Command {
+    pub(super) fn command(&self, dir: &str, extension: &str) -> Command {
         let mut command = command(root().join(dir).join(extension));
         // Unless a test has removed the worktree
         let mut here = self.worktree();

@@ -75,3 +75,49 @@ fn a_bad_choice_never_starts_another_conversation() {
         assert!(s.refused("orchestrate").contains("codex"));
     });
 }
+
+#[test]
+fn queue_delegation_on_start_and_resume() {
+    play_on_one_terminal(|s| {
+        s.set(KIND, "codex");
+        write(&s.stage.stub.join("interactive"), "");
+        for args in [String::new(), format!(" resume {ID}")] {
+            for question in [
+                "Draft a release workflow patch and automatic approval condition in scratch and run tests while the issue awaits approval.",
+                "Inspect the queue and prepare a card.",
+                "",
+            ] {
+                let line = if question.is_empty() {
+                    format!("orchestrate{args}")
+                } else {
+                    format!("orchestrate{args} '{question}'")
+                };
+                assert_eq!(s.try_run(&line), Some(8));
+                let started = read(&s.stage.stub.join("codex-started"));
+                let fields: Vec<_> = started.split_terminator('\0').skip(3).collect();
+                let (turn, options) = fields.split_last().unwrap();
+                if args.is_empty() {
+                    assert!(options.is_empty());
+                } else {
+                    assert_eq!(options, ["resume", ID]);
+                }
+                let (briefing, request) = turn.split_once('\n').unwrap();
+                let expected = include_str!("../texts/briefing.txt")
+                    .trim_end()
+                    .replace("DIR/repo/.pefleet", "DIR/home")
+                    .replace(
+                        "`pefleet ",
+                        "`PEFLEET_SANDBOX=DIR PEFLEET_HOME=DIR/home pefleet ",
+                    )
+                    .replace("DIR", s.dir().to_str().unwrap());
+                assert_eq!(briefing, expected);
+                let expected = if question.is_empty() {
+                    "Wait for the person's instructions before taking any action."
+                } else {
+                    question
+                };
+                assert_eq!(request, expected);
+            }
+        }
+    });
+}

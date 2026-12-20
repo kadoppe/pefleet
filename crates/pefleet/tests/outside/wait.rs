@@ -301,3 +301,100 @@ fn wait_skips_the_end_of_a_previous_run_after_a_restart() {
         assert_eq!(news(s), "timeout -");
     });
 }
+
+#[test]
+fn monitor_warns_once_per_gap_and_leaves_the_news_for_the_owner() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.set("PEFLEET_MAX_PARALLEL", "4");
+        s.set("CODEX_THREAD_ID", "first");
+        s.run("add a A");
+        s.behave("a", "human");
+        let daemon = s.daemon();
+        s.wait_until("parked", || s.log().contains("RUN waiting"));
+        assert_eq!(news(s), "park a");
+        s.run("monitor on");
+        let phase = |s: &Scene| {
+            let file = read(&s.home().join("monitor.json"));
+            serde_json::from_str::<Value>(&file).unwrap()["phase"].clone()
+        };
+        s.wait_until("between calls", || phase(s) == "missing");
+        s.ahead(40);
+        let mut listener = s.wait_in_background();
+        s.wait_until("listening", || phase(s) == "ready");
+        assert_eq!(s.notices_about("queue wait"), 0);
+
+        add_gated(s, "b");
+        assert_eq!(listener.ends(), Some(0));
+        s.wait_until("between calls again", || phase(s) == "missing");
+        let position = s.home().join("wait.json");
+        let before = read(&position);
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        let mut card = s.in_background("wait --card release");
+        add_gated(s, "c");
+        s.wait_until("unread gate", || s.status("c") == "gate");
+        s.ahead(200);
+        s.wait_until("loss without a command", || {
+            s.notices_about("no queue wait") == 1
+        });
+        assert!(card.is_running());
+        assert!(s.log().contains("pefleet wait"));
+        s.ahead(500);
+        drop(daemon);
+        let waits = s.log().matches("RUN waiting").count();
+        let _daemon = s.daemon();
+        s.wait_until("another round", || {
+            s.log().matches("RUN waiting").count() > waits
+        });
+        assert_eq!(read(&position), before);
+        s.set("CODEX_THREAD_ID", "second");
+        assert_eq!(news(s), "gate c");
+        assert_eq!(news(s), "timeout -");
+        let listener = s.wait_in_background();
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        assert_eq!(s.notices_about("no queue wait"), 1);
+        drop(listener);
+        s.wait_until("a new gap", || phase(s) == "missing");
+        s.ahead(700);
+        s.wait_until("second loss", || s.notices_about("no queue wait") == 2);
+        assert_eq!(s.notices_about("queue wait resumed"), 1);
+        s.run("monitor off");
+        assert_eq!(phase(s), "off");
+    });
+}
+
+#[test]
+fn monitor_survives_an_interrupted_write_and_starts_a_fresh_grace() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        let first = s.daemon();
+        s.wait_until("parked", || s.log().contains("RUN waiting"));
+        assert_eq!(news(s), "park a");
+        let pid = read(&s.home().join("daemon.pid"));
+        let stale = s.home().join(format!("monitor.json.{}.tmp", pid.trim()));
+        write(&stale, "left behind");
+        s.run("monitor on");
+        let file = s.home().join("monitor.json");
+        s.wait_until("first sample", || {
+            read(&file).contains("missing") || s.log().contains("MONITOR cannot save")
+        });
+        let before = read(&file);
+        assert!(before.contains("missing"), "{before}");
+        assert_eq!(read(&stale), "left behind");
+        drop(first);
+        s.ahead(300);
+        let _daemon = s.daemon();
+        s.wait_until("fresh observation", || read(&file) != before);
+        assert!(read(&file).contains("missing"));
+        s.ahead(500);
+        s.wait_until("alert", || s.notices_about("no queue wait") == 1);
+        let (mut wait, output) = s.in_background_to("wait --json", "resumed");
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        add_gated(s, "b");
+        assert_eq!(wait.ends(), Some(0));
+        assert_eq!(events(&read(&output)), ["gate b"]);
+    });
+}
