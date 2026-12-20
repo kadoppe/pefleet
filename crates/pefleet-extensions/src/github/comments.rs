@@ -101,7 +101,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
 }
 
 /// Is it what github/pr writes?
-fn is_list_of_prs(prs: &Value) -> bool {
+pub(super) fn is_list_of_prs(prs: &Value) -> bool {
     let Value::Array(prs) = prs else {
         return false;
     };
@@ -438,6 +438,17 @@ impl<'a> Look<'a> {
                             get(&kept, &["decided", "action"]),
                             &[&json!("change"), &json!("text"), &json!("again")],
                         );
+                    if needs_worker && !newer && kept["decided"].get("selection_v1").is_some() {
+                        proposal::choices::check(&kept, &kept["decided"])?;
+                        if !proposal::choices::current(&kept, &pr) {
+                            self.close(
+                                &name,
+                                "The revision changed or the thread is no longer current. Check the thread if no proposal follows.",
+                                "differs",
+                            )?;
+                            continue;
+                        }
+                    }
                     if needs_worker {
                         if !newer {
                             self.to_do.push(file);
@@ -500,6 +511,21 @@ impl<'a> Look<'a> {
                     .and_then(|read| documents(&read))
                     .ok_or_else(|| cannot_read(file))?
                 {
+                    if kept["decided"].get("selection_v1").is_some() {
+                        proposal::choices::check(&kept, &kept["decided"])?;
+                        let pr = self
+                            .live
+                            .iter()
+                            .find(|p| proposal::choices::current(&kept, p));
+                        let branch = pr
+                            .and_then(|p| p["branch"].as_str())
+                            .ok_or_else(|| cannot_read(file))?;
+                        if !proposal::choices::local_matches(&kept, branch)? {
+                            return Err(End::Later(format!(
+                                "The local branch {branch} differs from the reviewed revision"
+                            )));
+                        }
+                    }
                     cards.push(
                         decided_card(&kept).ok_or_else(|| {
                             End::Broken(format!("cannot read {}", file.display()))

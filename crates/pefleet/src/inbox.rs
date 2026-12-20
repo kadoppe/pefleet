@@ -242,6 +242,9 @@ impl Watcher {
                 return None;
             }
             let mut entry = alone(card, now);
+            if !is_over && selectable(card) {
+                entry["selectable"] = true.into();
+            }
             entry["with_is_over"] = is_over.into();
             // A goal that is done is still watched, until it is cleaned up.
             entry["with_is_gone"] = ended.get(&*card.name).copied().into();
@@ -854,4 +857,13 @@ pub fn others(cards: &Cards, homes: &[String]) -> Value {
     closed.retain(|(_, card)| card.home.as_ref().is_none_or(|home| !homes.contains(home)));
     entries.extend(closed.iter().map(|(at, card)| over(card, *at)));
     json!({"as_of": now, "queue": null, "no_daemon": false, "entries": entries})
+}
+
+pub fn selectable(card: &Card) -> bool {
+    card.to.as_deref() == Some("github/comments")
+        && card.with.is_some()
+        && card.home.is_some()
+        && card.goal.is_none()
+        && card.answers.is_empty()
+        && card.report.is_none()
 }

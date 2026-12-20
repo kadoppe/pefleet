@@ -179,6 +179,13 @@ pub fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
     } else {
         let names = queue_names(objects);
         let entries = reader.divide(entries(objects, &names));
+        if let Some(selection) = &mut reader.selection {
+            selection.refresh(&entries);
+            reader.reads = true;
+            let mut grid = selection.draw(look.size, look.sandbox);
+            look.signs.replace(&mut grid);
+            return grid;
+        }
         reader.settle(&entries);
         picture(&entries, &problems(objects, &names, look.now), look, reader)
     };
@@ -329,6 +336,7 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
     help.push((3, ("j/k", "choose")));
     help.extend(is_list.then_some((1, ("enter", "read"))));
     if let Some(entry) = chosen.filter(|_| reader.can_answer && reader.reads) {
+        help.extend((entry.value["selectable"] == true).then_some((1, ("f", "fixes"))));
         let has_yes = entry.offers("yes") && !reader.has_changed;
         help.extend(has_yes.then_some((2, ("y", "yes"))));
         const YES_IS: [&str; 7] = ["", "as 1", "as 2", "as 3", "as 4", "as 5", "as 6"];

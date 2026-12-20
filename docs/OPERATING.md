@@ -757,6 +757,13 @@ PEFLEET_ERRAND_NEW_WORKER=1   # otherwise nothing happens once the worker is gon
 | `a` and a text | The worker does what the text says. Its new reply comes back as a card, and is posted only after another yes |
 | `a` and `reply: ...` | Your own words are posted as they are |
 
+**To ask for several fixes together**, press `f` on a proposal with a change. This requires the shipped watcher, check and helper. You can still answer each card separately. The list starts empty of marks and covers one queue, goal, pull request and reviewed commit. Only unanswered proposals with a change and its reply count.
+
+- Move with `j` and `k`, toggle a fix with `x` and press Enter to read the marked threads, changes and replies. Space and `b` page through the text. Backspace returns to the list. Esc cancels without recording anything.
+- At the end press `y` to request the changes, push and replies described above. Inbox checks the selected proposals, local branch and pull request again before recording any answers. If it cannot check them, it stops. The usual wait for other answers still applies.
+- Each answer is saved separately. On failure the report shows where writing stopped. After an interruption, check the answered cards and open a fresh selection for the rest. Answers already recorded can reach the worker even if later ones failed. You can take each back until it is read.
+- If the pull request moves before the watcher hands off the selected changes, the old answers no longer count. Look for new proposals on the updated revision. If no round remains, handle the threads yourself. Once work has begun, the usual rules below apply. Avoid switching to an older version while selected answers wait, as it lacks this check.
+
 You have read all that is posted, except for these fixed parts: `Answered by an agent` before the words of the worker, the address of a comment that is in no thread, `Changed in` with the commit, and a line that GitHub does not show, by which pefleet finds its reply again.
 
 **👀 from you is the sign that a comment is dealt with.** React yourself, or resolve the thread, before you answer its card, and pefleet leaves it alone and closes the card. After your answer, the decision stands: a change is still made. The reply is posted too, unless the comments have your 👀 by then. If you take the 👀 away later, the comment counts again.

@@ -2014,6 +2014,8 @@ the person decides about each thread. Only then is something changed, and only a
 card. It compares the card with its own file first, because a worker could have written to either. This avoids
 accidents and is no lock: the worker has the login of the person.
 
+Several changes confirmed together still have one answer per thread. The provider knows which option is a change and which revision and reply it covers. It gives inbox the option and a fingerprint of the proposal. The watcher checks that fingerprint again because the proposal can change even after the card has been answered. A changed head before dispatch needs a new decision. This leaves the timing and recovery of individual answers in one place.
+
 Whether a comment is dealt with is not in a list of pefleet's, but on GitHub, as a 👀 of the person. They can set it
 or take it away by hand, the reviewer sees it, and no second record can differ from it. The reply goes out before the 👀.
 A crash in between leaves a reply without its mark, and the last line of the reply says which decision it belongs to, so

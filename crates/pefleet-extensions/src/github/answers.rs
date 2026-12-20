@@ -450,6 +450,7 @@ impl<'a> Answers<'a> {
             };
             let at: Value = serde_json::from_str(&at).map_err(|_| not_about())?;
             let kept = state::document(&self.file_of(&name)).ok_or_else(not_about)?;
+            proposal::choices::check(&kept, &kept["decided"])?;
             let key = json!(self.key);
             let card = (|| {
                 let done = same(jq::at(&kept, "carried")?, &key)
@@ -1194,6 +1195,36 @@ fn file(
     }
 }
 
+fn ordered_actions(what: &str, available: impl Fn(&str) -> bool) -> Option<Vec<&'static str>> {
+    let order = match what {
+        "change" => ["change", "answer", "leave"],
+        "answer" => ["answer", "change", "leave"],
+        "leave" => ["leave", "answer", "change"],
+        _ => return None,
+    };
+    let mut actions: Vec<&str> = order.into_iter().filter(|one| available(one)).collect();
+    if actions.len() == 1 {
+        actions.push("again");
+    }
+    Some(actions)
+}
+
+pub(super) fn change_option(file: &Value) -> Option<usize> {
+    let p = &file["proposal"];
+    if !problems(p).is_empty() || !p["change"].is_string() || !p["replies"]["change"].is_string() {
+        return None;
+    }
+    let actions = ordered_actions(p["do"].as_str()?, |one| {
+        one == "leave" || p["replies"][one].is_string()
+    })?;
+    if file["actions"] != json!(actions)
+        || file["card"]["options"].as_array()?.len() != actions.len()
+    {
+        return None;
+    }
+    actions.iter().position(|a| *a == "change").map(|i| i + 1)
+}
+
 fn propose(p: &Value, pr: &Value, thread: &Value, said: &[String]) -> Option<Map<String, Value>> {
     let who = for_whom(thread)?;
     let mut again = Vec::new();
@@ -1259,19 +1290,7 @@ fn propose(p: &Value, pr: &Value, thread: &Value, said: &[String]) -> Option<Map
     }
     all.insert("leave".into(), json!({"option": "Leave it alone: no change, no reply", "says": "Nothing is changed, and nothing is posted."}));
     all.insert("again".into(), json!({"option": "Look at it again and propose something else", "says": "Nothing is posted. The worker proposes something else."}));
-    let order = match what {
-        "change" => ["change", "answer", "leave"],
-        "answer" => ["answer", "change", "leave"],
-        "leave" => ["leave", "answer", "change"],
-        _ => return None,
-    };
-    let mut actions: Vec<&str> = order
-        .into_iter()
-        .filter(|one| all.contains_key(*one))
-        .collect();
-    if actions.len() == 1 {
-        actions.push("again");
-    }
+    let actions = ordered_actions(what, |one| all.contains_key(one))?;
     let decide: Vec<String> = actions
         .iter()
         .enumerate()

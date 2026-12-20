@@ -347,7 +347,7 @@ pub fn written(path: &Path) -> String {
 }
 
 /// All settings, and what an extension may want to know about the goal
-fn environment(
+pub(crate) fn environment(
     settings: &Settings,
     goal: &Goal,
     state: PathBuf,

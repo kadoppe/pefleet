@@ -414,7 +414,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             })
         };
         let pause = |entry: &Value, on: bool| answer::pause(&places, entry, on);
+        let choices = |entry: &Value| answer::selection::list(&places, entry);
+        let submit = |shown: &Value| answer::selection::submit(&places, shown, &via);
         let answering = (!is_of_agent).then_some(top::inbox::Answering {
+            choices: &choices,
+            submit: &submit,
             give: &give,
             open: &open,
             edit: &edit,

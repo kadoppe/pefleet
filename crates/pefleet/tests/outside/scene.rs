@@ -1279,6 +1279,9 @@ impl Drop for Scene {
 pub struct Daemon(Child);
 
 impl Daemon {
+    pub fn pid(&self) -> u32 {
+        self.0.id()
+    }
     /// Wait until it ends by itself. The exit code is `None` if a signal has ended it.
     #[track_caller]
     pub fn ends(&mut self) -> Option<i32> {

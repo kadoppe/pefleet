@@ -3,6 +3,8 @@
 //! goal that the person has reviewed goes to pefleet at once, as `accept` and a rejection, because no verdict names a parked
 //! goal. The view only says which key was pressed, and everything that can be in the way is looked at here, at that moment.
 
+pub mod selection;
+
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
@@ -550,22 +552,36 @@ fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value,
     if id(&card) != id(&shown) {
         return Err("The card has changed. Read it, and answer again.".into());
     }
-    let (answer, option, text) = match say {
-        Say::Back => {
-            let at = |card: &Card| card.answers.last().map(|last| last.at);
-            if at(&card) != at(&shown) {
-                return Err("There is another answer now. Look at that first.".into());
-            }
-            if card.waiting_answer().is_none() {
-                return Err(match card.answers.is_empty() {
-                    true => "There is nothing to take back.".into(),
-                    false => "Too late: somebody has read it already.".into(),
-                });
-            }
-            card.answers.pop();
-            locked.write(&card)?;
-            return Ok(Value::Null);
+    if matches!(say, Say::Back) {
+        let at = |card: &Card| card.answers.last().map(|last| last.at);
+        if at(&card) != at(&shown) {
+            return Err("There is another answer now. Look at that first.".into());
         }
+        if card.waiting_answer().is_none() {
+            return Err(match card.answers.is_empty() {
+                true => "There is nothing to take back.".into(),
+                false => "Too late: somebody has read it already.".into(),
+            });
+        }
+        card.answers.pop();
+        locked.write(&card)?;
+        return Ok(Value::Null);
+    }
+    let answer = make_answer(&card, say, via)?;
+    // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
+    // the same for a second time.
+    if !is_as_shown(&card) {
+        return Err("Somebody has read an answer in the meantime. Look at that first.".into());
+    }
+    let given = given(&answer);
+    card.answers.push(answer);
+    locked.write(&card)?;
+    Ok(given)
+}
+
+fn make_answer(card: &Card, say: Say, via: &str) -> Result<Answer, String> {
+    let (answer, option, text) = match say {
+        Say::Back => return Err("There is no answer to record.".into()),
         Say::Yes => (Kind::Yes, None, ""),
         Say::No => (Kind::No, None, ""),
         Say::Reject(_) | Say::Ask(_) => return Err("It is not at a gate.".into()),
@@ -590,15 +606,7 @@ fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value,
         rest: Default::default(),
     };
     card.may_answer(&answer)?;
-    // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
-    // the same for a second time.
-    if !is_as_shown(&card) {
-        return Err("Somebody has read an answer in the meantime. Look at that first.".into());
-    }
-    let given = given(&answer);
-    card.answers.push(answer);
-    locked.write(&card)?;
-    Ok(given)
+    Ok(answer)
 }
 
 /// Let the person go on with their text in an editor, with the card below it. `editor` is a command as the shell takes it,

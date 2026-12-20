@@ -10,6 +10,7 @@
 mod entries;
 mod picture;
 mod reader;
+mod selection;
 
 use std::mem;
 use std::path::Path;
@@ -75,9 +76,14 @@ pub enum Opened {
 /// Opens an entry in the review tool of the person. The last one says whether the terminal is lent to the tool.
 pub type Open<'a> = &'a dyn Fn(&Value, &Order, bool) -> Result<Opened, String>;
 
+/// A report for the person and the answers actually recorded, even on partial failure.
+pub type Submit<'a> = &'a dyn Fn(&Value) -> Result<(String, Vec<Value>), String>;
+
 /// What the caller does with the answers
 #[derive(Clone, Copy)]
 pub struct Answering<'a> {
+    pub choices: &'a dyn Fn(&Value) -> Result<Value, String>,
+    pub submit: Submit<'a>,
     pub give: Give<'a>,
     pub open: Open<'a>,
     pub edit: Edit<'a>,
@@ -168,6 +174,29 @@ fn show(
         let entries = reader.divide(entries(&objects, &names));
         // A person presses enter alone. Together with something else, it is from a paste.
         let may_send = keys.len() == 1 && !is_early;
+        if let Some(selection) = &mut reader.selection {
+            for key in keys {
+                if matches!(key, Key::Char('q' | '\u{3}')) {
+                    return Ok(End::Left);
+                }
+                match selection.press(key, may_send && reader.reads) {
+                    selection::Action::Stay => continue,
+                    selection::Action::Cancel => reader.selection = None,
+                    selection::Action::Preview => {}
+                    selection::Action::Confirm(chosen) => {
+                        if let Some(answering) = answering {
+                            let (report, given) = (answering.submit)(&chosen)
+                                .unwrap_or_else(|why| (format!("Nothing recorded. {why}"), vec![]));
+                            reader.given.extend(given);
+                            selection.finish(report);
+                        }
+                    }
+                }
+                seen_since = None;
+                break;
+            }
+            continue;
+        }
         for key in keys {
             let mode = mem::discriminant(&reader.mode);
             match reader.press(key, &entries, may_send) {
@@ -175,6 +204,18 @@ fn show(
                 Act::Leave => return Ok(End::Left),
                 // The other keys were typed for the list before.
                 Act::Again => break,
+                Act::Select => {
+                    if let (Some(answering), Some(entry)) =
+                        (answering, entries.shown.get(reader.at))
+                    {
+                        match (answering.choices)(entry.value) {
+                            Ok(rows) => reader.selection = Some(selection::Selection::new(rows)),
+                            Err(why) => reader.note = Some(why),
+                        }
+                    }
+                    seen_since = None;
+                    break;
+                }
                 Act::Diff => {
                     let chosen = entries.shown.get(reader.at);
                     if let Some((dir, between)) = chosen.and_then(|entry| diff(entry.value)) {
