@@ -622,6 +622,11 @@ fn take(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str) 
     let Some(mut card) = card else {
         return told(format!("the card {name} has changed just now. Try again"));
     };
+    if card.rest.contains_key("planned_proposal")
+        && (wish.again || card.answers.last().is_some_and(|a| a.taken_at.is_some()))
+    {
+        return told("a Planned proposal answer can be taken only once, reconcile with the queue");
+    }
     let Some(last) = card.answers.last_mut() else {
         return told(format!("nobody has answered {name} yet"));
     };

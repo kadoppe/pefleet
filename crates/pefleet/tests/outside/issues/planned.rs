@@ -520,6 +520,7 @@ jq '.text="changed"' find > newer && mv newer find"#,
             use crate::inbox::{send, send_later};
             let card = json!({
                 "title":"Add the browser view?",
+                "blocks":"The requested decision",
                 "about":"The terminal dashboard is present.",
                 "decide":"Start one browser view for the dashboard, retaining the terminal.",
                 "recommend":"Show read-only fixture rows.",
@@ -532,7 +533,7 @@ jq '.text="changed"' find > newer && mv newer find"#,
             send(&mut view, key);
             view.wait_until_it_shows(&format!("Answer {answer} to"));
             send_later(&mut view, "\r");
-            view.wait_until_it_shows("Not read yet.");
+            view.wait_until_it_shows("YOU HAVE ANSWERED");
             let take = format!("card --take {name}");
             let reply: Value = serde_json::from_str(&s.run(&take)).unwrap();
             assert_eq!(reply["answer"], answer);
@@ -636,6 +637,301 @@ fn planned_next_checks_the_reviewed_base_even_when_head_stays_put() {
         recommend(s);
         s.git("branch -f integration HEAD");
         assert!(s.refused(TAKE).contains("changed"));
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+const TRIAGE: &str = "card --planned https://x.invalid/1 slice.json";
+
+fn finding(s: &Scene, action: &str) {
+    recommend(s);
+    let path = s.dir().join("slice.json");
+    let mut file: Value = serde_json::from_str(&read(&path)).unwrap();
+    file["action"] = json!(action);
+    file["fits"] = json!("Maintenance");
+    file["card"] = json!({"title":"Implement the view?", "about":"Terminal exists. Route missing.",
+        "recommend":"Add the view only and check fixture rows.", "decide":"Start one local browser view goal.",
+        "unsure":"Release unknown."});
+    write(&path, &file.to_string());
+    s.run(TRIAGE);
+}
+
+#[test]
+fn planned_follow_up_legacy_idle_wait_survives_moves_and_decline() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let mut old = queue(s);
+        old["taken"]["x:i1"]
+            .as_object_mut()
+            .unwrap()
+            .remove("progress");
+        says(s, "queue.json", &old.to_string());
+        assert_eq!(preview_rows(s)[0]["follow_up"]["status"], "unknown");
+        assert!(report(s).is_empty());
+        let mut daemon = s.daemon();
+        s.wait_until("legacy", || report(s).contains("taken"));
+        assert!(s.run("inbox --here").contains("Check remaining work"));
+        let wait = "wait --timeout-min 0 --json";
+        assert!(s.run(wait).contains("planned_follow_up"));
+        assert!(!s.run(wait).contains("planned_follow_up"));
+        let first = crate::inbox::the_card(s).1;
+        board(s, 0);
+        s.sleep(301);
+        s.wait_until("away", || report(s).contains("\"rows\":[]"));
+        board(s, 1);
+        s.sleep(602);
+        s.wait_until("back", || report(s).contains("taken"));
+        assert_eq!(crate::inbox::the_card(s).1, first);
+        assert!(!s.run(wait).contains("planned_follow_up"));
+        finding(s, "decline");
+        s.run("stop");
+        daemon.ends();
+        let previous = report(s);
+        s.sleep(903);
+        let _again = s.daemon();
+        s.wait_until("restart", || report(s) != previous);
+        assert!(report(s).contains("decline"));
+        assert!(snapshot(s)["decision"]["question"].is_null());
+        assert_eq!(queue(s)["taken"], old["taken"]);
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_follow_up_active_park_and_reviewed_whole() {
+    play_on_one_terminal(|s| {
+        configure(s, true);
+        board(s, 1);
+        s.steps(&json!([{"name":"make","prompt":"A"},{"name":"look","type":"gate"}]));
+        s.run(&format!(
+            "add a A {ADD} --fits Maintenance --steps-file steps.json"
+        ));
+        let state = || preview_rows(s)[0]["follow_up"]["status"].clone();
+        assert_eq!(state(), "active");
+        s.edit("a", "status", json!("park"));
+        assert_eq!(state(), "parked");
+        s.edit("a", "status", json!("pending"));
+        s.behave("a", "commit:terminal.txt");
+        s.run("tick");
+        s.run("tick");
+        s.run("approve a --whole-issue");
+        s.git("merge -q pefleet/a");
+        s.run("tick");
+        s.run("tick");
+        assert!(s.has_left("a"));
+        assert_eq!(state(), "complete");
+        let _daemon = s.daemon();
+        s.wait_until("whole", || report(s).contains("taken"));
+        assert!(snapshot(s)["decision"]["question"].is_null());
+        says(
+            s,
+            "find",
+            &issue(&json!({"edits":[{"by":{"id":"x:1","name":"ada"},"at":1}]})).to_string(),
+        );
+        assert_eq!(state(), "unknown");
+    });
+}
+
+#[test]
+fn planned_follow_up_proposal_is_bound_to_one_answer_and_worker() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("question", || report(s).contains("taken"));
+        assert!(report(s).contains("follow_up"));
+        finding(s, "propose");
+        assert_eq!(preview_rows(s)[0]["follow_up"]["status"], "remaining");
+        let (path, mut card) = crate::inbox::the_card(s);
+        assert!(s.run("inbox --here").contains("Implement the view?"));
+        recommend(s);
+        s.refused(TAKE);
+        card["answers"] = json!([{"answer":"yes","text":"","at":123,"via":"inbox"}]);
+        write(&path, &card.to_string());
+        s.run(&format!("card --take {}", card["name"].as_str().unwrap()));
+        recommend(s);
+        let file = s.dir().join("slice.json");
+        let original = read(&file);
+        write(
+            &file,
+            &original.replace("Add browser view only", "Add an unrelated feature"),
+        );
+        s.refused(TAKE);
+        write(&file, &original);
+        s.behave("dashboard-2", "working");
+        s.run(TAKE);
+        s.wait_until("one worker", || s.has_request("dashboard-2"));
+        assert!(
+            s.last_request("dashboard-2")
+                .contains("Add browser view only")
+        );
+        s.refused(TAKE);
+        assert_eq!(s.starts("dashboard-2"), 1);
+    });
+}
+
+#[test]
+fn planned_follow_up_rechecks_answers_and_recovers_after_tracker_failure() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("question", || report(s).contains("taken"));
+        assert!(report(s).contains("follow_up"));
+        let first = crate::inbox::the_card(s).1;
+        says(s, "down", "");
+        s.sleep(301);
+        s.wait_until("offline", || report(s).contains("incomplete"));
+        fs::remove_file(s.home().join("down")).unwrap();
+        s.sleep(602);
+        s.wait_until("back", || {
+            report(s).contains("follow_up") && !report(s).contains("incomplete")
+        });
+        assert_eq!(first, crate::inbox::the_card(s).1);
+        recommend(s);
+        crate::inbox::answer_in_the_file(s);
+        s.refused(TAKE);
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_follow_up_defers_or_routes_separate_work_without_starting_parent() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("question", || report(s).contains("taken"));
+        finding(s, "defer");
+        s.sleep(301);
+        s.wait_until("deferred", || report(s).contains("defer"));
+        assert!(snapshot(s)["decision"]["question"].is_null());
+        finding(s, "child");
+        recommend(s);
+        s.refused(TAKE);
+        board(s, 2);
+        s.sleep(602);
+        s.wait_until("child", || report(s).contains("added"));
+        assert_eq!(queue(s)["goals"].as_array().unwrap().len(), 1);
+        assert_eq!(queue(s)["goals"][0]["from"]["item"], "x:i2");
+    });
+}
+
+#[test]
+fn planned_follow_up_offline_decline_preserves_a_decision() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        recommend(s);
+        let path = s.dir().join("slice.json");
+        let mut file: Value = serde_json::from_str(&read(&path)).unwrap();
+        file["action"] = json!("decline");
+        write(&path, &file.to_string());
+        says(s, "down", "");
+        s.run(TRIAGE);
+        fs::remove_file(s.home().join("down")).unwrap();
+        recommend(s);
+        s.refused(TAKE);
+        assert_eq!(snapshot(s)["decision"]["phase"], "decline");
+    });
+}
+
+#[test]
+fn planned_follow_up_does_not_transfer_an_answer_or_reuse_a_stale_proposal() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        finding(s, "propose");
+        let (path, mut card) = crate::inbox::the_card(s);
+        card["answers"] = json!([{"answer":"yes","text":"","at":123,"via":"inbox"}]);
+        write(&path, &card.to_string());
+        let take = format!("card --take {}", card["name"].as_str().unwrap());
+        s.refused(&format!("{take} --again"));
+        s.run(&take);
+        recommend(s);
+        board(s, 0);
+        s.sleep(301);
+        s.wait_until("away", || report(s).contains("\"rows\":[]"));
+        board(s, 1);
+        s.refused(TAKE);
+        recommend(s);
+        s.refused(TAKE);
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_follow_up_covered_and_snoozed_are_distinct_from_permission() {
+    play_with_fake_clock(|s| {
+        dashboard(s, true);
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        finding(s, "covered");
+        assert_eq!(preview_rows(s)[0]["follow_up"]["status"], "complete");
+        assert_eq!(snapshot(s)["assessment"]["status"], "complete");
+        recommend(s);
+        s.refused(TAKE);
+        title(s, "New scope");
+        assert_eq!(preview_rows(s)[0]["follow_up"]["status"], "unknown");
+        s.sleep(301);
+        s.wait_until("fresh notice", || {
+            report(s).contains("\"disposition\":\"notice\"")
+                && !snapshot(s)["decision"]["question"].is_null()
+        });
+        recommend(s);
+        let path = s.dir().join("slice.json");
+        let mut file: Value = serde_json::from_str(&read(&path)).unwrap();
+        file["action"] = json!("defer");
+        file["until"] = json!(crate::inbox::the_card(s).1["asked_at"].as_i64().unwrap() + 400);
+        write(&path, &file.to_string());
+        s.run(TRIAGE);
+        s.sleep(602);
+        s.wait_until("snoozed", || report(s).contains("defer"));
+        assert_eq!(snapshot(s)["decision"]["until"], file["until"]);
+        s.sleep(903);
+        s.wait_until("due", || report(s).contains("\"disposition\":\"notice\""));
+        assert_eq!(snapshot(s)["decision"]["phase"], "notice");
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn planned_follow_up_shows_the_bound_scope_and_honors_a_later_no_during_add() {
+    play_on_one_terminal(|s| {
+        dashboard(s, true);
+        check(
+            s,
+            r#"cd "$PEFLEET_HOME" || exit 1
+touch checking
+while [ ! -e release ]; do sleep 0.05; done"#,
+        );
+        let _daemon = s.daemon();
+        s.wait_until("notice", || report(s).contains("taken"));
+        finding(s, "propose");
+        let (path, mut card) = crate::inbox::the_card(s);
+        for part in [
+            "Add browser view only",
+            "Keep terminal unchanged",
+            "GET returns fixture rows",
+            "Maintenance",
+        ] {
+            assert!(card["decide"].as_str().unwrap().contains(part));
+        }
+        card["answers"] = json!([{"answer":"yes","text":"","at":123,"via":"inbox"}]);
+        write(&path, &card.to_string());
+        s.run(&format!("card --take {}", card["name"].as_str().unwrap()));
+        recommend(s);
+        thread::scope(|scope| {
+            let adding = scope.spawn(|| s.try_run(TAKE));
+            s.wait_until("checking", || s.home().join("checking").exists());
+            let mut current = crate::inbox::the_card(s).1;
+            current["answers"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"answer":"no","text":"","at":124,"via":"inbox"}));
+            write(&path, &current.to_string());
+            says(s, "release", "");
+            assert_eq!(adding.join().unwrap(), Some(1));
+        });
         assert_eq!(queue(s)["goals"], json!([]));
     });
 }

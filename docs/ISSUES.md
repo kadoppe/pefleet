@@ -153,6 +153,35 @@ The agent checks each requested outcome against earlier goals including cleaned 
 
 **Only an explicit request starts a continuation.** For a clear authorized outcome the agent adds it directly. For a material choice it recommends one scope in inbox. A yes covers just that proposal once. The personal agent must be available to handle the reply and check again. Declining or withdrawing ends that suggestion. A missing or changed proposal needs fresh direction. The daemon never acts on suggestions. Leaving the issue in Planned, moving it back, editing it or reopening it never starts another goal. The usual first-time intake still applies to every eligible untaken entry.
 
+### When a taken issue needs attention
+
+Suppose an earlier goal delivered the dashboard data source and was cleaned up. The view might be missing. With intake enabled, the first complete scan after startup and each later scan checks previously taken issues too, even on an empty queue. Restart the daemon after upgrading. There is no migration or second service. A personal agent can be offline. The question and any answer wait in the ordinary inbox.
+
+In `issues --planned` and `planned-report.json`, a taken issue keeps its takers. Read `follow_up.status` alongside them.
+
+| Status | What to do |
+|---|---|
+| `active` or `parked` | Resolve existing work first, including pending goals, gates and errands. Look at the parked IDs. |
+| `complete` | Inspect the finished whole review or the operator's local finding. Neither establishes release. A whole review has no issue revision, so edited issues need comparison. |
+| `unknown` | Check each acceptance condition. This includes older records with no progress, ordinary completions, plans and missing history. |
+| `remaining` | The operator found a gap and proposed a specific outcome. Check the existing question and latest decision. |
+| `blocked` | Check the reason and the grouped intake notice. Resolve identity, access, history or decision problems before proceeding. |
+
+For unresolved idle work, look for a named `pf-` question in `pefleet inbox --here`. The event `planned_follow_up` wakes a waiting operator once per notice revision. On takeover check the inbox even if the event has been read. A yes to the initial notice can request inspection only. The same notice can return when the row returns. A reply, manual closure, decline or deferral survives later scans. Check `disposition` and `until` in the report. A new admission creates a new history even if it reuses a name.
+
+### Record the result of inspection
+
+If the person already instructed you to implement one clear missing outcome, use the direct add below. There is no need to propose it again. For an investigation or a choice, the personal operator can run `pefleet card --planned URL FILE`. Use the private file rules below. Include `version` 1, the focused `snapshot`, `action`, `evidence`, `uncertainty` and `verify`. Give references and the smallest check that will settle any doubt. This command never adds work.
+
+- `covered` records verified local coverage for this issue, admission, checkout and base. It leaves whole review and mirror state alone. `investigate` records an unresolved finding. Use it to reconcile an earlier decision only after checking what happened and receiving any necessary fresh direction.
+- `child` sets the parent aside. Verify actual relationships and follow the separate authorization and intake steps above. pefleet cannot infer hierarchy from this tracker interface.
+- `decline` or `defer` sets the question aside locally, even during a tracker outage with the matching saved snapshot. For a timed deferral add `until` as a future Unix time in seconds. The next eligible scan after that time asks for inspection only. Without a deadline wait for fresh direction.
+- `propose` also needs the remaining three brief fields below, `fits` and a [card](OPERATING.md#writing-a-card) object under `card` with a yes or no question. Explain the reason, evidence, exclusions, risk and test in the person's language. The command appends the exact target and brief to the decision. Keep it short enough for a card and safe to show. It replaces the initial question under the same name. Take any waiting answer first.
+
+For a proposal, take the answer once with `pefleet card --take NAME`. A fresh yes covers only this question. A second take, including `--again`, is refused. Recheck the original evidence and get a fresh focused snapshot. Its private `decision` includes the question, answers and saved finding. Use the six identical brief fields and policy reason with the current snapshot for add. Only the decision transition and suggested name can change. An unanswered proposal, a later answer, changed work or an observed departure from Planned prevents use of the old yes. A personal operator handles replies. No daemon acts on consent.
+
+**Recovery.** Keep private `planned-follow-up-*.json` receipts in the queue home with the queue and cards. They can include the original private proposal snapshot. Keep them out of version control. After an interruption, check the card, list, state, taken generation, history and actual branch before retrying anything. For `attempting`, a lost reply or a taken answer, first establish whether the goal entered the queue or was cleaned up. Never replay the answer. For a suspended or stale proposal, check for later decisions, reconcile with a fresh finding and obtain new direction if scope or authority is uncertain. Preserve unread answers. Repair permissions or restore consistent records from backup if a receipt or card is damaged. Never clear taken history to force another try. Disabling intake leaves past reports and questions for inspection. A move between scans or a remote change after the final read may go unseen.
+
 ### Preview and select by hand
 
 1. Use the main checkout with the [Planned binding](#start-implementation-from-planned). Run `pefleet issues --planned --json` and check the full selection. Then run `pefleet issues --planned --next URL --json` with the exact taken issue URL. Both previews work with intake disabled. The second emits one **private** object including the policy, current issue, main checkout commit, issue history, takers, current goal prompts, blockers and a suggested ID. Keep it outside version control. Neither preview runs the issue check or reserves work.
