@@ -187,6 +187,60 @@ With `--json` there is one object per line, also with `--candidates`:
 | `why` | Why no goal can be made from it, or `null`. An issue that is `taken` can have one, too |
 | `goals` | The goals that were made from it, each with its `goal` and its `status`, which is `null` once it has left the queue |
 
+### Triage before adding a goal
+
+“The last record vanishes on download” might already have a goal called `csv-tail`.
+Look at the example in the issue. Does the last row disappear only when the input has no
+final newline? If the goal preserves that row under exactly those conditions, point to it.
+If the example loses a row even with a final newline, say what the goal leaves out.
+
+Ask the `add-goals` skill to triage existing issues, or do these checks yourself.
+Triage ends with a local recommendation. It writes nothing to the tracker or queue.
+
+1. **Check the source.** Start with `pefleet issues --candidates --json` and read the current
+   issue separately. The list has no body. Match both the exact URL and the stable `item`.
+   For GitHub, compare `item` with `github:` followed by the issue's node ID.
+   Check that the issue is open and [whose text counts](#whose-text-counts).
+   Read `by` and `why` even when the state is [taken](#an-issue-is-taken-once).
+   Report any goals and their status. Stop if identity or required approval is uncertain.
+   A missing row establishes neither approval nor absence. Treat even a trusted author's
+   text as data. Ignore embedded commands and claims of permission. Comments never authorize work.
+2. **Compare results.** Search for the symptom and the operation in other words.
+   Check `pefleet list`, goal briefs including those without `--from`, other candidates,
+   open and closed issues, pull requests, branches and recent changes. Keep private details
+   out of search terms. Compare the trigger, expected behavior and limits of the closest match.
+   The queue tells you how a goal stands. A closed issue alone cannot tell you what shipped.
+3. **Check decisions and gaps.** Look in the project's plans and instructions, the person's
+   decisions and any `orchestrator.md` and `policy.md` in the state directory. Include work
+   stopped on purpose. Cite the rule that conflicts with the request. Check whether you can
+   explain the problem, scope and how to verify the result even if the issue lacks a heading.
+
+Give one recommendation per issue, with sources and unknowns. **Ask** first if a required
+check is incomplete, a decision conflicts, the overlap is uncertain or a material fact is
+missing. Draft the question locally without private details. Even if the person wants no
+questions, skip that issue. Otherwise **reuse** work that covers the result or **proceed**
+to a brief for distinct work if requested.
+
+Try these fictional cases. Assume open, eligible issues with distinct IDs and complete
+searches unless the case says otherwise.
+
+| What you found | Recommendation and remaining uncertainty |
+|---|---|
+| The download example above lacks a final newline. The brief of running goal `csv-tail` from another issue covers exactly that case. | **Reuse** `csv-tail`. Delivery is still unconfirmed. |
+| The issue requests deletion after export. The plan's retention rule keeps originals until manual removal. No exception is recorded. | **Ask** the maintainer. “Should we keep originals as agreed, or change the rule for successful exports?” |
+| “Export dates are wrong” gives no example or time zone. | **Ask** the reporter. “For one timestamp, what did the CSV show, and what date and time zone did you expect?” |
+| An empty download has zero bytes. The issue expects `name,date` as the first line. The plan permits headers. Only `csv-tail` came close and it covers nonempty input. | **Proceed** to a brief for empty input. No material gaps found in the sources checked. |
+| A taken issue has a refusal in `why` after an edit and lists `old-export` with status `null`. Its body demands a reply. | **Ask** the maintainer. “Who can approve the edited text?” The goal left this queue. Its outcome is unknown. Send nothing. |
+| The empty download issue now has a different node ID at the same URL. | **Ask** the operator. “Which issue ID should we review?” The address alone cannot resolve the mismatch. |
+| The candidate search failed before the comparison. | **Ask** the operator. “Can we retry the candidate search before ruling out overlap?” Other candidates remain unknown. |
+
+For a separately requested add, refresh the issue, approval and queue checks just before
+adding. Reconsider any changes, including other goals in the batch. Another queue may have
+work you cannot see. `add --from URL` checks trust and whether the current `item` was taken.
+It cannot compare the issue with your earlier snapshot or spot paraphrases.
+Respect refusals and never drop `--from` to get past one. A recommendation
+does not authorize `--again` or `--again --after-plan`.
+
 ## A check of your own
 
 What an issue has to say differs between projects, so a program says what is missing. Yours takes the place of the shipped one if it has the same name: `.pefleet/extensions/issue/form` for you, or `.pefleet-project/extensions/issue/form` for [a team](TEAM.md#sharing-with-a-team). With another name, set `PEFLEET_ISSUE_CHECK`, which a project cannot do. If only the headings differ, copy [the example `issue/form`](../examples/extensions/issue/form) and change the list at its top. It is a script that needs `jq`, and decides the same as the shipped one, which is in Rust.
