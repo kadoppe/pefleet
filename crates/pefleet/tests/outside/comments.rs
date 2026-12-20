@@ -385,6 +385,8 @@ fn selected_fixes_report_a_partial_write_and_do_not_repeat_it() {
             1
         );
         send_later(&mut view, "\x1b");
+        // Wait for the recorded card to move out of the unanswered group before navigating.
+        view.wait_until_it_shows("YOU HAVE ANSWERED");
         send_later(&mut view, "gj");
         send_later(&mut view, "f");
         view.wait_until_it_shows("0 of 3 selected");
