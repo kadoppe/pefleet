@@ -1,5 +1,7 @@
 //! The commands, except for `adopt`.
 
+mod planned;
+
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -185,7 +187,13 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "recap" => crate::recap::run(engine, rest),
         "retro" => insights::retro::run(engine, rest),
         "insights" => show_insights(engine, rest),
-        "issues" => issues::run(engine, rest),
+        "issues" => {
+            if rest.contains(&"--planned") {
+                planned::preview(engine, rest)
+            } else {
+                issues::run(engine, rest)
+            }
+        }
         "preview" => sent::run(engine, rest),
         "monitor" => monitoring(engine, rest),
         "wait" => wait_for_news(engine, rest),
@@ -219,7 +227,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             need_sound_queue(engine)?;
             let settings = &engine.settings;
             rounds::note_panics(settings.home.clone(), settings.log.clone());
-            engine.run()
+            engine.run_with_intake(planned::job(settings))
         }
         "continue" => resume(engine, rest),
         "accept" => accept(engine, rest),
@@ -855,10 +863,36 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         goal.insert("from".into(), issue.from);
         remark = issue.remark;
     }
+    let added = settle_add(engine, &id, goal, place, again, |_| Ok(()))?;
+    // As soon as the goal is in the queue
+    if let Some(fit) = fits {
+        keep_fit(&engine.settings, &id, &fit, "add");
+    }
+    let first = first_in_repository(&engine.settings, &added.queue, &id);
+    let followed = engine.follow(added);
+    // The goal is in the queue now, whatever came after that. Programs read the other output.
+    if let Some(remark) = remark {
+        complain(&remark);
+    }
+    if let Some(first) = first {
+        complain(&first);
+    }
+    finish(engine, followed).map(drop)
+}
+
+fn settle_add(
+    engine: &Engine,
+    id: &str,
+    goal: Map,
+    place: Option<Spot>,
+    again: Again,
+    before_write: impl Fn(&Queue) -> Done,
+) -> Result<crate::engine::Settled, Failure> {
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        unused(&engine.settings, &id)?;
-        let goal = queue.goal(&id);
+        before_write(queue)?;
+        unused(&engine.settings, id)?;
+        let goal = queue.goal(id);
         let missing = files::missing(&engine.settings, goal).into_iter();
         let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
         missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
@@ -882,20 +916,7 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),
     })?;
-    // As soon as the goal is in the queue
-    if let Some(fit) = fits {
-        keep_fit(&engine.settings, &id, &fit, "add");
-    }
-    let first = first_in_repository(&engine.settings, &added.queue, &id);
-    let followed = engine.follow(added);
-    // The goal is in the queue now, whatever came after that. Programs read the other output.
-    if let Some(remark) = remark {
-        complain(&remark);
-    }
-    if let Some(first) = first {
-        complain(&first);
-    }
-    finish(engine, followed).map(drop)
+    Ok(added)
 }
 
 /// What a person has to know if a goal works in a repository that neither the queue nor any other goal in it is in. Its
@@ -951,7 +972,9 @@ fn show_list(engine: &Engine) -> Done {
         return Ok(());
     }
     // Programs read the table, so this does not go with it.
-    if daemon::running(&engine.settings.home).is_none() && engine.needs_daemon(&queue) {
+    if daemon::running(&engine.settings.home).is_none()
+        && (engine.needs_daemon(&queue) || planned::job(&engine.settings).is_some())
+    {
         let start = engine.settings.command("start");
         complain(&format!(
             "No daemon is running, so nothing goes on here. Start it with: {start}"

@@ -12,7 +12,7 @@ $ pefleet add short-list "$(cat brief.md)" --pipeline default --from https://git
 Added short-list, from https://github.com/owner/repository/issues/70
 ```
 
-You, or an agent that you talk to, still write the prompt. pefleet copies nothing from the issue into it, and starts nothing by itself. **It only reads: nothing is written to the tracker.** As long as `PEFLEET_TRACKER` is empty, there are no issues for pefleet, and nothing else changes.
+For manual intake you or your agent write the prompt. [Automatic intake](#start-implementation-from-planned) is off by default. **It only reads: nothing is written to the tracker.** As long as `PEFLEET_TRACKER` is empty, there are no issues for pefleet, and nothing else changes.
 
 ## Switching it on
 
@@ -47,6 +47,47 @@ A closed issue is always refused. Comments are not looked at: they do not count 
 pefleet looks at the issue when you call `add`. It does not compare your prompt with the issue, and does not look again later. So write the prompt from the text as it is then. The request to the worker names the address of the issue, and says to work from the request and not from the page.
 
 **What this does not cover:** a program that uses the login of somebody in `PEFLEET_TRACKER_PEOPLE` can set the label in their name. If your agents work with your login, only their permissions keep them from that.
+
+## Start implementation from Planned
+
+When you move an issue to Planned, the next scan can start a worker. **Enabling this also asks for every eligible issue already there.** Anyone who can change that field can schedule work and spend your worker budget. Restrict board access accordingly. The [author and acceptance rules](#whose-text-counts) still apply, including later edits. Filing permission stays separate.
+
+1. Configure [the tracker](#switching-it-on) and the trusted IDs in your own queue. Use the main checkout of the intended repository, worktrees enabled, and a gh account with read access to the whole project and its issues. The tracker writes nothing to GitHub.
+2. Read your [policy](OPERATING.md#a-policy-for-new-goals) and decide whether it allows this entire class of work. If you need to judge each issue separately, leave intake off. Check the effective prompts, checks, agent permissions and review settings. Use `quick-trunk` or a local copy with the same steps that only adds checks, resources or a review requirement. The worker starts with implementation. The suite and a human review still come before local landing. Intake sets `--ask-person` and gives no authority to publish, push or release. Keep programs that can write verdicts under your control.
+3. Stage a private regular file `planned.json` beside `queue.json`. Use the repository node ID of the configured host and owner/repo, the ProjectV2 node ID, the single-select field ID and its Planned option ID. Ask gh GraphQL with the header `X-Github-Next-Global-ID: 1`. For example, for an organization project, replace the names and project number below. For a personal project use `user` in place of `organization`.
+
+```sh
+gh api graphql -H 'X-Github-Next-Global-ID: 1' -f query='query {
+  repository(owner:"OWNER",name:"REPO"){id nameWithOwner}
+  organization(login:"ORG"){projectV2(number:1){id title field(name:"Status"){
+    ... on ProjectV2SingleSelectField{id name options{id name}}
+  }}}
+}'
+```
+
+All keys are required. Copy the exact text of a nonempty `policy.md`, including the final newline if present. Supply your own reason for this class. The URL is appended to it for each goal. A policy change blocks intake until you review and renew the binding.
+
+```json
+{
+  "enabled": false,
+  "project": "PVT_example",
+  "repository": "R_example",
+  "field": "PVTSSF_example",
+  "option": "abcd1234",
+  "pipeline": "quick-trunk",
+  "policy": "Implement approved maintenance in this repository.\n",
+  "fits": "We reserve Planned for maintenance selected by the owners"
+}
+```
+
+4. Run `pefleet issues --planned` or `pefleet issues --planned --json`. Both read the live board even with the switch off. They write no goals, reports or cards. Compare the binding, names and **whole backlog** with the board. JSON lines give the binding, an entry per item and an end record with count and completeness. An incomplete listing or configuration failure gives a nonzero exit. Eligible is provisional. Preview skips the issue check and final add validation. A running daemon can still act independently.
+5. Stop an existing daemon once, away from launches, and wait for it to end. Set `enabled` to true and run `pefleet start` once. Check `pefleet list`, `pefleet inbox --here` and `planned-report.json` in the queue home. The daemon reads every page at startup and about every five minutes, even when idle. After an outage or restart it starts from page one. A move reversed between scans can go unseen.
+
+**What reaches a worker.** For a new issue, the tracker checks the same project entry, selection, repository and issue again before and after the issue check. Missing trust, a veto or a failed check blocks automatic admission. Advisory findings allow work. The goal includes the admitted title, body, URL, author ID and item as quoted JSON data with fixed local implementation instructions. The encoded record is limited to 32 KiB. No comments are included. A prompt cannot sandbox an agent. Keep the normal permission limits. The issue link and goal enter the queue in one write, just as for `add --from`. Slots and resources can leave it pending. A remote change after the final read cannot undo that write. From then on use the queue to change or stop the work.
+
+**Recovery.** The report records the latest scan time, entries, reasons and known takers. An incomplete read admits nothing and retains the previous complete inventory when available. Inspect foreign, archived, closed, draft and pull request entries there. Ambiguity, inaccessible items, trust failures or broken configuration need attention. The named inbox card `planned-intake` groups problems. An answer never authorizes work. Repair access or configuration, review the current text before renewing acceptance, or move unwanted entries out of Planned. The daemon retries. After a lost reply check the queue and preview. Even a cleaned or plan-only goal still counts. Never erase the taken record to retry. Existing unlinked manual work cannot be inferred from a title.
+
+**Disable or reconfigure.** Stop the daemon once, wait for it to exit, set `enabled` to false, and start again to continue existing work. The last report is then historical. Close a stale card with `pefleet card --close planned-intake` only after checking its source. To change settings or IDs, stage and preview again before enabling. After a machine restart start the daemon once or use your [service manager](OPERATING.md#the-daemon).
 
 ## Asking to file one issue
 
@@ -330,6 +371,8 @@ An issue:
 Exit code 0 means that this is the answer. 30 means that you cannot tell now, for example without a network, or because the answer of the service makes no sense. With any other code, there is no answer, for example because there is no such issue or a setting is wrong. In both cases, say why on the standard error. There are 20 seconds for an answer. Name the programs that you need in a [line about the extension](EXTENSIONS.md#lines-about-the-extension-itself). [`tracker/github`](../crates/pefleet-extensions/src/tracker.rs) is an example, in Rust.
 
 **This form is new and can still grow.** A later version may ask for the comments of an issue, and may call the program with other arguments, so end with another code than 0 for one that you do not know.
+
+For [automatic intake](#start-implementation-from-planned) only, `planned` receives `binding` (project, repository, field and option IDs) and `cursor` (initially null). Return `rows` for that selection and `next` (a new cursor or explicit null), with optional display names `field` and `option`. Each row has four strings, `entry`, `item`, `url` and `state`. Only `issue` is eligible. Use `foreign`, `draft`, `pull request`, `archived` or `unknown` for other entries, with empty strings for unavailable issue data. When `find` receives `binding` and `row` alongside `url`, verify them again and return the exact `row` and fresh `issue` in one object. Fail on any mismatch or incomplete history. Trackers without these answers still work for manual intake.
 
 ## Tell an issue what shipped
 

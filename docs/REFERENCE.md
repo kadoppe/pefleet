@@ -6,14 +6,14 @@
 |---|---|
 | `init` | Create an empty queue |
 | `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file). With `--from URL`, it is about [an issue](ISSUES.md), which no goal was made from before. `--again` allows another one, and `--again --after-plan` one after a goal from it that [only planned the work](ISSUES.md#after-a-goal-that-only-planned). With `--pr URL` and `--branch`, it [works on that pull request](WORKTREES.md#working-on-a-pull-request-that-exists) and opens none. It is refused if the branch is not here, or not where its remote-tracking branch is |
-| `issues [--candidates] [--json]` | Show the open [issues](ISSUES.md#what-issues-shows) that are accepted or were taken. With `--candidates`, also show those written and edited only by people in `PEFLEET_TRACKER_PEOPLE` |
+| `issues [--candidates \| --planned] [--json]` | With `--planned`, [preview the bound project](ISSUES.md#start-implementation-from-planned) from the private file `$PEFLEET_HOME/planned.json`. Otherwise show the open [issues](ISSUES.md#what-issues-shows) that are accepted or were taken. With `--candidates`, also show those written and edited only by people in `PEFLEET_TRACKER_PEOPLE` |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](WORKTREES.md#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](TEAM.md#what-wins) of something of the project |
 | `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
 | `preview <id> [--step STEP]`, `preview --pipeline NAME [--step STEP]` | Show [the request that a worker would get](PIPELINES.md#what-a-worker-reads), and whose words each part is, for a goal or for one that would be added here with this pipeline. For a pipeline [on top of a shipped one](PIPELINES.md#on-top-of-a-shipped-pipeline), it first shows where each step comes from. Without `--step`, it is about the current step, and at a gate about the next one for a worker. `TOKEN` stands for the word that is new in each request. It is the request with which a step begins: to a worker that has the step already, `continue` sends [less](PIPELINES.md#what-a-worker-reads). Changes nothing. The exit code is `1` if there is no such request, or if it could not be built |
 | `next` | Print the goals that could start or resume now, in this order and without starting them. It does not matter whether a slot is free |
-| `start` | Start [the daemon](OPERATING.md#the-daemon) in the background. It runs rounds until every goal is done and merged. See [When a goal waits for a person](OPERATING.md#when-a-goal-waits-for-a-person) |
+| `start` | Start [the daemon](OPERATING.md#the-daemon) in the background. It runs rounds until every goal is done and merged. With Planned intake it stays up even then. See [When a goal waits for a person](OPERATING.md#when-a-goal-waits-for-a-person) |
 | `run` | The same in the foreground |
 | `tick` | Run a single round |
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
