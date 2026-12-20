@@ -1,5 +1,15 @@
 # Times, tokens and reports
 
+## Returning to a queue
+
+If you come back after a night away, run `pefleet recap --since 8h`. An old review that still needs you comes first. If another goal passed review and finished while you were away, its line shows the result. The monitor may already have heard about both. You can repeat the report without taking events from [`wait`](OPERATING.md) or reading anybody’s answers.
+
+- **Now** shows what needs you, then paused gates and work waiting on others, a worker or a pending verdict. Use the goal ID in `pefleet inbox` to find its card if it has one. Press `h` there for paused goals. Answer a dialog in the worker’s terminal. The queue can change while you read.
+- **Changes** covers both endpoint seconds. Each goal has one line. If it appears above, its changes are on that line. The report keeps the last significant move, such as starting work, arriving at a gate, a request for a fix, a reset or removal, and shows the gate and completion when known. A goal marked done need not have merged. Look up the goal, event and time in `history.jsonl` in the queue directory, or open the saved `goal.json` when shown.
+- **Incomplete history** means recording started late, records were damaged or moves appear to be missing. With no usable history, you still see current needs and dated completions in the queue. “No changes recorded” means no relevant change was found. Deleting the end of the file can leave no sign.
+
+For a past shift try `pefleet recap --since "2026-12-13 08:00" --until "2026-12-13 16:00"`. Both times accept minutes, hours or days ago (`30m`, `8h`, `2d`) or local date and time with optional seconds. The end defaults to now and cannot go beyond it. Only changes are limited to that period. The decisions always refer to the current queue.
+
 ## Where the time goes
 
 `times` shows how long each goal has spent working and waiting. With an ID, it shows the steps of that goal:
@@ -54,6 +64,22 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys [keep their meaning](STABILITY.md), but not yet those of [`--tokens`](#tokens). Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change. Goals that have left the queue are not listed. Their record is in `goals/<goal ID>/goal.json`, whose form can change too.
 
 `.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, a [follower](OPERATING.md#who-has-the-next-move) says something else about a goal at a gate, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it, and [`pefleet insights`](#finding-the-bottleneck) says what follows from it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+
+## Reviewing finished work
+
+Run `pefleet retro --follow` in a private terminal for one queue. It watches for new endings every five seconds until you press Ctrl-C. To look back once, run `pefleet retro`. No findings means no output on stdout. A warning or a failed read goes to stderr. A failure ends only the review.
+
+A goal must have started and then reached `done` (including by hand), or been removed while under way. The queue must still confirm completion or absence respectively. Removing an already finished goal is cleanup. A reset starts over. Long waits and a single setback are common enough to skip.
+
+| Twice in one goal at the same step | What to investigate |
+|---|---|
+| One check asked for fixes | Could a project prerequisite be checked before launch? |
+| A gate sent work back | Did both revisions miss a condition that a regression test could cover? |
+| Work was parked again after resuming | Can a stand-in reproduce a fault in recovery? An outage can look the same. |
+
+Each suggestion gives the step number, counts, latest outcome and time, a possible remedy and a way to test it. These are leads. A comment can help explain a failure but grants no permission. Normal command startup still reads your configuration and can run project checks. The review itself reads queue state and history locally. It never consults sessions, comments or a model, files issues or edits policy. Reports omit names and free text. Anyone who sees your output can still learn when and how often work failed.
+
+Only the latest lifetime of each ID in the last 1 MiB and 4,096 complete history lines counts. A missing start, broken sequence, quick cleanup, replacement or concurrent edit can hide a finding. If the file is replaced, shrinks or grows beyond the window between polls, follow skips that batch and resumes from its end. Same-size rewrites can go unnoticed. At most three findings appear per batch, newest first. Matching kinds at the same step name and position (and same check for fixes) share one finding, even across different pipelines. Follow remembers the last 256 printed keys in memory. Nothing is saved. A separate run can show the same finding again.
 
 ## Finding the bottleneck
 

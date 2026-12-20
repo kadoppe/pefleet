@@ -1034,3 +1034,32 @@ fn n_in_inbox_sends_a_reviewed_parked_goal_back_with_the_text() {
         });
     });
 }
+
+#[test]
+fn inbox_home_changes_when_accept_loads_the_settings_again() {
+    play_on_one_terminal(|s| {
+        parked(s, true);
+        let other = s.stage.dir.join("other");
+        fs::create_dir_all(&other).unwrap();
+        for file in ["queue.json", ".sandbox"] {
+            fs::copy(s.home().join(file), other.join(file)).unwrap();
+        }
+        let before = read(&other.join("queue.json"));
+        s.run("review a");
+        finish(s, &tip(s), "0\n");
+        wait_for_end(s, "nothing");
+        let (mut view, _inbox) = s.view("inbox --here");
+        view.wait_until_it_shows("Accept it? y");
+        press(&mut view, "y");
+        view.wait_until_it_shows("as accept does?");
+        write(&s.stage.stub.join("pr"), "");
+        write(
+            &s.home().join("pefleet.conf"),
+            &format!("PEFLEET_HOME='{}'\n", other.display()),
+        );
+        press(&mut view, "\r");
+        view.wait_until_it_shows("The queue has changed");
+        assert_eq!(read(&other.join("queue.json")), before);
+        assert_eq!(s.status("a"), "park");
+    });
+}

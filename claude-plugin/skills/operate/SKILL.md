@@ -19,8 +19,11 @@ You do the looking, and the person decides. A goal that waits for a person block
 3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
 4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
+6. For other pefleet skills use their listed names, such as `pefleet:learn`.
 
 ## For this skill
+
+On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until TIME]`.
 
 **If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.
 
@@ -40,6 +43,8 @@ You do the looking, and the person decides. A goal that waits for a person block
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |
+
+If asked for a private review, suggest `pefleet retro --follow` if `pefleet help` lists it.
 
 For a published release, if installed, use `github/release-receipt` only to preview on request (docs/ISSUES.md). Leave posting and closing to the person.
 

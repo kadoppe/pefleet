@@ -2234,6 +2234,10 @@ were there are the wrong number: those at a border are in both periods, and thei
 always looks faster. On the day above, four changes came within two and a half hours, and nobody can tell what
 each of them did.
 
+### Reviewing finished work
+
+A final pipeline step could hold up completion and would miss work removed by a person. A separate reader can fail without affecting the queue. It checks the recorded ending against the queue and limits how much history it reads. Two setbacks in one goal can justify an experiment even when too few goals moved for a comparison. They cannot establish a cause. Keeping only recent findings in memory lets people remove work without leaving another permanent record.
+
 ### What the work costs
 
 Code that controls agents uses no tokens, but the agents do. To see which step is the expensive one, the minimal

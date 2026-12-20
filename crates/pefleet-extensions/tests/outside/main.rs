@@ -23,4 +23,5 @@ mod start;
 mod suite;
 mod tracker;
 mod trunk;
+mod tuicr;
 mod unpushed;

@@ -247,16 +247,26 @@ impl Cards {
         format!("cannot write into {}: {error}", self.dir.display())
     }
 
+    fn open_path(&self, home: Option<&str>) -> PathBuf {
+        match home {
+            None => self.dir.join(OPEN),
+            Some(home) => self
+                .dir
+                .join(format!("{OPEN}-{}", fingerprint(home.as_bytes()))),
+        }
+    }
+
     /// Say that a view is open in which the person can answer, for as long as the file exists that this returns. The system
     /// ends it too, however the view ends. `None` if that does not work, and then `card` says that there is none.
-    pub fn hold_open(&self) -> Option<File> {
+    pub fn hold_open(&self, home: Option<&str>) -> Option<File> {
         self.create_dirs().ok()?;
-        flock::hold(&self.dir.join(OPEN)).ok()
+        flock::hold(&self.open_path(home)).ok()
     }
 
     /// Is there such a view? That does not mean that somebody looks at it.
-    pub fn is_one_open(&self) -> bool {
-        flock::is_held(&self.dir.join(OPEN))
+    pub fn is_one_open(&self, home: Option<&str>) -> bool {
+        flock::is_held(&self.open_path(None))
+            || home.is_some() && flock::is_held(&self.open_path(home))
     }
 
     /// For whoever changes something. Two sessions can do that at the same moment, and tidying moves the cards of others.
