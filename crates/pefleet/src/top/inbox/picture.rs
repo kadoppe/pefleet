@@ -9,7 +9,8 @@ use super::super::signs::Signs;
 use super::super::{small, too_small};
 use super::Say;
 use super::entries::{
-    Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, entries, how_many, pages, problems, queue_names,
+    CLOSED, Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, entries, how_many, pages, problems,
+    queue_names,
 };
 use super::reader::{Mode, Reader, Writes};
 use crate::screen::{Grid, Style, columns};
@@ -415,7 +416,7 @@ pub fn title(rank: i64) -> &'static str {
         0 => "QUICK DECISIONS",
         1 => "NEEDS YOU FIRST",
         3 => "YOU HAVE ANSWERED",
-        4 => "CLOSED WITH A REPORT",
+        CLOSED => "CLOSED WITH A REPORT",
         FOR_OTHERS => "WAIT FOR OTHERS",
         FOR_WORKER => "WAIT FOR THEIR WORKER",
         PAUSED => "PAUSED",

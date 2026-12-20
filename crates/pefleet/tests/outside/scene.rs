@@ -1321,7 +1321,7 @@ impl Drop for Daemon {
     }
 }
 
-/// The executable that cargo has built for these tests, or the one that a person names, as for `tests/run.sh`
+/// The executable that cargo has built for these tests, or the one that a person names
 pub fn under_test() -> PathBuf {
     named("PEFLEET_UNDER_TEST").unwrap_or_else(executable)
 }

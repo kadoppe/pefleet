@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::super::field::{Field, Typed};
 use super::super::object::{number, text as text_of};
-use super::entries::{CHANGED, Entries, Entry, FOR_WORKER, PAUSED, Reading};
+use super::entries::{CHANGED, CLOSED, Entries, Entry, FOR_WORKER, PAUSED, Reading};
 use super::{Give, Opened, Say};
 use crate::screen::Key;
 
@@ -345,7 +345,7 @@ impl Reader {
 
     pub fn is_new(&self, entry: &Entry) -> bool {
         let seen = self.seen.as_ref();
-        !entry.waits_elsewhere() && seen.is_some_and(|seen| !seen.contains(&entry.news()))
+        entry.rank < CLOSED && seen.is_some_and(|seen| !seen.contains(&entry.news()))
     }
 
     pub fn reading(&self) -> Reading<'_> {

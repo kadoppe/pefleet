@@ -25,6 +25,8 @@ const LOCKED: &str = "This terminal was opened by an agent, so nothing can be an
 pub const CHANGED: &str = "The work has changed while you were reading, so look at it again. y works after d for the diff, or after j, k, g or G.";
 /// The rank of what was answered. All before it needs the person.
 pub const ANSWERED: i64 = 3;
+/// Reports and everything below them in the list never get the new marker.
+pub const CLOSED: i64 = 4;
 /// The ranks of what waits for others, and for its worker. The person has nothing to do there now.
 pub const FOR_OTHERS: i64 = 5;
 pub const FOR_WORKER: i64 = 6;
