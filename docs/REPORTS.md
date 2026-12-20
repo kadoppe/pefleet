@@ -373,6 +373,9 @@ On a terminal with less than 110 columns or 38 lines, there is a **small view** 
 
 **To see more of a goal,** select it and press enter: why it needs you, its [theme](CONCEPTS.md#themes-and-the-focus), what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands by itself, and only the last one for you, with `d`. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
 
+- **LINK** shows the address reported by the [follower](OPERATING.md#who-has-the-next-move), such as a pull request. Without a link, **BRANCH** shows the branch unless **DIFF** already names it.
+- **RECENT** shows the latest request for a fix from a check, start or return of an errand, and rejection, newest first. The step after “sent back to” is where work resumes. Only events still in [the last 100 events](#the-whole-queue-for-other-programs) since the last reset or removal count. A busy queue can push older events out of view.
+
 | Key | What it does |
 |---|---|
 | `↑`, `↓` | Select a goal, or a `+3` |

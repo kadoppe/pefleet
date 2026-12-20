@@ -322,7 +322,54 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
         rows.extend(table);
     }
     rows.extend(last);
+
+    // Keep the commands and the reason in view even with a long link.
+    if rows.len() == height {
+        return rows;
+    }
+    let link = text(&goal["next_move"], "url");
+    let branch = text(goal, "branch");
+    if !link.is_empty() {
+        rows.extend(about("LINK", wrapped(link), INK));
+    } else if !branch.is_empty()
+        && !diff
+            .last()
+            .is_some_and(|range| range.ends_with(&format!("...{branch}")))
+    {
+        rows.extend(about("BRANCH", wrapped(branch), INK));
+    }
+    let lines = recent(object, name)
+        .into_iter()
+        .flat_map(|line| wrapped(&line))
+        .collect();
+    rows.extend(about("RECENT", lines, MID));
     rows
+}
+
+/// The latest of each kind on the wire, newest first. A removed goal may have had the same name.
+fn recent(object: &Value, name: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut seen = Vec::new();
+    for event in list(object, "wire")
+        .iter()
+        .rev()
+        .filter(|event| text(event, "goal") == name)
+    {
+        let (kind, what) = match text(event, "event") {
+            "remove" | "reset" => break,
+            "fix" => ("check", "check asked for a fix at"),
+            "reject" => ("reject", "sent back to"),
+            "errand" => ("errand", "started errand at"),
+            "return" => ("errand", "returned from errand at"),
+            _ => continue,
+        };
+        let step = text(event, "step");
+        if !step.is_empty() && !seen.contains(&kind) {
+            seen.push(kind);
+            lines.push(format!("{what} {step}"));
+        }
+    }
+    lines
 }
 
 /// As many names as fit into a line, and the number of the others

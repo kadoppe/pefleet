@@ -95,3 +95,44 @@ fn the_view_changes_nothing_and_waits_for_no_lock() {
         fs::remove_dir_all(&lock).unwrap();
     });
 }
+
+#[test]
+fn goal_details_show_the_branch_and_recent_events_of_this_goal() {
+    use serde_json::{Value, json};
+
+    play_on_one_terminal(|s| {
+        s.run("add first A");
+        let mut report: Value = serde_json::from_str(&s.run("state")).unwrap();
+        report["goals"][0]["branch"] = json!("feature/search");
+        let now = report["as_of"].as_i64().unwrap();
+        report["wire"] = json!([
+            {"goal":"first","event":"reject","step":"old","at":now-60},
+            {"goal":"first","event":"remove","at":now-50},
+            {"goal":"first","event":"fix","step":"build","at":now-40},
+            {"goal":"first","event":"errand","step":"review","at":now-30},
+            {"goal":"first","event":"return","step":"review","at":now-20},
+            {"goal":"first","event":"reject","step":"impl","at":now-10},
+            {"goal":"other","event":"reject","step":"wrong","at":now}
+        ]);
+        let file = s.dir().join("report.json");
+        write(&file, &report.to_string());
+        let (mut view, _top) = s.view("top --from report.json");
+        view.wait_until_it_shows("first");
+        view.keys.write_all(b"\x1b[B\r").unwrap();
+        let screen = view.wait_until_it_shows("esc back");
+        for line in [
+            "BRANCH   feature/search",
+            "check asked for a fix at build",
+            "returned from errand at review",
+            "sent back to impl",
+        ] {
+            assert!(screen.contains(line), "{line} missing in\n{screen}");
+        }
+        assert!(!screen.contains("sent back to old"));
+        assert!(!screen.contains("sent back to wrong"));
+        report["goals"][0]["next_move"] = json!({"url":"https://example.org/pull/7"});
+        write(&file, &report.to_string());
+        let screen = view.wait_until_it_shows("LINK     https://example.org/pull/7");
+        assert!(!screen.contains("BRANCH"));
+    });
+}
