@@ -12,6 +12,18 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program.
 
 **The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works. pefleet can [check it](docs/ISSUES.md#whose-text-counts) for goals that are added with `--from`, if it is set up for that.
 
+## Watching a first quick start
+
+Ask someone new to pefleet if you may listen and take an anonymous note as they try it. Read [Before you run it](README.md#before-you-run-it) together. Use only the throwaway repository in the [quick start](README.md#quick-start). Keep screens private, pause for sign-in or permission prompts and stop if anything looks unsafe.
+
+1. Ask, “Can you get the demo greeting committed and tell me how you know it worked?” Let them follow the README and say what they expect next. Wait before offering hints. At the first hesitation, ask what they expected and what happened. [If the quick start stops](docs/INSTALL.md#if-the-quick-start-stops) may help them continue.
+2. Count it as a success if, before merging, they can tell you that `pefleet list` shows `hello` as `done` and that `git show pefleet/hello` shows a greeting in `hello.txt`.
+3. Note only the outcome (unaided, helped or stopped), first obstacle, repair and how to check it. Leave out personal details, paths and raw output. Never record the session. A made-up example follows.
+
+   > Finished with help | First obstacle: expected the greeting in the original directory, found no file | Repair: explain where to look before merging | Retry: can the next person find it unaided?
+
+If nothing got in the way, write “none” for the obstacle. Otherwise, fix it and try the same task again with the next person.
+
 ## Building and testing
 
 You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
