@@ -71,14 +71,16 @@ kind: idea
 
 ## 2. Collect
 
+Note the start time. If Claude Code sessions are allowed after the checks below, collect them first and use the script's `until` as the start instead. Use that same cutoff for inbox evidence and the next run, subject to the retry rules in [section 7](#7-report).
+
 | What | How |
 |---|---|
+| Sessions (Claude Code only) | `"${CLAUDE_SKILL_DIR}/scripts/sessions.sh" --since "SINCE"` |
 | What goals waited for, what came again | `pefleet insights --since "SINCE" --json` |
 | Time of each goal | `pefleet times` |
 | How things are now | `pefleet list` |
 | Trouble | In `STATE/pefleet.log`, the lines since SINCE with `ERROR`, `WARN`, `NUDGE`, `PARK`, `REJECT` or `CRASH` after the time. Count them by kind and reason, then read a few of each |
 | Why work was sent back | `feedback` of the goals in `STATE/queue.json`. Goals that are gone have none |
-| Sessions (Claude Code only) | `"${CLAUDE_SKILL_DIR}/scripts/sessions.sh" --since "SINCE"` |
 
 - **Before the sessions,** look for `PEFLEET_TRANSCRIPT` and `PEFLEET_TRANSCRIPT_ROOT` in `STATE/pefleet.conf`, and with `printenv PEFLEET_TRANSCRIPT` and `printenv PEFLEET_TRANSCRIPT_ROOT`. If the first is set to anything but `1`, sessions are not to be read here. Leave them out unless the person says yes to it now. If the second is in the file, add `--root DIR` with its value. `PEFLEET_LOG` there says whether the log is elsewhere.
 - **The script ends with 3** if it does not understand a session, because the format belongs to Claude Code and can change. Use what it has printed. With 2 it could not look at all, and says why. `no session found` is strange if the person works here: say it.
@@ -96,9 +98,9 @@ In both Codex CLI and Claude Code, **skip these two commands in unattended runs*
 
 ### Match the evidence in either mode
 
-1. Use only safe, fixed files under STATE. Count only events from SINCE through the start of collection. In `STATE/queue.json`, identify the goal, gate and `gate_since`. A pending or failed question may still have text. In `errands`, check the gate and `kind` of `question`, ignoring adopted records. Its `at` and `ended_at` date dispatch and completion. They cannot tell you what was said. Use relative ages only when clearly inside the period.
+1. Use only safe, fixed files under STATE. Count only events from SINCE through the start of collection. In `STATE/queue.json`, identify the goal, gate and `gate_since`. A pending or failed question may still have text. In `errands`, check the gate and `kind` of `question`, ignoring adopted records. Check `result` for failure. The times `at` and `ended_at` tell when the errand opened and ended. Neither proves delivery or a reply. Use relative ages only when clearly inside the period.
 2. Match by the same visit to that gate. Check the stop again if it could have changed. In `STATE/history.jsonl`, follow that goal from `arrive` through errands and returns to the first clear exit. Check step, time and continuity (`was`, `since`). Stop at gaps, reset, removal or reuse. For a standalone question use only its own visible response or report. Never join by name, order or commit. Skip unsafe links and uncertain matches, including ambiguous headings or times.
-3. A card can be rewritten with its first timestamp. Even a matching commit and the exchange cannot establish the earlier wording. Once the goal moves, the conversation may be gone. Count only independently dated evidence that remains. Distinguish a pending or refused answer, a worker's claim and a recorded transition. Even `done` cannot tell you who decided or why.
+3. A card can be rewritten with its first timestamp. Even a matching commit cannot establish the earlier wording. Once the goal moves, the conversation may be gone. Count only independently dated evidence that remains. Distinguish a pending or refused answer, a worker's claim and a recorded transition. Even `done` cannot tell you who decided or why.
 
 ## 3. Find
 
@@ -110,7 +112,7 @@ In both Codex CLI and Claude Code, **skip these two commands in unattended runs*
 | `insights`, `times` | Long waits for which there is no suggestion and no setting |
 | Work sent back | The same correction to several goals, if pefleet could have prevented it |
 
-**For inbox decisions**, compare what the card explains with what someone had to ask twice, what a reply added or corrected and what happened next. Look for missing purpose, unclear scope or a confusing next step. Separate routine review and gaps in project knowledge from problems a pefleet prompt or display could prevent. Waiting alone proves none of these.
+**For inbox decisions**, compare what the card explains with what someone asked or had to ask again, what a reply added or corrected and what happened next. Look for missing purpose, unclear scope or a confusing next step. Separate routine review and gaps in project knowledge from problems a pefleet prompt or display could prevent. Waiting alone proves none of these.
 
 Count each problem **once per decision** across turns, rewrites, sessions, logs and runs. Reuse the shared finding. For the time and source in the notes use the gate arrival and `inbox` when known, even for a later clarification. That time identifies the visit only. If two times collide or you cannot establish a separate decision, do not raise the count. Say what you could not distinguish. Keep one case as `seen` under rule 7 below.
 
