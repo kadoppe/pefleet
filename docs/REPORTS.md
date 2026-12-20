@@ -55,6 +55,22 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 `.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, a [follower](OPERATING.md#who-has-the-next-move) says something else about a goal at a gate, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it, and [`pefleet insights`](#finding-the-bottleneck) says what follows from it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
 
+## Reviewing finished work
+
+Run `pefleet retro --follow` in a private terminal for one queue. It watches for new endings every five seconds until you press Ctrl-C. To look back once, run `pefleet retro`. No findings means no output on stdout. A warning or a failed read goes to stderr. A failure ends only the review.
+
+A goal must have started and then reached `done` (including by hand), or been removed while under way. The queue must still confirm completion or absence respectively. Removing an already finished goal is cleanup. A reset starts over. Long waits and a single setback are common enough to skip.
+
+| Twice in one goal at the same step | What to investigate |
+|---|---|
+| One check asked for fixes | Could a project prerequisite be checked before launch? |
+| A gate sent work back | Did both revisions miss a condition that a regression test could cover? |
+| Work was parked again after resuming | Can a stand-in reproduce a fault in recovery? An outage can look the same. |
+
+Each suggestion gives the step number, counts, latest outcome and time, a possible remedy and a way to test it. These are leads. A comment can help explain a failure but grants no permission. Normal command startup still reads your configuration and can run project checks. The review itself reads queue state and history locally. It never consults sessions, comments or a model, files issues or edits policy. Reports omit names and free text. Anyone who sees your output can still learn when and how often work failed.
+
+Only the latest lifetime of each ID in the last 1 MiB and 4,096 complete history lines counts. A missing start, broken sequence, quick cleanup, replacement or concurrent edit can hide a finding. If the file is replaced, shrinks or grows beyond the window between polls, follow skips that batch and resumes from its end. Same-size rewrites can go unnoticed. At most three findings appear per batch, newest first. Matching kinds at the same step name and position (and same check for fixes) share one finding, even across different pipelines. Follow remembers the last 256 printed keys in memory. Nothing is saved. A separate run can show the same finding again.
+
 ## Finding the bottleneck
 
 `times` is about single goals. `insights` looks at a period and says what goals under way waited for, and who had it:

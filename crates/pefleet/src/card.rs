@@ -311,7 +311,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         Some(_) => Some("others"),
     };
     let mut more = Vec::new();
-    if !cards.is_one_open() {
+    if !cards.is_one_open(card.home.as_deref()) {
         more.push("No inbox is open, so say it in the chat as well.".to_string());
     }
     if let Some(whom) = whom {

@@ -147,6 +147,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `split.rs` | The branches of a goal that was split: `split/*` | `answer`, `git`, `state`, `world` |
 | `review.rs` | Has another agent looked at the work? `review/ran` reads the transcript of the worker for that | `answer`, `json`, `time`, `world` |
 | `crit.rs` | `review/crit`: shows the change in crit, gives it the story of the worker, and reads the comments as jq read them. Only it knows crit. The server that crit starts ends with every end of the review, also after a signal, and one that ran before is left alone | `answer`, `git`, `jq`, `json`, `run`, `world` |
+| `tuicr.rs` | `review/tuicr` checks the summary and local Markdown, then asks the person on their terminal whether to send the export | `answer`, `git`, `run`, `world` |
 | `issue.rs` | What an issue lacks: `issue/form`. It never says what is in the issue | `answer`, `json`, `world` |
 | `card.rs` | Questions to the person through `$PEFLEET_PROGRAM card`: writing one, how it stands, taking the answer, closing it. What may be in a card is up to pefleet | `run` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
@@ -156,6 +157,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `follow/reviews.rs` | The same for a pull request of somebody else that a goal reviews, named in `reviewing.json`: the person, the author, or the person again once the author has answered | All above but `main` |
 | `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed, also in the background for a stack on GitHub. They ask the follower as a function, and no longer as a program | All above but `main` |
 | `github/ask_again.rs` | Asking reviewers again after a push, once the person has said yes in a card. It asks `github/ci`, `github/open_comments.rs` and `github/covers.rs` as functions, and keeps `ask-again.json` through `state.rs` | All above but `main` |
+| `github/release_receipt.rs` | A person previews and approves a public release comment on an issue. `git.rs` checks the landing and `state.rs` keeps the private receipt across invocations | All above but `main` |
 | `github/proposal.rs`, `github/answers.rs`, `github/comments.rs` | Comments on pull requests: the errands that propose and carry out, the cards, and the replies on GitHub. Only `proposal.rs` posts. The keys of errands and the files for the worker are made of the bytes that jq made them of, and the files in `proposals/` are read and changed as jq did, so that old and new can take turns | All above but `main` |
 | `tracker.rs` | What GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
