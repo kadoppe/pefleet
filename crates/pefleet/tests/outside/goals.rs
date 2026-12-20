@@ -8,8 +8,52 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::{read, root, script, write};
+use crate::common::{read, root, script, within, write};
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on, under_test};
+
+#[test]
+fn add_waits_for_the_owner_of_the_lock_and_recovers_a_dead_owners_lock() {
+    play_on_one_terminal(|s| {
+        let lock = s.home().join("queue.json.lock");
+        let pid = lock.join("pid");
+        fs::create_dir(&lock).unwrap();
+        let mut add = s.in_background("add a A");
+        // The owner may still be writing its PID. Give add time to try again in both cases.
+        let owner = std::process::id().to_string();
+        for known in [false, true] {
+            if known {
+                write(&pid, &owner);
+            }
+            assert!(!within(Duration::from_secs(1), || !add.is_running()));
+            let queue: Value = serde_json::from_str(&read(&s.stage.queue())).unwrap();
+            assert_eq!(queue["goals"], json!([]));
+            assert!(lock.is_dir());
+        }
+        assert_eq!(read(&pid), owner);
+        fs::remove_dir_all(&lock).unwrap();
+        assert_eq!(add.ends(), Some(0));
+        assert_eq!(s.status("a"), "pending");
+        assert!(!lock.exists());
+
+        write(&pid, &add.pid().to_string());
+        s.run("add b B");
+        assert_eq!(s.status("b"), "pending");
+        assert!(!lock.exists());
+    });
+}
+
+#[test]
+fn a_worker_that_disappears_leaves_its_goal_parked() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        s.worker_exits("a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park", "{}", s.log());
+    });
+}
 
 #[test]
 fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
@@ -366,6 +410,9 @@ fn a_new_worker_gets_what_a_person_has_said_after_the_old_one_was_gone() {
         s.run("tick");
         s.run("tick");
         assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("please choose an approach"), "{reason}");
+        assert_eq!(s.notices(), 1, "{}", s.log());
         s.worker_exits("a");
         s.behave("a", "done");
         let said = s.run("continue a 'use approach A'");
@@ -1055,6 +1102,48 @@ fn a_home_with_a_blank_and_an_ampersand_in_its_path_works() {
         assert_eq!(queue["goals"][0]["status"], "done", "{queue}");
         let log = read(&home.join("pefleet.log"));
         assert!(!log.contains("crashed"), "{log}");
+    });
+}
+
+#[test]
+fn a_worker_stays_in_rex_when_the_default_changes() {
+    play_only_on("rex", |s| {
+        s.run("add a A");
+        s.run("tick");
+        assert_eq!(s.goal("a")["backend"], "rex");
+        let before = s.stage.count("rex-calls.log", "capture ");
+        s.set("PEFLEET_BACKEND", "herdr");
+        s.run("tick");
+        assert!(s.stage.count("rex-calls.log", "capture ") > before);
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+    });
+}
+
+#[test]
+fn tmux_needs_claude_code_without_settings_of_its_own() {
+    play_only_on("tmux", |s| {
+        s.set("PEFLEET_BACKEND", "herdr");
+        s.set("PEFLEET_AGENT_KIND", "codex");
+        let why = s.refused("add a A --backend tmux");
+        assert!(
+            why.contains("a: workers in tmux need Claude Code, which tells pefleet what it does, and not codex"),
+            "{why}"
+        );
+        let queue: Value = serde_json::from_str(&read(&s.stage.queue())).unwrap();
+        assert_eq!(queue["goals"], json!([]));
+        s.run("add a A --backend herdr");
+        s.set("PEFLEET_AGENT_KIND", "claude");
+        let why = s.refused("add b B --backend tmux --agent-args '--settings mine.json'");
+        assert!(why.contains("cannot have --settings"), "{why}");
+
+        // Somebody changed the queue by hand after add.
+        s.edit("a", "backend", json!("tmux"));
+        s.edit("a", "agent_args", json!("--settings=x"));
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("cannot have --settings"), "{reason}");
+        assert_eq!(s.opened(), 0);
     });
 }
 

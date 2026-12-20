@@ -135,9 +135,9 @@ jobs:
 
   # The suite tests the executable out of the archive that the release gets, so what is published is what was
   # tested. The archive keeps the executable bit, which an artifact loses. download-artifact fails if the
-  # checksum is not that of the upload. Unlike CI, this runs every test on each terminal in the list.
+  # checksum is not that of the upload. The outside tests choose the terminals they need.
   suite:
-    name: Suite on ${{ matrix.backend }} (${{ matrix.platform.target }})
+    name: Suite (${{ matrix.platform.target }})
     needs: [version, build]
     runs-on: ${{ matrix.platform.os }}
     timeout-minutes: 60
@@ -145,7 +145,6 @@ jobs:
       fail-fast: false
       matrix:
         platform: *platforms
-        backend: [herdr, rex, tmux, orca]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,11 +162,7 @@ jobs:
           tar -xzf "dist/$ARCHIVE.tar.gz" -C "$RUNNER_TEMP/unpacked" --strip-components=1
         env:
           ARCHIVE: pefleet-${{ needs.version.outputs.version }}-${{ matrix.platform.target }}
-      - name: Run the big suite against the unpacked executable
-        run: PEFLEET_UNDER_TEST="$RUNNER_TEMP/unpacked/pefleet" tests/run.sh --all-on ${{ matrix.backend }}
-      # These choose the terminals themselves, so one job is enough
-      - name: Run the tests from outside in Rust against it
-        if: matrix.backend == 'herdr'
+      - name: Run the outside tests against the unpacked executable
         run: PEFLEET_UNDER_TEST="$RUNNER_TEMP/unpacked/pefleet" cargo test -p pefleet --test outside --locked --no-fail-fast
 
   # The suite has tested the same executable. This is about the package: what it requires, where its files are, and

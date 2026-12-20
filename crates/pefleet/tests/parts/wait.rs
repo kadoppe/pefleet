@@ -1,4 +1,4 @@
-//! What `wait` says besides the events. `tests/run.sh` has which events it tells, and when.
+//! What `wait` says besides the events. `outside/wait.rs` has which events it tells, and when.
 
 use crate::common;
 
