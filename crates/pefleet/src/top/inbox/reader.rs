@@ -678,6 +678,10 @@ impl Reader {
                 self.last = None;
                 if let Some(entry) = to_take_back {
                     self.sent.retain(|(sent, _)| sent.key != entry.key);
+                    // They can move on before the open question is on screen again.
+                    if let Some(seen) = &mut self.seen {
+                        seen.insert(entry.news());
+                    }
                     // The person sees what they can answer anew.
                     if self.chosen.as_ref() != Some(&entry.key) {
                         self.chosen = Some(entry.key.clone());

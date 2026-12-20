@@ -1046,6 +1046,22 @@ fn in_a_small_terminal_only_an_open_text_can_be_answered() {
 }
 
 #[test]
+fn taking_back_an_answer_and_moving_before_refresh_is_no_news() {
+    let mut view = View::new((140, 40));
+    let open = view.question().clone();
+    let question = view.question();
+    question["rank"] = 3.into();
+    question["since"] = NOW.into();
+    question["keys"] = json!({"back": true});
+    question["answered"] = json!({"state": "waiting", "given": {"answer": "yes", "at": NOW}});
+    view.draw();
+    assert_eq!(view.say("Gug", None), [own("release-0-12", "Back")]);
+    *view.question() = open;
+    let text = view.text();
+    assert!(!text.contains("release-0-12 new"), "{text}");
+}
+
+#[test]
 fn an_answer_stays_in_the_list_until_it_is_over() {
     let mut view = View::at_question((140, 40));
     let given = json!({"answer": "yes", "option": null, "text": "", "at": NOW - 12, "via": "inbox t1 (pid 2)"});

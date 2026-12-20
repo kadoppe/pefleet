@@ -882,7 +882,9 @@ fn at_a_gate_the_agent_gets_a_text_also_when_the_goal_has_moved_on() {
         s.run("approve search");
         assert_eq!(s.step("search"), "3/3 again");
         // The next gate is in the place of this one, and the answer is an entry of its own.
-        view.wait_until_it_shows("search new");
+        let screen = view.wait_until_it_shows("at again for");
+        assert!(screen.contains("YOU HAVE ANSWERED"), "{screen}");
+        assert!(!screen.contains("search new"), "{screen}");
         send(&mut view, "G");
         view.wait_until_it_shows("The goal has moved on.");
         let said = s.run("card --take --goal search");

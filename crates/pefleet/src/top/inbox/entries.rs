@@ -51,10 +51,17 @@ impl Entry<'_> {
     /// A stop can get a different card or a reply from the worker. The card ID leaves out
     /// the person's answers, and two questions can have the same name and second.
     pub fn news(&self) -> String {
+        // On undo, the row still shows the time of the answer. Remember the question.
+        let since = if self.was_answered() {
+            number(&self.value["needs_person"], "since")
+                .or_else(|| number(&self.value["card"], "asked_at"))
+        } else {
+            self.since
+        };
         let reply = replies(self.value).next().map(|said| &said["errand"]);
         format!(
-            "{} {:?} {} {} {:?}",
-            self.key, self.since, self.value["needs_person"]["gate"], self.value["id"], reply
+            "{} {since:?} {} {} {reply:?}",
+            self.key, self.value["needs_person"]["gate"], self.value["id"]
         )
     }
 
