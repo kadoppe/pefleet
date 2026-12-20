@@ -136,14 +136,14 @@ For all: DIR/home/goals/a
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this step you may create and switch to other branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
-- After this step, the goal waits for a person at the gate `review`. After a yes, the step `late` begins. Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+- After this step, the goal waits for a person at the gate `review`. After a yes, the step `late` begins. Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
@@ -181,7 +181,7 @@ For all: DIR/home/goals/a
 === a gate with a note comes next, and nothing after it
 This is a request from pefleet.
 
-Do it
+Consider selecting fixes. Another tool inspired it. Conflicts are hypothetical.
 
 --- This step (1/2 impl) ---
 Build
@@ -198,14 +198,14 @@ For all: DIR/home/goals/a
 - Do only what this step asks for. Do not go on to the work of later steps.
 - Do not push.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
-- After this step, the goal waits for a person at the gate `review`. After a yes, it is done. The person is told there: "look at DIR/home/goals/a/x.md and the rest". Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+- After this step, the goal waits for a person at the gate `review`. After a yes, it is done. The person is told there: "look at DIR/home/goals/a/x.md and the rest". Write the card from which they decide, after your last commit and before you declare completion. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
@@ -360,14 +360,14 @@ This is a request from pefleet.
 This is an errand, not a step of the goal. The goal waits for a person at the gate `review`, and there is no card about the work as it is now from which they could decide. Write that card, and then stop. Read the work again before you write, and do not rely on what you remember. Only read: change no file, commit nothing, push nothing, and change nothing outside, such as a pull request. This goes before the rules below.
 
 --- The card ---
-After a yes, the step `late` begins. Write the card from which the person decides. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+After a yes, the step `late` begins. Write the card from which the person decides. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
@@ -397,14 +397,14 @@ For context, this is the goal. Do not start on it:
 > 
 
 --- The card ---
-After a yes, the step `late` begins. Write the card from which the person decides. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+After a yes, the step `late` begins. Write the card from which the person decides. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
@@ -434,14 +434,14 @@ You are a new worker, because the one that did the work is gone. For context, th
 Notes about it, such as a design, can be in DIR/home/goals/a. Read what you need of that before you begin.
 
 --- The card ---
-After a yes, it is done. Write the card from which the person decides. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+After a yes, it is done. Write the card from which the person decides. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
@@ -549,14 +549,14 @@ For all: DIR/home/goals/a
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
 - After this step, the goal stops at the gate `decisions` only if you ask something. After a yes there, or without a stop, the step `impl` begins. The person is told there: "answer what is open". Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
 
-  If something is open, write the card. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+  If something is open, write the card. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 
@@ -596,14 +596,14 @@ A person has answered what you asked. Put the answers into your result as decide
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
 - After this step, the goal stops at the gate `decisions` only if you ask something. After a yes there, or without a stop, the step `impl` begins. The person is told there: "answer what is open". Ask what the goal does not settle and what would be expensive to guess wrong: what people rely on, what happens to their data, what cannot be taken back. Decide everything else yourself, and say in your result what you decided and why. Write your result as if the person had accepted your recommendations.
 
-  If something is open, write the card. It is for somebody who has forgotten all of this. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
+  If something is open, write the card. It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `PEFLEET_HOME=DIR/home pefleet card --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 PEFLEET_HOME=DIR/home pefleet card --goal a - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: why this exists, who wanted it and what changes
-decide: what the person has to decide, and what happens after a yes
-recommend: what you would do, and why
-unsure: what you did not check, and what can go wrong
+about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+decide: exactly what a yes does at this gate and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+recommend: what you would do and the fact that matters most
+unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out
 CARD
 

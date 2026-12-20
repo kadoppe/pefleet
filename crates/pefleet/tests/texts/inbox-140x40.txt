@@ -4,14 +4,14 @@
  NEEDS YOU FIRST                             │ Let search include tags?
 ▌web/search             3 wait  gate      2h │ web/search · at await-review for 2h00 · 3f2a9c1 · by the session "web"
  api/import             1 waits parked   14m │
-                                             │ ABOUT
+                                             │ WHY NOW AND CURRENT STATE
  NEEDS YOU                                   │   The search only looks at the text of a page, so nobody finds one by its tag. You asked
  release-0-12                   card      1d │   for this on Monday.
  web/help-typo                  gate      5m │
                                              │   ＣＡＲＤｎｏＴＥＸＴｗａ、ＷＯＲＤｎｏＥＮＤｄｅＢＲＥＡＫｓｕｒｕ。「ＬＩＮＥ」ｎｏ
                                              │   １２３４５ｍｏＮＥＸＴｎｉＳＴＡＹｓｕｒｕ。 Without SEARCH_TAGS, all is as before.
                                              │
-                                             │ DECIDE
+                                             │ DECIDE AND CONSEQUENCES
                                              │   1. May this go onto main?
                                              │   2. May the setting be on from the start?
                                              │

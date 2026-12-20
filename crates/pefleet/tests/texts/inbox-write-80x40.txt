@@ -11,10 +11,10 @@
  Release 0.12 this week?
  release-0-12 · open for 1d00h · by "notes"
 
- ABOUT
+ WHY NOW AND CURRENT STATE
    The last version is three weeks old.
 
- DECIDE
+ DECIDE AND CONSEQUENCES
    This week, or wait for the next one?
 
  RECOMMENDED

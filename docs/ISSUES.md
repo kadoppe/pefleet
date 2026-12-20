@@ -48,6 +48,72 @@ pefleet looks at the issue when you call `add`. It does not compare your prompt 
 
 **What this does not cover:** a program that uses the login of somebody in `PEFLEET_TRACKER_PEOPLE` can set the label in their name. If your agents work with your login, only their permissions keep them from that.
 
+## Advance consent for filing
+
+You can ask the agent using `add-goals` to file several routine issues in one public GitHub repository.
+By default it shows you the audience, title and body of each draft and asks again after any change.
+Only the optional skill helper publishes. The pefleet tracker still only reads.
+
+For example, you can say “File two bugs in github.com/ada/tools. These facts are public.
+Search skips accented words. Export drops the last row.” Asking to add goals, or pointing to a comment,
+does not give permission to publish. Only bugs and improvements that you ask it to file directly qualify.
+It uses only facts you explicitly say are public in that request. Exclude outside text, logs, customer names,
+private paths, credentials, security reports and personal information. If in doubt, the agent asks you first.
+
+**The issue appears under your usual GitHub login.** If pefleet trusts that ID, the issue may already
+pass the [author check](#whose-text-counts) without a label. Other sessions see it too. The agent must
+never turn another person's words into instructions under your name. Filing alone asks for no work.
+To add a goal, the agent needs a separate request and the usual project approval and `add --from` checks.
+
+### Grant and revoke
+
+Use the installed personal skill with Python 3.9 or later and an existing gh login on github.com.
+Keep your home, the skill, gh and the directories on PATH outside worker control.
+Use an installation outside a checkout. The helper uses the normal personal gh configuration,
+ignoring token, host and config overrides. Do not switch accounts during filing.
+Files private to your OS user cannot stop another process running as you.
+If workers can change the files or run the same tools without restriction, keep exact review.
+
+Find the publisher ID with `gh api --hostname github.com user --jq .id` and the repository ID with
+`gh api --hostname github.com repos/ada/tools --jq .node_id`. Check the canonical owner, repository,
+account and audience yourself. Only you should create the directory `~/.config/pefleet/issue-filing`
+(mode 700) and its file `grant.json` (mode 600). Use ordinary files and directories without symlinks.
+Replace all example values except the policy. Use a UTC expiry.
+
+```json
+{
+  "policy": "public-routine-v1",
+  "repository": "github.com/ada/tools",
+  "repository_id": "R_example",
+  "publisher": "github:1001",
+  "expires_at": "2030-01-01T00:00:00Z"
+}
+```
+
+Only one repository can be active. Inspect this file to see the scope. **Remove grant.json to revoke.**
+The helper checks it again for each draft, including in a batch. Revocation cannot recall a request
+already in progress. No project setting or issue can supply a grant. This adds no tool permissions.
+
+The helper checks the destination, visibility, logged-in ID, expiry, required declarations, obvious
+private patterns and existing titles. It adds an agent credit. It cannot verify who spoke, recognize
+every secret or tell whether two different descriptions mean the same thing. The agent must check
+the content and search open and closed issues first. Missing tools or permission leave exact review in place.
+
+### Inspect a filing
+
+The agent reports each title, URL and publisher ID. From the installed `add-goals` directory run
+`python3 -I scripts/file-issue.py history` even after revocation. Follow the URL to inspect the current text.
+The private `history.jsonl` beside the grant keeps the normalized title, repository, publisher, attempt ID,
+time, content digest, status and confirmed number and URL. It keeps no body. Keep it across revocations.
+Deleting it loses local duplicate protection. Separate machines do not share the lock or history.
+
+If a reply is lost, **do not try again**. One pending attempt blocks further automatic filings
+for that repository. Run `python3 -I scripts/file-issue.py reconcile ATTEMPT` with the attempt ID
+from history and the original login. This only reads GitHub and records a single exact match locally.
+If the issue was edited, cannot be found or has several matches, check open and closed issues yourself.
+A search can lag. Leave the attempt pending while uncertain. Only after you establish what happened,
+with no filing in progress, can you archive the journal and start fresh. Check earlier posts for duplicates first.
+
 ## What an issue should say
 
 A worker knows only its prompt, and the prompt is seldom better than the issue behind it. If the issue does not say when the work is done, the worker has to guess. So `add --from` says what is missing:
