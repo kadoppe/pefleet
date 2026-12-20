@@ -264,6 +264,8 @@ pub enum Event {
         /// Does the person say that it goes on without the review that the gate needs?
         #[serde(default)]
         without_review: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole_issue: Option<Value>,
     },
     Reject {
         goal: String,

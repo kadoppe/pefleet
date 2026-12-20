@@ -627,6 +627,7 @@ impl Player {
                     stop: None,
                     commit,
                     reviews: None,
+                    whole_issue: None,
                     without_review: false,
                 }
             }
@@ -921,6 +922,7 @@ impl Player {
                         stop,
                         commit,
                         reviews: None,
+                        whole_issue: None,
                         without_review: false,
                     }
                 }
@@ -940,6 +942,7 @@ impl Player {
                     stop: None,
                     commit: "c0ffee".into(),
                     reviews: None,
+                    whole_issue: None,
                     without_review: false,
                 },
             },

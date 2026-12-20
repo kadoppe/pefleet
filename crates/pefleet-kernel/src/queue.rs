@@ -203,6 +203,17 @@ impl Queue {
         about.entry("at").or_insert(now.into());
     }
 
+    pub(crate) fn save_progress(&mut self, item: &str, p: &crate::issues::Progress) {
+        if let Some(record) = self
+            .top
+            .get_mut("taken")
+            .and_then(|t| t.get_mut(item))
+            .and_then(Value::as_object_mut)
+        {
+            record.insert("progress".into(), serde_json::json!(p));
+        }
+    }
+
     /// Note whether a goal from this issue only planned the work, as it leaves the queue. A goal with the same ID may
     /// have left before. Nothing is noted if the record cannot be read, because then no goal can be made from an issue
     /// anyway, or if it does not have the issue.

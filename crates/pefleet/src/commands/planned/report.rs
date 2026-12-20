@@ -44,7 +44,7 @@ pub(super) fn show(scan: &Scan, json: bool) {
     }
 }
 
-fn save(engine: &Engine, report: &Value) -> std::io::Result<()> {
+pub(super) fn save(engine: &Engine, name: &str, report: &Value) -> std::io::Result<()> {
     let home = &engine.settings.home;
     let tmp = home.join(format!(".planned-{}-{}", std::process::id(), now()));
     let mut file = OpenOptions::new()
@@ -55,10 +55,13 @@ fn save(engine: &Engine, report: &Value) -> std::io::Result<()> {
     let result = (|| {
         serde_json::to_writer(&mut file, report)?;
         file.flush()?;
+        if name != REPORT {
+            file.sync_all()?;
+        }
         if engine.is_over() {
             return Err(std::io::Error::other("stopped"));
         }
-        fs::rename(&tmp, home.join(REPORT))
+        fs::rename(&tmp, home.join(name))
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
@@ -109,7 +112,7 @@ pub(super) fn publish(engine: &Engine, scan: &Scan) {
                 .filter(|r| r["state"] == "blocked")
                 .eq(blocked.iter().copied())
         });
-    if save(engine, &report).is_err() {
+    if save(engine, REPORT, &report).is_err() {
         engine.log("WARN cannot write planned-report.json");
         problems.insert("check planned-report.json permissions");
     }
@@ -123,14 +126,10 @@ pub(super) fn publish(engine: &Engine, scan: &Scan) {
 }
 
 fn card(engine: &Engine, problems: BTreeSet<&str>, count: usize, same: bool) -> Done {
-    let s = &engine.settings;
-    let place = cards::Place::of(s)?;
-    let cards = cards::Cards::of(s.given.as_ref())?;
-    let mut card = place.card("planned-intake", false, now());
-    card.from = SOURCE.into();
+    let mut message = None;
     if !problems.is_empty() {
         let why = problems.into_iter().collect::<Vec<_>>().join(". ");
-        card.text = Text::read(
+        message = Some(Text::read(
             &json!({
                 "title":"Check Planned intake",
                 "about":format!("{count} blocked entries. {why}."),
@@ -139,7 +138,25 @@ fn card(engine: &Engine, problems: BTreeSet<&str>, count: usize, same: bool) -> 
                 "unsure":"An incomplete scan may be missing entries. Check the board before changing trust."
             }),
             false,
-        )?;
+        )?);
+    }
+    notice(engine, "planned-intake", SOURCE, message, same)
+}
+
+pub(super) fn notice(
+    engine: &Engine,
+    name: &str,
+    source: &str,
+    message: Option<Text>,
+    same: bool,
+) -> Done {
+    let s = &engine.settings;
+    let place = cards::Place::of(s)?;
+    let cards = cards::Cards::of(s.given.as_ref())?;
+    let mut card = place.card(name, false, now());
+    card.from = source.into();
+    if let Some(text) = message {
+        card.text = text;
     }
     // A generated notice cannot be rewritten in response to a style checker.
     // Like other program cards, it carries no authority to change the queue.
@@ -148,7 +165,7 @@ fn card(engine: &Engine, problems: BTreeSet<&str>, count: usize, same: bool) -> 
         return Ok(());
     }
     if let Some(open) = cards.look(&card)? {
-        if open.from != SOURCE {
+        if open.from != source {
             return told("another card uses this name");
         }
         if card.text.title.is_empty() {
@@ -168,7 +185,7 @@ fn card(engine: &Engine, problems: BTreeSet<&str>, count: usize, same: bool) -> 
         || (same
             && cards
                 .last_closed(&card)?
-                .is_some_and(|c| c.from == SOURCE && c.text == card.text))
+                .is_some_and(|c| c.from == source && c.text == card.text))
     {
         return Ok(());
     }

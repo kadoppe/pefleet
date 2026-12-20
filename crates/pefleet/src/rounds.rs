@@ -27,7 +27,7 @@ use crate::tidy::{self, Pass, Staying};
 use crate::{daemon, facts, files, history, queues, space, stop, store, verdicts};
 
 /// A queue can ask for a read of its tracker even while there are no goals.
-pub(crate) type Intake = Box<dyn Fn(&Engine) + Send>;
+pub(crate) type Intake = Box<dyn FnMut(&Engine) -> u64 + Send>;
 
 const INTERRUPTED: i32 = 130;
 
@@ -642,7 +642,7 @@ impl Engine {
         std::thread::scope(|scope| {
             let listening = intake.is_some();
             let ended = self.rounds_beside(post, listening, || {
-                if let Some(scan) = intake.take() {
+                if let Some(mut scan) = intake.take() {
                     scope.spawn(move || {
                         while !self.is_over() {
                             let started = now();
@@ -652,8 +652,9 @@ impl Engine {
                                 self.log("WARN Planned scan failed. Will retry");
                                 self.notify("pefleet: Planned scan failed", "Check the daemon log");
                             }
-                            self.pause_unless(std::time::Duration::from_secs(300), || {
-                                self.has_lost_its_home() || now() >= started + 300
+                            let delay = result.unwrap_or(300);
+                            self.pause_unless(std::time::Duration::from_secs(delay), || {
+                                self.has_lost_its_home() || now() >= started + delay.cast_signed()
                             });
                         }
                     });

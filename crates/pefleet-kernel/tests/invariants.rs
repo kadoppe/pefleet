@@ -689,6 +689,7 @@ impl Witness {
                         parts: Vec::new(),
                         parts_show_all: false,
                     }),
+                    whole_issue: None,
                     without_review: true,
                 };
                 assert!(possible(approve) == errand.is_none());

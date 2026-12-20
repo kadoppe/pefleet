@@ -1,0 +1,7 @@
+#!/bin/sh
+# pefleet-needs: gh
+# pefleet-changes: updates one existing Project status
+#   PEFLEET_GITHUB_ISSUES     owner/repository or host/owner/repository
+#   PEFLEET_GITHUB_ACCEPTED   unused for status updates (default: accepted)
+#   PEFLEET_GITHUB_CONFIG     GH_CONFIG_DIR of the configured account
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/project-status "$@"

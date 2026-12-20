@@ -331,6 +331,7 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             stop,
             commit: String::new(),
             reviews: None,
+            whole_issue: None,
             without_review: false,
         },
         Verdict::Ask => Event::AskWorker {

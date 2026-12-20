@@ -62,7 +62,7 @@ This is what keeps it free of input and output:
 |---|---|
 | `engine.rs` | The one place where a decision gets into the queue |
 | `chain.rs` | From one decision to the next: look up facts, write, carry out the effects, come back |
-| `rounds.rs` | The daemon owns the lifetime of an optional background scan passed by the run command. The command layer in `commands/planned.rs` and its `report.rs` handles owner policy, preview, shared add and reporting. A round over all goals, and what the daemon does |
+| `rounds.rs` | The daemon owns the lifetime of an optional background scan for intake and status updates. The command module `commands/planned/sync.rs` owns the separate grant, receipts and preview. The kernel projects progress in `issues.rs`. The run command supplies the scan. The command layer in `commands/planned.rs` and its `report.rs` handles owner policy, preview, shared add and reporting. A round over all goals, and what the daemon does |
 | `monitor.rs` | The queue's request for monitoring, the lock that shows a listener and the record of a gap. The daemon samples it each round and sends the notices that the kernel's `monitor.rs` decides on |
 | `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
 | `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
@@ -157,6 +157,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `follow/reviews.rs` | The same for a pull request of somebody else that a goal reviews, named in `reviewing.json`: the person, the author, or the person again once the author has answered | All above but `main` |
 | `github/mergeable.rs`, `github/merge.rs` | May the next pull request of a goal be merged, and merging exactly the commit that a person has allowed, also in the background for a stack on GitHub. They ask the follower as a function, and no longer as a program | All above but `main` |
 | `github/ask_again.rs` | Asking reviewers again after a push, once the person has said yes in a card. It asks `github/ci`, `github/open_comments.rs` and `github/covers.rs` as functions, and keeps `ask-again.json` through `state.rs` | All above but `main` |
+| `github/project_status.rs` | Reads the bound Project through the tracker helpers and assigns one selected status by entry ID. The tracker itself only reads | All above but `main` |
 | `github/release_receipt.rs` | A person previews and approves a public release comment on an issue. `git.rs` checks the landing and `state.rs` keeps the private receipt across invocations | All above but `main` |
 | `github/proposal.rs`, `github/answers.rs`, `github/comments.rs` | Comments on pull requests: the errands that propose and carry out, the cards, and the replies on GitHub. Only `proposal.rs` posts. The keys of errands and the files for the worker are made of the bytes that jq made them of, and the files in `proposals/` are read and changed as jq did, so that old and new can take turns | All above but `main` |
 | `tracker.rs`, `tracker/planned.rs` | Project selection and current membership, and what GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |

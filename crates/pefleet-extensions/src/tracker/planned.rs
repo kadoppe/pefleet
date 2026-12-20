@@ -49,7 +49,7 @@ fn bound(
 }
 
 /// A missing field means unset only if the connection is complete.
-fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
+fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>, End> {
     let id = word(&entry["id"])?;
     if entry["project"]["id"] != b["project"] {
         return Err(unexpected());
@@ -65,7 +65,7 @@ fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
                 continue;
             }
             if word(&value["field"]["id"])? == b["field"]
-                && selected.replace(value["optionId"] == b["option"]).is_some()
+                && selected.replace(value["optionId"].clone()).is_some()
             {
                 return Err(unexpected());
             }
@@ -74,20 +74,26 @@ fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
         if !info.has_next_page {
             break;
         }
+        let identity = if all {
+            format!("content{{__typename ... on Issue {{ {CONTENT} state }} }}")
+        } else {
+            String::new()
+        };
         let query = format!(
-            "query($id:ID!,$fields:String!){{ more:node(id:$id){{ ... on ProjectV2Item {{ {ENTRY} }} }} }}"
+            "query($id:ID!,$fields:String!){{ more:node(id:$id){{ ... on ProjectV2Item {{ {ENTRY} {identity} }} }} }}"
         );
         let data = t.document(&query, json!({"id":id,"fields":info.end_cursor}), false)?;
         let more = &data["more"];
         if more["id"] != id
             || more["project"] != entry["project"]
             || more["isArchived"] != entry["isArchived"]
+            || (all && more["content"] != entry["content"])
         {
             return Err(unexpected());
         }
         values = more["fieldValues"].clone();
     }
-    if selected != Some(true) {
+    if !all && selected.as_ref() != Some(&b["option"]) {
         return Ok(None);
     }
     let content = &entry["content"];
@@ -123,6 +129,16 @@ fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
     if archived {
         result["state"] = json!("archived");
     }
+    if all {
+        if result["state"] == "issue" {
+            match content["state"].as_str() {
+                Some("OPEN") => {}
+                Some("CLOSED") => result["state"] = json!("closed"),
+                _ => return Err(unexpected()),
+            }
+        }
+        result["option"] = selected.unwrap_or_default();
+    }
     Ok(Some(result))
 }
 
@@ -153,7 +169,7 @@ pub(super) fn page(t: &Tracker, input: &[u8]) -> Result<Vec<u8>, End> {
     };
     let mut rows = vec![];
     for entry in items["nodes"].as_array().ok_or_else(unexpected)? {
-        if let Some(found) = row(t, b, entry)? {
+        if let Some(found) = row(t, b, entry, false)? {
             rows.push(found);
         }
     }
@@ -186,7 +202,7 @@ pub(super) fn find(t: &Tracker, input: &[u8], wanted: &str) -> Result<Vec<u8>, E
     };
     let data = fetch()?;
     let entry = &data["entry"];
-    if row(t, b, entry)?.as_ref() != Some(expected)
+    if row(t, b, entry, false)?.as_ref() != Some(expected)
         || expected["state"] != "issue"
         || q.get("url") != expected.get("url")
     {
@@ -211,4 +227,68 @@ pub(super) fn find(t: &Tracker, input: &[u8], wanted: &str) -> Result<Vec<u8>, E
     Ok(json::as_jq_writes(
         &json!({"row":expected,"issue":shown(&issues[0],wanted)?}),
     ))
+}
+
+/// Read all statuses for the companion, never through a tracker write verb.
+pub(crate) fn inventory(
+    t: &Tracker,
+    b: &Value,
+    viewer: &str,
+    options: &[&str],
+    cursor: &Value,
+    entry: Option<&str>,
+) -> Result<Value, End> {
+    let fields = format!("{ENTRY} content{{__typename ... on Issue {{ {CONTENT} state }} }}");
+    let (args, selection, vars) = if let Some(id) = entry {
+        (
+            "$entry:ID!",
+            format!("entry:node(id:$entry){{... on ProjectV2Item {{ {fields} }} }}"),
+            json!({"entry":id}),
+        )
+    } else {
+        (
+            "$project:ID!,$cursor:String",
+            format!(
+                "project:node(id:$project){{ ... on ProjectV2 {{id items(first:100,after:$cursor){{nodes{{ {fields} }} pageInfo{{hasNextPage endCursor}} }} }} }}"
+            ),
+            json!({"project":word(&b["project"])?,"cursor":cursor}),
+        )
+    };
+    let data = bound(t, b, args, &format!("viewer{{id}} {selection}"), "", vars)?;
+    if data["viewer"]["id"] != viewer {
+        return Err(unexpected());
+    }
+    let mut names = json!({});
+    for option in data["field"]["options"].as_array().ok_or_else(unexpected)? {
+        let key = word(&option["id"])?;
+        if names.get(key).is_some() {
+            return Err(unexpected());
+        }
+        names[key] = json!(option["name"].as_str().ok_or_else(unexpected)?);
+    }
+    if options.iter().any(|id| names.get(id).is_none()) {
+        return Err(unexpected());
+    }
+    let mut rows = vec![];
+    let mut next = None;
+    if let Some(id) = entry {
+        if data["entry"]["id"] != id {
+            return Err(unexpected());
+        }
+        rows.push(row(t, b, &data["entry"], true)?.ok_or_else(unexpected)?);
+    } else {
+        if data["project"]["id"] != b["project"] {
+            return Err(unexpected());
+        }
+        let items = &data["project"]["items"];
+        let info: Object<PageInfo> = read(items["pageInfo"].clone())?;
+        info.check(&mut BTreeSet::new())?;
+        if info.has_next_page {
+            next = info.0.end_cursor;
+        }
+        for e in items["nodes"].as_array().ok_or_else(unexpected)? {
+            rows.push(row(t, b, e, true)?.ok_or_else(unexpected)?);
+        }
+    }
+    Ok(json!({"rows":rows,"next":next,"names":names,"field":data["field"]["name"]}))
 }

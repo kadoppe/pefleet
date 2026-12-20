@@ -154,6 +154,13 @@ const EXTENSIONS: &[Extension] = &[
         run: pr::run,
     },
     Extension {
+        name: "github/project-status",
+        needs: &["gh"],
+        changes: Some("updates one existing Project status"),
+        settings: tracker::SETTINGS,
+        run: github::project_status::run,
+    },
+    Extension {
         name: "github/proposal",
         needs: &["gh", "pefleet>=0.14"],
         changes: Some(proposal::CHANGES),

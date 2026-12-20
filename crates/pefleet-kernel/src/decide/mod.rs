@@ -231,7 +231,18 @@ pub fn decide(
             commit,
             reviews,
             without_review,
+            whole_issue,
         } => {
+            if let Some(group) = whole_issue {
+                if by.kind() != By::Person || *without_review {
+                    return Err(Refusal::no(
+                        "--whole-issue requires personal approval without bypass",
+                    ));
+                }
+                work.queue
+                    .confirm_issue(goal, commit, group)
+                    .map_err(Refusal::no)?;
+            }
             if by.kind() == By::Person {
                 work.unmoved_for_person(goal, seen.as_ref())?;
             }
@@ -358,6 +369,7 @@ pub fn decide(
     work.queue.end_limits();
     work.queue.forget_failed_starts();
     let sent_back = matches!(event, Event::Reject { .. });
+    work.queue.refresh_coverage(queue, event);
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
     Ok(Decision {

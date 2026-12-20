@@ -3,7 +3,7 @@
 //!
 //! Strangers can have written the titles and texts. They are passed on as they are, and never become a word of a command.
 
-mod planned;
+pub(crate) mod planned;
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -211,7 +211,7 @@ struct Looked<'a> {
 }
 
 /// The repository with the issues, and how to ask about it
-struct Tracker<'a> {
+pub(crate) struct Tracker<'a> {
     world: &'a World,
     host: String,
     owner: String,
@@ -275,7 +275,11 @@ pub fn run(world: &World) -> Result<Answer, End> {
 }
 
 impl<'a> Tracker<'a> {
-    fn of(world: &'a World) -> Result<Self, End> {
+    pub(crate) fn matches(&self, host: &str, repo: &str) -> bool {
+        self.host == host && format!("{}/{}", self.owner, self.name) == repo
+    }
+
+    pub(crate) fn of(world: &'a World) -> Result<Self, End> {
         let setting = world.setting(ISSUES);
         let wrong = || {
             let setting = setting.to_string_lossy();
@@ -460,7 +464,12 @@ impl<'a> Tracker<'a> {
         self.document(&format!("{query} {WHO} {issue}"), variables, allow_gone)
     }
 
-    fn document(&self, query: &str, variables: Value, allow_gone: bool) -> Result<Value, End> {
+    pub(crate) fn document(
+        &self,
+        query: &str,
+        variables: Value,
+        allow_gone: bool,
+    ) -> Result<Value, End> {
         let body = json!({"query": query, "variables": variables});
         let args = [
             "api",

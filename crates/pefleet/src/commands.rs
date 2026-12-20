@@ -47,7 +47,7 @@ pub fn usage() -> String {
 
 const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-kind KIND] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again [--after-plan]]] [--pr URL] [--fits REASON]";
 const APPROVE_USAGE: &str =
-    "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review]";
+    "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review | --whole-issue]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const CLEAN_USAGE: &str = "usage: clean [id...]";
@@ -188,7 +188,9 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "retro" => insights::retro::run(engine, rest),
         "insights" => show_insights(engine, rest),
         "issues" => {
-            if rest.contains(&"--planned") {
+            if rest.contains(&"--project-sync") {
+                planned::sync::preview(engine, rest)
+            } else if rest.contains(&"--planned") {
                 planned::preview(engine, rest)
             } else {
                 issues::run(engine, rest)
@@ -1373,6 +1375,7 @@ const WITHOUT_REVIEW: &str = "--without-review";
 struct Told<'a> {
     here: Option<&'a str>,
     from_file: Option<&'a str>,
+    whole: bool,
     without_review: bool,
 }
 
@@ -1381,6 +1384,7 @@ struct Told<'a> {
 fn more_to_tell<'a>(settings: &Settings, words: &[&'a str]) -> Result<Told<'a>, Failure> {
     let (_, options) = until_option(&words[1..]);
     let mut options = Options::of(options, APPROVE_USAGE);
+    let mut whole = false;
     let (mut told_here, mut from_file, mut without_review) = (None, None, false);
     while let Some(option) = options.pop() {
         match option {
@@ -1397,11 +1401,13 @@ fn more_to_tell<'a>(settings: &Settings, words: &[&'a str]) -> Result<Told<'a>, 
                 need_one_text(settings, &before, text, rest, "text")?;
             }
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
+            "--whole-issue" => whole = options.flag(option)?,
             WITHOUT_REVIEW => without_review = options.flag(option)?,
             _ => return options.unknown(option),
         }
     }
     Ok(Told {
+        whole,
         here: told_here,
         from_file,
         without_review,
@@ -1439,12 +1445,26 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
         engine,
         &Event::Approve {
             seen: queue.stamp(&id),
-            goal: id,
+            goal: id.clone(),
             by: by_cli(),
             text,
             stop: None,
             commit,
             reviews,
+            whole_issue: if told.whole {
+                if card::worker(engine).is_some() {
+                    return Err(Failure::Told(
+                        "only the owner can confirm the whole issue".into(),
+                    ));
+                }
+                Some(
+                    queue
+                        .issue_group(&id)
+                        .ok_or_else(|| String::from("--whole-issue needs --from"))?,
+                )
+            } else {
+                None
+            },
             without_review: told.without_review,
         },
     )?;

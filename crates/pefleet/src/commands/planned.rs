@@ -11,6 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 
 mod names;
 mod report;
+pub(super) mod sync;
 
 type Problem = &'static str;
 const CONFIG: &str = "planned.json";
@@ -60,22 +61,36 @@ fn binding(settings: &Settings) -> Result<Option<Binding>, Problem> {
 
 pub(super) fn job(settings: &Settings) -> Option<rounds::Intake> {
     let initial = binding(settings);
-    if initial
+    let intake = !initial
         .as_ref()
-        .is_ok_and(|b| b.as_ref().is_none_or(|b| !b.enabled))
-    {
+        .is_ok_and(|b| b.as_ref().is_none_or(|b| !b.enabled));
+    let mut mirror = sync::Mirror::new(settings);
+    if !intake && mirror.is_none() {
         return None;
     }
+    let mut due = 0;
     Some(Box::new(move |engine| {
         if ready(engine).is_err() {
-            return;
+            return 300;
         }
-        let scan = match &initial {
-            Ok(Some(b)) => scan(engine, b, false),
-            _ => Scan::failed("repair planned.json and restart the daemon"),
-        };
-        if ready(engine).is_ok() {
-            report::publish(engine, &scan);
+        if let Some(job) = &mut mirror {
+            job.baseline(engine);
+        }
+        if intake && now() >= due {
+            due = now() + 300;
+            let scan = match &initial {
+                Ok(Some(b)) => scan(engine, b, false),
+                _ => Scan::failed("repair planned.json and restart the daemon"),
+            };
+            if ready(engine).is_ok() {
+                report::publish(engine, &scan);
+            }
+        }
+        if let Some(job) = &mut mirror {
+            job.run(engine);
+            1
+        } else {
+            300
         }
     }))
 }
@@ -424,6 +439,7 @@ fn process(
     if b.steps(s)? != *steps {
         return Err("home or pipeline changed");
     }
+    new.goal.insert("project_entry".into(), json!(row.entry));
     new.goal.insert("prompt".into(), json!(prompt));
     new.goal.insert("fits".into(), json!(fit.reason));
     new.goal

@@ -12,7 +12,7 @@ $ pefleet add short-list "$(cat brief.md)" --pipeline default --from https://git
 Added short-list, from https://github.com/owner/repository/issues/70
 ```
 
-For manual intake you or your agent write the prompt. [Automatic intake](#start-implementation-from-planned) is off by default. **It only reads: nothing is written to the tracker.** As long as `PEFLEET_TRACKER` is empty, there are no issues for pefleet, and nothing else changes.
+For manual intake you or your agent write the prompt. [Automatic intake](#start-implementation-from-planned) is off by default. Intake only reads. [Project updates](#mirror-progress-to-a-project) need separate permission. As long as `PEFLEET_TRACKER` is empty, there are no issues for pefleet, and nothing else changes.
 
 ## Switching it on
 
@@ -92,6 +92,46 @@ In preview and in the report, match entries by `item`. The `goal` of an eligible
 **Recovery.** The report records the latest scan time, entries, reasons and known takers. An incomplete read admits nothing and retains the previous complete inventory when available. Inspect foreign, archived, closed, draft and pull request entries there. Ambiguity, inaccessible items, trust failures or broken configuration need attention. The named inbox card `planned-intake` groups problems. An answer never authorizes work. Repair access or configuration, review the current text before renewing acceptance, or move unwanted entries out of Planned. The daemon retries. After a lost reply check the queue and preview. Even a cleaned or plan-only goal still counts. Never erase the taken record to retry. Existing unlinked manual work cannot be inferred from a title.
 
 **Disable or reconfigure.** Stop the daemon once, wait for it to exit, set `enabled` to false, and start again to continue existing work. The last report is then historical. Close a stale card with `pefleet card --close planned-intake` only after checking its source. To change settings or IDs, stage and preview again before enabling. After a machine restart start the daemon once or use your [service manager](OPERATING.md#the-daemon).
+
+## Mirror progress to a Project
+
+For example, when a worker starts a fix, show Building in your existing Project. When you need to decide, show Review. Reject the fix and the entry returns to Building. Approve the whole fix and the entry stays in Building through landing, then moves to Done. The daemon checks for changes in the background. Brief states between checks can go unseen.
+
+This is optional even with automatic intake. The tracker only reads. A separate shipped extension, `github/project-status`, can set one single-select field on an existing issue entry. It uses the tracker account and never requests more permissions. It cannot add an entry, comment, change a label, close an issue or change another field. Check your Project's own automations first. Anyone who can see the field can learn that work is under way or needs you. Trust only your own local programs and account. Anyone with the same credentials may be able to do more independently.
+
+### Enable status updates
+
+1. Use one queue for this repository and Project field. Configure the shipped `tracker/github` and [stage planned.json](#start-implementation-from-planned). For manual `add --from` alone leave intake disabled. Use a gh account that can see the whole Project. To update it the account must already have write access. In the query above add `viewer { id }` beside `repository`. Use node IDs with the same header. Pick four different options on that field. Their names can be local to your Project.
+2. Beside `queue.json`, create a regular file `project-sync.json` owned by you with mode 0600. Copy the four selection values exactly from `planned.json`. Replace the sample host, repository, viewer ID and option IDs. Keep the writer as shown. Neither the project nor a goal can supply this grant.
+
+```json
+{
+  "version": 1, "enabled": false, "writer": "github/project-status",
+  "host": "github.com", "repo": "OWNER/REPO", "viewer": "U_example",
+  "selection": {
+    "project": "PVT_example", "repository": "R_example",
+    "field": "PVTSSF_example", "option": "abcd1234"
+  },
+  "building": "b1234567", "review": "c1234567", "done": "d1234567"
+}
+```
+
+3. Run `pefleet issues --project-sync` or `pefleet issues --project-sync --json`. Both read the live Project and simulate the next scan even when disabled. They write no receipts, reports, cards or goals. Check the binding and names, each entry's current and target option, goals, reason and skipped rows. JSON lines end with the count, completeness and any problem. An incomplete read fails. A running daemon can still act independently.
+4. Away from launches, run `pefleet stop` and wait for exit. Set only `enabled` in `project-sync.json` to true and run `pefleet start`. Check `pefleet inbox --here` and `project-sync-report.json`. The daemon stays up when idle and checks again about every five minutes, sooner when work changes. After a restart it reads from page one.
+
+### What counts as finished
+
+An owner decision comes first, including a park, a dialog or a failure needing intervention. Waiting for a worker, resources, automatic checks or somebody else's review counts as Building. Any active goal takes precedence over old completions. The grouping key is the stable issue item. Names and numbers alone never identify the work.
+
+Only when the reviewed commits cover **the entire linked issue**, including earlier pieces, use `pefleet approve ID --whole-issue` at the last gate. Finish the usual review first. The option requires committed work, no other unfinished goal on the issue and no review bypass. It grants no write access. Work after that gate must still finish normally. A new admission invalidates the confirmation. Ordinary approval, a plan, a manual `done`, removal or uncertain completion leaves the issue in Review once work stops. Without a gate you can move it yourself. Done says nothing about release or issue closure.
+
+### Manual changes, recovery and disabling
+
+The first scan skips work already over. Current and new linked goals can claim a unique Planned entry. Once claimed, the exact entry stays pinned even after cleanup. A deleted entry is never recreated or replaced. A different status, even Planned again, suspends updates on that row. To resume return that same row to the `expected` value in preview. The board never confirms completion or permits another goal. The existing taken record still applies.
+
+A last-minute edit can overlap the write because GitHub checks no previous value on assignment. For a manual change that must not overlap, stop the daemon and wait for it to exit. Check uncertain writes first. After an outage the daemon reads the row before retrying. Keep `project-sync-state.json` and `project-sync-started` together with your queue. Deleting them loses the history of manual moves. The `project-sync` inbox notice groups problems. Check the preview, access and original IDs, then let the daemon retry. An answer grants nothing.
+
+To disable, run `pefleet stop`, wait for exit, set `enabled` to false in `project-sync.json` and run `pefleet start` for ordinary work. This leaves past moves, receipts and intake unchanged. Disable before downgrading. Older versions cannot keep the new completion evidence current.
 
 ## Asking to file one issue
 

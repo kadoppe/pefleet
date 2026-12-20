@@ -59,7 +59,7 @@
     "queue": {"goals": []},
     "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}},
     "added": [{"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 10000}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 10000, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added a, from https://x.invalid/1"}]
   },
   {
@@ -82,7 +82,7 @@
     "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
     "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
@@ -105,7 +105,7 @@
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "approvals": [{"gate": "look", "at": 7, "source": "human", "via": "cli"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true, "after_plan": true},
     "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
@@ -114,7 +114,7 @@
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "approvals": [{"gate": "look", "at": 7, "source": "human", "via": "cli"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c1"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
     "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
@@ -130,7 +130,7 @@
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 6, "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "2"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
     "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
@@ -170,7 +170,7 @@
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "look", "type": "gate"}], "base_commit": "c0", "reached": {"one": {"at": 5, "commit": "c0"}, "look": {"at": 6, "commit": "c0"}}, "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
     "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added b, from https://x.invalid/1"}]
   },
   {
@@ -210,7 +210,7 @@
     "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/0", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
     "added": [{"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added a, from https://x.invalid/1"}]
   },
   {
@@ -219,7 +219,7 @@
     "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
     "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:2", "url": "https://x.invalid/2"}}},
     "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:2", "url": "https://x.invalid/2"}}],
-    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}, "x:2": {"url": "https://x.invalid/2", "goals": ["b"], "at": 10000}}},
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}, "x:2": {"url": "https://x.invalid/2", "goals": ["b"], "at": 10000, "progress": {"generation": 1}}}},
     "do": [{"reply": "Added b, from https://x.invalid/2"}]
   },
   {

@@ -146,7 +146,9 @@ impl Work<'_> {
             }
         }
         let (item, url) = (item.to_string(), url.to_string());
+        let entry = self.goal(id).text("project_entry").map(str::to_owned);
         self.queue.take(&item, &url, id, self.now);
+        self.queue.admitted(&item, id, entry);
         Ok(Some(url))
     }
 
@@ -309,6 +311,7 @@ impl Work<'_> {
         });
         let notes: Vec<(String, bool)> = notes.collect();
         for (item, planned) in notes {
+            self.queue.left_issue(&item, id);
             self.queue.note_plan(&item, id, planned);
         }
         self.queue.goals.retain(|g| g.id() != id);

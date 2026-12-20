@@ -11,6 +11,7 @@ pub mod merge;
 pub mod mergeable;
 pub mod open_comments;
 pub mod pr;
+pub mod project_status;
 pub mod proposal;
 pub mod release_receipt;
 mod request;

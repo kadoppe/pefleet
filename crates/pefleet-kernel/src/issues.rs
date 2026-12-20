@@ -162,3 +162,271 @@ impl Queue {
             .filter(|goal| get(goal.get("from"), "item") == item)
     }
 }
+
+use crate::{Config, Status};
+use serde::Serialize;
+use serde_json::json;
+use std::collections::BTreeMap;
+
+/// The admission counter also advances when somebody reuses a goal name.
+/// A witness covers exactly the group that was reviewed.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Progress {
+    pub generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole: Option<Coverage>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub removed: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Coverage {
+    goal: String,
+    commit: String,
+    gate: String,
+    generation: u64,
+    finished: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WorkOnIssue {
+    pub url: String,
+    pub generation: u64,
+    pub entry: Option<String>,
+    pub active: bool,
+    pub target: &'static str,
+    pub reason: &'static str,
+    pub goals: String,
+    pub evidence: Value,
+    #[serde(skip)]
+    stamps: Value,
+}
+
+impl Queue {
+    fn linked<'a>(&'a self, item: &'a str) -> impl Iterator<Item = &'a Goal> {
+        self.goals()
+            .iter()
+            .filter(move |g| g.get("from")["item"] == item)
+    }
+
+    fn progress(&self, item: &str) -> Result<Progress, String> {
+        let record = &self.top("taken")[item];
+        match record.get("progress") {
+            None => Ok(Progress::default()),
+            Some(p) => serde_json::from_value::<Progress>(p.clone())
+                .ok()
+                .filter(|p| {
+                    p.generation > 0
+                        && p.whole.as_ref().is_none_or(|w| {
+                            w.generation == p.generation
+                                && !w.commit.is_empty()
+                                && !w.gate.is_empty()
+                                && items(&record["goals"]).iter().any(|id| id == &w.goal)
+                        })
+                })
+                .ok_or_else(|| "check issue progress".into()),
+        }
+    }
+
+    fn group(&self, item: &str) -> Value {
+        let stamps: Vec<_> = self
+            .linked(item)
+            .map(|g| json!([g.id(), g.stamp(), g.get("gate_since"), g.get("approvals")]))
+            .collect();
+        json!([item, self.top("taken")[item], stamps])
+    }
+
+    pub fn issue_group(&self, id: &str) -> Option<Value> {
+        Some(self.group(self.goal(id)?.get("from")["item"].as_str()?))
+    }
+
+    pub(crate) fn confirm_issue(
+        &mut self,
+        id: &str,
+        commit: &str,
+        seen: &Value,
+    ) -> Result<(), String> {
+        let g = self.goal(id).ok_or("missing goal")?;
+        let item = g.get("from")["item"]
+            .as_str()
+            .ok_or("--whole-issue needs --from")?
+            .to_owned();
+        let mut p = self.progress(&item)?;
+        if self.group(&item) != *seen
+            || p.generation == 0
+            || commit.is_empty()
+            || g.get("base_commit") == commit
+            || g.only_planned()
+            || (g.step_idx() + 1..g.step_count()).any(|i| g.step(i).is_some_and(|s| s.is_gate()))
+            || !self
+                .taken()?
+                .iter()
+                .any(|t| t.item == item && t.goals.iter().any(|t| t.goal == id))
+            || self.linked(&item).any(|other| {
+                other.id() != id
+                    && (!matches!(other.status(), Status::Done { .. })
+                        || other.for_person().is_some()
+                        || other.has_errand())
+            })
+        {
+            return Err("--whole-issue needs the final review of committed work and no other unfinished goal on this issue".into());
+        }
+        p.whole = Some(Coverage {
+            goal: id.into(),
+            commit: commit.into(),
+            gate: g.step_name(),
+            generation: p.generation,
+            finished: false,
+        });
+        self.save_progress(&item, &p);
+        Ok(())
+    }
+
+    pub(crate) fn admitted(&mut self, item: &str, id: &str, entry: Option<String>) {
+        if let Ok(mut p) = self.progress(item)
+            && let Some(next) = p.generation.checked_add(1)
+        {
+            p.generation = next;
+            p.entry = p.entry.or(entry);
+            p.whole = None;
+            p.removed.remove(id);
+            self.save_progress(item, &p);
+        }
+    }
+
+    /// Keep the result even when a fast cleanup happens between two observations.
+    pub(crate) fn left_issue(&mut self, item: &str, id: &str) {
+        if let Ok(mut p) = self.progress(item)
+            && p.generation > 0
+            && let Some(g) = self.taker(id, item)
+        {
+            let outcome = if !matches!(g.status(), Status::Done { .. }) {
+                "removed"
+            } else if g.only_planned() {
+                "plan"
+            } else if p.whole.as_ref().is_some_and(|w| w.goal == id && w.finished)
+                && g.for_person().is_none()
+                && !g.has_errand()
+            {
+                "whole"
+            } else {
+                "unconfirmed"
+            };
+            if outcome != "whole" && p.whole.as_ref().is_some_and(|w| w.goal == id) {
+                p.whole = None;
+            }
+            p.removed.insert(id.into(), outcome.into());
+            self.save_progress(item, &p);
+        }
+    }
+
+    pub(crate) fn refresh_coverage(&mut self, before: &Queue, event: &crate::Event) {
+        use crate::Event;
+        for old in before.goals() {
+            let Some(item) = old.get("from")["item"].as_str() else {
+                continue;
+            };
+            if self.top("taken")[item]["progress"]["whole"].is_null() {
+                continue;
+            }
+            let Some(g) = self.taker(old.id(), item) else {
+                continue;
+            };
+            let Ok(mut p) = self.progress(item) else {
+                continue;
+            };
+            let Some(w) = p.whole.as_mut() else { continue };
+            if matches!(event,Event::Finish{goal}|Event::Reset{goal,..}|Event::Reject{goal,..}|Event::Accept{goal,..} if goal==g.id())
+                || g.get("steps") != old.get("steps")
+                || g.get("prompt") != old.get("prompt")
+                || g.has_repair()
+                || g.step_idx() < old.step_idx()
+                || matches!(g.status(), Status::Gate { .. })
+                || (matches!(old.status(), Status::Done { .. })
+                    && !matches!(g.status(), Status::Done { .. }))
+            {
+                p.whole = None;
+            } else if w.goal == g.id()
+                && !w.finished
+                && matches!(g.status(), Status::Done { at: Some(_), .. })
+                && !g.only_planned()
+            {
+                w.finished = true;
+            } else {
+                continue;
+            }
+            self.save_progress(item, &p);
+        }
+    }
+
+    pub fn issue_work(
+        &self,
+        config: &Config,
+        now: Time,
+    ) -> Result<BTreeMap<String, WorkOnIssue>, String> {
+        let mut result = BTreeMap::new();
+        for t in self.taken()? {
+            let item = t.item;
+            let record = &self.top("taken")[item];
+            let url = record["url"].as_str().ok_or("missing issue address")?;
+            let p = self.progress(item)?;
+            let mut owner = false;
+            let mut active = false;
+            if t.goals.is_empty() || url.is_empty() {
+                return Err("empty issue record".into());
+            }
+            for g in self.linked(item) {
+                if !t.goals.iter().any(|by| by.goal == g.id())
+                    || g.get("from")["url"] != url
+                    || matches!(g.status(), Status::Other(_))
+                {
+                    return Err("check linked goals".into());
+                }
+                active |= !matches!(g.status(), Status::Done { .. }) || g.has_errand();
+                owner |= g.for_person().is_some_and(|f| {
+                    f.is_now()
+                        && (f.why != crate::for_person::ForWhat::Gate
+                            || g.waits_elsewhere(config, now).is_none())
+                });
+            }
+            let complete = p.whole.as_ref().is_some_and(|w| {
+                w.finished
+                    && match self.taker(&w.goal, item) {
+                        Some(g) => {
+                            matches!(g.status(), Status::Done { at: Some(_), .. })
+                                && !g.only_planned()
+                        }
+                        None => p.removed.get(&w.goal).is_some_and(|s| s == "whole"),
+                    }
+            });
+            let (target, reason) = if owner {
+                ("Review", "owner action required")
+            } else if active {
+                ("Building", "work in progress")
+            } else if complete {
+                ("Done", "whole issue reviewed and finished")
+            } else {
+                ("Review", "whole issue completion unconfirmed")
+            };
+            result.insert(
+                item.into(),
+                WorkOnIssue {
+                    url: url.into(),
+                    generation: p.generation,
+                    entry: p.entry.clone(),
+                    active,
+                    target,
+                    reason,
+                    goals: t.in_words(),
+                    evidence: json!(p),
+                    stamps: self.group(item),
+                },
+            );
+        }
+        Ok(result)
+    }
+}
