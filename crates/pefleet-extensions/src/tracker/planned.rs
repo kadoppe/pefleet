@@ -8,11 +8,11 @@ const BINDING: &str = "
  }}";
 const ENTRY: &str = "
  id isArchived project {id}
- fieldValues(first:100){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue {
+ fieldValues(first:100,after:$fields){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue {
     field {... on ProjectV2SingleSelectField {id}} optionId
  }} pageInfo {hasNextPage endCursor}}";
 const CONTENT: &str = "id number url repository{id nameWithOwner}";
-const ARGS: &str = "$owner:String!, $name:String!, $field:ID!";
+const ARGS: &str = "$owner:String!, $name:String!, $field:ID!, $fields:String";
 
 fn word(v: &Value) -> Result<&str, End> {
     v.as_str()
@@ -54,23 +54,40 @@ fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
     if entry["project"]["id"] != b["project"] {
         return Err(unexpected());
     }
-    let values = &entry["fieldValues"];
-    if values["pageInfo"]["hasNextPage"] != false {
-        return Err(later("incomplete project field values"));
-    }
+    let mut values = entry["fieldValues"].clone();
+    let mut seen = BTreeSet::new();
     let mut selected = None;
-    for value in values["nodes"].as_array().ok_or_else(unexpected)? {
-        if value["__typename"] != "ProjectV2ItemFieldSingleSelectValue" {
-            word(&value["__typename"])?;
-            continue;
+    loop {
+        let info: Object<PageInfo> = read(values["pageInfo"].clone())?;
+        info.check(&mut seen)?;
+        for value in values["nodes"].as_array().ok_or_else(unexpected)? {
+            if word(&value["__typename"])? != "ProjectV2ItemFieldSingleSelectValue" {
+                continue;
+            }
+            if word(&value["field"]["id"])? == b["field"]
+                && selected.replace(value["optionId"] == b["option"]).is_some()
+            {
+                return Err(unexpected());
+            }
+            word(&value["optionId"])?;
         }
-        if word(&value["field"]["id"])? == b["field"]
-            && selected.replace(word(&value["optionId"])?).is_some()
+        if !info.has_next_page {
+            break;
+        }
+        let query = format!(
+            "query($id:ID!,$fields:String!){{ more:node(id:$id){{ ... on ProjectV2Item {{ {ENTRY} }} }} }}"
+        );
+        let data = t.document(&query, json!({"id":id,"fields":info.end_cursor}), false)?;
+        let more = &data["more"];
+        if more["id"] != id
+            || more["project"] != entry["project"]
+            || more["isArchived"] != entry["isArchived"]
         {
             return Err(unexpected());
         }
+        values = more["fieldValues"].clone();
     }
-    if selected != b["option"].as_str() {
+    if selected != Some(true) {
         return Ok(None);
     }
     let content = &entry["content"];
@@ -112,7 +129,7 @@ fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
 pub(super) fn page(t: &Tracker, input: &[u8]) -> Result<Vec<u8>, End> {
     let q = question_of(input)?;
     let b = q.get("binding").ok_or_else(unexpected)?;
-    let selection=format!("project:node(id:$project){{... on ProjectV2 {{id items(first:100,after:$cursor){{
+    let selection = format!("project:node(id:$project){{... on ProjectV2 {{id items(first:100,after:$cursor){{
        nodes{{ {ENTRY} content{{__typename ... on Issue {{ {CONTENT} }} }} }} pageInfo{{hasNextPage endCursor}}
     }} }} }}");
     let data = bound(
@@ -154,7 +171,7 @@ pub(super) fn find(t: &Tracker, input: &[u8], wanted: &str) -> Result<Vec<u8>, E
     let q = question_of(input)?;
     let b = q.get("binding").ok_or_else(unexpected)?;
     let expected = q.get("row").ok_or_else(unexpected)?;
-    let selection=format!("entry:node(id:$entry){{... on ProjectV2Item {{
+    let selection = format!("entry:node(id:$entry){{... on ProjectV2Item {{
         {ENTRY} content{{ __typename ... on Issue {{ {CONTENT} ...issue labels(first:100){{pageInfo{{hasNextPage}}}} }} }}
     }} }}");
     let fetch = || {

@@ -187,8 +187,13 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "recap" => crate::recap::run(engine, rest),
         "retro" => insights::retro::run(engine, rest),
         "insights" => show_insights(engine, rest),
-        "issues" if rest.contains(&"--planned") => planned::preview(engine, rest),
-        "issues" => issues::run(engine, rest),
+        "issues" => {
+            if rest.contains(&"--planned") {
+                planned::preview(engine, rest)
+            } else {
+                issues::run(engine, rest)
+            }
+        }
         "preview" => sent::run(engine, rest),
         "monitor" => monitoring(engine, rest),
         "wait" => wait_for_news(engine, rest),

@@ -20,8 +20,9 @@ pub(super) fn show(scan: &Scan, json: bool) {
         ));
         for row in &scan.rows {
             let line = format!(
-                "{} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {}",
                 text(&row["entry"]),
+                text(&row["item"]),
                 text(&row["url"]),
                 text(&row["kind"]),
                 text(&row["state"]),
@@ -97,7 +98,13 @@ pub(super) fn publish(engine: &Engine, scan: &Scan) {
             scan.problem.unwrap_or("scan complete")
         ));
     }
-    let same = old["problem"] == report["problem"] && old["blocked"] == report["blocked"];
+    let same = old["problem"] == report["problem"]
+        && old["header"]["binding"] == report["header"]["binding"]
+        && old["rows"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .filter(|r| r["state"] == "blocked")
+                .eq(blocked.iter().copied())
+        });
     if save(engine, &report).is_err() {
         engine.log("WARN cannot write planned-report.json");
         problems.insert("check planned-report.json permissions");
@@ -130,6 +137,8 @@ fn card(engine: &Engine, problems: BTreeSet<&str>, count: usize, same: bool) -> 
             false,
         )?;
     }
+    // A generated notice cannot be rewritten in response to a style checker.
+    // Like other program cards, it carries no authority to change the queue.
     let locked = cards.lock(|| engine.is_over())?;
     if engine.is_over() {
         return Ok(());
@@ -141,11 +150,16 @@ fn card(engine: &Engine, problems: BTreeSet<&str>, count: usize, same: bool) -> 
         if card.text.title.is_empty() {
             return Ok(locked.close(&open, None, now())?);
         }
-        if open.text == card.text {
+        if open.text == card.text && (same || open.answers.is_empty()) {
             return Ok(());
         }
-        card.answers = open.answers;
-        card.asked_at = open.asked_at;
+        if same {
+            card.answers = open.answers;
+            card.asked_at = open.asked_at;
+        } else {
+            // Keep the old answers in history without leaving a second notification.
+            locked.close(&open, None, now())?;
+        }
     } else if card.text.title.is_empty()
         || (same
             && cards

@@ -47,7 +47,8 @@ Usage: pefleet <command> [arguments]
                            Changes nothing. Ends with 1 if something would stop a goal
   issues [--candidates | --planned] [--json]
                            show open issues that are accepted or were taken. With --candidates also show those
-                           written and edited only by people on the list. Reads only. Needs PEFLEET_TRACKER
+                           written and edited only by people on the list. With --planned preview the selection
+                           in planned.json instead. Reads only. Needs PEFLEET_TRACKER
   preview <id> [--step STEP]
                            show the request with which a step begins, and whose words each part is: those of the
                            goal, the step, a rule or pefleet. Changes nothing. Without --step, it is about the

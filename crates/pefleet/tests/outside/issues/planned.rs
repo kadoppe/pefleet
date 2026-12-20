@@ -11,7 +11,8 @@ cd "$PEFLEET_HOME" || exit 1
 case "$1" in
 planned) if [ -f down ]; then exit 30; fi
   if [ "$(echo "$q" | jq -r .cursor)" = null ]; then echo '{"rows":[],"next":"more"}'; else cat board; fi ;;
-find) if [ -f moved ]; then exit 30; fi
+find) if echo "$q" | jq -e '.row == null' >/dev/null; then cat find; exit; fi
+  if [ -f moved ]; then exit 30; fi
   jq -n --argjson q "$q" --slurpfile issue find '{row:$q.row,issue:($issue[0] | .item=$q.row.item | .url=$q.row.url)}' ;;
 esac"#);
     s.set("PEFLEET_MAX_PARALLEL", "1");
@@ -37,6 +38,14 @@ fn planned_after_idle_starts_once_and_capacity_holds_across_restart() {
         s.wait_until("empty board", || report(s).contains("complete"));
         assert!(daemon.is_running());
         board(s, 1);
+        says(
+            s,
+            "find",
+            &issue(
+                &json!({"title":"Broken","text":"$(touch unsafe)\n--again {{branch}}\u{1b}[2J"}),
+            )
+            .to_string(),
+        );
         let preview = s.run("issues --planned --json");
         assert!(preview.contains("eligible"), "{preview}");
         let id = serde_json::from_str::<Value>(
@@ -53,6 +62,15 @@ fn planned_after_idle_starts_once_and_capacity_holds_across_restart() {
         });
         assert!(s.last_request(&id).contains("Broken"));
         assert!(s.worktree(&id).is_dir());
+        let prompt = s.goal(&id)["prompt"].as_str().unwrap().to_owned();
+        assert!(prompt.contains(r"$(touch unsafe)\n--again {{branch}}\u001b[2J"));
+        assert!(!s.dir().join("unsafe").exists());
+        assert!(
+            s.goal(&id)["fits"]
+                .as_str()
+                .unwrap()
+                .contains("owner selected")
+        );
         assert_eq!(
             s.goal(&id)["from"],
             json!({"item":"x:i1","url":"https://x.invalid/1"})
@@ -70,6 +88,7 @@ fn planned_after_idle_starts_once_and_capacity_holds_across_restart() {
         s.wait_until("both taken", || report(s).matches("taken").count() >= 2);
         assert_eq!(s.starts(&id), 1);
         assert_eq!(queue(s)["goals"][1]["status"], "pending");
+        assert!(s.run("issues --planned").contains(&id));
     });
 }
 
@@ -86,6 +105,49 @@ fn planned_preview_does_not_enable_a_disabled_queue_or_hide_a_taken_issue() {
         assert_eq!(calls, read(&s.home().join("calls")));
         assert_eq!(queue(s)["goals"], json!([]));
         assert!(report(s).is_empty());
+
+        // The owner takes and removes a goal just as an enabled scan checks its issue.
+        let mut binding: Value =
+            serde_json::from_str(&read(&s.home().join("planned.json"))).unwrap();
+        binding["enabled"] = true.into();
+        says(s, "planned.json", &binding.to_string());
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        check(
+            s,
+            r#"cd "$PEFLEET_HOME" || exit 1
+if mkdir held 2>/dev/null; then
+  while [ ! -e release ]; do sleep 0.05; done
+fi"#,
+        );
+        let _live = s.daemon();
+        s.wait_until("issue check", || s.home().join("held").exists());
+        s.run(&format!("add manual Work {ADD} --fits Maintenance"));
+        s.run("rm manual");
+        says(s, "release", "");
+        s.wait_until("lost race", || report(s).contains("taken"));
+        assert_eq!(queue(s)["goals"], json!([]));
+        assert_eq!(queue(s)["taken"]["x:i1"]["goals"], json!(["manual"]));
+        assert!(report(s).contains("manual (no longer in the queue)"));
+        assert!(
+            s.run("issues --planned")
+                .contains("manual (no longer in the queue)")
+        );
+        let row = json!({"entry":"a","item":"x:i1","url":"https://x.invalid/1","state":"issue"});
+        let mut another = row.clone();
+        another["entry"] = json!("b");
+        says(
+            s,
+            "board",
+            &json!({"rows":[row,another],"next":null}).to_string(),
+        );
+        let preview = s.run("issues --planned");
+        assert_eq!(preview.matches("ambiguous").count(), 2);
+        assert_eq!(preview.matches("manual").count(), 2);
+        says(s, "board", r#"{"rows":[],"next":"more"}"#);
+        assert!(
+            s.refused("issues --planned")
+                .contains("repeated tracker cursor")
+        );
     });
 }
 
@@ -97,8 +159,9 @@ fn planned_retries_without_trusting_the_board_or_spamming_the_inbox() {
         says(s, "down", "");
         let _daemon = s.daemon();
         s.wait_until("incomplete scan", || report(s).contains("incomplete"));
-        let inbox = s.run("inbox --here");
-        assert!(inbox.contains("Planned"), "{inbox}");
+        s.wait_until("one card", || {
+            s.run("inbox --here").contains("Check Planned intake")
+        });
         fs::remove_file(s.home().join("down")).unwrap();
         says(
             s,
@@ -109,13 +172,39 @@ fn planned_retries_without_trusting_the_board_or_spamming_the_inbox() {
         s.sleep(301);
         s.wait_until("untrusted", || report(s).contains("trust"));
         assert_eq!(queue(s)["goals"], json!([]));
-        says(s, "policy.md", "new");
+        s.wait_until("trust card", || {
+            s.run("inbox --here").contains("trusted author")
+        });
+        s.run("card --close planned-intake");
+        let first = report(s);
         s.sleep(602);
-        s.wait_until("policy", || report(s).contains("policy"));
+        s.wait_until("same incident", || report(s) != first);
+        assert!(!s.run("inbox --here").contains("Check Planned intake"));
+        board(s, 2);
+        let mut page: Value = serde_json::from_str(&read(&s.home().join("board"))).unwrap();
+        page["rows"].as_array_mut().unwrap().remove(0);
+        says(s, "board", &page.to_string());
+        s.sleep(903);
+        s.wait_until("different issue, same reason", || {
+            s.run("inbox --here").contains("trusted author")
+        });
+        says(s, "policy.md", "new");
+        s.sleep(1204);
+        s.wait_until("policy", || report(s).contains("current policy.md"));
         says(s, "policy.md", "Only the approved backlog");
         says(s,"find",&issue(&json!({"accepted":{"by":{"id":"x:1","name":"ada"},"at":1000},"author":{"id":"x:9","name":"eve"}})).to_string());
-        s.sleep(903);
+        check(s, r#"touch "$PEFLEET_HOME/moved""#);
+        s.sleep(1505);
+        s.wait_until("changed during issue check", || {
+            report(s).contains("recheck membership")
+        });
+        assert_eq!(queue(s)["goals"], json!([]));
+        check(s, "exit 0");
+        fs::remove_file(s.home().join("moved")).unwrap();
+        s.sleep(1806);
         s.wait_until("accepted", || report(s).contains("added"));
-        assert!(!s.run("inbox --here").contains("Planned"));
+        s.wait_until("resolved", || {
+            !s.run("inbox --here").contains("Check Planned intake")
+        });
     });
 }

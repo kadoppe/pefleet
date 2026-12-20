@@ -59,18 +59,21 @@ fn binding(settings: &Settings) -> Result<Option<Binding>, Problem> {
 
 pub(super) fn job(settings: &Settings) -> Option<rounds::Intake> {
     let initial = binding(settings);
-    if matches!(&initial, Ok(None)) || matches!(&initial,Ok(Some(b)) if !b.enabled) {
+    if initial
+        .as_ref()
+        .is_ok_and(|b| b.as_ref().is_none_or(|b| !b.enabled))
+    {
         return None;
     }
     Some(Box::new(move |engine| {
-        if engine.is_over() || !engine.has_own_home() {
+        if ready(engine).is_err() {
             return;
         }
         let scan = match &initial {
             Ok(Some(b)) => scan(engine, b, false),
             _ => Scan::failed("repair planned.json and restart the daemon"),
         };
-        if !engine.is_over() && engine.has_own_home() {
+        if ready(engine).is_ok() {
             report::publish(engine, &scan);
         }
     }))
@@ -163,6 +166,14 @@ impl Scan {
     }
 }
 
+/// An earlier check cannot cover the time a tracker or issue check took.
+fn ready(engine: &Engine) -> Result<(), Problem> {
+    if engine.is_over() || engine.need_own_home().is_err() || engine.is_over() {
+        return Err("scan interrupted, check the queue home");
+    }
+    Ok(())
+}
+
 fn inventory(
     engine: &Engine,
     b: &Binding,
@@ -172,9 +183,7 @@ fn inventory(
     let mut seen = BTreeSet::new();
     let mut cursor = Value::Null;
     loop {
-        if engine.is_over() {
-            return Err("scan interrupted");
-        }
+        ready(engine)?;
         let page = tracker::planned(&engine.settings, &b.selection, &cursor)
             .map_err(|_| "incomplete scan, check tracker access and binding IDs")?;
         let names = json!({"field":page.field,"option":page.option});
@@ -272,6 +281,16 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
             Err("cannot check admission")
         };
         match outcome {
+            Ok("taken") if taken.is_none() => {
+                // Another add won during the tracker read. Report the real taker.
+                result["state"] = json!("taken");
+                if let Some(q) = engine.look()
+                    && let Ok(history) = q.taken()
+                    && let Some(winner) = history.iter().find(|t| t.item == row.item)
+                {
+                    result["by"] = json!(winner.in_words());
+                }
+            }
             Ok(state) => result["state"] = json!(state),
             Err(why) => {
                 result["state"] = json!("blocked");
@@ -287,7 +306,7 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
 #[derive(Default)]
 struct History {
     taken: BTreeMap<String, String>,
-    urls: BTreeMap<String, String>,
+    urls: BTreeSet<String>,
     ids: BTreeSet<String>,
     linked: BTreeSet<String>,
 }
@@ -302,7 +321,7 @@ impl History {
             }
             h.taken.insert(taken.item.into(), taken.in_words());
             if let Some(url) = record["taken"][taken.item]["url"].as_str() {
-                h.urls.insert(url.into(), taken.item.into());
+                h.urls.insert(url.into());
             }
             h.ids.extend(taken.goals.iter().map(|t| t.goal.to_owned()));
         }
@@ -311,16 +330,14 @@ impl History {
             let from = g.get("from");
             if let Some(item) = from["item"].as_str() {
                 h.linked.insert(item.into());
-                h.urls.insert(text(&from["url"]), item.into());
+                h.urls.insert(text(&from["url"]));
             }
         }
         Ok(h)
     }
 
     fn free(&self, row: &Row, id: &str) -> Result<(), Problem> {
-        if self.ids.contains(id)
-            || self.linked.contains(&row.item)
-            || self.urls.contains_key(&row.url)
+        if self.ids.contains(id) || self.linked.contains(&row.item) || self.urls.contains(&row.url)
         {
             return Err("goal ID or issue link conflicts with queue history");
         }
@@ -348,6 +365,8 @@ fn process(
     preview: bool,
 ) -> Result<&'static str, Problem> {
     let s = &engine.settings;
+    ready(engine)?;
+    b.unchanged(s)?;
     let reason = format!("{} ({})", b.fits.trim(), row.url);
     let fit = need_fit(s, Some(&reason), "add", "Not added.")
         .ok()
@@ -369,6 +388,7 @@ fn process(
         return Err("pipeline changed during scan");
     }
     let read = || {
+        ready(engine)?;
         tracker::current(s, &b.selection, row)
             .map_err(|_| "recheck membership, issue identity and tracker access")
     };
@@ -382,6 +402,7 @@ fn process(
     if preview {
         return Ok("eligible");
     }
+    ready(engine)?;
     if let Some(name) = &s.issue_check {
         issue_check::program(s, name).map_err(|_| "missing issue check")?;
     }
@@ -397,7 +418,8 @@ fn process(
     if snapshot != again || admit(&current, &s.tracker_people).is_err() {
         return Err("issue changed during admission");
     }
-    if engine.is_over() || !engine.has_own_home() || b.steps(s)? != *steps {
+    ready(engine)?;
+    if b.steps(s)? != *steps {
         return Err("home or pipeline changed");
     }
     new.goal.insert("prompt".into(), json!(prompt));
@@ -408,6 +430,19 @@ fn process(
         b.unchanged(s).map_err(String::from)?;
         if engine.is_over() {
             return told("stopped");
+        }
+        // Include a different item that was taken and cleaned while the remote reads ran.
+        for taken in after.taken()? {
+            if taken.item != row.item && taken.goals.iter().any(|g| g.goal == id) {
+                return told("goal name was used for another issue");
+            }
+        }
+        let record = after.to_json();
+        if record["taken"].as_object().is_some_and(|all| {
+            all.iter()
+                .any(|(item, v)| *item != row.item && v["url"] == row.url)
+        }) {
+            return told("issue address was used for another item");
         }
         // The candidate already appears in this tentative queue.
         for g in after.goals().iter().filter(|g| g.id() != id) {

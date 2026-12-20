@@ -743,6 +743,19 @@ fn planned_reads_the_bound_field_and_rechecks_the_entry_before_use() {
         answer(ask(&goal, "find", &q))["issue"]["item"],
         "github:I_1"
     );
+    // The status can lie beyond the first page of field values.
+    data["more"] = entry.clone();
+    data["entry"]["fieldValues"] =
+        json!({"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"fields2"}});
+    respond(&data);
+    assert_eq!(
+        answer(ask(&goal, "find", &q))["issue"]["item"],
+        "github:I_1"
+    );
+    data["more"]["fieldValues"] = data["entry"]["fieldValues"].clone();
+    respond(&data);
+    assert_ne!(ask(&goal, "find", &q).code, Some(0));
+    data["entry"] = entry.clone();
     data["entry"]["fieldValues"]["nodes"][0]["optionId"] = json!("other");
     respond(&data);
     assert_ne!(ask(&goal, "find", &q).code, Some(0));
@@ -752,6 +765,7 @@ fn planned_reads_the_bound_field_and_rechecks_the_entry_before_use() {
         ask(&goal, "planned", &json!({"binding":binding,"cursor":null})).code,
         Some(0)
     );
+    data["entry"] = entry;
     fs::write(
         goal.stub("gh-answer"),
         json!({"data":data,"errors":[{}]}).to_string(),
