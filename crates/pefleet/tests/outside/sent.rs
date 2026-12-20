@@ -184,6 +184,27 @@ fn a_preview_of_a_gate_is_the_errand_of_its_watcher() {
 }
 
 #[test]
+fn a_preview_of_land_tells_the_worker_when_to_rerun_tests_without_asking() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        for pipeline in ["full-trunk", "quick-trunk"] {
+            let shown = s.run(&format!("preview --pipeline {pipeline} --step land"));
+            has(&shown, "Do not ask for permission again for either rerun");
+            has(&shown, "Respect any limits that apply to this step");
+            has(&shown, "If your instructions allow a diagnostic rerun");
+            has(
+                &shown,
+                "Only record the last commit when all required tests have passed",
+            );
+            has(
+                &shown,
+                "After the third time, stop and ask for a human decision",
+            );
+        }
+    });
+}
+
+#[test]
 fn a_preview_of_a_pipeline_needs_no_goal_and_no_queue() {
     play_on_one_terminal(|s| {
         s.repository();

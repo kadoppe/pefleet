@@ -265,7 +265,7 @@ This is what the shipped requests ask for. If you have your own `impl.md`, take 
 In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into the **trunk**, the branch that the work is meant for. That is `{{target}}`, usually the branch that was checked out when the goal started. The step `land` then does this:
 
 1. The worker merges the current trunk into the branch of the goal, and resolves conflicts. It asks you if a conflict needs a decision about behavior.
-2. If that changed any file, it runs all tests again.
+2. If that changed any file, it runs all tests again. If the merge broke a test, the worker fixes the cause and runs all tests once more. The request tells the worker to do both without asking again, subject to any limits you set for landing. It may retry a failed test to find the cause if your instructions allow it. Passing that test alone does not replace the full run.
 3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
 
 An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others but [urgent ones](CONCEPTS.md#putting-a-goal-first) when `suite` has a free place. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
