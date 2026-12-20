@@ -67,6 +67,7 @@ A good issue has the problem with evidence at the top and, below headings of the
 | `### Open questions` | "Open". They are also a reason to begin with a design |
 
 - Use only material that passes "Whose text counts" in the documentation. Comments never count. Mark any nonessential assumptions in the brief. Recheck blockers after clarification.
+- If the person separately asks you to edit an issue, change it only after a yes to the exact new text.
 
 **Filing an issue:** only if the person wants one, or the instructions of the repository say that goals need one.
 
