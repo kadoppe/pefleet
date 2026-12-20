@@ -509,6 +509,28 @@ fn the_view_shows_a_question_once_it_is_there() {
     });
 }
 
+#[test]
+fn a_closed_report_is_not_new_but_another_question_with_the_same_name_is() {
+    play_on_one_terminal(|s| {
+        let (mut view, _inbox) = view_with_question(s);
+        write_card(s, "Which format?");
+        s.run("card format card.json --from notes");
+        view.wait_until_it_shows("format new");
+        s.run("card --close format --say 'CSV it is.'");
+        let closed = view.wait_until_it_shows("CLOSED WITH A REPORT");
+
+        write_card(s, "Which format for the export?");
+        s.run("card format card.json --from notes");
+        let screen = view.wait_until_it_shows("2 need you");
+        let (questions, reports) = screen.split_once("CLOSED WITH A REPORT").unwrap();
+        assert!(questions.contains("format new"), "{screen}");
+        send(&mut view, "G");
+        view.wait_until_it_shows("CSV it is.");
+        assert!(!closed.contains("format new"), "{closed}");
+        assert!(!reports.contains("format new"), "{screen}");
+    });
+}
+
 /// A view with one question that is open, and can be answered
 fn view_with_question(s: &Scene) -> (Pty, Daemon) {
     write_card(s, TITLE);
