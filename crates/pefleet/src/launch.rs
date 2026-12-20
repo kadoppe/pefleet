@@ -444,7 +444,7 @@ fn shown(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn branch_of(settings: &Settings, goal: Option<&Goal>, id: &str) -> String {
+pub(crate) fn branch_of(settings: &Settings, goal: Option<&Goal>, id: &str) -> String {
     let own = goal.and_then(|goal| goal.text("branch"));
     own.map_or_else(
         || format!("{}{id}", settings.kernel.branch_prefix),

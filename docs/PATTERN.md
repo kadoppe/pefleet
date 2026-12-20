@@ -2358,7 +2358,7 @@ the second goal: a design may have turned out to be a plan for other work.
 
 ### When the board starts work
 
-An owner can bind one queue to a selection and an exact policy. The daemon then has something to wait for even after the last worker finishes. A separate thread reads the whole selection each time because a field can change without an issue edit. An incomplete list cannot rule out ambiguous entries. A scan is an observation. Only the ordinary atomic add decides who took an issue, so a lost report cannot authorize a repeat. The owner supplies the reason for the class and renews it when the policy changes. Manual intake keeps its per-goal judgment.
+An owner can bind one queue to a selection and an exact policy. The daemon then has something to wait for even after the last worker finishes. A separate thread reads the whole selection each time because a field can change without an issue edit. An incomplete list cannot rule out ambiguous entries. A scan is an observation. Only the ordinary atomic add decides who took an issue, so a lost report cannot authorize a repeat. The owner supplies the reason for the class and renews it when the policy changes. Manual intake keeps its per-goal judgment. A trusted title helps people recognize the goal. Two issues can have the same title and one can change its title, so the item identifies the work and the taken record supplies its name after admission.
 
 ### Why a new goal needs a reason
 

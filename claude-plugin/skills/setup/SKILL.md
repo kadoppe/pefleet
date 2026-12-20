@@ -57,7 +57,7 @@ Read this and do not ask for it:
 
 ## 4. Propose
 
-Only when asked for automatic intake and `pefleet help` lists `--planned`, follow “Start implementation from Planned” in ISSUES.md. Have the owner review the policy, permissions and entire backlog in `pefleet issues --planned` before enabling. Leave the daemon start to the operator.
+Only when asked for automatic intake and `pefleet help` lists `--planned`, follow “Start implementation from Planned” in ISSUES.md. Have the owner review the policy, permissions and entire backlog in `pefleet issues --planned` before enabling. Check proposed names too, since title words can appear in branches and logs. Leave the daemon start to the operator.
 
 Show one table: what, the value, the reason **from this repository**, and the file it goes to. Leave out what has no such reason, and say that the default is right there. Below it, say what stays open.
 

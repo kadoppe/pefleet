@@ -28,7 +28,11 @@ pub(super) fn show(scan: &Scan, json: bool) {
                 text(&row["state"]),
                 text(&row["by"]),
                 text(&row["reason"]),
-                text(&row["goal"])
+                if row["by"].is_string() {
+                    String::new()
+                } else {
+                    text(&row["goal"])
+                }
             );
             say(&visible(line.trim_end().as_bytes()));
         }
