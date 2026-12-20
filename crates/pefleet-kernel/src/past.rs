@@ -115,11 +115,15 @@ impl Stay {
 impl Past {
     /// Read the lines of a history, oldest first. Those that say nothing that is known here are passed over.
     pub fn read(lines: impl Iterator<Item = Value>) -> Past {
-        Self::read_checked(lines).0
+        Self::read_inner(lines, false).0
     }
 
     /// Also report damage to known events. Unknown events can come from a newer version.
     pub fn read_checked(lines: impl Iterator<Item = Value>) -> (Past, bool) {
+        Self::read_inner(lines, true)
+    }
+
+    fn read_inner(lines: impl Iterator<Item = Value>, checked: bool) -> (Past, bool) {
         let mut invalid = false;
         let mut past = Past::default();
         // What each goal is doing, the running daemon, and the last sign of it
@@ -132,6 +136,27 @@ impl Past {
                 invalid = true;
                 continue;
             };
+            // Keep the permissive reading of older reports. For recap, only records
+            // we understand can establish when coverage began.
+            let before = past.since;
+            if checked {
+                let valid = match get(&line, "event").as_str() {
+                    Some("run") => number("pid").is_some() && number("limit").is_some(),
+                    Some("stop") => number("pid").is_some(),
+                    Some("turn") => get(&line, "goal").is_string(),
+                    Some(
+                        "launch" | "start" | "wait" | "arrive" | "errand" | "return" | "fix"
+                        | "approve" | "reject" | "continue" | "accept" | "park" | "done" | "reset"
+                        | "remove",
+                    ) => true,
+                    Some(_) => continue,
+                    None => false,
+                };
+                if !valid {
+                    invalid = true;
+                    continue;
+                }
+            }
             // The clock can have been set back.
             past.since = Some(past.since.map_or(at, |since| since.min(at)));
             let end = |run: Run, to: Time| Run {
@@ -173,33 +198,14 @@ impl Past {
                     {
                         sign = at;
                     }
-                    let known = matches!(
-                        event,
-                        None | Some(
-                            "launch"
-                                | "start"
-                                | "wait"
-                                | "arrive"
-                                | "errand"
-                                | "return"
-                                | "fix"
-                                | "approve"
-                                | "reject"
-                                | "continue"
-                                | "accept"
-                                | "park"
-                                | "done"
-                                | "reset"
-                                | "remove"
-                        )
-                    );
                     if let Ok(line) = serde_json::from_value::<Move>(line) {
                         past.moves.push(line.clone());
                         // After a fix, the goal stays where it is.
                         if line.event != "fix" {
                             past.change(&mut open, line);
                         }
-                    } else if known {
+                    } else if checked {
+                        past.since = before;
                         invalid = true;
                     }
                 }

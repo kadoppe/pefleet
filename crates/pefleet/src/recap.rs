@@ -6,7 +6,7 @@ use pefleet_kernel::text::visible;
 use pefleet_kernel::times::State;
 
 use crate::engine::{Engine, local_time, now, say};
-use crate::facts::At;
+use crate::facts::{self, At};
 use crate::options::{Done, Options, need_queue, told};
 use crate::{files, history, insights, verdicts};
 
@@ -31,27 +31,23 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         return told(USAGE);
     };
     let settings = &engine.settings;
-    let mut queue = engine.store.read()?;
     let history = history::read(&settings.home);
     let unreadable = history.is_err();
     let (past, broken) = history.unwrap_or_default();
-    // A move while we read the history may already have opened a gate.
-    if past.moves.iter().any(|line| line.at >= now) {
-        queue = engine.store.read()?;
-    }
+    // Read the queue last. A verdict may have been applied and archived during either read.
+    let pending = verdicts::pending(&settings.verdicts);
+    let queue = engine.store.read()?;
     queue.check_usable()?;
-    let verdicts = verdicts::Files::of(&settings.verdicts);
-    let answered = queue
-        .goals()
+    let answered = pending
         .iter()
-        .filter_map(|goal| {
-            let gate = goal.for_person()?.gate?;
+        .filter_map(|(id, stop)| {
+            let goal = queue.goal(id)?;
             let at = At {
-                goal: goal.id(),
-                gate: gate.name.as_deref()?,
-                since: gate.since?,
+                goal: id,
+                gate: &stop.gate,
+                since: stop.since.as_i64()?,
             };
-            verdicts.waiting(at).map(|_| goal.id())
+            facts::is_at(goal, at).then_some(goal.id())
         })
         .collect();
     let report = recap::find(&past, &queue, &settings.kernel, period, now, &answered);
@@ -157,7 +153,12 @@ fn show(engine: &Engine, row: &Row<'_>, live: bool) {
         }
     }
     if row.changed() {
-        if row.removed && (live || row.last.is_some_and(|m| m.event != "remove")) {
+        if let Some(at) = row.previous_done {
+            parts.push(format!(
+                "previous goal done at {}, removed (history.jsonl done at {at})",
+                local_time(at)
+            ));
+        } else if row.removed && (live || row.last.is_some_and(|m| m.event != "remove")) {
             parts.push("previous goal removed".into());
         }
         if let Some(gate) = row

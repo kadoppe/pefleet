@@ -154,3 +154,38 @@ fn recap_keeps_the_result_after_cleanup() {
         );
     });
 }
+
+#[test]
+fn recap_recognizes_only_verdicts_for_this_stop() {
+    play_on_one_terminal(|s| {
+        crate::follow::at_gate(s);
+        let since = s.goal("a")["gate_since"].as_i64().unwrap();
+        let verdict =
+            |gate| json!({"goal":"a","gate":gate,"since":since,"verdict":"approve"}).to_string();
+        s.verdict_file(&format!("inbox-a-{since}"), &verdict("other"));
+        let report = || s.run("recap --since 1h");
+        assert!(report().contains("Needs you"));
+        s.verdict_file(".taking.123.review", &verdict("review"));
+        assert!(report().contains("verdict pending"));
+    });
+}
+
+#[test]
+fn recap_needs_usable_records_and_keeps_the_previous_result() {
+    play_on_one_terminal(|s| {
+        let history = s.home().join("history.jsonl");
+        write(&history, r#"{"at":1,"event":"run"}"#);
+        let report = || s.run("recap --since 1h");
+        assert!(report().contains("History unavailable"));
+        let line = |event| json!({"at":now()-1,"goal":"again","event":event,"step":"work","index":0,"of":1,"gate":false,"resources":[]});
+        write(
+            &history,
+            &format!("{}\n{}\n{}", line("done"), line("remove"), line("start")),
+        );
+        let text = report();
+        assert!(
+            text.contains("done") && text.contains("started") && text.contains("removed"),
+            "{text}"
+        );
+    });
+}

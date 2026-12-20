@@ -68,7 +68,7 @@ pub fn append(home: &Path, lines: &[Value]) -> Result<(), String> {
 /// What overlaps the time from `start` on. This reads the whole file, because a goal can have been where it is for any
 /// time.
 pub fn since(home: &Path, start: Time) -> Result<Past, String> {
-    let (mut past, _) = read(home)?;
+    let (mut past, _) = read_all(home, false)?;
     let overlaps = |to: Option<Time>| to.is_none_or(|to| to > start);
     past.stays.retain(|stay| overlaps(stay.to));
     past.runs.retain(|run| overlaps(run.to));
@@ -79,6 +79,10 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
 
 /// The whole record and whether any nonblank line was damaged.
 pub fn read(home: &Path) -> Result<(Past, bool), String> {
+    read_all(home, true)
+}
+
+fn read_all(home: &Path, checked: bool) -> Result<(Past, bool), String> {
     let path = path(home);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -94,6 +98,9 @@ pub fn read(home: &Path) -> Result<(Past, bool), String> {
             broken |= value.is_none();
             value
         });
+    if !checked {
+        return Ok((Past::read(values), false));
+    }
     let (past, invalid) = Past::read_checked(values);
     Ok((past, broken || invalid))
 }

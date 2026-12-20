@@ -30,6 +30,7 @@ pub struct Row<'a> {
     pub done: Option<Time>,
     pub from_queue: bool,
     pub removed: bool,
+    pub previous_done: Option<Time>,
     pub conflict: bool,
 }
 
@@ -38,7 +39,7 @@ impl<'a> Row<'a> {
         if self.last.is_some_and(|last| last.event == "remove") && line.event != "remove" {
             // A new goal under the same name.
             self.gate = None;
-            self.done = None;
+            self.previous_done = self.done.take();
         }
         if line.state == Some(State::Gate) {
             self.gate = Some(&line.step);
