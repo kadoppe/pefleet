@@ -72,6 +72,7 @@ fn query(settings: &Settings, goal: &Goal, cards: &[Card], verify: bool) -> Resu
         dir: Some(&dir),
         err: &err,
         limit: super::PATIENCE_OF_REVIEW,
+        stop: settings.stop,
         input: Some(input.as_bytes()),
         ..Run::new(&program, &["choices".into()], &out)
     }
@@ -187,6 +188,12 @@ pub fn submit(places: &Places, shown: &Value, via: &str) -> Result<(String, Vec<
     for (row, card) in rows.iter().zip(pending) {
         let outcome = if stopped {
             "unattempted".into()
+        } else if settings
+            .stop
+            .is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            stopped = true;
+            "unattempted (interrupted)".into()
         } else {
             match locked.write(&card) {
                 Ok(()) => {

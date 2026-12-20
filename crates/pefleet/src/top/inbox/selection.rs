@@ -159,6 +159,8 @@ impl Selection {
                 }
                 lines.extend(flow(&format!("Change: {}", text_of(row, "change")), room));
                 if self.preview {
+                    lines.extend(flow(&format!("Reason: {}\nUncertainty: {}\nMay ask eligible reviewers among {} again.",
+                        text_of(row,"why"),text_of(&row["card"],"unsure"),text_of(row,"people")),room));
                     lines.push("Reply".into());
                     lines.extend(
                         flow(text_of(row, "reply"), room - 2)

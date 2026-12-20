@@ -389,15 +389,16 @@ impl<'a> Card<'a> {
             return Ok(());
         }
         let file = self.file();
+        choices::check(&file, &file["decided"])?;
         let Some(body) = reply_to(&file)
             .ok_or_else(|| End::Broken(format!("cannot read {}", self.path.display())))?
         else {
             return Ok(());
         };
-        let kind = self.get(&["thread", "kind"]);
+        let kind = raw(&file["thread"]["kind"]);
         let subject = match kind.as_str() {
-            "thread" => self.get(&["thread", "id"]),
-            _ => self.get(&["pr", "id"]),
+            "thread" => raw(&file["thread"]["id"]),
+            _ => raw(&file["pr"]["id"]),
         };
         let variables = json!({"subject": subject, "body": body});
         let mutation = match kind.as_str() {

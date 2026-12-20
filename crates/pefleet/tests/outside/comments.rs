@@ -330,21 +330,29 @@ fn selected_fixes_recheck_proposals_and_exclude_other_revisions() {
     play_on_one_terminal(|s| {
         let (mut view, _daemon) = choices(s);
         preview(&mut view);
-        for (i, (_, card)) in records(s).iter().enumerate() {
+        let change = |card: &Value, revision: Option<usize>| {
             let file = s
                 .home()
                 .join("proposals")
                 .join(format!("{}.json", card["name"].as_str().unwrap()));
             let mut p: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
             p["proposal"]["replies"]["change"] = json!("Changed");
-            p["commit"] = json!(format!("{i:040}"));
-            p["heads"]["pefleet/a"] = p["commit"].clone();
+            if let Some(i) = revision {
+                p["commit"] = json!(format!("{i:040}"));
+                p["heads"]["pefleet/a"] = p["commit"].clone();
+            }
             write(&file, &p.to_string());
+        };
+        for (_, card) in records(s) {
+            change(&card, None);
         }
         send_later(&mut view, "y");
         view.wait_until_it_shows("Nothing recorded");
         assert!(records(s).iter().all(|(_, c)| c["answers"].is_null()));
         send_later(&mut view, "\x1b");
+        for (i, (_, card)) in records(s).iter().enumerate() {
+            change(card, Some(i));
+        }
         send_later(&mut view, "f");
         view.wait_until_it_shows("0 of 1 selected");
     });
@@ -358,12 +366,12 @@ fn selected_fixes_report_a_partial_write_and_do_not_repeat_it() {
         let mut cards = records(s);
         cards.sort_by_key(|(_, c)| screen.find(c["name"].as_str().unwrap()).unwrap());
         let second = &cards[1].0;
-        fs::create_dir(second.with_file_name(format!(
+        let obstruction = second.with_file_name(format!(
             ".{}.{}",
             second.file_stem().unwrap().to_str().unwrap(),
             daemon.pid()
-        )))
-        .unwrap();
+        ));
+        fs::create_dir(&obstruction).unwrap();
         preview(&mut view);
         send_later(&mut view, "y");
         view.wait_until_it_shows("1 recorded");
@@ -380,5 +388,23 @@ fn selected_fixes_report_a_partial_write_and_do_not_repeat_it() {
         send_later(&mut view, "gj");
         send_later(&mut view, "f");
         view.wait_until_it_shows("0 of 3 selected");
+        fs::remove_dir(obstruction).unwrap();
+        preview(&mut view);
+        send_later(&mut view, "y");
+        view.wait_until_it_shows("3 recorded");
+        assert!(
+            records(s)
+                .iter()
+                .all(|(_, card)| card["answers"].as_array().unwrap().len() == 1)
+        );
+        s.behave("a", "working");
+        s.run("tick");
+        let decided: Value =
+            serde_json::from_slice(&fs::read(s.goal_dir("a").join("pr-decided.json")).unwrap())
+                .unwrap();
+        let actions = decided["cards"].as_array().unwrap();
+        assert_eq!(actions.len(), 4);
+        assert!(actions.iter().all(|card| card["action"] == "change"));
+        assert_eq!(changes(s), "");
     });
 }

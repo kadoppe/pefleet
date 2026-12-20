@@ -31,6 +31,9 @@ fn snapshot(file: &Value) -> Result<Value, End> {
 pub fn check(file: &Value, answer: &Value) -> Result<(), End> {
     if let Some(expected) = answer.get("selection_v1")
         && (answer["answer"] != "option"
+            || answer
+                .get("action")
+                .is_some_and(|action| action != "change")
             || answers::change_option(file).map(Value::from).as_ref() != Some(&answer["option"])
             || snapshot(file)? != *expected)
     {
@@ -102,6 +105,15 @@ pub fn run(world: &World) -> Result<Answer, End> {
         .ok_or_else(stale)?
         .into_string()
         .map_err(|_| stale())?;
+    let history = state::document(
+        &state::proposals(world)?
+            .join("goals")
+            .join(format!("{goal}.json")),
+    )
+    .ok_or_else(stale)?;
+    if history["base"] != world.started_at()? {
+        return Err(stale());
+    }
     let cards = request["cards"].as_array().ok_or_else(stale)?;
     let verify = request["verify"].as_bool().ok_or_else(stale)?;
     if request["version"] != 1 {
@@ -152,8 +164,17 @@ pub fn run(world: &World) -> Result<Answer, End> {
         {
             return Err(stale());
         }
-        rows.push(json!({"name":file["name"],"thread":file["thread"],"change":file["proposal"]["change"],
-            "reply":file["proposal"]["replies"]["change"],"option":answers::change_option(&file),"snapshot":snapshot(&file)?}));
+        let people: Vec<_> = file["people"]
+            .as_array()
+            .ok_or_else(stale)?
+            .iter()
+            .filter_map(|p| p["login"].as_str())
+            .collect();
+        rows.push(json!({
+            "name":file["name"], "thread":file["thread"], "change":file["proposal"]["change"],
+            "reply":file["proposal"]["replies"]["change"], "option":answers::change_option(&file),
+            "people":people.join(", "), "why":file["proposal"]["why"], "snapshot":snapshot(&file)?
+        }));
     }
     Ok(Answer::Says(
         json!({"version":1,"pr":anchor["pr"],"commit":anchor["commit"],"rows":rows})
