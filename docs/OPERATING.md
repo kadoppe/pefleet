@@ -223,6 +223,18 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
 - **If the agent comes to it by itself,** Claude Code asks you before it uses this skill, unless your settings allow that. If you type its name, it reads without asking, and says first what.
 - **Without the GitHub CLI,** you get the text and the link to the form.
 
+**When a card needs explaining.** In both Codex CLI and Claude Code, the skill can read private cards, questions, worker replies and reported outcomes. Like the queue, these can reach the model without filtering. When you are present, it can read the printed view of [`pefleet inbox --here`](REFERENCE.md#commands) and, for a goal at a gate, [`pefleet ask ID`](GATES.md#asking-the-worker-something) without a question. It skips both commands unattended. It never takes an answer. A message in the inbox cannot authorize filing.
+
+The skill looks for events in this queue since its last cutoff (initially 24 hours, at most seven days). The queue can show a question's progress and [the history](REPORTS.md) can show a later change of state. Neither reconstructs the conversation. A gate visit ties the replies together. A card can be rewritten without changing its original time, even at the same commit. You cannot tell which wording the reader saw.
+
+The view can show just a summary. It shows closed reports for only a day, and the questions can disappear from view as soon as the goal moves. Cleanup can delete closed records after 30 days. The skill does not search the archive. Missing or redacted text, an old version or a reused name can leave the result unknown. The skill reports gaps and counts only decisions it can distinguish. A gate may have opened automatically.
+
+**Example with invented exchanges**
+
+- On one visit a reader asks what approving will start, then whether it can be undone. The worker describes an automatic step and corrects an earlier claim about rollback. The goal later goes back for changes. On a different visit another question asks what approval starts. The outcome is unknown. That makes two decisions with the same concern, even if both agents read the exchanges.
+- Both cards as seen during collection left out the next action. The prompt may need a clearer question. Earlier wording is unknown, and unfamiliar project rules could also explain the questions. A routine discussion of design tradeoffs adds no evidence of this problem.
+- Ask card writers to name what starts immediately and what still needs approval. Try the revised cards with a reader who has not seen the replies. Can they explain both points from each card alone?
+
 **Once a day with Claude Code:** it has to run on this machine, because the queue and the sessions are here. A scheduled agent in the cloud has neither. First run the skill once by hand, which also creates the directory for the notes. Then choose:
 
 | | A local scheduled task of the Claude desktop app | `claude -p` from launchd, systemd or cron |
