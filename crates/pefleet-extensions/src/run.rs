@@ -476,6 +476,26 @@ pub fn sleep(time: &OsStr) {
     let _ = Command::new("sleep").arg(time).status();
 }
 
+/// Keep diagnostics on the caller's stderr, including paths that are not UTF-8.
+pub fn with_diagnostics(
+    program: &OsStr,
+    args: &[&OsStr],
+    set: &[(&str, OsString)],
+) -> io::Result<Output> {
+    let output = Command::new(program)
+        .args(args)
+        .envs(set.iter().cloned())
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()?;
+    Ok(Output {
+        code: output.status.code(),
+        out: output.stdout,
+        err: String::new(),
+        has_read_all: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

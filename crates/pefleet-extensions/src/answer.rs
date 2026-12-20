@@ -9,6 +9,10 @@ pub enum Answer {
     Says(Vec<u8>),
     /// 10: the worker has something to fix, and this is the request
     Fix(String),
+    /// 10 with a path that need not be UTF-8
+    FixBytes(Vec<u8>),
+    /// 30 with a path that need not be UTF-8
+    LaterBytes(Vec<u8>),
     /// 0, and this is what it has found out about a part of what it was asked. The text says why the rest is left out, for
     /// the standard error. A follower answers so.
     Partly(Vec<u8>, String),

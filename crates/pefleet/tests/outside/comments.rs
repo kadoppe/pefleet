@@ -1,5 +1,5 @@
 //! Comments on a pull request, from GitHub to the card of the person and back. The many small cases are in
-//! `tests/extensions.sh`, with a stand-in for `pefleet card`. Here it is the real one.
+//! `crates/pefleet-extensions`, with a stand-in for `pefleet card`. Here it is the real one.
 
 use std::fs;
 use std::io::Write;
