@@ -63,7 +63,7 @@ This is what keeps it free of input and output:
 | `engine.rs` | The one place where a decision gets into the queue |
 | `chain.rs` | From one decision to the next: look up facts, write, carry out the effects, come back |
 | `rounds.rs` | The daemon owns the lifetime of an optional background scan for intake and status updates. The command module `commands/planned/sync.rs` owns the separate grant, receipts and preview. The kernel projects progress in `issues.rs`. The run command supplies the scan. The command layer in `commands/planned.rs` and its `report.rs` handles owner policy, preview, shared add and reporting. `commands/planned/next.rs` compares an explicit continuation with current observations through the same intake checks. It compares the daemon’s startup settings in its private copy of shipped files. The personal agent judges scope. A round over all goals, and what the daemon does |
-| `monitor.rs` | The queue's request for monitoring, the lock that shows a listener and the record of a gap. The daemon samples it each round and sends the notices that the kernel's `monitor.rs` decides on |
+| `monitor.rs` | The queue's request for monitoring, the lock that shows a listener and the record of a gap. `monitor/delivery.rs` stores the cursor, offer and receipt together. The command in `wait.rs` builds the offer from the ordinary event scan and `wait/subscription.rs` delivers it. The daemon samples it each round and sends the notices that the kernel's `monitor.rs` decides on |
 | `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
 | `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
 | `facts.rs` | Looking up what the kernel asks for, without judging it |

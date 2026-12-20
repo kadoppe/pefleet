@@ -57,8 +57,7 @@ const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 const PAUSE_USAGE: &str = "usage: pause <id>... [--off]";
-const WAIT_USAGE: &str =
-    "usage: wait [--json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
+const WAIT_USAGE: &str = "usage: wait [--follow --json | --json] [--timeout-min N] | wait --card NAME [--card NAME]... [--timeout-min N]";
 
 /// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
 const ALONE: &[&str] = &[
@@ -1348,10 +1347,13 @@ fn earlier_period(
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
     let (mut json, mut limit, mut cards) = (false, None, Vec::new());
+    let mut follow = false;
     let mut words = Options::of(words, WAIT_USAGE);
+
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = true,
+            "--follow" => follow = true,
             "--card" => cards.push(words.value_of(word)?),
             "--timeout-min" => {
                 let Ok(minutes) = words.value_of(word)?.parse::<u32>() else {
@@ -1363,13 +1365,19 @@ fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
         }
     }
     if !cards.is_empty() {
-        return match json {
+        return match json || follow {
             true => told(WAIT_USAGE),
             false => wait::wait_for_cards(engine, limit, &cards),
         };
     }
     need_queue(engine)?;
-    wait::wait(engine, limit, json)
+    if follow {
+        if !json {
+            return told(WAIT_USAGE);
+        }
+        engine.need_own_home().map_err(failure)?;
+    }
+    wait::wait(engine, limit, json, follow)
 }
 
 // --- Deciding ---------------------------------------------------------------------
@@ -2121,7 +2129,12 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             monitor::set(engine, words[0] == "on")?
         }
         ["status"] => monitor::read(home)?,
-        _ => return told("usage: monitor on|off|status"),
+        ["ack", id] => {
+            engine.need_own_home().map_err(failure)?;
+            say(monitor::delivery::ack(engine, id)?);
+            return Ok(());
+        }
+        _ => return told("usage: monitor on|off|status|ack ID"),
     };
     let phase = match state {
         State::Off => "off".to_string(),
@@ -2131,9 +2144,16 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     };
     say(&format!("Monitoring (last recorded): {phase}"));
     let listener = match monitor::listener(home) {
-        Ok(Listener::Present) => "present".to_string(),
+        Ok(Listener::Present) => {
+            if crate::flock::exclusive(&home.join(monitor::WAITING)).map_err(|e| e.to_string())? {
+                "present (follow)"
+            } else {
+                "present (ordinary, collection unknown)"
+            }
+            .to_string()
+        }
         Ok(Listener::Absent) => "absent".to_string(),
-        Ok(Listener::Unknown) => "unknown".to_string(),
+        Ok(_) => "unknown".to_string(),
         Err(why) => format!("unknown ({why})"),
     };
     say(&format!("Queue listener now: {listener}"));
@@ -2145,11 +2165,37 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             engine.settings.command("start")
         ));
     }
-    if state != State::Off {
+    let (_, delivery) = monitor::delivery::load(home)?;
+    if let Some(at) = delivery.scan {
+        let fresh = pefleet_kernel::monitor::fresh(&engine.store.read()?, at, crate::engine::now());
         say(&format!(
-            "In the session looking after the queue, run after each result: {}",
-            engine.settings.command("wait")
+            "Last follow scan: {} ({})",
+            local_time(at),
+            if fresh { "recent" } else { "stale" }
         ));
+    }
+    if let Some(receipt) = delivery.collected {
+        say(&format!(
+            "Last collected: {} at {}",
+            receipt.id,
+            local_time(receipt.at)
+        ));
+    } else {
+        say("Last collected: none confirmed");
+    }
+    if let Some(offer) = delivery.pending {
+        say(&format!(
+            "Pending: {} events since {}. Collect in the owning host. If disconnected replay with {}",
+            offer.events.len(),
+            local_time(offer.at),
+            engine
+                .settings
+                .command("wait --follow --json --timeout-min 0")
+        ));
+    } else {
+        say(
+            "Pending: no offered batch. Unread events may remain. Presence does not prove collection.",
+        );
     }
     Ok(())
 }

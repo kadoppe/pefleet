@@ -18,6 +18,10 @@ pub enum Listener {
     Present,
     Absent,
     Unknown,
+    Scan(Time),
+    Pending(Time),
+    Progress(Time),
+    Broken,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -27,6 +31,8 @@ pub enum Notice {
     Loss,
     Recovery,
     Ended,
+    Uncollected,
+    Stalled,
 }
 
 /// Time for the owner to handle news before waiting again, in awake seconds.
@@ -64,18 +70,35 @@ pub fn observe(queue: &Queue, state: State, listener: Listener, now: Time) -> (S
         };
         return (Ready, notice);
     }
-    match (listener, state) {
-        (Unknown, _) => (state.interrupted(), Notice::None),
-        (Present, Alerted { .. }) => (Ready, Notice::Recovery),
-        (Present, _) => (Ready, Notice::None),
-        (Absent, Alerted { .. }) => (state, Notice::None),
-        (Absent, Missing { since }) if now >= since => {
-            if queue.sleeps().awake(since, now) >= GRACE {
-                (Alerted { since }, Notice::Loss)
-            } else {
-                (state, Notice::None)
-            }
-        }
-        (Absent, _) => (Missing { since: now }, Notice::None),
+    let recovered = if matches!(state, Alerted { .. }) {
+        Notice::Recovery
+    } else {
+        Notice::None
+    };
+    let (since, loss) = match listener {
+        Unknown => return (state.interrupted(), Notice::None),
+        Present => return (Ready, recovered),
+        Listener::Progress(at) => return (Missing { since: at.min(now) }, recovered),
+        Listener::Scan(at) if fresh(queue, at, now) => return (Ready, recovered),
+        Listener::Scan(at) => (at, Notice::Stalled),
+        Listener::Pending(at) => (at, Notice::Uncollected),
+        Listener::Broken => (now, Notice::Stalled),
+        Absent => (now, Notice::Loss),
+    };
+    let since = since.min(now);
+    let since = match state {
+        Alerted { .. } => return (state, Notice::None),
+        Missing { since: old } if old <= now => old.min(since),
+        _ => since,
+    };
+    if queue.sleeps().awake(since, now) >= GRACE {
+        (Alerted { since }, loss)
+    } else {
+        (Missing { since }, Notice::None)
     }
+}
+
+/// Allow three missed 15-second checkpoints before questioning an idle listener.
+pub fn fresh(queue: &Queue, at: Time, now: Time) -> bool {
+    at <= now && queue.sleeps().awake(at, now) <= 45
 }

@@ -398,3 +398,176 @@ fn monitor_survives_an_interrupted_write_and_starts_a_fresh_grace() {
         assert_eq!(events(&read(&output)), ["gate b"]);
     });
 }
+
+const FOLLOW: &str = "wait --follow --json";
+const POLL: &str = "wait --follow --json --timeout-min 0";
+
+fn poll(s: &Scene) -> Value {
+    serde_json::from_str(lines(&s.run(POLL)).next().unwrap()).unwrap()
+}
+
+fn ack(s: &Scene, batch: &Value) {
+    s.run(&format!("monitor ack {}", batch["batch"].as_str().unwrap()));
+}
+
+#[test]
+fn follow_keeps_the_answer_and_both_gates_during_a_handoff() {
+    play_on_one_terminal(|s| {
+        s.set("CODEX_THREAD_ID", "owner");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.set("PEFLEET_MAX_PARALLEL", "4");
+        s.run("add a A");
+        s.behave("a", "human");
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        s.run("monitor on");
+        let _daemon = s.daemon();
+        s.wait_until("park", || s.status("a") == "park");
+        let (mut child, path) = s.in_background_to(FOLLOW, "stream");
+        let batches = || {
+            lines(&read(&path))
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .collect::<Vec<_>>()
+        };
+        s.wait_until("offered", || !child.is_running() || !batches().is_empty());
+        assert!(child.is_running());
+        let first = &batches()[0];
+        assert_eq!(first["events"][0]["event"], "park");
+        s.refused(POLL);
+        s.refused("wait --timeout-min 0");
+        crate::inbox::answer_in_the_file(s);
+        s.run("wait --card release --timeout-min 0");
+        add_gated(s, "b");
+        add_gated(s, "c");
+        s.wait_until("two gates", || {
+            s.status("b") == "gate" && s.status("c") == "gate"
+        });
+        assert_eq!(batches().len(), 1);
+        ack(s, first);
+        s.wait_until("another batch", || batches().len() == 2);
+        let second = &batches()[1];
+        let events = second["events"].as_array().unwrap();
+        for goal in ["b", "c"] {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["goal"] == goal && e["event"] == "gate")
+            );
+        }
+        assert!(events.iter().any(|e| e["event"] == "answer"));
+        assert!(!read(&path).contains("Why?"));
+        ack(s, first);
+        drop(child);
+        assert_eq!(&poll(s), second);
+        ack(s, second);
+        assert!(poll(s)["batch"].is_null());
+        assert!(s.run("card --take release").contains("Why?"));
+        assert_eq!(s.notices_about("uncollected"), 0);
+    });
+}
+
+#[test]
+fn follow_replays_after_failed_output_and_monitor_off() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        s.refused(POLL);
+        s.run("monitor on");
+        assert_ne!(s.nobody_reads(POLL), Some(0));
+        assert!(s.run("monitor status").contains("Pending: 1"));
+        s.run("monitor off");
+        s.refused("wait --timeout-min 0");
+        let batch = poll(s);
+        s.refused("monitor ack 00000000000000000000000000000000");
+        assert_eq!(poll(s), batch);
+        ack(s, &batch);
+        ack(s, &batch);
+        s.refused(POLL);
+        assert_eq!(news(s), "timeout -");
+        let _wait = s.wait_in_background();
+        s.wait_until("ordinary listener", || {
+            s.run("monitor status").contains("listener now: present")
+        });
+        s.run("monitor on");
+        s.refused(POLL);
+        drop(_wait);
+        let line = "2026-12-13 10:00:00 PARK z: why\n";
+        write(&s.home().join("pefleet.log"), &line.repeat(2200));
+        let (mut stream, pipe) = s.unread_pipe(FOLLOW);
+        s.wait_until("large pending batch", || {
+            s.run("monitor status").contains("Pending: 2200")
+        });
+        assert!(stream.is_running());
+        drop(pipe);
+        assert_ne!(stream.ends(), Some(0));
+        let large = poll(s);
+        assert_eq!(large["events"].as_array().unwrap().len(), 2200);
+        ack(s, &large);
+        assert_eq!(news(s), "timeout -");
+    });
+}
+
+#[test]
+fn follow_warns_for_uncollected_output_even_across_restart() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("monitor on");
+        let daemon = s.daemon();
+        s.wait_until("park", || s.log().contains("RUN waiting"));
+        assert_eq!(news(s), "park a");
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        add_gated(s, "b");
+        add_gated(s, "c");
+        crate::inbox::answer_in_the_file(s);
+        s.wait_until("gates", || {
+            s.status("b") == "gate" && s.status("c") == "gate"
+        });
+        s.wait_until("missing", || {
+            read(&s.home().join("monitor.json")).contains("missing")
+        });
+        s.ahead(180);
+        s.wait_until("warning", || s.notices_about("no queue wait") == 1);
+        let batch = poll(s);
+        assert_eq!(
+            batch["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["event"] == "gate")
+                .count(),
+            2
+        );
+        assert!(
+            batch["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event"] == "answer")
+        );
+        let (mut child, path) = s.in_background_to(FOLLOW, "unread");
+        s.wait_until("replay", || read(&path).contains('\n'));
+        drop(daemon);
+        let _daemon = s.daemon();
+        s.ahead(200);
+        assert_eq!(s.notices_about("queue wait resumed"), 0);
+        ack(s, &batch);
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        add_gated(s, "d");
+        s.wait_until("new offer", || lines(&read(&path)).count() >= 2);
+        s.ahead(450);
+        s.wait_until("delivery warning", || s.notices_about("uncollected") == 1);
+        assert!(child.is_running());
+        child.signal(libc::SIGKILL);
+        child.ends();
+        let pending = poll(s);
+        assert_eq!(pending, poll(s));
+        assert_eq!(s.notices_about("queue wait resumed"), 1);
+        assert_eq!(s.notices_about("uncollected"), 1);
+    });
+}

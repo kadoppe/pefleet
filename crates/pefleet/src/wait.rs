@@ -13,14 +13,14 @@
 //! If nobody has called this for long, most of what is in the log since then is over. The queue says then what still
 //! matters, as at the first call, and of the log only that is told which the queue does not have.
 //!
-//! It changes neither the queue nor the log, and does not take the lock of the queue. Its own file says how far it has
+//! It changes neither the queue nor the log, and only takes the queue lock for subscription checkpoints. Its own file says how far it has
 //! read. While it waits, it holds another file, so that a command can tell an agent that nobody does: after its context
 //! was compacted, an agent may not know that it has to call this again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -38,9 +38,14 @@ use crate::daemon;
 use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
 use crate::files;
 use crate::flock;
-use crate::monitor::WAITING;
+use crate::monitor::{
+    self, WAITING,
+    delivery::{self, Delivery, Offer, Position},
+};
+use pefleet_kernel::monitor::State;
 
-const POSITION: &str = "wait.json";
+mod subscription;
+
 const OURS: &str = env!("CARGO_PKG_VERSION");
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.";
@@ -61,13 +66,47 @@ const MANY: usize = 20;
 const LONG_AGO: Time = 24 * 60 * 60;
 
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
-pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
+pub fn wait(
+    engine: &Engine,
+    limit: Option<Duration>,
+    json: bool,
+    follow: bool,
+) -> Result<(), Failure> {
+    let home = &engine.settings.home;
+    let _waiting =
+        flock::reader(&home.join(WAITING), follow).map_err(|e| format!("cannot listen: {e}"))?;
+    loop {
+        let (known, delivery) = delivery::load(home)?;
+        if delivery.pending.is_some() && !follow {
+            return Err("Uncollected batch. Check monitor status and recover with wait --follow --json --timeout-min 0".to_string().into());
+        }
+        if follow
+            && monitor::read(home)? == State::Off
+            && !(limit.is_some() && delivery.pending.is_some())
+        {
+            return Err("Continuous delivery needs monitor on".to_string().into());
+        }
+        if let Some(offer) = delivery.pending {
+            subscription::send(engine, &offer, limit.is_some())?;
+        } else {
+            scan(engine, limit, json, follow, known, delivery)?;
+        }
+        if !follow || limit.is_some() || monitor::read(home)? == State::Off {
+            return Ok(());
+        }
+    }
+}
+
+fn scan(
+    engine: &Engine,
+    limit: Option<Duration>,
+    json: bool,
+    follow: bool,
+    known: Option<Position>,
+    mut delivery: Delivery,
+) -> Result<(), Failure> {
     let start = Instant::now();
-    // If that does not work, an agent is told once too often to call this.
-    let _waiting = flock::hold(&engine.settings.home.join(WAITING));
     let (home, log) = (&engine.settings.home, &engine.settings.log);
-    let file = home.join(POSITION);
-    let known = Position::load(&file)?;
     let is_first = known.is_none();
     let before = known.as_ref().map(|position| position.version.as_deref());
     let mut updated = before
@@ -79,22 +118,36 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         Some(position) => position,
         None => Position::at_the_end(log)?,
     };
+    let mut committed = position.clone();
+    let mut scanned = None;
     let queue = engine.store.read()?;
     // A program can have inherited the session of an agent and tell somebody else, so it gets everything.
     let me = if json { None } else { engine.asker() };
     // Without a directory for cards, there are none.
+    let author = if follow { engine.asker() } else { me.clone() };
     let cards = Cards::of(engine.settings.given.as_ref()).ok();
     let place = Place::of(&engine.settings).ok();
     let answers = |position: &mut Position| match (&cards, &place) {
-        (Some(cards), Some(place)) => position.answers(engine, cards, place, me.as_deref()),
+        (Some(cards), Some(place)) => position.answers(engine, cards, place, author.as_deref()),
         _ => Vec::new(),
     };
     if is_first {
         let (mut events, elsewhere) = as_at_first(&queue, &engine.settings.kernel, now());
         events.extend(answers(&mut position));
         if !events.is_empty() {
+            if follow {
+                return Ok(subscription::offer(
+                    engine,
+                    &committed,
+                    position,
+                    delivery,
+                    &events,
+                    limit.is_some(),
+                )?);
+            }
             print(&events, json)?;
-            position.save(&file)?;
+            position.version = Some(OURS.into());
+            delivery::save(engine, &position, &delivery)?;
             // Only now is it true. It is for whoever looks at the output, so it is not among the events.
             complain(FIRST);
             left_elsewhere(engine, &elsewhere);
@@ -102,14 +155,27 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
             return Ok(());
         }
         // If this process is stopped before anything happens, the next one goes on from here.
-        position.save(&file)?;
+        position.version = Some(OURS.into());
+        if follow {
+            subscription::checkpoint(engine, &position, &mut delivery)?;
+            committed = position.clone();
+            scanned = delivery.scan;
+        } else {
+            delivery::save(engine, &position, &delivery)?;
+        }
         left_elsewhere(engine, &elsewhere);
     }
     // What comes while this waits is told as it comes.
-    let mut may_be_late = !is_first;
+    let mut may_be_late = !is_first && !follow;
     let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
+        if follow {
+            if monitor::read(home)? == State::Off {
+                return Ok(());
+            }
+            subscription::connected(engine)?;
+        }
         let mut events: Vec<Event> = updated.take().into_iter().collect();
         let me = me.as_deref();
         let entries = entries(&position.lines(log)?);
@@ -121,7 +187,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         } else {
             // Count all events for a long gap, but never announce the end of an earlier run.
             events.extend(news.into_iter().enumerate().filter_map(|(i, event)| {
-                (i >= last_start || event.event != "run_finished").then_some(event)
+                (follow || i >= last_start || event.event != "run_finished").then_some(event)
             }));
         }
         events = events
@@ -147,14 +213,34 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
             let config = &engine.settings.kernel;
             let text = nothing_new(&engine.store.read()?, config, daemon, now());
-            events.push(Event::new("timeout", None, now(), text));
+            let timeout = Event::new("timeout", None, now(), text);
+            if follow {
+                return Ok(subscription::timeout(engine, &timeout)?);
+            }
+            events.push(timeout);
         }
         if !events.is_empty() {
             // In this order: if this process is stopped in between, the next one tells it again.
+            if follow {
+                return Ok(subscription::offer(
+                    engine,
+                    &committed,
+                    position,
+                    delivery,
+                    &events,
+                    limit.is_some(),
+                )?);
+            }
             print(&events, json)?;
-            position.save(&file)?;
+            position.version = Some(OURS.into());
+            delivery::save(engine, &position, &delivery)?;
             name_notes(engine, json);
             return Ok(());
+        }
+        if follow && scanned.is_none_or(|at| !(at..at.saturating_add(15)).contains(&now())) {
+            subscription::checkpoint(engine, &position, &mut delivery)?;
+            committed = position.clone();
+            scanned = delivery.scan;
         }
         sleep(PAUSE);
     }
@@ -208,6 +294,14 @@ fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
 /// commands by hand sees the goals without this, and gets nothing.
 pub fn hint(engine: &Engine) -> Option<String> {
     engine.asker()?;
+    if delivery::load(&engine.settings.home)
+        .ok()?
+        .1
+        .pending
+        .is_some()
+    {
+        return Some("Queue events await collection. Check monitor status with the owner. Do not start a competing wait.".into());
+    }
     if flock::is_held(&engine.settings.home.join(WAITING)) {
         return None;
     }
@@ -287,62 +381,11 @@ fn answered(engine: &Engine, card: &Card) -> Option<Event> {
     Some(Event::new("answer", goal, at, text))
 }
 
-/// How far the log has been read, and what was said that is not in it
-#[derive(Default)]
-struct Position {
-    /// The number of bytes before the last line that was read
-    before: u64,
-    /// That line with its end, or nothing if none was read. If it is not there any more, the log is another one.
-    last: String,
-    /// Since when no daemon was found. Also for calls that are too short to tell a restart from an end
-    gone_since: Option<Time>,
-    /// The end of the daemon has been reported. This counts until the log has the start of another one.
-    told_gone: bool,
-    /// Answers that wait, and when they were told last
-    answers: BTreeMap<String, Time>,
-    /// The pefleet that has written this. `None` if that was 0.13.0 or older. [`Position::save`] puts its own there.
-    version: Option<String>,
-}
-
 impl Position {
-    /// `None` if there is none yet, or if somebody has damaged it
-    fn load(file: &Path) -> Result<Option<Position>, String> {
-        match fs::read(file) {
-            Ok(bytes) => {
-                let found = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
-                let place = found["before"].as_u64().zip(found["last"].as_str());
-                Ok(place.map(|(before, last)| Position {
-                    before,
-                    last: last.into(),
-                    gone_since: found["gone_since"].as_i64(),
-                    told_gone: found["told_gone"] == true,
-                    // An older pefleet leaves this out. Then an answer is told once more.
-                    answers: serde_json::from_value(found["answers"].clone()).unwrap_or_default(),
-                    version: found["version"].as_str().map(String::from),
-                }))
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("cannot read {}: {error}", file.display())),
-        }
-    }
-
     fn at_the_end(log: &Path) -> Result<Position, String> {
         let mut position = Position::default();
         position.lines(log)?;
         Ok(position)
-    }
-
-    /// The last of two that end at the same time wins. Readers never see half of it.
-    fn save(&self, file: &Path) -> Result<(), String> {
-        let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
-        let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
-            "told_gone": self.told_gone, "answers": self.answers, "version": OURS});
-        fs::write(&new, format!("{text}\n"))
-            .and_then(|()| fs::rename(&new, file))
-            .map_err(|error| {
-                let _ = fs::remove_file(&new);
-                format!("cannot write {}: {error}", file.display())
-            })
     }
 
     /// The complete lines after this position, which moves to their end. If the log is not the one that was read,
