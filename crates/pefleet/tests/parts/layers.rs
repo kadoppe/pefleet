@@ -240,6 +240,20 @@ fn every_part_uses_only_what_is_further_in() {
     );
 }
 
+#[test]
+fn only_the_add_command_builds_the_add_event() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect(&src, &src, &mut files);
+    let mut sites = Vec::new();
+    for (file, source) in files {
+        for _ in code(&source).matches("Event::Add {") {
+            sites.push(file.clone());
+        }
+    }
+    assert_eq!(sites, ["commands/add.rs"]);
+}
+
 /// All Rust files below a directory, with their path from the top of the repository
 fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
     for entry in fs::read_dir(dir).unwrap() {
