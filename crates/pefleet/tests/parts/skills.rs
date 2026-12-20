@@ -784,3 +784,21 @@ fn inbox_replies_and_gate_reviews_use_the_same_landing_rule() {
     assert!(!cards.contains("the yes or no still comes in the chat"));
     assert!(!cards.contains("then replace it with your own card"));
 }
+
+#[test]
+fn direct_filing_in_the_shared_personal_skill() {
+    let add = read(&root().join("claude-plugin/skills/add-goals/SKILL.md"));
+    for rule in [
+        "scripts/file-issue.py direct github.com/OWNER/REPO",
+        "scripts/file-issue.py file github.com/OWNER/REPO",
+        "Could you log a bug here",
+        "Should we file this?",
+        "Queue the fix",
+        "File and fix",
+        "Filing alone",
+        "stricter",
+        "Repeat triage if anything changed",
+    ] {
+        assert!(add.contains(rule), "{rule}");
+    }
+}

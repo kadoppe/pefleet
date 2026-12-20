@@ -1,4 +1,4 @@
-"""File one public issue under the person's grant. No queue access."""
+"""File one public issue by direct request or advance grant. No queue access."""
 import datetime as dt
 import fcntl
 import hashlib
@@ -51,13 +51,15 @@ def key(title):
     return " ".join(title.casefold().split())
 
 
-def draft():
+def draft(action, repo):
     raw = sys.stdin.buffer.read(LIMIT + 1)
     require(len(raw) <= LIMIT, "draft too large")
     data = decode(raw)
-    require(type(data) is dict and set(data) == {
-        "kind", "source", "privacy", "duplicates", "title", "body"
-    } and data["kind"] in ("bug", "improvement")
+    fields = {"kind", "source", "privacy", "duplicates", "title", "body"}
+    if action == "direct":
+        fields.update(("repository_id", "publisher"))
+    require(type(data) is dict and set(data) == fields
+        and data["kind"] in ("bug", "improvement")
         and data["source"] == "direct-public-request"
         and data["privacy"] == "passed" and data["duplicates"] == "clear", "draft checks")
     title, body = data["title"], data["body"]
@@ -66,20 +68,36 @@ def draft():
     body += FOOTER
     for field in (title, body):
         require(field.replace("\n", "").isprintable() and not UNSAFE.search(field), "draft privacy")
-    return title, body
+    target = None
+    if action == "direct":
+        target = dict(repository=repo, repository_id=data["repository_id"],
+                      publisher=data["publisher"])
+        require(destination(target), "invalid destination")
+    return title, body, target
 
 
-def private_store():
+def private_store(action):
     require(HOME.is_absolute() and HOME.resolve() == HOME, "unsafe home")
     for path in (STORE, Path(__file__).resolve()):
         for parent in path.parents:
             require(not (parent / ".git").exists(), "checkout")
     for directory in (HOME, HOME / ".config", STORE.parent, STORE):
-        info = directory.lstat()
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            if directory == HOME:
+                raise
+            if action == "history":
+                return False
+            if action != "direct":
+                raise
+            directory.mkdir(mode=0o700, exist_ok=True)
+            info = directory.lstat()
         mask = 0o077 if directory == STORE else 0o022
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
                 and not info.st_mode & mask, "unsafe directory")
     require(not (STORE / ".git").exists(), "checkout")
+    return True
 
 
 def private_file(name, append=False):
@@ -172,7 +190,8 @@ def lookup(target, fields=None, cursor=None):
     viewer = result["viewer"]["databaseId"]
     require(type(viewer) is int and f"github:{viewer}" == target["publisher"]
             and same_repo(repo, target) and repo["visibility"] == "PUBLIC"
-            and repo["hasIssuesEnabled"] is True, "grant mismatch")
+            and repo["hasIssuesEnabled"] is True, "grant mismatch" if "policy" in target
+            else "destination mismatch")
     return repo
 
 
@@ -259,8 +278,9 @@ def run(journal, action, value, payload):
         for item in records.values():
             if item["repository"] == value and item["status"] == "pending":
                 return pending(item["attempt"])
-        title, body = payload
-        target = grant(value)
+        title, body, target = payload
+        if action == "file":
+            target = grant(value)
         for item in records.values():
             if item["repository_id"] == target["repository_id"]:
                 if item["status"] == "pending":
@@ -269,7 +289,8 @@ def run(journal, action, value, payload):
         for issue in issues(target, "title"):
             require(key(issue["title"]) != key(title), "duplicate")
         lookup(target)
-        require(grant(value) == target, "grant changed")
+        if action == "file":
+            require(grant(value) == target, "grant changed")
         record = dict(repository=value, repository_id=target["repository_id"],
                       publisher=target["publisher"], time=now().strftime("%Y-%m-%dT%H:%M:%SZ"),
                       attempt=uuid.uuid4().hex, key=key(title), digest=digest(title, body),
@@ -288,7 +309,8 @@ def run(journal, action, value, payload):
         else:
             data = dict(repositoryId=record["repository_id"], title=title, body=body)
             # The journal sync may have taken long enough for consent to lapse.
-            require(grant(value) == target, "grant changed")
+            if action == "file":
+                require(grant(value) == target, "grant changed")
             issue = github(CREATE, {"input": data})["createIssue"]["issue"]
         confirm(journal, record, issue)
         return 0
@@ -301,10 +323,11 @@ def main(args):
         if args == ["history"]:
             args.append("")
         else:
-            require(len(args) == 2 and args[0] in ("file", "reconcile"), "arguments")
+            require(len(args) == 2 and args[0] in ("file", "direct", "reconcile"), "arguments")
         # No one waiting for input should prevent another session reading history.
-        payload = draft() if args[0] == "file" else None
-        private_store()
+        payload = draft(*args) if args[0] in ("file", "direct") else None
+        if not private_store(args[0]):
+            return 0
         with private_file("history.jsonl", append=True) as journal:
             fcntl.flock(journal, fcntl.LOCK_EX)
             return run(journal, *args, payload)
