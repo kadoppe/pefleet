@@ -9,6 +9,7 @@ use pefleet_kernel::issues::{Issue, admit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::OpenOptionsExt;
 
+mod follow_up;
 mod names;
 pub(super) mod next;
 mod report;
@@ -313,6 +314,9 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
             }
         }
         scan.rows.push(result);
+    }
+    if scan.complete && scan.problem.is_none() {
+        follow_up::inspect(engine, b, &entries, &mut scan, preview);
     }
     scan
 }
