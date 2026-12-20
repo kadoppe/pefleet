@@ -1,68 +1,119 @@
 # Can a card still fit after a push?
 
-**Stop here for this rule.** The existing Rust test detects a reversed comparison.
-One extra example exposes the stale result directly. Setup stopped before verification,
-so there is no evidence yet that a proof would repay maintaining a separate Rust
-toolchain, Verus annotations and contracts as the stop and comparison rules evolve.
+**Stop here for this rule.** Verus proved the extracted decision and caught
+a reversed comparison. It never verified the Rust method. Existing tests already
+catch that edit. Keeping a second implementation in sync and tracking toolchain
+pins buys little unless we can check the code that ships.
 
-## What would have to be proved
+## Claim and boundary
 
 At [79f87ae8](https://github.com/kadoppe/pefleet/tree/79f87ae82e6f118806592d5ff8d96800521e4ada),
 take a goal card and its corresponding goal at the same active stop
-(the card has a stop and `Stop::holds_for` succeeds). For **every** pair of
-known, unequal reviewed and current commit IDs, [Card::fit](../crates/pefleet-kernel/src/cards.rs)
-must return `Fit::Changed`, never `Fit::Now`, whatever the file evidence.
-Only equality matters for IDs. Fit grants no permission to land.
+(the card has a stop and `Stop::holds_for` succeeds). For **all** known unequal
+reviewed and current commit IDs, [Card::fit](../crates/pefleet-kernel/src/cards.rs)
+must return `Fit::Changed`, never `Fit::Now`, regardless of file evidence.
+Fit grants no permission to land.
 
-By inspection, a missing goal or stop or a different stop gives `Over` first.
-Even a later visit to the same gate can be a different stop. At a matching stop,
-a current `None` contributes no difference for that field. A present empty string
-means known absence. Missing stored evidence defaults to that empty string, so a
-nonempty tip can still trigger `Changed`. Files can independently trigger it too.
-Otherwise the result is `Now`, even when current evidence is unavailable.
+By inspection, a missing goal or stop or a failed guard gives `Over` first.
+A later visit to the same gate can be a different stop. A current `None`
+contributes no difference for that field. A present empty string means known
+absence. Missing stored evidence defaults to empty, so a nonempty tip can still
+trigger `Changed`. Files can independently trigger it. Otherwise a matching
+stop gives `Now`, even with unknown evidence.
 
-## What the Rust test caught
+## Standalone Verus proof
 
-Use fresh local clones of the revision under `target/scratch/`, a shared scratch
-`CARGO_TARGET_DIR` and Rust/Cargo 1.100.1 on macOS arm64. In each run
-`cargo test --locked -p pefleet-kernel --test spec card_data -- --exact`.
-[card_data](../crates/pefleet-kernel/tests/spec.rs) checks all [fits rows](cards.json)
-including a later stop, unknown evidence, files alone and a card written ahead.
+Save as `fit.rs` and run `verus --crate-type lib fit.rs` (setup below).
+One function verified in 1 s. In a separate copy change only `x != prior`
+to `x == prior` and repeat. The postcondition failed in 0.35 s. For example,
+`true, Some(1), Some(2), false` then gives `Now`.
 
-1. Unmodified, one test passed in 48 s including compilation.
-2. Duplicate “another commit” in `fits`, rename it “another commit with unknown files”
-   and omit only its `files` key. This keeps the stored f1 and changes c1 to c2
-   at review since 900. One test passed in 12 s.
-3. Keep that row and replace only `now != then.as_deref().unwrap_or_default()`
-   with `now == then.as_deref().unwrap_or_default()` in the shared closure.
-   The test failed as expected in 70 s. Seven existing rows reported unexpected
-   `Changed` results. The original “another commit” still passed because equal
-   files now triggered `Changed`. Only the added row exposed `Now` for c2.
+```rust
+use vstd::prelude::*;
+verus! {
+enum Fit { Over, Changed, Now }
 
-## Where the proof attempt stopped
+fn fit(same: bool, old: Option<u64>, tip: Option<u64>, files_differ: bool)
+    -> (out: Fit)
+    ensures
+        same && old.is_some() && tip.is_some() && old.unwrap() != tip.unwrap()
+            ==> out is Changed,
+{
+    if !same { return Fit::Over; }
+    let prior = match old { Some(x) => x, None => 0 };
+    let moved = match tip { Some(x) => x != prior, None => false };
+    if moved || files_differ { Fit::Changed } else { Fit::Now }
+}
+}
+```
 
-Allow about two minutes for the readiness checks in this trial. With private
-scratch homes and no rustup on PATH, unpack the official arm64 archives below
-after checking SHA-256 against each GitHub release API asset digest. Both matched.
-This trusts GitHub and the publishers. No independent signature check was made.
+The domain is goal cards. `same` summarizes both presence checks and
+`holds_for`, including cards written ahead. `files_differ` ranges over both
+results of the second comparison. Tokens are opaque. Zero denotes empty.
+For each input pair we can relabel its distinct nonempty IDs as 1 and 2,
+preserving equality without parsing or truncating them. The implication covers
+all such pairs and both file outcomes. Only that implication was proved.
 
-- [PDD Kit 0.0.14](https://github.com/githubnext/pdd-kit/releases/tag/0.0.14)
-  (66920889, darwin-arm64.tar.gz). I used the bundled Verus in-place guide to
-  scope the contract. From the clone, with KIT pointing to the unpacked kit,
-  `PDD_KIT_OFFLINE=1 node "$KIT/packages/core/bin/pdd-kit.mjs" tool verus knowledge crates/pefleet-kernel/src/cards.rs`
-  on Node 26.15.1 could not resolve `@githubnext/pdd-kit-natives` in the raw
-  archive. This says nothing about an installed plugin.
-- [Verus 0.2026.12.13.c2ee748](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.13.c2ee748)
-  (c2ee7483, arm64-macos.zip, bundled Z3 4.16.0). After a connection reset,
-  the one correction fetched the same asset through GitHub's release assets API
-  (879689728, Accept header `application/octet-stream`). Run the unpacked
-  `verus --version`. It exited 128 because rustup was absent despite Homebrew
-  Rust matching the [required version](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/rust-toolchain.toml).
+This relies on Verus, its library specifications and Z3. The mapping to
+Rust options, string equality, defaults and guards was checked by inspection.
+There is no equivalence proof or coverage of evidence collection, stop
+construction, races or approval enforcement.
 
-**Nothing was proved.** No direct or model obligation reached Verus. Whether it
-can check this body remains open. A direct trial would need crate verification
-enabled, matching vstd and the real method inside `verus!` with a conditional
-postcondition. A proof would depend on the specifications, verifier and solver.
-A model would additionally require checking correspondence after edits.
-Neither this test nor the proposed contract establishes correct evidence
-collection, stop construction or enforcement of approvals.
+## Reproduction and direct attempt
+
+On macOS arm64 use a fresh private directory under `target/scratch/`, a local
+clone of the revision above and separate HOME, TMPDIR, XDG directories, npm
+cache, RUSTUP_HOME, CARGO_HOME and CARGO_TARGET_DIR. The retry took about
+three minutes through mutation. Check arm64 archives against GitHub release
+asset SHA-256 digests as here. This trusts the publishers and distribution
+services. No independent signature check was made.
+
+1. For [PDD Kit 0.0.14](https://github.com/githubnext/pdd-kit/releases/tag/0.0.14)
+   (66920889), replay the [minimal installer](https://github.com/githubnext/pdd-kit/blob/669208890009047e686b40896cb8097e1527f22c/scripts/install.sh)
+   dependency steps inside the unpacked release with Node 26.15.1 and npm 11.21.3.
+   Run `npm ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier`
+   then `npm run ensure --workspace @githubnext/pdd-kit-natives`.
+   Use its `bin/pdd-kit.mjs` on PATH with `PDD_KIT_OFFLINE=1`. No agent setup.
+2. From the clone run `pdd-kit.mjs tool verus knowledge crates/pefleet-kernel/src/cards.rs`.
+   Its pin replaced the initial Verus 0.2026.12.13.c2ee748 and Rust 1.100.1.
+   Check [rustup-init](https://rust-lang.github.io/rustup/installation/other.html)
+   against its SHA-256 file (rustup 1.29.4). Use `-y --no-modify-path --profile minimal --default-toolchain 1.100.0`
+   for a fresh install. Unpack [Verus 0.2026.11.29.f823b28](https://github.com/verus-lang/verus/releases/tag/release/0.2026.11.29.f823b28)
+   under `~/.pdd-kit/tools/verus/0.2026.11.29.f823b28/.verus/` in that private home.
+   Prepend its `verus-arm64-macos` and Cargo bin directories to PATH.
+   Check `verus --version` and bundled Z3 4.16.0.
+3. `pdd-kit.mjs tool verus scaffold --crate crates/pefleet-kernel` needed its
+   own Rust archive. Retrying with network access hit a connection reset.
+   Instead copy the vstd line (=0.0.0-2026-11-29-0413) and verification metadata
+   from `cargo verus new --lib sample` into the scratch kernel manifest.
+   `pdd-kit.mjs tool verus ready` passed.
+4. Import `vstd::prelude::*` and isolate the unchanged method in its own
+   `impl Card` inside `verus!`, preceded inside the macro by
+   `uninterp spec fn holds(s: &Stop, g: &Goal) -> bool;`. Change the return
+   annotation to `-> (out: Fit)` and insert before the body
+
+```rust
+ensures
+    self.goal.is_some() && self.stop.is_some() && goal.is_some()
+    && holds(&self.stop.unwrap(), goal.unwrap())
+    && self.commit.is_some() && tip.is_some()
+    && self.commit.unwrap()@ != tip.unwrap()@
+    ==> out is Changed,
+```
+
+From the kernel crate, `cargo verus verify --lib` stopped after 23 s.
+Verus ignored Card, Stop, Goal and Fit outside the macro. My private predicate
+also failed visibility checks in a public contract. Even fixing visibility
+would leave `holds` unconnected to `holds_for`. Direct feasibility remains open.
+
+## Rust test comparison
+
+Run `cargo test --locked -p pefleet-kernel --test spec card_data -- --exact` in
+fresh unannotated clones (Rust 1.100.1). [card_data](../crates/pefleet-kernel/tests/spec.rs)
+passed clean (48 s) and with one extra [fixture](cards.json) (12 s).
+Duplicate “another commit” under `fits`, rename it and omit only current `files`.
+Keep that row and invert `now != then.as_deref().unwrap_or_default()` in the
+shared closure. The test failed (70 s including compilation). Seven existing
+rows unexpectedly gave `Changed`. Equal files masked the fault in “another
+commit” because this edit affects both comparisons. Only the extra row exposed
+`Now` for c1 versus c2. The model mutation isolates the commit comparison.
