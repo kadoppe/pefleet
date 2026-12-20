@@ -111,3 +111,72 @@ fn sound(settings: &Settings, issue: &Issue) -> Result<(), Failure> {
 fn told<T>(why: String) -> Result<T, Failure> {
     Err(Failure::Told(why))
 }
+
+/// Opaque IDs supplied by the owner. No local policy or pipeline is sent to the tracker.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Selection {
+    pub project: String,
+    pub repository: String,
+    pub field: String,
+    pub option: String,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct Row {
+    pub entry: String,
+    pub item: String,
+    pub url: String,
+    pub state: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Page {
+    pub rows: Vec<Row>,
+    pub next: Value,
+    pub field: Option<String>,
+    pub option: Option<String>,
+}
+
+pub(crate) fn planned(
+    settings: &Settings,
+    binding: &Selection,
+    cursor: &Value,
+) -> Result<Page, Failure> {
+    let answer = ask(
+        settings,
+        "planned",
+        &json!({"binding":binding,"cursor":cursor}),
+    )?;
+    let page: Page =
+        serde_json::from_value(answer).map_err(|why| broken(settings, "planned", &why))?;
+    for row in &page.rows {
+        if row.entry.is_empty()
+            || (row.state == "issue" && (row.item.is_empty() || row.url.is_empty()))
+        {
+            return told("incomplete planned row".into());
+        }
+    }
+    Ok(page)
+}
+
+/// The row is echoed only after checking membership again. Keep the whole response for comparison
+/// if a project check takes time between two reads.
+pub(crate) fn current(
+    settings: &Settings,
+    binding: &Selection,
+    row: &Row,
+) -> Result<(Issue, Value), Failure> {
+    let answer = ask(
+        settings,
+        "find",
+        &json!({"binding":binding,"row":row,"url":row.url}),
+    )?;
+    let issue: Issue = serde_json::from_value(answer["issue"].clone())
+        .map_err(|why| broken(settings, "find", &why))?;
+    sound(settings, &issue)?;
+    if answer["row"] != json!(row) || issue.item != row.item || issue.url != row.url {
+        return told("the issue or its selection changed".into());
+    }
+    Ok((issue, answer))
+}

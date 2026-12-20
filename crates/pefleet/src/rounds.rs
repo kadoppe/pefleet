@@ -26,6 +26,9 @@ use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
 use crate::{daemon, facts, files, history, queues, space, stop, store, verdicts};
 
+/// A queue can ask for a read of its tracker even while there are no goals.
+pub(crate) type Intake = Box<dyn Fn(&Engine) + Send>;
+
 const INTERRUPTED: i32 = 130;
 
 /// What a round does with the checks that are due
@@ -562,6 +565,10 @@ impl Engine {
     /// Do rounds until nothing is left to do without a person, or longer if the settings say so. The caller
     /// has made sure that the queue has no problems.
     pub fn run(&mut self) -> Result<(), Failure> {
+        self.run_with_intake(None)
+    }
+
+    pub(crate) fn run_with_intake(&mut self, intake: Option<Intake>) -> Result<(), Failure> {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
@@ -593,7 +600,7 @@ impl Engine {
                 "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"
             ));
         }
-        let ended = self.rounds(&post);
+        let ended = self.rounds(&post, intake);
         // Another home in its place has a history of its own.
         if !post.is_lost() {
             // The next daemon cannot know of it.
@@ -629,14 +636,43 @@ impl Engine {
         }
     }
 
-    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
-        let ended = self.rounds_beside(post);
-        // Whatever the way out was. After a stop, they have ended already.
-        self.end_checks();
-        ended
+    fn rounds(&self, post: &daemon::Post, mut intake: Option<Intake>) -> Result<(), Failure> {
+        // Hold the daemon post until the last possible admission. Slow tracker calls must never
+        // delay observation of a worker. Share the daemon anchor, sleep accounting and stop flag.
+        std::thread::scope(|scope| {
+            let listening = intake.is_some();
+            let ended = self.rounds_beside(post, listening, || {
+                if let Some(scan) = intake.take() {
+                    scope.spawn(move || {
+                        while !self.is_over() {
+                            let started = now();
+                            let result =
+                                panic::catch_unwind(panic::AssertUnwindSafe(|| scan(self)));
+                            if result.is_err() && !self.is_over() {
+                                self.log("WARN Planned scan failed. Will retry");
+                                self.notify("pefleet: Planned scan failed", "Check the daemon log");
+                            }
+                            self.pause_unless(std::time::Duration::from_secs(300), || {
+                                self.has_lost_its_home() || now() >= started + 300
+                            });
+                        }
+                    });
+                }
+            });
+            if listening && let Some(stop) = self.settings.stop {
+                stop.store(true, Ordering::Relaxed);
+            }
+            self.end_checks();
+            ended
+        })
     }
 
-    fn rounds_beside(&self, post: &daemon::Post) -> Result<(), Failure> {
+    fn rounds_beside(
+        &self,
+        post: &daemon::Post,
+        listening: bool,
+        mut begin: impl FnMut(),
+    ) -> Result<(), Failure> {
         let mut monitor = crate::monitor::Monitor::default();
         let mut recovered = self.recover_launches();
         let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
@@ -666,6 +702,9 @@ impl Engine {
                     continue;
                 }
                 recovered = recovered || self.recover_launches();
+                if recovered {
+                    begin();
+                }
                 cut = self.round(Checks::Beside);
                 if post.is_lost() {
                     continue;
@@ -692,6 +731,12 @@ impl Engine {
                 let summary = &outlook.summary;
                 let staying = self.staying(&queue, &outlook);
                 match self.next(&queue, &outlook, &staying) {
+                    Next::Finish if listening => {
+                        if !waiting {
+                            self.log("RUN waiting for Planned issues");
+                            waiting = true;
+                        }
+                    }
                     Next::Finish => {
                         if let Some(left) = left_over(&self.settings, &staying) {
                             self.log(&left);

@@ -13,7 +13,7 @@ use crate::settings::Settings;
 use crate::shown::visible;
 use crate::{issue_check, tracker};
 
-const USAGE: &str = "usage: issues [--candidates] [--json]";
+const USAGE: &str = "usage: issues [--candidates | --planned] [--json]";
 
 /// An issue from which a goal can be made
 pub struct Admitted {

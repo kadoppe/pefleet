@@ -2354,6 +2354,10 @@ nothing to merge and is cleaned up soon, before the next goal from its issue is 
 record of taken issues when the goal leaves the queue, as it keeps the gates that opened unseen. A person can still add
 the second goal: a design may have turned out to be a plan for other work.
 
+### When the board starts work
+
+An owner can bind one queue to a selection and an exact policy. The daemon then has something to wait for even after the last worker finishes. A separate thread reads the whole selection each time because a field can change without an issue edit. An incomplete list cannot rule out ambiguous entries. A scan is an observation. Only the ordinary atomic add decides who took an issue, so a lost report cannot authorize a repeat. The owner supplies the reason for the class and renews it when the policy changes. Manual intake keeps its per-goal judgment.
+
 ### Why a new goal needs a reason
 
 A goal that goes against an earlier decision is easy to add: the agent that adds it has not read the notes of the person,

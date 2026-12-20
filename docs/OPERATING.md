@@ -312,6 +312,8 @@ It waits for a person at 2/3 await-review
 
 ## The daemon
 
+With [Planned intake](ISSUES.md#start-implementation-from-planned) enabled the daemon stays up to discover work even when the queue is empty or `PEFLEET_WAIT_HUMAN=0`. A malformed binding keeps it up to report the problem. Stop and restart it after configuration changes.
+
 `pefleet start` starts the daemon in the background and returns when it runs. If it does not, `start` says why. The daemon goes on when you close the terminal or end the agent session in which you started it. `pefleet stop` ends it. If the daemon is busy for longer than 10 seconds, `stop` says so and leaves it to finish. One that never finishes, for example because the terminal does not answer, ends at once with a second `stop`. A goal can then end up parked. There is one daemon for each queue.
 
 `pefleet run` does the same in the foreground, for when you want to watch, or for a service manager such as launchd or systemd. It ends with Ctrl-C and with its terminal.

@@ -100,7 +100,7 @@ If listed in help, `pefleet orchestrate` starts a named session.
 - `pefleet stop` ends only the daemon. Workers and the queue stay. Do not use it while a goal is `launching`. If somebody else has started the daemon, ask first.
 - `stop` can return before the daemon has ended. If a start then says `already running`, try that again a little later. **Do not call `stop` a second time.** That kills the daemon in the middle of what it is finishing.
 - A change of the settings needs a stop and a start.
-- The daemon ends by itself when nothing is left to do. That is no error.
+- An idle daemon ends unless Planned intake is on. See ISSUES.md for recovery.
 
 ## A long text for a worker
 

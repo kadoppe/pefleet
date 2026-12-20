@@ -1,0 +1,197 @@
+//! Read board membership by ID. The issue number alone is local to a repository.
+use super::*;
+
+const BINDING: &str = "
+ repository(owner:$owner,name:$name){id nameWithOwner}
+ field: node(id:$field){ ... on ProjectV2SingleSelectField {
+   id name project {id} options {id name}
+ }}";
+const ENTRY: &str = "
+ id isArchived project {id}
+ fieldValues(first:100){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue {
+    field {... on ProjectV2SingleSelectField {id}} optionId
+ }} pageInfo {hasNextPage endCursor}}";
+const CONTENT: &str = "id number url repository{id nameWithOwner}";
+const ARGS: &str = "$owner:String!, $name:String!, $field:ID!";
+
+fn word(v: &Value) -> Result<&str, End> {
+    v.as_str()
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_graphic()))
+        .ok_or_else(unexpected)
+}
+
+fn bound(
+    t: &Tracker,
+    b: &Value,
+    extra: &str,
+    selection: &str,
+    fragments: &str,
+    mut vars: Value,
+) -> Result<Value, End> {
+    vars["owner"] = json!(t.owner);
+    vars["name"] = json!(t.name);
+    vars["field"] = json!(word(&b["field"])?);
+    let query = format!("query({ARGS},{extra}){{ {BINDING} {selection} }} {fragments}");
+    let data = t.document(&query, vars, false)?;
+    let field = &data["field"];
+    let options = field["options"].as_array().ok_or_else(unexpected)?;
+    let option = word(&b["option"])?;
+    if word(&data["repository"]["id"])? != word(&b["repository"])?
+        || !word(&data["repository"]["nameWithOwner"])?
+            .eq_ignore_ascii_case(&format!("{}/{}", t.owner, t.name))
+        || field["id"] != b["field"]
+        || word(&field["project"]["id"])? != word(&b["project"])?
+        || options.iter().filter(|o| o["id"] == option).count() != 1
+    {
+        return Err(later("check the project, repository, field and option IDs"));
+    }
+    Ok(data)
+}
+
+/// A missing field means unset only if the connection is complete.
+fn row(t: &Tracker, b: &Value, entry: &Value) -> Result<Option<Value>, End> {
+    let id = word(&entry["id"])?;
+    if entry["project"]["id"] != b["project"] {
+        return Err(unexpected());
+    }
+    let values = &entry["fieldValues"];
+    if values["pageInfo"]["hasNextPage"] != false {
+        return Err(later("incomplete project field values"));
+    }
+    let mut selected = None;
+    for value in values["nodes"].as_array().ok_or_else(unexpected)? {
+        if value["__typename"] != "ProjectV2ItemFieldSingleSelectValue" {
+            word(&value["__typename"])?;
+            continue;
+        }
+        if word(&value["field"]["id"])? == b["field"]
+            && selected.replace(word(&value["optionId"])?).is_some()
+        {
+            return Err(unexpected());
+        }
+    }
+    if selected != b["option"].as_str() {
+        return Ok(None);
+    }
+    let content = &entry["content"];
+    let mut result = json!({"entry":id,"item":"","url":"","state":"unknown"});
+    let archived = entry["isArchived"].as_bool().ok_or_else(unexpected)?;
+    match content["__typename"].as_str() {
+        Some("Issue") => {
+            let item = word(&content["id"])?;
+            let url = word(&content["url"])?;
+            let number = content["number"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or_else(unexpected)?;
+            let repo = word(&content["repository"]["nameWithOwner"])?;
+            let address = format!("https://{}/{repo}/issues/{number}", t.host);
+            if !address.eq_ignore_ascii_case(url) {
+                return Err(unexpected());
+            }
+            result["item"] = json!(format!("github:{item}"));
+            result["url"] = json!(url);
+            result["state"] = json!(if word(&content["repository"]["id"])? != b["repository"]
+                || !repo.eq_ignore_ascii_case(&format!("{}/{}", t.owner, t.name))
+            {
+                "foreign"
+            } else {
+                "issue"
+            });
+        }
+        Some("PullRequest") => result["state"] = json!("pull request"),
+        Some("DraftIssue") => result["state"] = json!("draft"),
+        _ => {}
+    }
+    if archived {
+        result["state"] = json!("archived");
+    }
+    Ok(Some(result))
+}
+
+pub(super) fn page(t: &Tracker, input: &[u8]) -> Result<Vec<u8>, End> {
+    let q = question_of(input)?;
+    let b = q.get("binding").ok_or_else(unexpected)?;
+    let selection=format!("project:node(id:$project){{... on ProjectV2 {{id items(first:100,after:$cursor){{
+       nodes{{ {ENTRY} content{{__typename ... on Issue {{ {CONTENT} }} }} }} pageInfo{{hasNextPage endCursor}}
+    }} }} }}");
+    let data = bound(
+        t,
+        b,
+        "$project:ID!,$cursor:String",
+        &selection,
+        "",
+        json!({"project":word(&b["project"])?,"cursor":q.get("cursor")}),
+    )?;
+    if data["project"]["id"] != b["project"] {
+        return Err(unexpected());
+    }
+    let items = &data["project"]["items"];
+    let info: Object<PageInfo> = read(items["pageInfo"].clone())?;
+    info.check(&mut BTreeSet::new())?;
+    let next = if info.has_next_page {
+        info.0.end_cursor
+    } else {
+        None
+    };
+    let mut rows = vec![];
+    for entry in items["nodes"].as_array().ok_or_else(unexpected)? {
+        if let Some(found) = row(t, b, entry)? {
+            rows.push(found);
+        }
+    }
+    let field = &data["field"];
+    let option = field["options"]
+        .as_array()
+        .and_then(|options| options.iter().find(|o| o["id"] == b["option"]))
+        .ok_or_else(unexpected)?;
+    Ok(json::as_jq_writes(
+        &json!({"rows":rows,"next":next,"field":field["name"],"option":option["name"]}),
+    ))
+}
+
+pub(super) fn find(t: &Tracker, input: &[u8], wanted: &str) -> Result<Vec<u8>, End> {
+    let q = question_of(input)?;
+    let b = q.get("binding").ok_or_else(unexpected)?;
+    let expected = q.get("row").ok_or_else(unexpected)?;
+    let selection=format!("entry:node(id:$entry){{... on ProjectV2Item {{
+        {ENTRY} content{{ __typename ... on Issue {{ {CONTENT} ...issue labels(first:100){{pageInfo{{hasNextPage}}}} }} }}
+    }} }}");
+    let fetch = || {
+        bound(
+            t,
+            b,
+            "$entry:ID!,$edits:String,$events:String",
+            &selection,
+            &format!("{WHO} {ISSUE}"),
+            json!({"entry":word(&expected["entry"])?}),
+        )
+    };
+    let data = fetch()?;
+    let entry = &data["entry"];
+    if row(t, b, entry)?.as_ref() != Some(expected)
+        || expected["state"] != "issue"
+        || q.get("url") != expected.get("url")
+    {
+        return Err(later("the entry has moved or changed"));
+    }
+    if entry["content"]["labels"]["pageInfo"]["hasNextPage"] != false {
+        return Err(later("incomplete issue labels"));
+    }
+    let mut issues = vec![];
+    t.keep(&data, &["entry", "content"], false, &mut issues)?;
+    let [issue] = &mut issues[..] else {
+        return Err(unexpected());
+    };
+    if issue.user_content_edits.page_info.has_next_page
+        || issue.timeline_items.page_info.has_next_page
+    {
+        t.complete(&mut issues)?;
+        if fetch()?["entry"] != *entry {
+            return Err(later("the issue changed during the read"));
+        }
+    }
+    Ok(json::as_jq_writes(
+        &json!({"row":expected,"issue":shown(&issues[0],wanted)?}),
+    ))
+}

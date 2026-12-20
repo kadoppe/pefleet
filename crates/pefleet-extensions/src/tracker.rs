@@ -3,6 +3,8 @@
 //!
 //! Strangers can have written the titles and texts. They are passed on as they are, and never become a word of a command.
 
+mod planned;
+
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
@@ -228,6 +230,10 @@ pub fn run(world: &World) -> Result<Answer, End> {
     };
     let argument = world.args().into_iter().next().ok_or_else(usage)?;
     let written = match argument.to_str() {
+        Some("planned") => planned::page(&tracker, &question)?,
+        Some("find") if question_of(&question)?.contains_key("binding") => {
+            planned::find(&tracker, &question, &wanted)?
+        }
         Some("find") => {
             let mut issues = tracker.find(&question)?;
             tracker.complete(&mut issues)?;
@@ -451,7 +457,11 @@ impl<'a> Tracker<'a> {
 
     fn query(&self, query: &str, variables: Value, allow_gone: bool) -> Result<Value, End> {
         let issue = if query == OPEN { "" } else { ISSUE };
-        let body = json!({"query": format!("{query} {WHO} {issue}"), "variables": variables});
+        self.document(&format!("{query} {WHO} {issue}"), variables, allow_gone)
+    }
+
+    fn document(&self, query: &str, variables: Value, allow_gone: bool) -> Result<Value, End> {
+        let body = json!({"query": query, "variables": variables});
         let args = [
             "api",
             "graphql",

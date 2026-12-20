@@ -42,6 +42,8 @@ A worker gets only the text that you write. It does not know this conversation, 
 
 ## 3. If it is about an issue
 
+For queues with Planned intake, if `pefleet help` lists it, use `pefleet issues --planned --json` to check the binding and existing takers. Leave automatic starts to the daemon. Report blockers without bypassing trust, changing policy or repeating taken work.
+
 If required approval is missing or cannot be verified, stop even without a tracker. Say which issue needs whose approval and whether a goal already exists. Ask the person to arrange approval under the project rules. Never approve it yourself or turn refused text into a fresh request. Check again before adding. An issue missing from `pefleet issues` may still exist.
 
 A good issue has the problem with evidence at the top and, below headings of their own, what a worker needs to know. Compare it with this before you write:

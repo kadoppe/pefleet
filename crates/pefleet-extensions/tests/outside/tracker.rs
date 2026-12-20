@@ -704,3 +704,58 @@ fn a_missing_labeled_node_makes_the_candidate_search_incomplete() {
     let question = json!({"items":[],"accepted":true,"authors":[]});
     refuses(ask(&goal, "look", &question), 30, "unexpected answer");
 }
+
+#[test]
+fn planned_reads_the_bound_field_and_rechecks_the_entry_before_use() {
+    let goal = goal();
+    let binding = json!({"project":"P","repository":"R","field":"F","option":"O"});
+    issue(&goal, 1, |_| {});
+    let mut content: Value =
+        serde_json::from_slice(&fs::read(goal.stub("gh-issues.json")).unwrap()).unwrap();
+    let mut content = content[0].take();
+    let end = json!({"hasNextPage":false,"endCursor":null});
+    for key in ["userContentEdits", "timelineItems", "labels"] {
+        content[key] = json!({"nodes":[],"pageInfo":end});
+    }
+    content["repository"]["id"] = json!("R");
+    content["number"] = json!(1);
+    let entry = json!({"id":"A","project":{"id":"P"},"isArchived":false,"content":content,
+        "fieldValues":{"nodes":[{"__typename":"ProjectV2ItemFieldSingleSelectValue","field":{"id":"F"},"optionId":"O"}],"pageInfo":end}});
+    let mut foreign = entry.clone();
+    foreign["id"] = json!("B");
+    foreign["content"]["repository"]["id"] = json!("another");
+    let mut data = json!({"repository":{"id":"R","nameWithOwner":"o/r"},
+        "field":{"id":"F","name":"Status","project":{"id":"P"},"options":[{"id":"O","name":"Planned"}]},
+        "project":{"id":"P","items":{"nodes":[entry,foreign],"pageInfo":{"hasNextPage":true,"endCursor":"page2"}}},
+        "entry":entry});
+    let respond =
+        |data: &Value| fs::write(goal.stub("gh-answer"), json!({"data":data}).to_string()).unwrap();
+    respond(&data);
+    let page = answer(ask(
+        &goal,
+        "planned",
+        &json!({"binding":binding,"cursor":null}),
+    ));
+    assert_eq!(page["next"], "page2");
+    assert_eq!(page["rows"][1]["state"], "foreign");
+    let q = json!({"binding":binding,"row":page["rows"][0],"url":content["url"]});
+    assert_eq!(
+        answer(ask(&goal, "find", &q))["issue"]["item"],
+        "github:I_1"
+    );
+    data["entry"]["fieldValues"]["nodes"][0]["optionId"] = json!("other");
+    respond(&data);
+    assert_ne!(ask(&goal, "find", &q).code, Some(0));
+    data["project"]["items"]["pageInfo"]["endCursor"] = Value::Null;
+    respond(&data);
+    assert_ne!(
+        ask(&goal, "planned", &json!({"binding":binding,"cursor":null})).code,
+        Some(0)
+    );
+    fs::write(
+        goal.stub("gh-answer"),
+        json!({"data":data,"errors":[{}]}).to_string(),
+    )
+    .unwrap();
+    assert_ne!(ask(&goal, "find", &q).code, Some(0));
+}
