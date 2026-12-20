@@ -28,6 +28,33 @@ use crate::facts::{self, At};
 use crate::reviews;
 use crate::store::{self, is_alive};
 
+/// Stops with an approval or rejection still waiting, including a file claimed by a round.
+/// Read only the files that the daemon would read. A question is no verdict.
+pub fn pending(dir: &Path) -> Vec<(String, Stop)> {
+    names_in(dir)
+        .filter_map(|name| {
+            let path = dir.join(&name);
+            let original = claimed_by(&name).map_or(name.as_str(), |(_, file)| file);
+            if original.starts_with('.') || !original.ends_with(".json") || !path.is_file() {
+                return None;
+            }
+            match read(&path, original).ok()? {
+                Event::Approve {
+                    goal,
+                    stop: Some(stop),
+                    ..
+                }
+                | Event::Reject {
+                    goal,
+                    stop: Some(stop),
+                    ..
+                } => Some((goal, stop)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// Process all verdicts in the directory.
 pub fn apply(engine: &Engine) {
     engine.end("processing verdicts", contain(|| apply_all(engine)));

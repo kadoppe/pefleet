@@ -1861,7 +1861,7 @@ fn what_a_worker_is_sent() {
     let new = json!({"step": 3, "status": "gate", "errand": errand, "attempts": {"impl": 1}, "new_worker": true});
     let nowhere = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "status": "gate", "errand": errand,
         "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
-    let before_gate = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
+    let before_gate = json!({"id": "a", "prompt": "Consider selecting fixes. Another tool inspired it. Conflicts are hypothetical.", "token": TOKEN, "steps": [{"name": "impl", "prompt": "Build"},
         {"name": "review", "type": "gate", "note": "look at {{state}}/x.md\nand the rest"}]});
     let card = json!({"key": "", "kind": "card", "watcher": "pefleet", "text": "Write the card for the gate review", "at": 5});
     let of_worker = json!({"step": 3, "status": "gate", "errand": card, "attempts": {"impl": 1}});

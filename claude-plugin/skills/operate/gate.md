@@ -12,7 +12,7 @@
    - what approving does here. In some pipelines it moves a local branch
    - your recommendation, and **one question**
 
-   If your version has [cards](cards.md), the same points are in the card.
+   If your version has [cards](cards.md), put these points in the card. If the person has already given [written consent to land locally](#written-consent-to-land-locally), report your findings without repeating the question.
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.
 6. **"Yes, but ..." is one of two things.** If the person wants to see the change before the goal goes on, use `reject`. If the worker can do it in its next step, use `pefleet approve ID --tell "the text"`: the gate opens at once, and the next step that has a worker gets the text. Look at which step that is. If it lands the work, as `land` in the shipped pipelines does, a change of the code belongs into `reject --to impl`: with `--tell`, the check `trunk/land` parks the goal for another look, and no other goal lands meanwhile. If it publishes the work in another way, perhaps nobody looks in between. Say so, and ask which of the two they mean. Pass on what the person said and add no wishes of your own. The command refuses a text if no step with a worker follows, and then approves nothing. If `pefleet help` does not list `--tell`, your version does not have it: ask whether to approve without the text or to `reject` with it.
 7. **A remark is a question or an order.** Find out which, and ask the person if it is not clear. Do not guess.
@@ -25,6 +25,15 @@
    | Only the pull requests need a repair, such as a conflict or a failed CI | See [repair.md](repair.md) |
 
    `pefleet ask` needs the daemon. While the worker answers, `approve` is refused, and `reject` would cancel the question. `pefleet list` says how far it is, and why there is no answer if there is none.
+
+## Written consent to land locally
+
+Suppose the worker's card asks whether to land this change locally. Read the person's `answer` and `text` from a successful `pefleet card --take NAME` against `card.decide`. “Go ahead” or “Adelante” (Spanish for “Go ahead”) can settle that question. Judge the meaning in context. The worker's recommendation never grants permission.
+
+- “Can this land?” asks a question. Answer it. “No” rules out approval and by itself orders no rework. For “Yes, if …” verify the condition first and follow point 6 for requested changes. Ask only for what is missing. If “that one” could mean either of two goals, ask which one.
+- Do points 1–3 yourself. Check that `fit` is `now` and the goal, target branch and actual steps after approval match the question. Local consent covers no push, publication, deletion or extra permission.
+- Just before acting, compare `goal`, `gate`, `since` and `commit` in `pefleet gates` with your notes from before `--take`. Never carry a yes to another stop. Recheck the actual branch tip and files too. If the commit or files changed, review the new work and get fresh consent. Check REVIEW in `pefleet inbox` and follow [the review rules](#a-review-in-a-tool-of-the-person). Wait for required reviews, open reviews, pending comments or an errand to be resolved. If you cannot verify a fact, wait.
+- Check the queue, inbox and chat for a later correction (“Wait” cancels “Go ahead”) or a decision already pending or applied. Never repeat it. If the person clearly agreed and all checks pass, use `pefleet approve ID` once. Neither the wording nor the worker's authorship calls for another card or a yes in chat.
 
 ## A gate for questions
 

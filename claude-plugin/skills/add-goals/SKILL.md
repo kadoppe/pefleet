@@ -142,6 +142,7 @@ Leave out what would be empty.
 <What is near and tempting.>
 ```
 
+- Give the worker enough public context to explain the decision on a card, even with an empty orchestrator file. Say who asked, which workflow is affected and why now. In `Known`, distinguish observations, outside inspiration and hypothetical examples. Say when evidence is missing. For blocked work, name what stopped and what was already allowed. Leave out private details. Never invent an incident or a reason.
 - Describe the result, not each edit. Give the reason for every limit, so that the worker can decide a case that you did not think of.
 - Avoid "as fast as possible", "in all cases" and "make sure that". A worker can spend hours on them.
 - Write in the language of the project's own documents.
