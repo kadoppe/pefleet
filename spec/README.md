@@ -221,7 +221,9 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 
 ## `insights.json`
 
-This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or both of `looks`, what is found when somebody looks at a period, and `compares`, what is found when somebody compares two.
+This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and one or more of `looks` for a period, `compares` for two periods, `recap` for current needs and changes, and `retro` for a review with an empty current queue. Each entry of `retro` gives the signal, zero-based step index and occurrence count in report order.
+
+A case may also have a `recap` with inclusive `from` and `to`, a queue of `goals` at `as_of` and the IDs with pending verdicts in `answered`. Compare `gap` and the ordered rows in `expect`, each with ID, group, last event and completion time. Missing values are null.
 
 A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
 `index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.

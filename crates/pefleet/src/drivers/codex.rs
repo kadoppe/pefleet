@@ -108,7 +108,7 @@ impl PersonalAgent for Codex {
     }
 
     fn skills_update(&self) -> &'static str {
-        "check where the skill links point, run `git pull --ff-only` in the dedicated pefleet skills checkout and ask the person to restart Codex CLI"
+        "confirm the source first. For the Codex plugin `pefleet@pefleet` tracking the main branch of the official pefleet repository, run `codex plugin marketplace upgrade pefleet` and check the installed files. For manual links, run `git pull --ff-only` only in the confirmed dedicated checkout. Ask about other or mixed installs. Ask the person to restart Codex CLI"
     }
 }
 

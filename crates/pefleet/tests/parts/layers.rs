@@ -80,7 +80,7 @@ const LAYERS: &[&[&str]] = &[
     ],
     // Commands: what a person types and reads. First what other commands may use
     &[
-        "inbox", "insights", "list", "opened", "options", "state", "times", "wait",
+        "inbox", "insights", "list", "opened", "options", "recap", "state", "times", "wait",
     ],
     &[
         "adopt",

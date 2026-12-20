@@ -4,6 +4,8 @@
 //! Nothing here decides anything. A cause of waiting is a fact about what happened. It does not say how much time a
 //! change would save, because whoever no longer waits for one thing may wait for the next.
 
+pub mod recap;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1146,3 +1148,5 @@ fn about_the_limit(found: &Insights, config: &Config) -> Option<Suggestion> {
     let raised = u64::try_from(config.max_parallel).is_ok_and(|now| now > limit);
     (ready * 2 > found.slots.full_secs && !raised).then_some(Suggestion::RaiseLimit { limit })
 }
+
+pub mod retro;

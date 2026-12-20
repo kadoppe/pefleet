@@ -201,7 +201,7 @@ For a condition of a gate, read [`gate/docs`](../examples/extensions/gate/docs),
 
 ## Shipped extensions in Rust
 
-The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/answers`, `github/ask-again`, `github/ci`, `github/comments`, `github/conflicts`, the helpers `github/covers`, `github/open-comments` and `github/proposal`, `github/merge`, `github/mergeable`, `github/pr`, `github/screenshots`, `issue/form`, the review tool `review/crit`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/answers`, `github/ask-again`, `github/ci`, `github/comments`, `github/conflicts`, the helpers `github/covers`, `github/open-comments` and `github/proposal`, `github/merge`, `github/mergeable`, `github/pr`, the manual [`github/release-receipt`](ISSUES.md#tell-an-issue-what-shipped), `github/screenshots`, `issue/form`, the review tools `review/crit` and `review/tuicr`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
 
 That file is still there for one in Rust, such as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
 
@@ -292,7 +292,7 @@ An extension can say two things about itself in comments that begin with `#`. Th
 
 If it uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs it. A daemon keeps its version until you restart it.
 
-**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review), [`github/merge`](OPERATING.md#merging-what-you-have-allowed), and `github/comments` with [its check and helper](OPERATING.md#comments-on-your-pull-requests) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
+**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `github/release-receipt`, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review), [`github/merge`](OPERATING.md#merging-what-you-have-allowed), and `github/comments` with [its check and helper](OPERATING.md#comments-on-your-pull-requests) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
 
 ### Trying one
 

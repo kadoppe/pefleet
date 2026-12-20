@@ -111,6 +111,7 @@ pub fn pause(places: &Places, entry: &Value, on: bool) -> Result<String, String>
         }),
     };
     let engine = Engine::new(Settings::clone(settings));
+    engine.settings.check_home()?;
     let mut settled = engine
         .settle(&event, &mut |_| Ok(()))
         .map_err(|refused| halt_in_words(Halt::from(refused)))?;
@@ -202,6 +203,7 @@ pub fn pass_on(settings: &Settings, review: &Review) -> Result<(), String> {
     };
     let commit = shown.is_change().then_some(&*shown.to);
     let tool = &review.record.tool;
+    settings.check_home()?;
     verdicts::put_review(&settings.verdicts, at, tool, commit, &reviewed)?;
     Ok(())
 }
@@ -214,6 +216,9 @@ fn pefleet(settings: &Settings, words: &[&str]) -> Result<String, String> {
         .as_ref()
         .ok_or("Nobody knows how pefleet was called.")?;
     let mut command = daemon::in_background(given);
+    if let Some(home) = &settings.expected_home {
+        command.arg(crate::settings::EXPECT_HOME).arg(home);
+    }
     let output = command.args(words).stdin(Stdio::null()).output();
     let output = output.map_err(|error| format!("cannot start pefleet: {error}"))?;
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -411,6 +416,7 @@ impl<'a> AtGate<'a> {
         answer: Result<Seen, Back>,
         reviewed: Option<&Reviewed>,
     ) -> Result<Value, String> {
+        self.settings.check_home()?;
         let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
         Ok(given_at_gate(&own))
     }
@@ -467,6 +473,7 @@ impl<'a> AtGate<'a> {
     fn take_back(&self) -> Result<Value, String> {
         let given_at = self.entry["answered"]["given"]["at"].as_i64();
         let _locked = lock(self.cards)?;
+        self.settings.check_home()?;
         verdicts::take_back(
             &self.settings.verdicts,
             self.at,

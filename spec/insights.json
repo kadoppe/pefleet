@@ -1,5 +1,79 @@
 [
   {
+    "name": "recap keeps the last move in the same second and separates a pending verdict from a dialog",
+    "steps": [{"name":"work"},{"name":"review","type":"gate"}],
+    "lines": [
+      [1,"old","start","work","working"],
+      [8,"old","arrive","review","gate",{"since":3}],
+      [10,"old","done","review",null],
+      [10,"old","reset","work",null],
+      [11,"late","start","work","working"]
+    ],
+    "recap": {
+      "from":7,"to":10,"as_of":12,
+      "goals":[
+        {"id":"asking","status":"running","dialog_since":2},
+        {"id":"pending","status":"gate","step":1,"gate_since":1}
+      ],
+      "answered":["pending"],
+      "expect":[["asking","Decision",null,null],["pending","Waiting",null,null],["old","Changes","reset",10]],
+      "gap":true
+    }
+  },
+  {
+    "name": "when two checks tie, report the earlier step first regardless of the check name",
+    "steps": [{"name":"build"},{"name":"test"}],
+    "lines": [
+      [1,"a","start","build","working"],
+      [2,"a","fix","build","working",{"check":"z"}],
+      [3,"a","fix","build","working",{"check":"z"}],
+      [4,"a","start","test","working"],
+      [5,"a","fix","test","working",{"check":"a"}],
+      [6,"a","fix","test","working",{"check":"a"}],
+      [7,"a","remove","test",null]
+    ],
+    "retro": [["fix",0,2],["fix",1,2]]
+  },
+  {
+    "name": "a wait, a broken history and a reused name do not establish repeated trouble",
+    "steps": [{"name":"work"}],
+    "lines": [
+      [1,"a","wait","work","waiting"],
+      [5000,"a","remove","work",null],
+      [1,"b","start","work","working"],
+      [2,"b","fix","work","working",{"check":"x"}],
+      [3,"b","fix","work","working",{"check":"x","since":2}],
+      [4,"b","remove","work",null],
+      [1,"c","start","work","working"],
+      [2,"c","fix","work","working",{"check":"x"}],
+      [3,"c","reset","work",null],
+      [4,"c","start","work","working"],
+      [5,"c","fix","work","working",{"check":"x"}],
+      [6,"c","remove","work",null],
+      [7,"c","start","work","working"],
+      [8,"c","fix","work","working",{"check":"x"}],
+      [9,"c","remove","work",null]
+    ],
+    "retro": []
+  },
+  {
+    "name": "after abandonment, report repeated parks and returns at the source gate",
+    "steps": [{"name":"work"},{"name":"review","type":"gate"}],
+    "lines": [
+      [1,"a","start","work","working"],
+      [2,"a","park","work","parked"],
+      [3,"a","continue","work","working"],
+      [4,"a","park","work","parked"],
+      [5,"a","continue","work","working"],
+      [6,"a","arrive","review","gate"],
+      [7,"a","reject","work","waiting"],
+      [8,"a","arrive","review","gate"],
+      [9,"a","reject","work","waiting"],
+      [10,"a","remove","work",null]
+    ],
+    "retro": [["reject",1,2],["park",0,2]]
+  },
+  {
     "name": "an afternoon: goals under way wait mostly for the tests, which a later step repeats. After an hour, the limit was raised, and that was no help",
     "steps": [
       {"name": "design"},

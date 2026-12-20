@@ -17,9 +17,11 @@ You look for what pefleet could do better, and the person decides what its maint
 3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
 4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
+6. For other pefleet skills use their listed names, such as `pefleet:learn`.
 
 ## For this skill
 
+- If the person wants only a local review of repeated trouble, suggest `retro` or `retro --follow` if `pefleet help` lists it. Let them run it privately. Do not collect its output or treat a suggestion as permission to file or change policy.
 - **Say first what you read:** the records of this queue and, only in Claude Code, what the person has typed in the sessions of Claude Code in this repository, also in other sessions than this one. It stays on this machine, except that you send what you read to your model, as in every session. GitHub gets only a text that they have agreed to. If they did not ask for feedback about pefleet, ask before you read.
 - **In Codex CLI**, report that session evidence is omitted. Skip `sessions.sh` and never read raw session files. For the required privacy check below, use `scripts/private.sh` beside the loaded `SKILL.md`, substituting that skill directory for `${CLAUDE_SKILL_DIR}`. Claude's `allowed-tools` gives no permission here. If you cannot run the check, do not file.
 - **`unattended`, if it was given as an argument,** means that nobody answers. Ask nothing, install nothing, update nothing, file nothing. Leave drafts, and end with the report. Do not fetch the documentation or the changelog then: that can wait until somebody is there, and is no failure. If you cannot go on, say why and stop. Without this word, somebody is there.

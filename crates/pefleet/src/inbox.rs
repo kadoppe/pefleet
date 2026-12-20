@@ -174,6 +174,21 @@ impl Watcher {
 
     /// How things are now. If the queue cannot be read, all of its cards stay, because nobody knows which are over.
     pub fn look(&mut self) -> Value {
+        let result = self.settings.check_home().and_then(|()| {
+            let view = self.read();
+            self.settings.check_home()?;
+            Ok(view)
+        });
+        result.unwrap_or_else(|why| {
+            json!({
+                "as_of": now(),
+                "queue": {"name": self.settings.project_name(), "home": self.home, "problem": why},
+                "entries": [],
+            })
+        })
+    }
+
+    fn read(&mut self) -> Value {
         let (settings, now) = (&self.settings, now());
         let mut own = self.cards.all();
         own.retain(|card| card.home.as_ref() == Some(&self.home));

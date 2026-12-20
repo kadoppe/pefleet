@@ -18,7 +18,7 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
 
 ## Codex CLI
 
-[Link the same five skill directories](../docs/OPERATING.md#skills-for-codex-cli) into the Codex user skills directory. Keep helper paths relative to the loaded skill. Claude permissions and plugin updates apply only in Claude Code. Codex feedback skips session histories.
+[Install, update or remove the Codex plugin](https://github.com/kadoppe/pefleet/blob/main/docs/OPERATING.md#skills-for-codex-cli). The same page covers migration and manual links. Keep helper paths relative to the loaded skill. Claude permissions apply only in Claude Code. Codex feedback skips session histories.
 
 ## Changing the skills
 
@@ -33,5 +33,5 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
 - What a worker may do is explained in `setup` and in `learn`, in the same words, and a test compares them. Change both.
 - A worker that pefleet starts sees the skills too. Each description says that they are not for workers.
 - `give-feedback` has scripts, because only a fixed filter can tell "nothing was said" from "the format has changed", and take out secrets before the agent reads what people typed. They need bash 3.2 and jq 1.6. Their tests are in `crates/pefleet/tests/parts/feedback.rs`. For everything else, call pefleet and let the agent look.
-- `plugin.json` has no version on purpose. Claude Code then goes by the commit, so nobody stays on an old text because a number was not raised.
-- Check both files with `claude plugin validate .` and `claude plugin validate claude-plugin`. Warnings about the missing version and the missing icon are expected.
+- Both `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` omit the version. Keep their metadata in sync and the Codex skills path at `./skills/`. Claude Code then goes by the commit, so nobody stays on an old text because a number was not raised.
+- Check the Claude marketplace and plugin with `claude plugin validate .` and `claude plugin validate claude-plugin`. Warnings about the missing version and the missing icon are expected.

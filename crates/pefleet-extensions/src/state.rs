@@ -422,3 +422,104 @@ impl Drop for Lock {
         }
     }
 }
+
+/// Reservations outlive the queue. The lock stays on a separate inode when the record is replaced.
+pub struct Receipt {
+    _lock: fs::File,
+    dir: fs::File,
+    path: PathBuf,
+}
+
+impl Receipt {
+    pub fn lock(
+        dir: &Path,
+        checkout: &Path,
+        sandbox: Option<PathBuf>,
+        key: &str,
+    ) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        if !dir.is_absolute()
+            || dir.canonicalize()?.as_os_str() != dir.as_os_str()
+            || dir.starts_with(checkout)
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        {
+            return Err(denied());
+        }
+        if let Some(root) = sandbox
+            && (!root.is_absolute() || !dir.starts_with(root.canonicalize()?))
+        {
+            return Err(denied());
+        }
+        let directory = fs::File::open(dir)?;
+        let meta = directory.metadata()?;
+        // SAFETY: geteuid takes no arguments and has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+            return Err(denied());
+        }
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(dir.join(format!("{key}.lock")))?;
+        let meta = lock.metadata()?;
+        if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
+            return Err(denied());
+        }
+        // SAFETY: the file remains open for the lifetime of this lock.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok(Self {
+            _lock: lock,
+            dir: directory,
+            path: dir.join(format!("{key}.json")),
+        })
+    }
+
+    pub fn read<T: serde::de::DeserializeOwned>(&self) -> std::io::Result<Option<T>> {
+        use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let file = match fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&self.path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file()
+            || meta.uid() != self.dir.metadata()?.uid()
+            || meta.nlink() != 1
+            || meta.mode() & 0o077 != 0
+        {
+            return Err(Error::from(ErrorKind::PermissionDenied));
+        }
+        Ok(Some(serde_json::from_reader(file)?))
+    }
+
+    pub fn save(&self, record: &impl Serialize) -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        // An interruption before rename left the old record authoritative.
+        // A fresh name lets its next reader reconcile even if the temporary file remains.
+        let temp = self.path.with_extension(format!("{}.tmp", run::me()));
+        let file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&temp)?;
+        serde_json::to_writer(&file, record)?;
+        file.sync_all()?;
+        fs::rename(temp, &self.path)?;
+        self.dir.sync_all()
+    }
+}
