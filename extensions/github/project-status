@@ -1,4 +1,5 @@
 #!/bin/sh
+# Helper: preview or update the selected status on an existing GitHub Project entry.
 # It is written in Rust: crates/pefleet-extensions/src/github/project_status.rs
 # pefleet-needs: gh
 # pefleet-changes: updates one existing Project status
