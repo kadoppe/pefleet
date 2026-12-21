@@ -1,19 +1,19 @@
 //! The commands, except for `adopt`.
 
+mod add;
 mod planned;
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use pefleet_kernel::card_times::Record;
 use pefleet_kernel::compare::compare;
-use pefleet_kernel::event::{Again, Spot};
 use pefleet_kernel::insights::{Period, find};
-use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
+use pefleet_kernel::json::{alt, get, text, truthy};
 use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Event, Goal, Origin, Queue, Status};
@@ -24,20 +24,19 @@ use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
 use crate::drivers::program::quoted;
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
-use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
+use crate::engine::{Engine, Failure, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, change, explained, failure, finish, keep_fit,
-    need_fit, need_named_terminal, need_one_text, need_queue, no_queue, read_pipeline, read_steps,
-    separated, text_and_options, text_from, told, until_option, unused, with_terminals, with_text,
+    Done, Options, PROMPT_FILE, change, failure, finish, need_named_terminal, need_one_text,
+    need_queue, no_queue, text_and_options, text_from, told, until_option, with_terminals,
+    with_text,
 };
 use crate::sandbox::Sandbox;
 use crate::screen;
 use crate::settings::Settings;
 use crate::{
     adopt, allow, answer, ask, author, card, cards, change, conf, daemon, doctor, facts, files,
-    focus, history, inbox, insights, issues, launch, list, opened, orchestrate, place, policy,
-    queue_check, queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top,
-    wait,
+    focus, history, inbox, insights, issues, list, opened, orchestrate, place, policy, queue_check,
+    queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -45,7 +44,6 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-kind KIND] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--theme NAME] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again [--after-plan]]] [--pr URL] [--fits REASON]";
 const APPROVE_USAGE: &str =
     "usage: approve <id> [--tell TEXT | --prompt-file FILE] [--without-review | --whole-issue]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
@@ -177,7 +175,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
 fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
     match command {
         "init" => init(engine),
-        "add" => add(engine, rest),
+        "add" => add::run(engine, rest),
         "list" | "ls" => show_list(engine),
         "check" => check(engine),
         "doctor" => doctor::run(engine),
@@ -351,6 +349,47 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     Ok(eyes)
 }
 
+fn missing_inbox_queue(settings: &Settings) -> String {
+    let given = |key| {
+        settings
+            .given
+            .as_ref()
+            .and_then(|g| g.variable(key))
+            .is_some()
+    };
+    let custom_file = settings.queue != settings.cwd.join(&settings.home).join("queue.json");
+    let source = match settings.place.as_ref() {
+        _ if custom_file => "PEFLEET_QUEUE",
+        Some(place) if place.home != settings.home => "PEFLEET_HOME in pefleet.conf",
+        _ if given("PEFLEET_HOME") => "PEFLEET_HOME",
+        _ if settings.sandbox().is_some() => "sandbox",
+        Some(place) if place.from_git_config => "local Git setting pefleet.home",
+        _ => "default .pefleet directory",
+    };
+    let override_hint = if custom_file || given("PEFLEET_QUEUE") {
+        "PEFLEET_QUEUE selects the file directly. If stale, run unset PEFLEET_QUEUE and check pefleet.conf.\n"
+    } else {
+        ""
+    };
+    let persistent = if settings.sandbox().is_some() {
+        "The directory must be inside this sandbox. Git settings do not apply here."
+    } else {
+        "In a Git repository, unset PEFLEET_HOME first if set. It overrides Git.\n\
+         To set the directory for all worktrees, run\n  \
+         git config --local pefleet.home '<queue-dir>'\n  \
+         pefleet inbox --here"
+    };
+    format!(
+        "no queue at {} (selected by {source})\n\
+         {override_hint}For an existing queue, replace <queue-dir> with the absolute path to its trusted directory containing queue.json.\n  \
+         PEFLEET_HOME='<queue-dir>' pefleet inbox --here\n\
+         {persistent}\n\
+         Only to create a new queue at the selected location, run {}.",
+        settings.queue.display(),
+        settings.command("init")
+    )
+}
+
 /// Everything that needs the person, from all queues or just this one. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let here = match rest {
@@ -366,7 +405,9 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let git = engine.settings.git();
     // Discovery runs the configuration of every queue it finds.
     let (own, others) = if here {
-        need_queue(&engine)?;
+        if !engine.store.path.is_file() {
+            return told(missing_inbox_queue(&engine.settings));
+        }
         (Some(engine.settings), Vec::new())
     } else {
         let others = other_queues(&engine);
@@ -609,366 +650,6 @@ fn init(engine: &Engine) -> Done {
 fn recover_check(engine: &Engine, id: &str) {
     // If this fails, the kernel still knows of the check, and the command says so.
     let _ = engine.recover_check(id);
-}
-
-// --- Adding -----------------------------------------------------------------------
-
-/// What a person has typed behind `add`
-struct NewGoal {
-    goal: Map,
-    place: Option<Spot>,
-    /// The address of the issue that it is made from
-    from: Option<String>,
-    again: Again,
-    /// Why it fits the policy, as given
-    fits: Option<String>,
-}
-
-fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
-    let (id, (written, options)) = match words {
-        [id, rest @ ..] if !id.is_empty() && !id.starts_with('-') => (id, text_and_options(rest)),
-        _ => return told(with_terminals(ADD_USAGE)),
-    };
-    if written == Some("") {
-        return told(with_terminals(ADD_USAGE));
-    }
-    let (text, rest) = until_option(&words[1..]);
-    need_one_text(settings, &["add", id], text, rest, "prompt")?;
-    let mut from_file = None;
-    let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
-    let (mut cwd, mut base, mut backend) = ("", "", "");
-    let (mut branch, mut agent_args, mut theme) = ("", "", "");
-    let mut agent_kind = None;
-    let (mut steps, mut setup) = (Value::Null, None);
-    let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
-    let (mut ask_person, mut place) = (false, None);
-    let (mut from, mut again, mut fits) = (None, Again::default(), None);
-    let mut pull_request = None;
-    let mut options = Options::of(options, ADD_USAGE);
-    while let Some(option) = options.pop() {
-        let simple = match option {
-            PROMPT_FILE => {
-                from_file = Some(options.value_of(option)?);
-                continue;
-            }
-            "--timeout-min" => &mut timeout,
-            "--cwd" => &mut cwd,
-            "--base" => &mut base,
-            "--backend" => &mut backend,
-            "--branch" => &mut branch,
-            "--agent-args" => &mut agent_args,
-            "--theme" => &mut theme,
-            "--agent-kind" => {
-                agent_kind = Some(options.value_of(option)?);
-                continue;
-            }
-            "--after" => {
-                after.extend(separated(options.value_of(option)?));
-                continue;
-            }
-            "--resources" => {
-                resources.extend(separated(options.value_of(option)?));
-                continue;
-            }
-            "--artifact" => {
-                artifacts.push(options.value_of(option)?);
-                continue;
-            }
-            "--copy" => {
-                copy.push(options.value_of(option)?);
-                continue;
-            }
-            "--ask-person" => {
-                ask_person = options.flag(option)?;
-                continue;
-            }
-            "--first" | "--ahead-of" if place.is_some() => return told(with_terminals(ADD_USAGE)),
-            "--first" | "--ahead-of" => {
-                place = Some(options.spot(option)?);
-                continue;
-            }
-            "--from" => {
-                from = Some(options.value_of(option)?.to_string());
-                continue;
-            }
-            "--again" => {
-                again.again = options.flag(option)?;
-                continue;
-            }
-            "--after-plan" => {
-                again.after_plan = options.flag(option)?;
-                continue;
-            }
-            "--pr" => {
-                pull_request = Some(options.value_of(option)?);
-                continue;
-            }
-            "--fits" => {
-                fits = Some(options.value_of(option)?.to_string());
-                continue;
-            }
-            "--setup" => {
-                setup = Some(options.value_of(option)?);
-                continue;
-            }
-            "--pipeline" | "--steps-file" => {
-                let name = options.value_of(option)?;
-                if !steps.is_null() {
-                    return told("use either --pipeline or --steps-file");
-                }
-                steps = if option == "--pipeline" {
-                    read_pipeline(settings, name)?
-                } else {
-                    read_steps(
-                        settings,
-                        &settings.here.join(name),
-                        "step definitions",
-                        name,
-                    )?
-                };
-                continue;
-            }
-            _ => return options.unknown(option),
-        };
-        *simple = options.value_of(option)?;
-    }
-    if again.again && from.is_none() {
-        return told("--again is for another goal from an issue, so it needs --from");
-    }
-    if agent_kind.is_some_and(|kind: &str| kind.trim().is_empty()) {
-        return told("--agent-kind needs the name of an agent");
-    }
-    if again.after_plan && !again.again {
-        return told(
-            "--after-plan is for another goal after one that only planned the work, so it needs --again",
-        );
-    }
-    if let Some(address) = pull_request {
-        pull_request_here(settings, cwd, branch, address)?;
-    }
-    let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
-        return told(with_terminals(ADD_USAGE));
-    };
-    let Ok(timeout) = serde_json::from_str::<Value>(timeout) else {
-        return told(CANNOT_PARSE);
-    };
-
-    let mut goal = Map::new();
-    let mut set = |key: &str, value: Value| {
-        goal.insert(key.into(), value);
-    };
-    set("id", json!(id));
-    set("prompt", json!(prompt));
-    set("cwd", json!(settings.goal_dir(cwd)?.to_string_lossy()));
-    set("after", json!(after));
-    set("resources", json!(resources));
-    set("status", json!("pending"));
-    if !timeout.is_null() {
-        set("timeout_min", timeout);
-    }
-    for (key, value) in [
-        ("base", base),
-        ("backend", backend),
-        ("branch", branch),
-        ("agent_kind", agent_kind.unwrap_or_default()),
-        ("agent_args", agent_args),
-        ("theme", theme),
-    ] {
-        if !value.is_empty() {
-            set(key, json!(value));
-        }
-    }
-    if !steps.is_null() {
-        set("steps", steps);
-    }
-    if !copy.is_empty() {
-        set("copy", json!(copy));
-    }
-    if let Some(setup) = setup {
-        set("setup", json!(setup));
-    }
-    if !artifacts.is_empty() {
-        set("done_when", json!({"artifacts": artifacts}));
-    }
-    if ask_person {
-        set("ask_person", json!(true));
-    }
-    if let Some(address) = pull_request {
-        set("pull_request", json!(address));
-    }
-    Ok(NewGoal {
-        goal,
-        place,
-        from,
-        again,
-        fits,
-    })
-}
-
-/// What `add` can tell about a pull request that a goal is to work on without asking GitHub: one address, and its
-/// branch here, where it was when it was last fetched. The check `github/pr` finds out the rest.
-fn pull_request_here(settings: &Settings, cwd: &str, branch: &str, address: &str) -> Done {
-    if branch.is_empty() {
-        return told("--pr needs --branch with the branch of that pull request");
-    }
-    if address.is_empty() || address.chars().any(char::is_whitespace) {
-        return told("--pr takes one address on one line");
-    }
-    let git = settings.git();
-    let dir = settings.goal_dir(cwd)?;
-    let repo = Repo {
-        git: &git,
-        dir: &dir,
-    };
-    let fetch = format!("git fetch origin {branch}:{branch}");
-    if !repo.has_branch(branch) {
-        return told(format!(
-            "the branch {branch} is not here. Fetch it first, for example: {fetch}"
-        ));
-    }
-    let local = format!("refs/heads/{branch}");
-    let Some(refs) = repo.refs(&[&local]) else {
-        return told(format!("git does not answer about the branch {branch}"));
-    };
-    let Some(here) = refs.iter().find(|r| r.name == local) else {
-        return Ok(());
-    };
-    // Only a remote-tracking branch says where the pull request was. Another local branch says nothing about it.
-    let Some(remote) = here.upstream.strip_prefix("refs/remotes/") else {
-        return Ok(());
-    };
-    let there = repo.commit(&here.upstream);
-    if there.is_some_and(|there| there != here.commit) {
-        return told(format!(
-            "the branch {branch} is not where {remote} is. Bring it up to date first, for example: {fetch}"
-        ));
-    }
-    Ok(())
-}
-
-fn add(engine: &Engine, words: &[&str]) -> Done {
-    need_queue(engine)?;
-    if let ["--planned-next", rest @ ..] = words {
-        return planned::next::add(engine, rest);
-    }
-    let NewGoal {
-        mut goal,
-        place,
-        from,
-        again,
-        fits,
-    } = new_goal(&engine.settings, words)?;
-    let id = text(get(&Value::Object(goal.clone()), "id"));
-    // Before the tracker is asked, because a goal that does not fit needs no issue
-    let fits = need_fit(
-        &engine.settings,
-        fits.as_deref(),
-        &format!("add {id} ..."),
-        "Not added.",
-    )?;
-    if let Some(fit) = &fits {
-        goal.insert("fits".into(), json!(fit.reason));
-    }
-    let mut remark = None;
-    // The item is known only after find. A concurrent repeat may already
-    // have left the queue by the time the issue check returns.
-    let observed = if again.again {
-        Some(engine.store.read()?.to_json()["taken"].take())
-    } else {
-        None
-    };
-    // Before the lock, because the tracker and the check can take their time
-    if let Some(url) = from {
-        let issue = issues::admitted(&engine.settings, &url, &id)?;
-        goal.insert("from".into(), issue.from);
-        remark = issue.remark;
-    }
-    let added = settle_add(engine, &id, goal, place, again, |before, after| {
-        if let Some(observed) = &observed {
-            let item = text(&after.goal(&id).expect("new goal").get("from")["item"]);
-            if observed[&item] != before.to_json()["taken"][&item] {
-                return told("issue history changed during add, check its goals first");
-            }
-        }
-        Ok(())
-    })?;
-    // As soon as the goal is in the queue
-    if let Some(fit) = fits {
-        keep_fit(&engine.settings, &id, &fit, "add");
-    }
-    let first = first_in_repository(&engine.settings, &added.queue, &id);
-    let followed = engine.follow(added);
-    // The goal is in the queue now, whatever came after that. Programs read the other output.
-    if let Some(remark) = remark {
-        complain(&remark);
-    }
-    if let Some(first) = first {
-        complain(&first);
-    }
-    finish(engine, followed).map(drop)
-}
-
-fn settle_add(
-    engine: &Engine,
-    id: &str,
-    goal: Map,
-    place: Option<Spot>,
-    again: Again,
-    mut before_write: impl FnMut(&Queue, &Queue) -> Done,
-) -> Result<crate::engine::Settled, Failure> {
-    // The goal is added and checked under one lock. Nothing is written if there is a problem.
-    let mut files_exist = |before: &Queue, queue: &Queue| {
-        unused(&engine.settings, id)?;
-        let goal = queue.goal(id);
-        let missing = files::missing(&engine.settings, goal).into_iter();
-        let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
-        missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
-        if missing.is_empty() {
-            return before_write(before, queue);
-        }
-        Err(Failure::Lines(missing.join("\n")))
-    };
-    let after: Vec<String> = items(goal.get("after").unwrap_or(&Value::Null))
-        .iter()
-        .map(text)
-        .collect();
-    let event = Event::Add {
-        goal,
-        place,
-        again: again.again,
-        after_plan: again.after_plan,
-    };
-    let added = engine.settle_checked(&event, &mut files_exist);
-    let added = added.map_err(|refused| match refused {
-        Refused::Failure(failure) => failure,
-        refused => explained(&engine.settings, failure(refused), &after),
-    })?;
-    Ok(added)
-}
-
-/// What a person has to know if a goal works in a repository that neither the queue nor any other goal in it is in. Its
-/// agent may not trust that folder yet. Goals that have left the queue are not known, so this is only a warning.
-fn first_in_repository(settings: &Settings, queue: &Queue, id: &str) -> Option<String> {
-    let repository = |dir: &Path| {
-        let dir = settings.cwd.join(dir);
-        let dir = dir.canonicalize().unwrap_or(dir);
-        dir.ancestors()
-            .find(|dir| dir.join(".git").exists())
-            .map(PathBuf::from)
-    };
-    let here = repository(Path::new(queue.goal(id)?.text("cwd")?))?;
-    let others = queue.goals().iter().filter(|other| other.id() != id);
-    let mut dirs = others.filter_map(|other| other.text("cwd"));
-    // The queue's own repository is where its home is. A home outside of one belongs to where pefleet works.
-    let own = repository(&settings.home).or_else(|| repository(&settings.cwd));
-    let known = own.as_ref() == Some(&here)
-        || dirs.any(|dir| repository(Path::new(dir)).as_ref() == Some(&here));
-    (!known).then(|| {
-        format!(
-            "{id} is the first goal of this queue in {}. If its agent does not trust that folder yet, it stops at that question as it starts, and {id} is parked. Trust it there once in the worker's terminal if you do, and use continue, or start the agent there once by hand before",
-            here.display()
-        )
-    })
 }
 
 // --- Looking ----------------------------------------------------------------------

@@ -1,13 +1,17 @@
 //! Owner-authorized intake. Only the daemon acts on scans. Preview shares the inventory,
 //! identity checks and trust decision, but runs no project check and settles no event.
 use super::*;
+use crate::launch;
+use crate::options::{need_fit, read_pipeline};
 use crate::{
     issue_check,
     tracker::{self, Row, Selection},
 };
 use pefleet_kernel::issues::{Issue, admit};
+use pefleet_kernel::json::{Map, items};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
 
 mod follow_up;
 mod names;
@@ -410,7 +414,7 @@ fn process(
     let chosen = local.choose(s, &history.ids, &title, &issue)?;
     let id = chosen.as_str();
     let prompt = names::request(&issue, &title, id)?;
-    let mut new = new_goal(
+    let mut new = add::new_goal(
         s,
         &[
             id,
@@ -460,7 +464,7 @@ fn process(
     if !names::Local::read(s, &history.branches)?.free(s, id)? {
         return refused("goal name occupied during scan");
     }
-    let added = settle_add(engine, id, new.goal, new.place, new.again, |_, after| {
+    let added = add::settle_add(engine, id, new.goal, new.place, new.again, |_, after| {
         b.unchanged(s).map_err(String::from)?;
         if engine.is_over() {
             return told("stopped");
