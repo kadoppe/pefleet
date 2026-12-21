@@ -13,5 +13,9 @@
   {"name": "listening again", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "alerted", "since": 100}, "listener": "present", "now": 510, "after": {"phase": "ready"}, "notice": "recovery"},
   {"name": "another gap", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "ready"}, "listener": "absent", "now": 511, "after": {"phase": "missing", "since": 511}, "notice": "none"},
   {"name": "all done", "queue": {"goals": [{"id": "a", "status": "done"}]}, "before": {"phase": "missing", "since": 100}, "listener": "absent", "now": 999, "after": {"phase": "ready"}, "notice": "none"},
-  {"name": "no goals left", "queue": {"goals": []}, "before": {"phase": "alerted", "since": 100}, "listener": "present", "now": 999, "after": {"phase": "ready"}, "notice": "ended"}
+  {"name": "no goals left", "queue": {"goals": []}, "before": {"phase": "alerted", "since": 100}, "listener": "present", "now": 999, "after": {"phase": "ready"}, "notice": "ended"},
+  {"name": "pending despite listener", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "ready"}, "listener": {"pending": 100}, "now": 220, "after": {"phase": "alerted", "since": 100}, "notice": "uncollected"},
+  {"name": "stale scanner", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "ready"}, "listener": {"scan": 100}, "now": 230, "after": {"phase": "alerted", "since": 100}, "notice": "stalled"},
+  {"name": "a receipt during restart and another offer", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "alerted", "since": 100}, "listener": {"next": {"offered": 245, "collected": 240, "previous": false}}, "now": 250, "after": {"phase": "missing", "since": 245}, "notice": "recovery"},
+  {"name": "a receipt before this gap proves nothing", "queue": {"goals": [{"id": "a", "status": "gate"}]}, "before": {"phase": "alerted", "since": 100}, "listener": {"next": {"offered": 245, "collected": 80, "previous": false}}, "now": 250, "after": {"phase": "alerted", "since": 100}, "notice": "none"}
 ]

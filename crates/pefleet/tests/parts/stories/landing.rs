@@ -1,6 +1,6 @@
 //! Landing on the trunk: goals with the shipped pipeline `quick-trunk`, whose last step merges them into the branch that
 //! they started from, checked by the shipped `trunk/merged`, `suite/ran` and `trunk/land`. What these checks decide in
-//! each case is tested with them, in `tests/extensions.sh` and `crates/pefleet-extensions`. Here it has to get from the
+//! each case is tested with them, in `crates/pefleet-extensions`. Here it has to get from the
 //! queue to them and back: who lands when, what the worker is told, and what waits for a person.
 //!
 //! `outside/landing.rs` has one goal that lands as a program, and what `list` and `gates` say on the way.

@@ -11,6 +11,7 @@ mod crit;
 mod follow;
 mod form;
 mod gate;
+mod land;
 mod merge;
 mod open_comments;
 mod pr;

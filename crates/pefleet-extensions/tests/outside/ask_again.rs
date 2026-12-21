@@ -27,7 +27,7 @@ struct Asking {
 }
 
 impl Asking {
-    /// The goal a with two commits, and with what `run_ext` in `tests/extensions.sh` gives an extension
+    /// The goal a with two commits and the environment of the watcher
     fn goal() -> Self {
         let mut goal = Goal::new();
         let home = goal.path("home");

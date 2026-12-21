@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stand-in for `pefleet card` with --to, for tests/extensions.sh, which needs no build. The cards are in $STUB/cards/NAME.json:
+# Stand-in for `pefleet card` with --to, for the outside tests of the shipped extensions. The cards are in $STUB/cards/NAME.json:
 # {to, with, card, answers: [{answer, option, text, at, taken_at}], closed, say}. It refuses what the real one refuses. That they
 # agree is tested in crates/pefleet/tests/outside/comments.rs and ask_again.rs, with the real one.
 # If $STUB/cards-down exists, every call fails. If take-back exists, the person takes the last answer back after the next --state.

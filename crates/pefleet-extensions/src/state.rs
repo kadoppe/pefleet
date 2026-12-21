@@ -563,3 +563,50 @@ pub fn project_assignment(
         })
         && private("project-sync.json").as_ref() == Some(grant)
 }
+
+/// The checkout may be shared by many goals. These files belong to only one.
+pub struct LandingFiles(pub PathBuf);
+
+impl LandingFiles {
+    pub fn tested(&self) -> Option<String> {
+        let text = fs::read_to_string(self.0.join("tested")).ok()?;
+        let id = text.trim_end_matches('\n');
+        let hex = |c| matches!(c,b'0'..=b'9'|b'a'..=b'f');
+        ((40..=64).contains(&id.len()) && id.bytes().all(hex)).then(|| id.to_owned())
+    }
+
+    /// Truncate before asking Git so a failed diff cannot leave an older patch here.
+    pub fn diff(&self) -> Result<(PathBuf, fs::File), End> {
+        let path = self.0.join("landing.diff");
+        let file =
+            fs::File::create(&path).map_err(|e| End::Broken(format!("{}: {e}", path.display())))?;
+        Ok((path, file))
+    }
+
+    /// A crash between writing this and parking the goal must never count as acceptance.
+    pub fn shown(
+        &self,
+        parked: bool,
+        work: &str,
+        trunk: &str,
+        rejected: &[u8],
+    ) -> Result<bool, End> {
+        let path = self.0.join("shown");
+        let mut text = format!("{work} {trunk}").into_bytes();
+        if !rejected.is_empty() {
+            text.extend(b" with ");
+            text.extend(rejected);
+        }
+        if parked && let Ok(mut old) = fs::read(&path) {
+            while old.last() == Some(&b'\n') {
+                old.pop();
+            }
+            if old == text {
+                return Ok(true);
+            }
+        }
+        text.push(b'\n');
+        fs::write(&path, text).map_err(|e| End::Broken(format!("{}: {e}", path.display())))?;
+        Ok(false)
+    }
+}

@@ -65,9 +65,9 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
-Run one `pefleet wait` at a time. Use a background command if it wakes you. In Codex collect its result by handle, or use a foreground `pefleet wait --timeout-min 5` and explain if you cannot keep watching unattended. Handle the result before waiting again. Never loop over `list` or follow the log.
+One owner. Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 
-- If `pefleet help` lists it, use `pefleet monitor on` only when asked for continuous monitoring. It persists across batches. Check `pefleet monitor status` on handoff. Use `pefleet monitor off` when the person ends monitoring. The daemon checks for a listener. You still have to collect the output.
+- If listed in help, use `pefleet monitor on` only by request and `pefleet monitor off` when asked to stop. Check `pefleet monitor status` before takeover. For continuous monitoring or pending delivery read [events.md](events.md) first. Never compete with a listener or confirm unseen work.
 - Read command output and errors. Older versions may repeat them in `wait`.
 - **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume `wait` unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
@@ -88,7 +88,7 @@ Run one `pefleet wait` at a time. Use a background command if it wakes you. In C
 
 1. Run `pefleet list`. It shows every goal that waits for a person, whatever was said in an earlier session.
 2. **One session for each queue.** `pefleet wait` remembers what it has told, once for all callers, so a second session takes news away from the first. If the person only asks how things are, do not call it: `pefleet list` and the files are enough. Before you take over, ask whether another session still looks after this queue, unless what the person said makes that clear.
-3. Run `pefleet wait --timeout-min 0`, again if needed, until it prints the event `timeout`. Before that come the events since the last call, or after a long time without one, `left_out` and what still matters. **`timeout` says whether a daemon is running.** `list` does not. With a follower, newer versions leave gates where others or their worker have the next move out of what waits for a person, and name them apart in `timeout`. Nobody here has to act on those, but report them, and `pefleet list` shows them.
+3. Outside a subscription, run `pefleet wait --timeout-min 0` until `timeout` reports daemon status. Report `left_out` and any gates waiting for others or workers, visible in `pefleet list`. Those gates need no action here.
 4. Report: what needs the person, then what is running, then what is wrong. Look at the goals that wait before you report them, as [gate.md](gate.md) and [parked.md](parked.md) describe. If `pefleet help` lists `focus`, `pefleet focus` shows which themes go first. Say what is in focus, and if none of its goals is open, ask what comes next.
 5. If the person wants you to keep looking after the queue, go on with [waiting](#wait-without-polling). Otherwise say that nobody is watching it now.
 

@@ -1,6 +1,8 @@
 //! A queue's request for a listener. Only the daemon reports transitions.
 //! The record is independent of the position from which wait reads the log.
 
+pub mod delivery;
+
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -27,30 +29,16 @@ pub fn listener(home: &Path) -> Result<Listener, String> {
 }
 
 pub fn read(home: &Path) -> Result<State, String> {
-    let path = home.join(RECORD);
+    let Some(mut record) = load(home, RECORD)? else {
+        return Ok(State::Off);
+    };
     let bad = |why: String| {
         format!(
             "cannot read {}: {why}. Check the file and its version before moving it aside",
-            path.display()
+            home.join(RECORD).display()
         )
     };
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path);
-    let file = match file {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(State::Off),
-        result => result.map_err(|error| bad(error.to_string()))?,
-    };
-    if !file
-        .metadata()
-        .map_err(|error| bad(error.to_string()))?
-        .is_file()
-    {
-        return Err(bad("expected a regular file".into()));
-    }
-    let mut record: serde_json::Value =
-        serde_json::from_reader(file).map_err(|error| bad(error.to_string()))?;
+
     if record["version"] != 1 {
         return Err(bad("expected version 1".into()));
     }
@@ -65,13 +53,46 @@ pub fn read(home: &Path) -> Result<State, String> {
     Ok(state)
 }
 
-/// The caller holds the queue lock. Never follow a temporary file left by another process.
+fn load(home: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
+    let path = home.join(name);
+    let bad = |why: String| {
+        format!(
+            "cannot read {}: {why}. Preserve the file and check its version",
+            path.display()
+        )
+    };
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path);
+    let file = match file {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result.map_err(|error| bad(error.to_string()))?,
+    };
+    if !file
+        .metadata()
+        .map_err(|error| bad(error.to_string()))?
+        .is_file()
+    {
+        return Err(bad("expected a regular file".into()));
+    }
+    let record = serde_json::from_reader(std::io::BufReader::new(file))
+        .map_err(|error| bad(error.to_string()))?;
+    Ok(Some(record))
+}
+
 fn save(engine: &Engine, state: State) -> Result<(), String> {
+    let mut record = json!(state);
+    record["version"] = json!(1);
+    replace(engine, RECORD, &record)
+}
+
+fn replace(engine: &Engine, name: &str, record: &serde_json::Value) -> Result<(), String> {
     let home = &engine.settings.home;
-    let path = home.join(RECORD);
+    let path = home.join(name);
     let failed = |error: std::io::Error| format!("cannot save {}: {error}", path.display());
     let pid = std::process::id();
-    let mut temp = home.join(format!("{RECORD}.{pid}.tmp"));
+    let mut temp = home.join(format!("{name}.{pid}.tmp"));
     let mut attempt = 0;
     let mut file = loop {
         match OpenOptions::new()
@@ -83,13 +104,11 @@ fn save(engine: &Engine, state: State) -> Result<(), String> {
             // The previous owner of this PID may have died before the rename.
             Err(error) if error.kind() == ErrorKind::AlreadyExists && attempt < 10 => {
                 attempt += 1;
-                temp = home.join(format!("{RECORD}.{pid}.{attempt}.tmp"));
+                temp = home.join(format!("{name}.{pid}.{attempt}.tmp"));
             }
             result => break result.map_err(failed)?,
         }
     };
-    let mut record = json!(state);
-    record["version"] = json!(1);
     let written = writeln!(file, "{record}");
     if engine.has_lost_its_home() {
         return Err("the queue directory changed while saving monitoring state".into());
@@ -120,6 +139,7 @@ pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
 pub struct Monitor {
     continuous: bool,
     warning: Option<String>,
+    pending: Option<String>,
 }
 
 impl Monitor {
@@ -159,9 +179,39 @@ impl Monitor {
             self.interrupted();
             return Ok(Notice::None);
         }
-        let seen = listener(home).unwrap_or_else(|why| {
+        let revision = delivery::revision(home);
+        let evidence = || -> Result<_, String> {
+            let (_, d) = delivery::load(home)?;
+            let live = listener(home)?;
+            let follow = live == Listener::Present
+                && flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())?;
+            let seen = if let Some(p) = &d.pending {
+                if let Some(receipt) = &d.collected
+                    && follow
+                    && self.pending.as_ref() != Some(&p.id)
+                {
+                    Listener::Next {
+                        offered: p.at,
+                        collected: receipt.at,
+                        previous: self.pending.as_ref() == Some(&receipt.id),
+                    }
+                } else {
+                    Listener::Pending(p.at)
+                }
+            } else if follow {
+                d.scan.map_or(Listener::Broken, Listener::Scan)
+            } else {
+                live
+            };
+            Ok((
+                seen,
+                d.pending.map(|p| p.id),
+                Some((live == Listener::Present, follow)),
+            ))
+        };
+        let (seen, pending, reader) = evidence().unwrap_or_else(|why| {
             *warning = Some(why);
-            Listener::Unknown
+            (Listener::Broken, None, None)
         });
         let prior = if self.continuous {
             before
@@ -171,6 +221,7 @@ impl Monitor {
         self.continuous = true;
         let at = now();
         if monitor::observe(queue, prior, seen, at).0 == before {
+            self.pending = pending;
             return Ok(Notice::None);
         }
         // A person may have turned monitoring off or finished the last goal during the probe.
@@ -178,6 +229,14 @@ impl Monitor {
         if engine.is_over() || read(home)? != before {
             return Ok(Notice::None);
         }
+        if revision != delivery::revision(home)
+            || reader.is_some_and(|(present, follow)| {
+                !flock::same_reader(&home.join(WAITING), present, follow).unwrap_or(false)
+            })
+        {
+            return Ok(Notice::None);
+        }
+        self.pending = pending;
         let current = lock.read()?;
         current.check_usable()?;
         let (after, notice) = monitor::observe(&current, prior, seen, at);
@@ -197,20 +256,25 @@ fn report(engine: &Engine, notice: Notice) {
             engine.log("MONITOR no unfinished goals remain");
             return;
         }
-        Notice::Loss => (
-            "pefleet: no queue wait",
+        Notice::Loss | Notice::Stalled | Notice::Uncollected => (
+            match notice {
+                Notice::Loss => "pefleet: no queue wait",
+                Notice::Uncollected => "pefleet: uncollected queue events",
+                _ => "pefleet: stalled queue listener",
+            },
             format!(
-                "No queue wait observed for at least {} seconds. Check who owns this queue. In that session run {}, then {} and restart it after each result. To end monitoring run {}.",
+                "No confirmed queue monitoring for at least {} awake seconds. Check {} and {}. In the owning session collect any pending batch, reconnect one host with {} or resume ordinary wait. Do not start a second listener. To end monitoring run {}.",
                 monitor::GRACE,
+                command("monitor status"),
                 command("list"),
-                command("wait"),
+                command("wait --follow --json"),
                 command("monitor off")
             ),
         ),
         Notice::Recovery => (
             "pefleet: queue wait resumed",
             format!(
-                "Observed {} again. Check that the session collects its output.",
+                "Observed {} again. Check monitor status for actual collection.",
                 command("wait")
             ),
         ),
