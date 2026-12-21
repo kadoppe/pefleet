@@ -13,13 +13,13 @@ The person decides. Look at gates and parked goals first because others may wait
 ## Before you begin
 
 1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. Run `pefleet help`.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
+3. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
    - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
-4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
-5. Talk to the person in the language that they use.
-6. For other pefleet skills use their listed names, such as `pefleet:learn`.
+4. Run `pefleet check` for the state directory (STATE). If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
+5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
+6. Use the person's language and the listed skill names, such as `pefleet:learn`.
 
 ## For this skill
 
@@ -38,7 +38,7 @@ On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until 
 | [withdraw.md](withdraw.md) | Before acting on a refusal, deferral, withdrawal or request to close an issue |
 | [gate.md](gate.md) | Before you look at, report, approve or reject a goal at a gate, when the person remarks on one, asks about it or reviews it, before you judge a design, and when reviewers may have to be asked again |
 | [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
-| [cards.md](cards.md) | Before asking for a decision or proposing a new queue, after an answer (including in chat), on takeover or after compaction |
+| [cards.md](cards.md) | Before decisions, on replies, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
 | [merge.md](merge.md) | Before you merge, or say what can be merged |
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |

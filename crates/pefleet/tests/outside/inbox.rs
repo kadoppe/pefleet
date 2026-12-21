@@ -1240,3 +1240,22 @@ fn card_context_keeps_both_old_forms_and_their_choices() {
         }
     });
 }
+
+#[test]
+fn a_decision_before_the_first_goal_is_stored_even_with_no_inbox_open() {
+    let rules = read(&root().join("claude-plugin/skills/operate/cards.md"));
+    play_on_one_terminal(|s| {
+        let title = "File the missing row bug?";
+        write_card(s, title);
+        let said = s.run("card missing-row card.json");
+        let warning = "No inbox is open";
+        assert!(said.contains(warning), "{said}");
+        assert!(rules.contains(warning) && rules.contains("already stored"));
+        let shown = s.run("inbox --here");
+        assert_eq!(shown.matches(title).count(), 1, "{shown}");
+        assert!(
+            s.refused("card --take missing-row")
+                .contains("nobody has answered")
+        );
+    });
+}

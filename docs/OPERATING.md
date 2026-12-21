@@ -430,6 +430,12 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
 
+Suppose your agent spots a bug. You may want to file an issue and leave the fix for later. The Claude Code and Codex skills ask for those decisions separately, even before there is a goal. They also use cards for design, setup and releases. Ordinary questions and updates stay in chat. You can choose another channel. A request you already authorized needs no second yes.
+
+The skills tell the agent to check for an existing card when it changes skills or resumes, announce the title in chat and continue your request within the scope of your reply. Without a queue it can [write a named card](#writing-a-card) from the project directory. Look for that card in plain `pefleet inbox`. If it cannot write one, it should tell you why and what still needs deciding.
+
+pefleet checks the card fields and protects unread answers from replacement. It cannot see a decision made only in chat or tell whether two differently named cards ask the same thing. Tests check the shared instructions and the card commands. Recognizing a decision, reusing the right card and following up depend on the agent.
+
 For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
 
 If the queue is missing at startup, the command fails and shows where it looked. Check for a stale `PEFLEET_QUEUE` first. It selects a file directly, so changing the directory alone may have no effect. Use `unset PEFLEET_QUEUE` for a stale shell setting. Check `pefleet.conf` too, since it can set both `PEFLEET_QUEUE` and `PEFLEET_HOME`.
