@@ -4,6 +4,29 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-21
+
+### Added
+
+- Ask the add-goals skill what remains on a taken Planned issue and select one distinct outcome. Preview it with `pefleet issues --planned --next URL --json`. An explicit `add --planned-next` can start that work once.
+- With monitoring on, one host can use `pefleet wait --follow --json` to receive queue events in batches. Confirm collection with `pefleet monitor ack ID`. Unconfirmed batches survive disconnects and block competing queue waits. The daemon warns about stalled delivery and `pefleet monitor status` shows pending work and the last receipt.
+- Open a goal in `pefleet top` to see its link or branch and recent requests for fixes, errands and rejections.
+- Planned intake now brings idle taken issues with uncertain coverage to the inbox, including older admissions. Restart the daemon after upgrading. Use `card --planned` to record findings, defer, decline or propose one outcome. A board move never authorizes a repeat.
+- Owners can preview and enable automatic status updates on existing GitHub Project entries for linked goals. Use `pefleet issues --project-sync` to preview and `pefleet approve ID --whole-issue` to confirm whole scope at the final review. Writes are off by default.
+- Review means an owner decision is pending. Finished slices leave the parent in Building. Independently approved sub-issues can reach Done through ordinary Planned intake and whole-issue review.
+- `pefleet monitor watch` sends short batch notices to the conversation looking after a queue. After reconnecting, the operator can read the full batch with `pefleet monitor pending ID` using the ID from the replayed notice. The operate skill explains how to reconnect in local Claude Code and how to catch up when idle wake is unavailable.
+
+### Changed
+
+- A manual `add --again` refuses if another goal took the same issue while it was being checked. Inspect the new goal before deciding what remains.
+- New Planned goals use readable names and show a short issue title on the first line. Existing names stay the same. Match preview and report rows by `item`. The `goal` field can be empty when no name is known.
+- `trunk/land` now runs in Rust like the other shipped extensions. Its name and the checks before moving the local branch stay the same.
+
+### Fixed
+
+- When you ask to file an issue and implement the fix, the personal agent now follows up after clarification and checks the queue before reporting a goal. It tells you if intake is still waiting.
+- When `pefleet inbox --here` finds no queue, it shows why it looked there and how to open an existing queue before suggesting `pefleet init`.
+
 ## 0.19.0 - 2026-12-20
 
 ### Added
