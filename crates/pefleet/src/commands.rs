@@ -352,6 +352,37 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     Ok(eyes)
 }
 
+fn missing_inbox_queue(settings: &Settings) -> String {
+    let source = if settings.sandbox().is_some() {
+        "sandbox"
+    } else if settings.given_home().is_some() {
+        "PEFLEET_HOME"
+    } else if settings
+        .place
+        .as_ref()
+        .is_some_and(|place| place.from_git_config)
+    {
+        "local Git setting pefleet.home"
+    } else {
+        "default .pefleet directory"
+    };
+    let persistent = if settings.sandbox().is_some() {
+        "The directory must be inside this sandbox. Git settings do not apply here."
+    } else {
+        "For this repository and its worktrees, unset PEFLEET_HOME first if set. It overrides Git.\n\
+         Then run git config --local pefleet.home '<queue-dir>' and retry pefleet inbox --here."
+    };
+    format!(
+        "no queue at {} (selected by {source})\n\
+         For an existing queue, replace <queue-dir> with the absolute path to its trusted directory containing queue.json.\n  \
+         PEFLEET_HOME='<queue-dir>' pefleet inbox --here\n\
+         {persistent}\n\
+         Only to create a new queue at the selected location, run {}.",
+        settings.queue.display(),
+        settings.command("init")
+    )
+}
+
 /// Everything that needs the person, from all queues or just this one. Without a terminal, it is printed once.
 fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let here = match rest {
@@ -367,7 +398,9 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     let git = engine.settings.git();
     // Discovery runs the configuration of every queue it finds.
     let (own, others) = if here {
-        need_queue(&engine)?;
+        if !engine.store.path.is_file() {
+            return told(missing_inbox_queue(&engine.settings));
+        }
         (Some(engine.settings), Vec::new())
     } else {
         let others = other_queues(&engine);

@@ -432,7 +432,23 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
 
-If the queue is missing at startup, the command fails. If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
+If the queue is missing at startup, the command fails and shows where it looked. If you already have a queue, use your project's wrapper or replace `<queue-dir>` with the absolute path to the trusted directory containing `queue.json`. Its `pefleet.conf` can run commands. To open it once, run
+
+```bash
+PEFLEET_HOME='<queue-dir>' pefleet inbox --here
+```
+
+To use it for **all pefleet commands in this repository and its worktrees**, clear any `PEFLEET_HOME` override first. A wrapper or shell that sets it again will still override [the Git setting](REFERENCE.md#where-the-state-is).
+
+```bash
+unset PEFLEET_HOME
+git config --local pefleet.home '<queue-dir>'
+pefleet inbox --here
+```
+
+Use `pefleet init` only if you want a new queue.
+
+If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
 
 The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 

@@ -46,6 +46,8 @@ pub struct Place {
     pub given: Option<PathBuf>,
     /// Was the place found through the repository? Then another queue may have been the one in use before.
     pub found: bool,
+    /// Did the local Git setting select the queue directory?
+    pub(crate) from_git_config: bool,
 }
 
 pub fn find(given: &Given) -> Result<Place, String> {
@@ -62,6 +64,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
         git: git(given),
         given: None,
         found: false,
+        from_git_config: false,
     };
     place.limit(git::LIMIT);
     // A sandbox has one place, so git is not called either.
@@ -94,6 +97,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
     place.checkout = repository.main.clone().or(repository.top);
     place.common = repository.common;
     let wish = wish(&git, &place.here)?;
+    place.from_git_config = wish.is_some();
     let Some(main) = repository.main else {
         place.home = without_main(&place.here, wish)?;
         return Ok(place);
