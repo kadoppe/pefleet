@@ -375,7 +375,7 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -
     brief["action"] = json!("propose");
     brief["fits"] = json!(reason);
     brief.as_object_mut().expect("request").remove("card");
-    let mut new = new_goal(
+    let mut new = add::new_goal(
         s,
         &[
             &id,
@@ -415,7 +415,7 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -
     }
     let cards = cards::Cards::of(s.given.as_ref())?;
     let mut admission = None;
-    let added = settle_add(engine, &id, new.goal, new.place, new.again, |before, _| {
+    let added = add::settle_add(engine, &id, new.goal, new.place, new.again, |before, _| {
         b.unchanged(s).map_err(String::from)?;
         let current = observations(before, row)?;
         if engine.is_over()

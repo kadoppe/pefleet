@@ -65,13 +65,23 @@ const TELL_AGAIN: Time = 600;
 const MANY: usize = 20;
 const LONG_AGO: Time = 24 * 60 * 60;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Text,
+    Json,
+    Follow,
+    Watch,
+}
+
+impl Mode {
+    fn follows(self) -> bool {
+        matches!(self, Self::Follow | Self::Watch)
+    }
+}
+
 /// Wait for something new and print it. With a limit, say after that time that there was nothing.
-pub fn wait(
-    engine: &Engine,
-    limit: Option<Duration>,
-    json: bool,
-    follow: bool,
-) -> Result<(), Failure> {
+pub fn wait(engine: &Engine, limit: Option<Duration>, mode: Mode) -> Result<(), Failure> {
+    let follow = mode.follows();
     let home = &engine.settings.home;
     let _waiting =
         flock::reader(&home.join(WAITING), follow).map_err(|e| format!("cannot listen: {e}"))?;
@@ -87,9 +97,9 @@ pub fn wait(
             return Err("Continuous delivery needs monitor on".to_string().into());
         }
         if let Some(offer) = delivery.pending {
-            subscription::send(engine, &offer, limit.is_some())?;
+            subscription::send(engine, &offer, limit.is_some(), mode)?;
         } else {
-            scan(engine, limit, json, follow, known, delivery)?;
+            scan(engine, limit, mode, known, delivery)?;
         }
         if !follow || limit.is_some() || monitor::read(home)? == State::Off {
             return Ok(());
@@ -100,11 +110,12 @@ pub fn wait(
 fn scan(
     engine: &Engine,
     limit: Option<Duration>,
-    json: bool,
-    follow: bool,
+    mode: Mode,
     known: Option<Position>,
     mut delivery: Delivery,
 ) -> Result<(), Failure> {
+    let json = mode != Mode::Text;
+    let follow = mode.follows();
     let start = Instant::now();
     let (home, log) = (&engine.settings.home, &engine.settings.log);
     let is_first = known.is_none();
@@ -143,6 +154,7 @@ fn scan(
                     delivery,
                     &events,
                     limit.is_some(),
+                    mode,
                 )?);
             }
             print(&events, json)?;
@@ -230,6 +242,7 @@ fn scan(
                     delivery,
                     &events,
                     limit.is_some(),
+                    mode,
                 )?);
             }
             print(&events, json)?;

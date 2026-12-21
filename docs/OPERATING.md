@@ -432,7 +432,25 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
 
-If the queue is missing at startup, the command fails. If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
+If the queue is missing at startup, the command fails and shows where it looked. Check for a stale `PEFLEET_QUEUE` first. It selects a file directly, so changing the directory alone may have no effect. Use `unset PEFLEET_QUEUE` for a stale shell setting. Check `pefleet.conf` too, since it can set both `PEFLEET_QUEUE` and `PEFLEET_HOME`.
+
+If you already have a queue, use your project's wrapper or replace `<queue-dir>` with the absolute path to the trusted directory containing `queue.json`. Its `pefleet.conf` can run commands. To open it once, run
+
+```bash
+PEFLEET_HOME='<queue-dir>' pefleet inbox --here
+```
+
+To use it for **all pefleet commands in this repository and its worktrees**, clear any `PEFLEET_HOME` override first. A wrapper or shell that sets it again will still override [the Git setting](REFERENCE.md#where-the-state-is).
+
+```bash
+unset PEFLEET_HOME
+git config --local pefleet.home '<queue-dir>'
+pefleet inbox --here
+```
+
+Use `pefleet init` only if you want a new queue.
+
+If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
 
 The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
@@ -1085,6 +1103,17 @@ Use `pefleet monitor on` in a queue that someone has agreed to look after contin
 - `pefleet monitor status` shows the current listener and daemon separately from the last recorded state. While on, `ready` means no gap is recorded, `missing` gives the start of the grace period and `alerted` means the warning was recorded. The daemon records each transition before trying to notify you once. A crash in between or a problem with notifications can leave you without the message. Check the log for errors.
 - When the queue finishes, the gap clears silently. The request remains for the next batch. The daemon keeps its usual exit rules, including `PEFLEET_WAIT_HUMAN=0`. Checks stop when it stops. On restart an unconfirmed absence gets a new grace period, and an outstanding warning stays in effect. No check can tell what happened while the daemon was down.
 - The request and last gap observation live in `$PEFLEET_HOME/monitor.json`. If pefleet cannot read it, check permissions and the program version. To reset a damaged record, stop the daemon, move the file aside and request monitoring again. Leave `wait.json` alone.
+
+### Resuming in the same conversation
+
+If a person answers a card between turns, the operator who wrote it should hear about it even if the daemon has ended. In local Claude Code, update the operate skill and use a session with [Monitor](https://code.claude.com/docs/en/tools-reference#monitor-tool). Keep it open. An idle wake uses a turn and may cost money. Keep the independent notification route in place.
+
+1. In the original conversation, check the queue directory with `pefleet check`, inspect `pefleet list` and `pefleet monitor status`, and agree on a single owner. Stop previous waits. Request continuous monitoring and run `pefleet monitor on` once.
+2. Have that operator run `pefleet monitor watch` through Monitor in that same directory. Keep its handle. Each short line gives only a batch ID. Only the owner of the active handle reads `pefleet monitor pending ID` with the 32 hexadecimal digits from its notice and compares the ID before following the [collection rules](#collecting-batches). A truncated result needs a complete read before confirmation. A repeated ID after reconnection is the same offer. A delayed notice may already be obsolete.
+3. Monitor has a deadline. On expiry or a gap the operator checks status and replaces the missing watch, including during other work. A [session-scoped scheduled task](https://code.claude.com/docs/en/scheduled-tasks) in that conversation can check every five minutes for a lost notice or missing listener while idle. Tasks can expire or be delayed. Check the directory and monitoring state each time. Stop only a stale handle known to belong to this session. For a lost notice, reconnect your own watch to replay it. If another listener wins, leave collection to its owner. Never bypass the lock. After a restart check the task and listener again.
+4. **Test idle delivery.** Have the operator write a harmless card, then let the turn end. Answer in the inbox without sending a chat message. In the original conversation look for the matching answer event and the operator's receipt. Compare its batch ID with `Last collected` in `pefleet monitor status`. Check a later event after the watch expires. A live process, a scheduler run or a successful queue read alone proves no wake.
+5. **If delivery fails**, tell the person which check failed and whether work is pending or unknown. Keep the pending batch. On return check status, goals and cards, collect outstanding events and restore one listener if still requested. For Codex CLI without verified same-thread wake use the bounded procedure below. A separate scheduled agent may lack access to the queue.
+6. **Roll back** with `pefleet monitor off`. Cancel this session's scheduled check and watch. Follow the downgrade instructions below for pending work.
 
 ### Collecting batches
 

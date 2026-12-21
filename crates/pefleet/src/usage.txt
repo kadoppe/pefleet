@@ -145,6 +145,8 @@ Usage: pefleet <command> [arguments]
                            end the open reviews of a goal
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
   monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
+  monitor watch            wake the host with one short line per batch until monitoring stops
+  monitor pending ID       read the matching pending batch as JSON without confirming it
   monitor ack ID           confirm collection of one pending batch, without taking answers or approving goals
   wait --follow --json [--timeout-min N]
                            with monitor on, offer batches until stopped. With a limit, return one batch or timeout

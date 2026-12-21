@@ -23,6 +23,7 @@ You find out what can be found out, and the person decides. Write and install no
 - **This skill needs pefleet 0.7.0.** If `pefleet help` does not list `doctor`, `allow` and `start`, say so and offer the update as above. Do not replace a missing command with steps of your own.
 - **The person may have never seen pefleet.** Say what a word means when you use it for the first time: a goal is a piece of work with a result, a worker is the agent that does it, a worktree is the copy of the repository in which it works, a gate is a point where the goal waits for the person, and the daemon is the program in the background that starts the workers.
 - In point 3 above, do not ask about the queue yet. It is part of the proposal. Until there is one, STATE is the directory that `pefleet doctor` prints.
+- Before proposing `pefleet init`, ask whether the project already uses a wrapper or a queue elsewhere. If `pefleet help` lists `inbox --here`, offer `PEFLEET_HOME='<queue-dir>' pefleet inbox --here` with the trusted absolute directory containing `queue.json`. Check for a stale `PEFLEET_QUEUE` in the environment or `pefleet.conf` first. For all worktrees, propose `git config --local pefleet.home '<queue-dir>'` only with permission. Clear any `PEFLEET_HOME` override first. See “Where the state is” in the reference for their version.
 
 ## 1. Is it set up already?
 

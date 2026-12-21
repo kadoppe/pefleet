@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{goal_at_gate, inbox, say_yes, send, taken, waiting_daemon, write_card};
 use crate::common::{read, write};
 use crate::follow::{at_gate, says};
-use crate::scene::{Scene, play_on_one_terminal};
+use crate::scene::{Scene, play_on_one_terminal, play_outside_of_a_sandbox};
 
 #[test]
 fn a_queue_has_the_name_of_its_project_in_every_view() {
@@ -74,6 +74,98 @@ fn peer(s: &Scene) -> PathBuf {
         fs::copy(s.home().join(file), home.join(file)).unwrap();
     }
     home
+}
+
+#[test]
+fn inbox_here_reports_overrides_that_redirect_the_queue() {
+    play_outside_of_a_sandbox(|s| {
+        s.set("PEFLEET_QUEUE", "missing.json");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("missing.json") && why.contains("unset PEFLEET_QUEUE"),
+            "{why}"
+        );
+        s.unset("PEFLEET_QUEUE");
+        write(&s.home().join("pefleet.conf"), "PEFLEET_HOME=obsolete\n");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("obsolete/queue.json") && why.contains("pefleet.conf"),
+            "{why}"
+        );
+    });
+}
+
+#[test]
+fn inbox_here_explains_how_to_open_an_existing_queue() {
+    play_outside_of_a_sandbox(|s| {
+        s.repository();
+        s.git("worktree add -b linked ../linked");
+        let linked = s.stage.dir.join("linked");
+        write_card(s, "Local question");
+        s.run("card release card.json");
+        let other = s.stage.dir.join("unrelated");
+        s.set("PEFLEET_HOME", other.to_str().unwrap());
+        s.run("init");
+        s.run("run");
+        write_card(s, "Private question");
+        s.run("card release card.json");
+        let marker = other.join("loaded");
+        write(
+            &other.join("pefleet.conf"),
+            &format!("touch '{}'\n", marker.display()),
+        );
+
+        let config = s.dir().join(".git/config");
+        let before = read(&config);
+        s.set("PEFLEET_HOME", "");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("no queue at") && why.contains(".pefleet/queue.json"),
+            "{why}"
+        );
+        assert!(!why.contains("unrelated") && !why.contains("Private question"));
+        let once = "PEFLEET_HOME='<queue-dir>' pefleet inbox --here";
+        let local = "git config --local pefleet.home '<queue-dir>'";
+        let advice = why.split_once("pefleet init").unwrap().0;
+        assert!(advice.contains(once) && advice.contains(local), "{why}");
+        assert_eq!(read(&config), before);
+
+        let check = |s: &Scene| {
+            for dir in [s.dir(), linked.clone()] {
+                let shown = s.run_in(&dir, "inbox --here");
+                assert!(shown.contains("Local question"), "{shown}");
+                assert!(!shown.contains("Private question"), "{shown}");
+            }
+            assert!(!marker.exists());
+        };
+        let home = s.home();
+        s.set("PEFLEET_HOME", home.to_str().unwrap());
+        check(s);
+        assert_eq!(read(&config), before);
+        s.set("PEFLEET_HOME", "");
+        s.git("config --local pefleet.home obsolete");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("obsolete/queue.json") && why.contains(local),
+            "{why}"
+        );
+        s.git(&format!("config --local pefleet.home '{}'", home.display()));
+        let configured = read(&config);
+        s.set("PEFLEET_HOME", "stale");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("stale/queue.json") && why.contains("unset PEFLEET_HOME"),
+            "{why}"
+        );
+        assert!(why.contains(once) && why.contains(local), "{why}");
+        assert!(!s.dir().join("stale/queue.json").exists());
+        s.unset("PEFLEET_HOME");
+        check(s);
+        assert_eq!(read(&config), configured);
+        assert!(!s.dir().join(".pefleet/queue.json").exists());
+        assert!(!linked.join(".pefleet/queue.json").exists());
+        assert!(!s.dir().join("obsolete/queue.json").exists());
+    });
 }
 
 #[test]

@@ -22,7 +22,7 @@
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `top [--all \| --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, `--ascii` uses only characters that every terminal has, and `--terminal-colors` the [colors of your terminal](REPORTS.md#the-queue-on-the-whole-screen). See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
-| `inbox [--here]` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted. With `--here`, use only the queue of this directory or `PEFLEET_HOME` and skip discovery |
+| `inbox [--here]` | Show [everything that needs you](OPERATING.md#everything-that-needs-you-in-one-place), from all your queues, with the text of its card, and answer there. At a gate, `y` approves and `n` rejects. Gates that wait for somebody else are only counted. With `--here`, use only the queue of this directory or `PEFLEET_HOME` and skip discovery. If it is missing, see [how to open an existing queue](OPERATING.md#everything-that-needs-you-in-one-place) |
 | `card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE`, `card NAME [--from TEXT] [--as-is] FILE`, `card --close NAME [--say TEXT]`, `card --close --goal ID [--say TEXT]`, `card --language` | [Write down](OPERATING.md#writing-a-card) what the person has to decide, for `inbox`, also by the worker at the step before a gate, take it away, or say in which language it should be. `--say` tells the person what came of their answer. `--as-is` stores a card without [the checker](OPERATING.md#a-checker-for-the-text-of-cards) |
 | `card --goal ID --nothing-open` | Say that no person has to decide anything, so that the goal goes past the [gate for questions](GATES.md#gates-for-questions) after its step. For the worker of that step, or for you if the goal was parked because its worker has not said it |
 | `review ID [--part NAME] [--base REF] [--again] [--wait]`, `review ID --end [--part NAME]` | [Open a goal at a gate](GATES.md#reviewing-in-a-tool-of-your-own), or [the change of a parked one](GATES.md#a-parked-goal), in your review tool and print its address, or end its reviews. Refused for a worker, and without `PEFLEET_REVIEW_TOOL` |
@@ -37,6 +37,8 @@
 | `insights [--since TIME] [--until TIME] [--compare-since TIME [--compare-until TIME]] [--json]` | Show what goals under way waited for in a period, who had it, how long decisions waited for you, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck). With `--compare-since`, show its numbers beside those of an earlier period. See [Comparing two periods](REPORTS.md#comparing-two-periods) |
 | `monitor on`, `monitor off`, `monitor status` | [Ask the daemon to report a missing queue listener](OPERATING.md#when-you-expect-continuous-monitoring), cancel the request or show its state. Off by default. The request stays with the queue until you cancel it |
 | `wait --follow --json [--timeout-min N]` | [Subscribe to queue events](OPERATING.md#collecting-batches) with monitoring on. With a limit, return one pending batch or timeout. A bounded call can replay an outstanding batch even after monitoring stops |
+| `monitor watch` | With monitoring on, [send short notices to the operator](OPERATING.md#resuming-in-the-same-conversation) on the exclusive follow subscription. Each line is `pefleet batch ID` |
+| `monitor pending ID` | While monitoring is on, print the matching offer as JSON with `batch` and `events`. Requires the ID from the notice and refuses stale IDs. Reads without moving the cursor or starting a listener |
 | `monitor ack ID` | Confirm that the operator collected this batch. Leaves answers and goals untouched |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `wait --card NAME [--card NAME]... [--timeout-min N]` | End as soon as the person [has answered](OPERATING.md#reading-an-answer) one of these cards. Needs no queue |
@@ -231,7 +233,7 @@ So `pefleet list` shows the same from a subdirectory and from any worktree, and 
 To keep the state elsewhere, say so once per repository. A relative path starts at the main checkout:
 
 ```bash
-git config pefleet.home ../notes/pefleet
+git config --local pefleet.home ../notes/pefleet
 ```
 
 - Only the configuration of the repository itself counts, not the global one and not a file that it includes.
