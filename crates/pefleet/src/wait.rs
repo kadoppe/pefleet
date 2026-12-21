@@ -300,6 +300,8 @@ struct Position {
     told_gone: bool,
     /// Answers that wait, and when they were told last
     answers: BTreeMap<String, Time>,
+    // Keep the revision even while the issue is away from the selection.
+    planned: BTreeMap<String, u64>,
     /// The pefleet that has written this. `None` if that was 0.13.0 or older. [`Position::save`] puts its own there.
     version: Option<String>,
 }
@@ -317,6 +319,7 @@ impl Position {
                     gone_since: found["gone_since"].as_i64(),
                     told_gone: found["told_gone"] == true,
                     // An older pefleet leaves this out. Then an answer is told once more.
+                    planned: serde_json::from_value(found["planned"].clone()).unwrap_or_default(),
                     answers: serde_json::from_value(found["answers"].clone()).unwrap_or_default(),
                     version: found["version"].as_str().map(String::from),
                 }))
@@ -336,7 +339,7 @@ impl Position {
     fn save(&self, file: &Path) -> Result<(), String> {
         let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
         let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
-            "told_gone": self.told_gone, "answers": self.answers, "version": OURS});
+            "told_gone": self.told_gone, "answers": self.answers, "planned": self.planned, "version": OURS});
         fs::write(&new, format!("{text}\n"))
             .and_then(|()| fs::rename(&new, file))
             .map_err(|error| {
@@ -387,6 +390,22 @@ impl Position {
         let mut told = BTreeMap::new();
         let mut events = Vec::new();
         for card in &open {
+            if card.answers.is_empty()
+                && card.goal.is_none()
+                && card.from == "pefleet Planned follow-up"
+                && let Some(revision) = card.rest.get("planned_notice").and_then(Value::as_u64)
+                && self.planned.insert(card.name.clone(), revision) != Some(revision)
+            {
+                events.push(Event::new(
+                    "planned_follow_up",
+                    None,
+                    card.asked_at,
+                    format!(
+                        "Check remaining work in {} with inbox --here and issues --planned",
+                        card.name
+                    ),
+                ));
+            }
             let Some(answer) = card.waiting_answer() else {
                 continue;
             };

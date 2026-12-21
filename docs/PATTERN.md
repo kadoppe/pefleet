@@ -2366,6 +2366,8 @@ After admission only the queue decides what is under way. A watcher on each goal
 
 The [optional writer](ISSUES.md#mirror-progress-to-a-project) records its intent before dispatch so that a lost reply can be checked against the board. An unexplained change belongs to the operator. The final read and the assignment are separate requests. Locking the queue across them would delay workers and could never lock the board.
 
+**A quiet queue can still need inspection.** The existing scan asks once about an idle issue whose coverage is unknown. A card outlives goal cleanup, and a private receipt keeps the disposition after closed cards expire. The item and admission history identify the question across moves. The current selection, work and answer must still match before acting. Discovery never spends permission.
+
 **A second outcome needs a new instruction.** A board can mirror a change made elsewhere. No sequence of scans tells who intended a repeat or which part remains. The personal agent compares the requested outcomes with actual work. An explicit [continuation](ISSUES.md#continue-one-planned-issue) uses the same checks as first intake and the same add as a manual repeat. Both compare the issue history under the write lock. A goal can be removed, added with the same ID and removed again during a tracker read. The list of distinct IDs and the first timestamp then look unchanged, so the record counts reused IDs too.
 
 ### Why a new goal needs a reason
