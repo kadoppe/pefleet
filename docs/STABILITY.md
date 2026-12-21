@@ -69,6 +69,7 @@ These can still change. They get the promise once they have proved themselves.
 - The [check of issues](ISSUES.md#a-check-of-your-own): what it gets and answers, what `add` makes of it, and what the shipped one looks for. Only the name of the setting `PEFLEET_ISSUE_CHECK` stays
 - [Trackers](ISSUES.md#another-tracker)
 - [Themes and the focus](CONCEPTS.md#themes-and-the-focus): the command `focus`, and `--theme`
+- `wait --follow --json`, its batch envelope and `monitor ack`
 - `card` and `inbox`, the [form of a card](OPERATING.md#writing-a-card), what `card --take` [prints](OPERATING.md#reading-an-answer), and `wait --card`
 - [A checker for the text of cards](OPERATING.md#a-checker-for-the-text-of-cards): what it gets and answers, and what pefleet makes of it. Only the name of the setting `PEFLEET_CARD_CHECK` stays
 - [Reviewing in a tool of your own](GATES.md#reviewing-in-a-tool-of-your-own): the command `review`, which gates offer it, what a review tool gets and answers, and what `review/crit` and `split/parts` do. Only the name of the setting `PEFLEET_REVIEW_TOOL` stays

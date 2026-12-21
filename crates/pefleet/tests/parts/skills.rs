@@ -129,7 +129,7 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
-        &["opened --json", "times --json", "wait --json"],
+        &["opened --json", "times --json"],
         "for programs",
     ),
     (

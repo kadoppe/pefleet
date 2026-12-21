@@ -295,6 +295,14 @@ impl Scene {
         (Daemon(spawn_with_usual_signals(&mut command)), said)
     }
 
+    /// Keep the pipe open without draining it until the recipient disconnects.
+    pub fn unread_pipe(&self, line: &str) -> (Daemon, io::PipeReader) {
+        let (reader, writer) = io::pipe().unwrap();
+        let mut command = self.pefleet(line);
+        command.stdout(writer).stderr(Stdio::null());
+        (Daemon(spawn_with_usual_signals(&mut command)), reader)
+    }
+
     /// Run a command whose output nobody reads any more, and give back its exit code.
     #[track_caller]
     pub fn nobody_reads(&self, line: &str) -> Option<i32> {
