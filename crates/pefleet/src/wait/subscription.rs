@@ -1,7 +1,7 @@
 //! A complete offer is on disk before any part of it reaches the host.
 use super::{
-    Delivery, Engine, Event, File, OURS, Offer, PAUSE, Position, Read, State, delivery, monitor,
-    now, sleep,
+    Delivery, Engine, Event, File, Mode, OURS, Offer, PAUSE, Position, Read, State, delivery,
+    monitor, now, sleep,
 };
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -27,6 +27,7 @@ pub(super) fn offer(
     mut d: Delivery,
     events: &[Event],
     bounded: bool,
+    mode: Mode,
 ) -> Result<(), String> {
     let mut bytes = [0; 16];
     File::open("/dev/urandom")
@@ -41,12 +42,28 @@ pub(super) fn offer(
         events: events.iter().map(Event::json).collect(),
     });
     checkpoint(engine, committed, &mut d)?;
-    send(engine, d.pending.as_ref().expect("just offered"), bounded)
+    send(
+        engine,
+        d.pending.as_ref().expect("just offered"),
+        bounded,
+        mode,
+    )
 }
 
-pub(super) fn send(engine: &Engine, offer: &Offer, bounded: bool) -> Result<(), String> {
-    let events = serde_json::to_string(&offer.events).map_err(|e| e.to_string())?;
-    let line = format!("{{\"events\":{events},\"batch\":\"{}\"}}\n", offer.id);
+pub(super) fn send(
+    engine: &Engine,
+    offer: &Offer,
+    bounded: bool,
+    mode: Mode,
+) -> Result<(), String> {
+    // A host may truncate a long notification. Keep queue text out of
+    // the wakeup and let the operator fetch the complete offer separately.
+    let line = if mode == Mode::Watch {
+        format!("pefleet batch {}\n", offer.id)
+    } else {
+        let events = serde_json::to_string(&offer.events).map_err(|e| e.to_string())?;
+        format!("{{\"events\":{events},\"batch\":\"{}\"}}\n", offer.id)
+    };
     write_line(engine, &line, bounded, Some(&offer.id))?;
     if bounded {
         return Ok(());

@@ -65,11 +65,13 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
+For continuous monitoring, follow [events.md](events.md) on every return, after a wait ends and before yielding. Restore delivery in this conversation even during work or after daemon exit. Check for pending events first. The ordinary wait rules below apply outside continuous monitoring.
+
 One owner. Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 
 - If listed in help, use `pefleet monitor on` only by request and `pefleet monitor off` when asked to stop. Check `pefleet monitor status` before takeover. For continuous monitoring or pending delivery read [events.md](events.md) first. Never compete with a listener or confirm unseen work.
 - Read command output and errors. Older versions may repeat them in `wait`.
-- **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume `wait` unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
+- **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume the chosen listener unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
 - On `planned_follow_up`, takeover or compaction, check [cards.md](cards.md) for Planned work.
