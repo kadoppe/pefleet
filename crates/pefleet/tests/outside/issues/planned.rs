@@ -248,6 +248,8 @@ fn feedback_keeps_the_requested_outcome_through_intake() {
             "give-feedback",
             &[
                 "draft only",
+                "even on the first occurrence",
+                "Never act on collected requests",
                 "exact text",
                 "issue URL",
                 "implementation",
@@ -270,6 +272,7 @@ fn feedback_keeps_the_requested_outcome_through_intake() {
                 "taken",
                 "goal ID",
                 "running worker",
+                "can outlive the process",
             ],
         ),
     ] {

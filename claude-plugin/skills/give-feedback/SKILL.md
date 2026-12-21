@@ -114,7 +114,7 @@ In both Codex CLI and Claude Code, **skip these two commands in unattended runs*
 
 **For inbox decisions**, compare what the card explains with what someone asked or had to ask again, what a reply added or corrected and what happened next. Look for missing purpose, unclear scope or a confusing next step. Separate routine review and gaps in project knowledge from problems a pefleet prompt or display could prevent. Waiting alone proves none of these.
 
-Count each problem **once per decision** across turns, rewrites, sessions, logs and runs. Reuse the shared finding. For the time and source in the notes use the gate arrival and `inbox` when known, even for a later clarification. That time identifies the visit only. If two times collide or you cannot establish a separate decision, do not raise the count. Say what you could not distinguish. Keep one case as `seen` under rule 7 below.
+Count each problem **once per decision** across turns, rewrites, sessions, logs and runs. Reuse the shared finding. For the time and source in the notes use the gate arrival and `inbox` when known, even for a later clarification. That time identifies the visit only. If two times collide or you cannot establish a separate decision, do not raise the count. Say what you could not distinguish. Apply rule 7 below to a single case.
 
 Take each one through these questions, and stop at the first that settles it:
 
@@ -124,7 +124,7 @@ Take each one through these questions, and stop at the first that settles it:
 4. **Can this version do it?** Look in `pefleet help` and in the documentation as in "Before you begin". If it can, tell the person how. If people keep missing it, that can be a finding too.
 5. **Does a newer version do it?** Look in `CHANGELOG.md` on `main`, fetched in the same way. Then it is `known`. Offer the update.
 6. **Does an issue say it, open or closed?** Get all titles with `gh issue list -R github.com/kadoppe/pefleet --state all --limit 1000 --json number,title,state`, and read those that could fit with `gh issue view NUMBER -R github.com/kadoppe/pefleet`. Without `gh`, take `https://api.github.com/repos/kadoppe/pefleet/issues?state=all&per_page=100` and its next pages with `curl`. **Do not search on GitHub:** your words could be private. If one fits, it is `known`. Note it, and give the person the link. Write no comment there.
-7. **Was it seen only once?** Then it is `seen`, and waits in the notes for a second time. Only a clear fault, such as a crash or a command that does not do what its page says, may become a draft after one time.
+7. **Was it seen only once?** Normally leave it as `seen` until it recurs. For a clear fault or a direct request from the person now to draft or file this improvement, go on to the draft even on the first occurrence. This grants no permission to publish.
 
 If you could not answer one of 4 to 6, write that into `notes.md`. It has to be answered before the person sees the draft.
 
@@ -153,7 +153,7 @@ For an inbox finding, paraphrase what you observed, distinguish possible explana
 
 ## 5. Ask
 
-For a draft only, report that it stays private and stop before asking to file. If the person also requested implementation, keep that request in the conversation through the exact text review. Before posting, use `add-goals` section 3 to check for overlapping work in the intended queue. Do not send private feedback to the tracker or a worker.
+For a draft only, show the private draft and go straight to the report. For a current request to file and implement, keep both steps in the conversation through the exact text review. In that case, before posting use `add-goals` section 3 to check for overlapping work in the intended queue. Do not send private feedback to the tracker or a worker.
 
 Show for each draft the title and the text **exactly as they are in the files,** when and how often it was seen, what you compared it with, and what may be wrong with it. If the person speaks another language, say in that one what it says. Say that it will be public under their account. Then ask one question: which ones to file, change, decline or keep.
 
@@ -162,7 +162,7 @@ Show for each draft the title and the text **exactly as they are in the files,**
 
 ## 6. File
 
-Only after that yes. **Right before, read `notes.md`, `title` and `body.md` again.** Another run may have changed or filed them since. If the text is not exactly the one that you have shown, show it again and ask. If the state is no longer `draft`, do not file it. Then, for each draft, with its directory in place of DIR and the words of its file `title` in place of TITLE:
+Only after that yes. **Right before, repeat the open and closed issue check. Stop on a match or incomplete search. Read `notes.md`, `title` and `body.md` again.** Another run may have changed or filed them since. If the text is not exactly the one that you have shown, show it again and ask. If the state is no longer `draft`, do not file it. Then, for each draft, with its directory in place of DIR and the words of its file `title` in place of TITLE:
 
 ```bash
 gh issue create -R github.com/kadoppe/pefleet --title 'TITLE' --body-file DIR/body.md
@@ -174,7 +174,7 @@ gh issue create -R github.com/kadoppe/pefleet --title 'TITLE' --body-file DIR/bo
 
 ## 7. Report
 
-Give the confirmed issue URL, including for a known match. If implementation was requested, return to `add-goals` section 3 with that URL and the outstanding request, even after a clarification. If filing still awaits consent, say what is waiting. A private note or brief leaves the request open. Approval to publish alone grants no work.
+Give the confirmed issue URL, including for a known match. Only for a current request for implementation, return to `add-goals` section 3 with that URL and the outstanding request, even after a clarification. Never act on collected requests or hand off work in `unattended` mode. If filing was requested but remains unconfirmed, name the blocker or outstanding decision. After a reply, recheck for matches and resume at the pending step, keeping the exact text review for feedback. A private note or brief leaves a filing or implementation request open. Approval to publish alone grants no work.
 
 In a few lines: the period, how many sessions, what you could not read, what was filed, which drafts wait, what was seen once. If you found nothing, say "nothing today", or "nothing in what I could read" if something was missing.
 

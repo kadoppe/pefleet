@@ -104,7 +104,7 @@ Report each confirmed title, URL and account. On exit 1 stop and explain. On exi
 
 **Verify intake.** For automatic intake, confirm the authorized Planned selection and leave admission to the daemon. Never add manually to hurry a scan. After selection or a manual add, even on lost output, read a fresh `STATE/queue.json`. Match the stable item and confirmed URL against the goal's `from.item` and `from.url` and check its ID among `taken[item].goals`. A suggested ID can belong to someone else's work. Report removed or conflicting records separately and never use `--again` to recover.
 
-Report the actual goal ID and status with the issue URL. Pending means queued. Confirm a running worker separately in `pefleet state`. If no match yet, check the daemon and latest `planned-report.json` for a pending scan or blocker. Say what you could verify, including stale or unavailable evidence. Recheck the queue at the next scan or on return before claiming success.
+Report the actual goal ID and status with the issue URL. Pending means queued. Check `pefleet state` for current activity. A saved `worker` can outlive the process. If silence or a stopped daemon leaves activity uncertain, report only the queue status. For automatic intake without a match, check the daemon and latest `planned-report.json` for a pending scan or blocker. Say what you could verify, including stale or unavailable evidence. Recheck the queue at the next scan or on return before claiming success.
 
 ## 4. Cut the work into goals
 
