@@ -6,7 +6,7 @@ allowed-tools: Read(/${CLAUDE_SKILL_DIR}/**)
 
 # Look after a queue of pefleet
 
-The person decides. Look at gates and parked goals first because others may wait for them.
+The person decides. Check gates and parked goals first. For repeated review overload or missed notices, offer `pefleet:guide` once.
 
 **Leave implementation and tests to queue workers**, even before adding a goal or in private scratch space. For a one-off change, ask the person to name it in a separate coding session. Send the goal back, as [repair.md](repair.md) says, with `pefleet reject ID "what is wrong" --to STEP` once it is at a gate or parked. If its worker is gone, a new one starts for that. [A parked goal](parked.md) may need only `continue`. At a gate, show the person the step and the text and ask first, unless they have allowed it before or [Reading a design](gate.md#reading-a-design) says otherwise. If no goal fits, follow `add-goals` section 3. Keep the requested outcome through `give-feedback` and replies. On return or after compaction, recheck the issue URL, goal ID and pending step against the queue. A done goal cannot go back, but until `clean`, its worker may still repair its pull requests, so look at `pefleet list` first. Look into a problem only until it is clear which goal gets which request. Inspect results, prepare cards and do what was authorized. Do not type into the terminal of a worker.
 
@@ -16,10 +16,10 @@ The person decides. Look at gates and parked goals first because others may wait
 2. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
    - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
+3. Run `pefleet check`. It prints the directory with the state, called STATE here. For advice alone, leave the queue as it is, even if missing. Otherwise, if there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
 4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
-6. For other pefleet skills use their listed names, such as `pefleet:learn`.
+6. Use listed skill names such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
 
 ## For this skill
 
@@ -88,8 +88,8 @@ One owner. Run one `pefleet wait` at a time. Collect background results by handl
 
 ## Take over
 
-1. Run `pefleet list`. It shows every goal that waits for a person, whatever was said in an earlier session.
-2. **One session for each queue.** `pefleet wait` remembers what it has told, once for all callers, so a second session takes news away from the first. If the person only asks how things are, do not call it: `pefleet list` and the files are enough. Before you take over, ask whether another session still looks after this queue, unless what the person said makes that clear.
+1. Run `pefleet list`. It shows who needs you now.
+2. **One session for each queue.** `pefleet wait` consumes news for all callers. For status alone use only `pefleet list` and files. Before takeover, ask about another operator unless already clear.
 3. Outside a subscription, run `pefleet wait --timeout-min 0` until `timeout` reports daemon status. Report `left_out` and any gates waiting for others or workers, visible in `pefleet list`. Those gates need no action here.
 4. Report: what needs the person, then what is running, then what is wrong. Look at the goals that wait before you report them, as [gate.md](gate.md) and [parked.md](parked.md) describe. If `pefleet help` lists `focus`, `pefleet focus` shows which themes go first. Say what is in focus, and if none of its goals is open, ask what comes next.
 5. If the person wants you to keep looking after the queue, go on with [waiting](#wait-without-polling). Otherwise say that nobody is watching it now.
