@@ -25,6 +25,25 @@ fn layouts() -> [PathBuf; 2] {
     })
 }
 
+fn listed(help: &str, capability: &str) -> bool {
+    let (command, option) = capability.split_once(' ').unwrap_or((capability, ""));
+    let mut current = "";
+    for line in help.lines() {
+        if let Some(call) = line.strip_prefix("  ").filter(|s| !s.starts_with(' ')) {
+            current = call.split_whitespace().next().unwrap_or_default();
+        }
+        if current == command
+            && (option.is_empty()
+                || line
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                    .any(|word| word == option))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[test]
 fn both_hosts_can_find_the_guide_and_follow_each_route() {
     play_on_one_terminal(|s| {
@@ -74,11 +93,7 @@ fn both_hosts_can_find_the_guide_and_follow_each_route() {
                 let [_, _, capability, skill, pointer] = cells[..] else {
                     panic!("{row}")
                 };
-                assert!(
-                    help.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-                        .any(|word| word == capability),
-                    "{row}"
-                );
+                assert!(listed(&help, capability), "{row}");
                 let target = read(&skills.join(skill).join("SKILL.md"));
                 assert!(
                     target.lines().any(|l| l == format!("name: {skill}")),
@@ -111,21 +126,35 @@ fn advice_before_setup_and_at_review_leaves_the_queue_alone() {
         assert_eq!(read(&queue), before);
         for skills in layouts() {
             let guide = read(&skills.join("guide/SKILL.md"));
-            for route in ["| No queue |", "| Reviews |"] {
-                let row = guide.lines().find(|l| l.starts_with(route)).unwrap();
-                assert!(if route.contains("Reviews") {
-                    row.contains("`inbox` | `operate`")
-                } else {
-                    row.contains("`doctor` | `setup`")
-                });
+            for (topic, handoff) in [
+                ("No queue", "`doctor` | `setup`"),
+                ("Reviews", "`inbox` | `operate`"),
+            ] {
+                assert!(
+                    guide.lines().any(
+                        |row| row.starts_with(&format!("| {topic} |")) && row.contains(handoff)
+                    ),
+                    "{topic}"
+                );
             }
+            for rule in [
+                "Advice is read-only",
+                "Wait for explicit approval",
+                "Recheck the target",
+                "Verify with a fresh read",
+                "how to undo it",
+                "cards.md",
+            ] {
+                assert!(guide.contains(rule), "{rule}");
+            }
+            assert!(skills.join("operate/cards.md").is_file());
         }
     });
 }
 
 #[test]
 fn parallel_issue_work_has_a_manual_route_on_older_versions() {
-    let older = "wait add --from --resources list check";
+    let older = "  wait   monitor the queue\n  add <id> <prompt>\n        --from URL\n        --resources r,s\n  list\n  check";
     for skills in layouts() {
         let guide = read(&skills.join("guide/SKILL.md"));
         let available = |topic: &str| {
@@ -134,10 +163,10 @@ fn parallel_issue_work_has_a_manual_route_on_older_versions() {
                 .find(|l| l.starts_with(&format!("| {topic} |")))
                 .unwrap();
             let capability = row.split('|').nth(3).unwrap().trim().trim_matches('`');
-            older.split_whitespace().any(|word| word == capability)
+            listed(older, capability)
         };
         assert!(available("Parallel") && available("Individual issues"));
-        assert!(!available("Planned"));
+        assert!(!available("Planned") && !available("Monitoring"));
         assert!(guide.contains("Without `--planned`") && guide.contains("owner"));
     }
 }

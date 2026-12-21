@@ -50,7 +50,7 @@ For an existing issue, check its source in section 3 first. If asked only to tri
 
 If `pefleet help` lists it, use `pefleet issues --project-sync --json` to explain a mirrored status. Match the stable item. A board move grants no repeat and proves no delivery. Identify partial scope in the brief.
 
-When someone repeatedly queues issues one by one and help lists `--planned`, offer `pefleet:guide` once to explain Planned intake. Keep the current request manual. For competing goals, offer guidance on shared resources.
+When someone repeatedly queues issues one by one, intake is known to be off and help lists `issues --planned`, offer `pefleet:guide` once to explain Planned intake. The offer changes no intake decision. For competing goals, offer guidance on shared resources.
 
 For a taken Planned issue or a `planned_follow_up` notice, follow [Continue one Planned issue](planned.md) together with the triage below. It covers both a read-only review and a separately authorized continuation.
 

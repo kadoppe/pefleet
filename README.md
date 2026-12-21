@@ -91,7 +91,7 @@ A [real Codex worker](docs/TERMINALS.md#what-has-been-tested) has run in Herdr. 
 
 ## Skills for Claude Code
 
-An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, ask you for decisions, and draft feedback about pefleet. Five skills tell it how:
+An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, ask you for decisions, and draft feedback about pefleet. You can also ask which feature would help with a problem, such as too many reviews.
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
