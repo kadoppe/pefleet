@@ -153,6 +153,8 @@ For an inbox finding, paraphrase what you observed, distinguish possible explana
 
 ## 5. Ask
 
+For a draft only, report that it stays private and stop before asking to file. If the person also requested implementation, keep that request in the conversation through the exact text review. Before posting, use `add-goals` section 3 to check for overlapping work in the intended queue. Do not send private feedback to the tracker or a worker.
+
 Show for each draft the title and the text **exactly as they are in the files,** when and how often it was seen, what you compared it with, and what may be wrong with it. If the person speaks another language, say in that one what it says. Say that it will be public under their account. Then ask one question: which ones to file, change, decline or keep.
 
 - **A yes counts for the text that they have seen.** The script knows only the names of the repository where it is called, and a draft can come from another one. So ask them to read it with that in mind. If a word changes, also by them, run the script again, show the new text, and ask again.
@@ -167,10 +169,12 @@ gh issue create -R github.com/kadoppe/pefleet --title 'TITLE' --body-file DIR/bo
 ```
 
 - No labels. Write `filed` and the link into the notes at once.
-- **If it fails or does not answer,** look with `gh issue list -R github.com/kadoppe/pefleet --author @me --state all` whether the issue is there before you try again.
+- **If it fails or does not answer,** look with `gh issue list -R github.com/kadoppe/pefleet --author @me --state all` whether the issue is there. Never retry an uncertain post.
 - **Without `gh`, or if it is not logged in,** give them the title and the text of each field to copy, and the link `https://github.com/kadoppe/pefleet/issues/new?template=idea.yml`, or with `bug.yml`. It stays a `draft` until they say that it is filed.
 
 ## 7. Report
+
+Give the confirmed issue URL, including for a known match. If implementation was requested, return to `add-goals` section 3 with that URL and the outstanding request, even after a clarification. If filing still awaits consent, say what is waiting. A private note or brief leaves the request open. Approval to publish alone grants no work.
 
 In a few lines: the period, how many sessions, what you could not read, what was filed, which drafts wait, what was seen once. If you found nothing, say "nothing today", or "nothing in what I could read" if something was missing.
 

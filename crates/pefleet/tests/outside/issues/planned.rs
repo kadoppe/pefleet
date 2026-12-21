@@ -236,6 +236,76 @@ fn title(s: &Scene, name: &str) {
 }
 
 #[test]
+fn feedback_keeps_the_requested_outcome_through_intake() {
+    let skills = crate::common::root().join("claude-plugin/skills");
+    let mut missing = Vec::new();
+    for (name, rules) in [
+        (
+            "operate",
+            &["requested outcome", "after compaction", "add-goals"][..],
+        ),
+        (
+            "give-feedback",
+            &[
+                "draft only",
+                "exact text",
+                "issue URL",
+                "implementation",
+                "add-goals",
+            ],
+        ),
+        (
+            "add-goals",
+            &[
+                "Filing alone ends",
+                "After a reply",
+                "last verified step",
+                "only the missing decision",
+                "without asking again",
+                "existing goals",
+                "pending scan",
+                "Never add manually",
+                "from.item",
+                "from.url",
+                "taken",
+                "goal ID",
+                "running worker",
+            ],
+        ),
+    ] {
+        let skill = read(&skills.join(name).join("SKILL.md"));
+        for rule in rules {
+            if !skill.contains(rule) {
+                missing.push(format!("{name}: {rule}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+
+    // Someone takes the suggested name between selection and the first scan.
+    play_on_one_terminal(|s| {
+        configure(s, true);
+        s.set("PEFLEET_MAX_PARALLEL", "0");
+        board(s, 1);
+        title(s, "Broken");
+        let selected = &preview_rows(s)[0];
+        assert_eq!(selected["goal"], "broken");
+        assert_eq!(queue(s)["goals"], json!([]));
+        s.run("add broken Other --fits Maintenance");
+        let _daemon = s.daemon();
+        s.wait_until("admission", || report(s).contains("added"));
+        let snapshot = queue(s);
+        let item = selected["item"].as_str().unwrap();
+        assert_eq!(snapshot["taken"][item]["goals"], json!(["broken-2"]));
+        let goal = s.goal("broken-2");
+        assert_eq!(goal["from"]["item"], selected["item"]);
+        assert_eq!(goal["from"]["url"], selected["url"]);
+        assert_eq!(goal["status"], "pending");
+        assert_eq!(preview_rows(s)[0]["goal"], "broken-2");
+    });
+}
+
+#[test]
 fn planned_names_skip_occupied_ids_and_reserve_the_preview_in_entry_order() {
     play_on_one_terminal(|s| {
         configure(s, true);

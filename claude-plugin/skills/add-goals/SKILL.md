@@ -20,6 +20,8 @@ A worker gets only the text that you write. It does not know this conversation, 
 
 ## For this skill
 
+**Keep the requested outcome in the conversation.** At each handoff say what is still private, the confirmed issue URL, any verified goal ID and state, and what remains. Name the pending step and ask for only the missing decision. After a reply or a return to the session, recover the request and any limits, recheck the evidence and resume from the last verified step. A clarification answers just that question. Continue authorized steps without asking again. Never treat a summary as consent.
+
 **For filing alone**, go to section 3 after checking applicable instructions. Skip the question about creating a queue if none exists. Do not initialize one to file an issue.
 
 **Leave implementation and tests to queue workers**, even before a goal exists. You can inspect the repository, manage the queue, prepare issues and cards and review results. Keep briefs in prose. Do not draft patches, edit scripts or workflows, write automatic approval conditions or run implementation tests, even in private scratch space. If the person wants only a draft, stop there. For a one-off change outside the queue, point out any overlapping goal and ask the person to name the task in a separate coding session. Do not start another agent yourself.
@@ -96,7 +98,13 @@ Report each confirmed title, URL and account. On exit 1 stop and explain. On exi
 
 **Exact review** for other permitted filings or when required: only proceed if safe and sure nothing was posted. Use template headings where required. Show the exact title and body, who can read them and whose account will post. Get a yes to this exact text and ask again after any change. Only after approval, on GitHub write the body outside the repository with your file tool and run `gh issue create -R OWNER/REPOSITORY --title 'TITLE' --body-file FILE`. The title must have no quotes, backticks or `$`. Report the URL. On failure or silence check open and closed issues and ask if uncertain. Never retry on silence.
 
-**Filing alone ends with the report.** A trusted author's issue can pass without a label. “File and fix” also requests work. Once the issue is confirmed, follow the triage above, project approval and section 8 including fresh `pefleet add --from URL` checks. Report blockers separately. Never apply an acceptance label.
+**Filing alone ends with the report.** A trusted author's issue can pass without a label. Never apply an acceptance label.
+
+**“File and fix” also requests work.** Before filing, check existing goals including unlinked briefs and taken history alongside open and closed issues. Recheck after any pause. Reuse a matching issue. Report overlapping work and do not queue it twice. Once the issue is confirmed, follow triage, project approval and section 4. For manual intake use section 8 with fresh `pefleet add --from URL` checks.
+
+**Verify intake.** For automatic intake, confirm the authorized Planned selection and leave admission to the daemon. Never add manually to hurry a scan. After selection or a manual add, even on lost output, read a fresh `STATE/queue.json`. Match the stable item and confirmed URL against the goal's `from.item` and `from.url` and check its ID among `taken[item].goals`. A suggested ID can belong to someone else's work. Report removed or conflicting records separately and never use `--again` to recover.
+
+Report the actual goal ID and status with the issue URL. Pending means queued. Confirm a running worker separately in `pefleet state`. If no match yet, check the daemon and latest `planned-report.json` for a pending scan or blocker. Say what you could verify, including stale or unavailable evidence. Recheck the queue at the next scan or on return before claiming success.
 
 ## 4. Cut the work into goals
 

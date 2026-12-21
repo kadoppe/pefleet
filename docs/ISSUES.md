@@ -224,7 +224,14 @@ credentials, security reports and personal information out of the request.
 **The issue appears under your usual GitHub login.** If pefleet trusts that ID, the issue may
 pass the [author check](#whose-text-counts) without a label. Filing alone asks for no work.
 “File it and fix it” asks for both. The agent still checks the current issue, project approval
-and queue status before adding a goal with `--from`. The tracker stays read-only.
+and queue status. It reuses matching issues and checks for existing work. If a decision
+is missing, the agent tells you which step is waiting and resumes after your reply.
+A private draft stays private until publication is authorized.
+
+For manual intake the agent uses `--from`. With automatic intake, selection for Planned
+can precede the next scan. Expect the issue URL and either a pending step or blocker,
+or the actual goal ID and state once the queue confirms the link. A pending goal is
+queued and may still be waiting for a worker. The tracker stays read-only.
 
 Stricter instructions still apply. For example, put “Always show me the audience, title and
 body and wait for approval before filing” in your personal instructions to keep exact review.
