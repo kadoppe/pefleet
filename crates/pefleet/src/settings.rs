@@ -1403,13 +1403,20 @@ mod tests {
     /// Settings without a row in docs/REFERENCE.md. This may only become shorter.
     const WITHOUT_A_ROW: &[&str] = &[
         "PEFLEET_PS", // for the tests, which put a stand-in there
+        // The programs that the terminal drivers call. Tests put stand-ins here too.
+        "PEFLEET_HERDR",
+        "PEFLEET_STTY",
+        "PEFLEET_REX",
+        "PEFLEET_TMUX",
+        "PEFLEET_ORCA",
     ];
 
     #[test]
     fn every_default_is_on_the_page() {
         let page = include_str!("../../../docs/REFERENCE.md");
         let mut problems = Vec::new();
-        for (name, default) in DEFAULTS {
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        for (name, default) in DEFAULTS.iter().chain(of_terminals) {
             let row = format!("| `{name}` | ");
             let row = page.lines().find_map(|line| line.strip_prefix(&row));
             let said = row.and_then(|row| row.split(" | ").next());
@@ -1432,8 +1439,9 @@ mod tests {
                 _ => {}
             }
         }
-        let is_there = |name: &str| DEFAULTS.iter().any(|(known, _)| *known == name);
-        let gone = WITHOUT_A_ROW.iter().filter(|name| !is_there(name));
+        let gone = WITHOUT_A_ROW
+            .iter()
+            .filter(|name| !Settings::is_known(name));
         problems.extend(gone.map(|name| {
             format!(
                 "{name} is no setting any more. Remove it from WITHOUT_A_ROW in {}.",

@@ -192,7 +192,7 @@ CI fails if one of these rules is broken. `layers.rs`, `documents.rs` and `lists
 | Each `unsafe` says why it is sound, each silenced lint says why, and nothing is left of `dbg!`, `todo!` and the like | clippy, with `[workspace.lints]` in `Cargo.toml` |
 | No `unwrap` outside of tests. `expect` says what was expected | clippy, with a line in `lib.rs` and `main.rs` |
 | Each command is in the usage and in REFERENCE.md | `documents.rs` |
-| Each setting in `DEFAULTS` is in REFERENCE.md with its default | A test in `settings.rs` |
+| Each setting in `DEFAULTS` or a terminal's `Kind` is in REFERENCE.md with its default, except those in `WITHOUT_A_ROW` | A test in `settings.rs` |
 | Lists that grow name no length | `lists.rs` |
 
 The lists of known exceptions are there to become shorter. Each check also fails if an exception is no longer needed, so
