@@ -77,6 +77,25 @@ fn peer(s: &Scene) -> PathBuf {
 }
 
 #[test]
+fn inbox_here_reports_overrides_that_redirect_the_queue() {
+    play_outside_of_a_sandbox(|s| {
+        s.set("PEFLEET_QUEUE", "missing.json");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("missing.json") && why.contains("unset PEFLEET_QUEUE"),
+            "{why}"
+        );
+        s.unset("PEFLEET_QUEUE");
+        write(&s.home().join("pefleet.conf"), "PEFLEET_HOME=obsolete\n");
+        let why = s.refused("inbox --here");
+        assert!(
+            why.contains("obsolete/queue.json") && why.contains("pefleet.conf"),
+            "{why}"
+        );
+    });
+}
+
+#[test]
 fn inbox_here_explains_how_to_open_an_existing_queue() {
     play_outside_of_a_sandbox(|s| {
         s.repository();

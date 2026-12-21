@@ -353,28 +353,38 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
 }
 
 fn missing_inbox_queue(settings: &Settings) -> String {
-    let source = if settings.sandbox().is_some() {
-        "sandbox"
-    } else if settings.given_home().is_some() {
-        "PEFLEET_HOME"
-    } else if settings
-        .place
-        .as_ref()
-        .is_some_and(|place| place.from_git_config)
-    {
-        "local Git setting pefleet.home"
+    let given = |key| {
+        settings
+            .given
+            .as_ref()
+            .and_then(|g| g.variable(key))
+            .is_some()
+    };
+    let custom_file = settings.queue != settings.cwd.join(&settings.home).join("queue.json");
+    let source = match settings.place.as_ref() {
+        _ if custom_file => "PEFLEET_QUEUE",
+        Some(place) if place.home != settings.home => "PEFLEET_HOME in pefleet.conf",
+        _ if given("PEFLEET_HOME") => "PEFLEET_HOME",
+        _ if settings.sandbox().is_some() => "sandbox",
+        Some(place) if place.from_git_config => "local Git setting pefleet.home",
+        _ => "default .pefleet directory",
+    };
+    let override_hint = if custom_file || given("PEFLEET_QUEUE") {
+        "PEFLEET_QUEUE selects the file directly. If stale, run unset PEFLEET_QUEUE and check pefleet.conf.\n"
     } else {
-        "default .pefleet directory"
+        ""
     };
     let persistent = if settings.sandbox().is_some() {
         "The directory must be inside this sandbox. Git settings do not apply here."
     } else {
-        "For this repository and its worktrees, unset PEFLEET_HOME first if set. It overrides Git.\n\
-         Then run git config --local pefleet.home '<queue-dir>' and retry pefleet inbox --here."
+        "In a Git repository, unset PEFLEET_HOME first if set. It overrides Git.\n\
+         To set the directory for all worktrees, run\n  \
+         git config --local pefleet.home '<queue-dir>'\n  \
+         pefleet inbox --here"
     };
     format!(
         "no queue at {} (selected by {source})\n\
-         For an existing queue, replace <queue-dir> with the absolute path to its trusted directory containing queue.json.\n  \
+         {override_hint}For an existing queue, replace <queue-dir> with the absolute path to its trusted directory containing queue.json.\n  \
          PEFLEET_HOME='<queue-dir>' pefleet inbox --here\n\
          {persistent}\n\
          Only to create a new queue at the selected location, run {}.",

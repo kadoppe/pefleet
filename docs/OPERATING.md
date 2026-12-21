@@ -432,7 +432,9 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
 
-If the queue is missing at startup, the command fails and shows where it looked. If you already have a queue, use your project's wrapper or replace `<queue-dir>` with the absolute path to the trusted directory containing `queue.json`. Its `pefleet.conf` can run commands. To open it once, run
+If the queue is missing at startup, the command fails and shows where it looked. Check for a stale `PEFLEET_QUEUE` first. It selects a file directly, so changing the directory alone may have no effect. Use `unset PEFLEET_QUEUE` for a stale shell setting. Check `pefleet.conf` too, since it can set both `PEFLEET_QUEUE` and `PEFLEET_HOME`.
+
+If you already have a queue, use your project's wrapper or replace `<queue-dir>` with the absolute path to the trusted directory containing `queue.json`. Its `pefleet.conf` can run commands. To open it once, run
 
 ```bash
 PEFLEET_HOME='<queue-dir>' pefleet inbox --here

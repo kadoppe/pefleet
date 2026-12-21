@@ -150,7 +150,6 @@ const OMITTED: &[Omitted] = &[
     (
         Kind::Setting,
         &[
-            "PEFLEET_QUEUE",
             "PEFLEET_VERDICT_DIR",
             "PEFLEET_WORKTREE_ROOT",
             "PEFLEET_BRANCH_PREFIX",
