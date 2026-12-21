@@ -476,6 +476,25 @@ pub fn sleep(time: &OsStr) {
     let _ = Command::new("sleep").arg(time).status();
 }
 
+/// Consume stdout while the child runs. Diagnostics go directly to the caller.
+pub fn stream<T>(
+    program: &OsStr,
+    args: &[&OsStr],
+    set: &[(&str, OsString)],
+    read: impl FnOnce(&mut dyn Read) -> io::Result<T>,
+) -> io::Result<(ExitStatus, T)> {
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(set.iter().cloned())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    // Close the pipe before waiting, including when writing a patch failed.
+    let result = read(&mut child.stdout.take().expect("piped stdout"));
+    let status = child.wait()?;
+    Ok((status, result?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

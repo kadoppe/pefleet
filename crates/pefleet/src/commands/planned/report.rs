@@ -34,6 +34,11 @@ pub(super) fn show(scan: &Scan, json: bool) {
                     text(&row["goal"])
                 }
             );
+            let line = if let Some(follow) = row.get("follow_up") {
+                format!("{} {}", line.trim_end(), follow)
+            } else {
+                line
+            };
             say(&visible(line.trim_end().as_bytes()));
         }
         say(&format!(
@@ -78,7 +83,7 @@ pub(super) fn publish(engine: &Engine, scan: &Scan) {
     let blocked: Vec<_> = scan
         .rows
         .iter()
-        .filter(|r| r["state"] == "blocked")
+        .filter(|r| r["state"] == "blocked" || r["follow_up"]["status"] == "blocked")
         .collect();
     let mut problems = BTreeSet::new();
     if let Some(problem) = scan.problem {
@@ -109,7 +114,7 @@ pub(super) fn publish(engine: &Engine, scan: &Scan) {
         && old["header"]["binding"] == report["header"]["binding"]
         && old["rows"].as_array().is_some_and(|rows| {
             rows.iter()
-                .filter(|r| r["state"] == "blocked")
+                .filter(|r| r["state"] == "blocked" || r["follow_up"]["status"] == "blocked")
                 .eq(blocked.iter().copied())
         });
     if save(engine, REPORT, &report).is_err() {

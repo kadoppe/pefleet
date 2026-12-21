@@ -3,17 +3,28 @@ use super::*;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     version: u32,
     snapshot: Value,
     evidence: String,
+    #[serde(default)]
     remaining: String,
     uncertainty: String,
+    #[serde(default)]
     scope: String,
+    #[serde(default)]
     exclude: String,
     verify: String,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    fits: String,
+    #[serde(default)]
+    card: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<i64>,
 }
 
 impl Request {
@@ -115,7 +126,7 @@ fn same_daemon(s: &Settings, expected: &Value) -> bool {
     })
 }
 
-fn revisions(s: &Settings) -> Result<(String, String), Problem> {
+pub(super) fn revisions(s: &Settings) -> Result<(String, String), Problem> {
     let git = s.git();
     let repo = Repo {
         git: &git,
@@ -137,7 +148,7 @@ fn revisions(s: &Settings) -> Result<(String, String), Problem> {
 
 /// Include work without issue links. The agent judges overlap, the command only
 /// checks that the facts it saw still hold.
-fn observations(q: &Queue, row: &Row) -> Result<Value, String> {
+pub(super) fn observations(q: &Queue, row: &Row) -> Result<Value, String> {
     q.check_usable()?;
     let taken = q.taken()?;
     let record = q.to_json()["taken"].take();
@@ -175,16 +186,78 @@ fn observations(q: &Queue, row: &Row) -> Result<Value, String> {
             if from["item"] != row.item || from["url"] != row.url || !ids.contains(g.id()) {
                 return Err("conflicting goal link".into());
             }
-            if !matches!(g.status(), Status::Done { errand: None, .. }) {
+            if !matches!(g.status(), Status::Done { errand: None, .. }) || g.for_person().is_some()
+            {
                 blockers.insert("open or parked work on this issue");
             }
         }
         work.push(
             json!({"id":g.id(),"from":from,"status":g.get("status"),"prompt":g.get("prompt"),
-            "branch":g.get("branch"),"base":g.get("base"),"base_commit":g.get("base_commit")}),
+            "stamp":g.stamp(),"steps":g.get("steps"),"approvals":g.get("approvals"),
+            "gate_since":g.get("gate_since"),"errand":g.get("errand"),"branch":g.get("branch"),"base":g.get("base"),"base_commit":g.get("base_commit")}),
         );
     }
-    Ok(json!({"record":record[&row.item],"takers":takers,"work":work,"blockers":blockers}))
+    let admissions: Map = taken
+        .iter()
+        .map(|t| {
+            let r = &record[t.item];
+            (
+                t.item.to_owned(),
+                json!([r["at"], r["goals"], r["reuse"], r["progress"]["generation"]]),
+            )
+        })
+        .collect();
+    Ok(
+        json!({"admissions":admissions,"record":record[&row.item],"takers":takers,"work":work,"blockers":blockers}),
+    )
+}
+
+pub(super) fn matches_work(current: &Value, snapshot: &Value) -> bool {
+    current
+        .as_object()
+        .is_some_and(|o| o.iter().all(|(key, v)| snapshot[key] == *v))
+}
+
+fn tips(s: &Settings, q: &Queue) -> Result<Value, String> {
+    q.goals()
+        .iter()
+        .filter(|g| !matches!(g.status(), Status::Done { errand: None, .. }))
+        .map(|g| facts::hear_branch_tip(s, g).map(|tip| (g.id().to_owned(), json!(tip))))
+        .collect::<Result<Map, _>>()
+        .map(Value::Object)
+}
+
+pub(in crate::commands) fn review(engine: &Engine, args: &[&str]) -> Done {
+    let ["--planned", url, file] = args else {
+        return told("usage: card --planned URL FILE");
+    };
+    need_queue(engine)?;
+    let request = Request::read(&engine.settings, Path::new(file))?;
+    if request.action.is_empty()
+        || [&request.evidence, &request.uncertainty, &request.verify]
+            .iter()
+            .any(|v| v.trim().is_empty())
+    {
+        return told("give an action, evidence, uncertainty and verify");
+    }
+    // A local stop must work even when a board or tracker is unreachable.
+    if matches!(request.action.as_str(), "decline" | "defer") {
+        let snapshot = &request.snapshot;
+        let row: Row = serde_json::from_value(snapshot["current"]["row"].clone())
+            .map_err(|_| "missing original Planned row".to_string())?;
+        if card::worker(engine).is_some()
+            || row.url != *url
+            || snapshot["queue"] != json!(engine.settings.home)
+            || snapshot["record"]["url"] != *url
+            || snapshot["current"]["issue"]["item"] != row.item
+        {
+            return told("check the queue and issue before deferring or declining");
+        }
+        let mut finding = json!(request);
+        finding.as_object_mut().expect("finding").remove("snapshot");
+        return follow_up::review(engine, &row, snapshot, finding);
+    }
+    run(engine, url, Some((request, None)))
 }
 
 pub(in crate::commands) fn preview(engine: &Engine, url: &str) -> Done {
@@ -197,13 +270,20 @@ pub(in crate::commands) fn add(engine: &Engine, args: &[&str]) -> Done {
         return told("usage: add --planned-next FILE --from URL --again --fits REASON");
     };
     let request = Request::read(&engine.settings, Path::new(file))?;
+    if !request.action.is_empty()
+        || !request.fits.is_empty()
+        || !request.card.is_null()
+        || request.until.is_some()
+    {
+        return told("use only the private scoped request with add");
+    }
     let fit = need_fit(&engine.settings, Some(reason), "add", "Not added.")?
         .filter(|fit| fit.policy)
         .ok_or_else(|| "check policy.md".to_string())?;
-    run(engine, url, Some((request, fit.reason)))
+    run(engine, url, Some((request, Some(fit.reason))))
 }
 
-fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
+fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -> Done {
     let s = &engine.settings;
     let b = binding(s)
         .map_err(String::from)?
@@ -232,6 +312,15 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
     let (issue, answer) = tracker::current(s, &b.selection, row)?;
     admit(&issue, &s.tracker_people)
         .map_err(|_| "check open issue, trust and later edits".to_string())?;
+    let work = queue.issue_work(&s.kernel, now())?;
+    snapshot["assessment"] = follow_up::assessment(
+        work.get(&row.item)
+            .ok_or_else(|| "missing history".to_string())?,
+        row,
+        &issue,
+    )
+    .map_err(String::from)?;
+    snapshot["tips"] = tips(s, &queue)?;
     let local = names::Local::read(s, &history.branches).map_err(String::from)?;
     let id = local
         .choose(s, &history.ids, &names::title(&issue.title), &issue)
@@ -245,15 +334,23 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
     snapshot["head"] = json!(commits.0);
     snapshot["base_commit"] = json!(commits.1);
     snapshot["current"] = answer;
+    follow_up::annotate(s, &row.item, &mut snapshot).map_err(String::from)?;
     let Some((mut request, reason)) = request else {
         snapshot["suggested"] = json!(id);
         say(&snapshot.to_string());
         return Ok(());
     };
+    if card::worker(engine).is_some() {
+        return told("only the personal operator can continue Planned work");
+    }
     if !b.enabled || !same_daemon(s, &snapshot["context"]) {
         return told("need enabled Planned intake and a running daemon with matching settings");
     }
-    if let Some(why) = items(&snapshot["blockers"]).first() {
+    let selecting = reason.is_some() || request.action == "propose";
+    if selecting && snapshot["assessment"]["status"] == "complete" {
+        return told("whole issue already reviewed and finished");
+    }
+    if selecting && let Some(why) = items(&snapshot["blockers"]).first() {
         return told(text(why));
     }
     request
@@ -264,6 +361,20 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
     if request.snapshot != snapshot {
         return told("Planned selection, issue or work changed, review again");
     }
+    let mut brief = json!(request);
+    brief.as_object_mut().expect("request").remove("snapshot");
+    let Some(reason) = reason else {
+        if selecting {
+            request.prompt(&issue, &id).map_err(String::from)?;
+            need_fit(s, Some(&request.fits), "card", "Not proposed.")?
+                .filter(|f| f.policy && f.reason == request.fits)
+                .ok_or_else(|| "give the exact policy reason".to_string())?;
+        }
+        return follow_up::review(engine, row, &snapshot, brief);
+    };
+    brief["action"] = json!("propose");
+    brief["fits"] = json!(reason);
+    brief.as_object_mut().expect("request").remove("card");
     let mut new = new_goal(
         s,
         &[
@@ -294,36 +405,76 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, String)>) -> Done {
     new.goal
         .insert("from".into(), json!({"item":row.item,"url":url}));
     let advisory = checked(engine, &b, row, &issue, &snapshot["current"]).map_err(String::from)?;
-    ready(engine).map_err(String::from)?;
-    if b.steps(s).map_err(String::from)? != snapshot["steps"]
-        || revisions(s).map_err(String::from)? != commits
-        || !names::Local::read(s, &history.branches)
-            .and_then(|l| l.free(s, &id))
-            .map_err(String::from)?
+    recheck(engine, row, &snapshot)?;
+    if !names::Local::read(s, &history.branches)
+        .and_then(|l| l.free(s, &id))
+        .map_err(String::from)?
         || !same_daemon(s, &snapshot["context"])
     {
         return told("pipeline, checkout, name or daemon changed");
     }
+    let cards = cards::Cards::of(s.given.as_ref())?;
+    let mut admission = None;
     let added = settle_add(engine, &id, new.goal, new.place, new.again, |before, _| {
         b.unchanged(s).map_err(String::from)?;
         let current = observations(before, row)?;
         if engine.is_over()
-            || current
-                .as_object()
-                .expect("observations")
-                .iter()
-                .any(|(key, value)| snapshot[key] != *value)
+            || !matches_work(&current, &snapshot)
             || History::of(before, s)?.ids.contains(&id)
         {
             return told("issue history or work changed during add");
         }
+        admission = Some(follow_up::Admission::begin(
+            engine, &cards, row, &snapshot, &brief,
+        )?);
         Ok(())
     })?;
+    if let Err(why) = admission.expect("checked admission").finish(engine, &id) {
+        complain(&format!("added {id}, reconcile Planned card: {why}"));
+    }
     if advisory {
         complain("added with issue check advice");
     }
     let kept = policy::keep(s, &id, &reason, true, "add", now());
     finish(engine, engine.follow(added)).map_err(|_| format!("added {id}, check daemon log"))?;
     kept.map_err(|_| format!("added {id}, check fits.jsonl permissions"))?;
+    Ok(())
+}
+
+// Both issue checks and card checkers can take long enough for an edit,
+// a different assignment, or a change of the checkout or policy.
+pub(super) fn recheck(e: &Engine, row: &Row, snapshot: &Value) -> Done {
+    let s = &e.settings;
+    ready(e).map_err(String::from)?;
+    let b = binding(s)
+        .map_err(String::from)?
+        .ok_or_else(|| "missing Planned binding".to_owned())?;
+    if !b.enabled || context(s, &b) != snapshot["context"] || !same_daemon(s, &snapshot["context"])
+    {
+        return told("Planned binding or daemon changed");
+    }
+    let mut rows = Vec::new();
+    inventory(e, &b, &mut Value::Null, &mut rows).map_err(String::from)?;
+    if !rows.contains(row)
+        || rows
+            .iter()
+            .filter(|r| r.entry == row.entry || r.item == row.item || r.url == row.url)
+            .count()
+            != 1
+    {
+        return told("Planned membership changed");
+    }
+    let (issue, current) = tracker::current(s, &b.selection, row)?;
+    let (head, base) = revisions(s).map_err(String::from)?;
+    if current != snapshot["current"]
+        || admit(&issue, &s.tracker_people).is_err()
+        || tips(s, &e.store.read()?)? != snapshot["tips"]
+        || b.steps(s).map_err(String::from)? != snapshot["steps"]
+        || head != snapshot["head"]
+        || base != snapshot["base_commit"]
+    {
+        return told("issue, pipeline or checkout changed");
+    }
+    b.unchanged(s).map_err(String::from)?;
     Ok(())
 }

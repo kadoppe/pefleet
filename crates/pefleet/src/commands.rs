@@ -126,7 +126,10 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "preview",
         "review",
     ];
-    let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
+    let asks_tracker = |word: &str| {
+        (word == "card" && words.get(1).is_some_and(|w| w == "--planned"))
+            || word == "add" && words.iter().any(|word| word == "--from")
+    };
     let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
     // Who brings a flag, such as a test, listens to signals without our help.
     if settings.stop.is_none() && words.first().is_some_and(waits) {
@@ -237,7 +240,13 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             need_named_terminal(&engine.settings)?;
             adopt::run(engine, rest)
         }
-        "card" => card::run(engine, rest),
+        "card" => {
+            if rest.first() == Some(&"--planned") {
+                planned::next::review(engine, rest)
+            } else {
+                card::run(engine, rest)
+            }
+        }
         "review" => review::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
@@ -906,18 +915,17 @@ fn settle_add(
     goal: Map,
     place: Option<Spot>,
     again: Again,
-    before_write: impl Fn(&Queue, &Queue) -> Done,
+    mut before_write: impl FnMut(&Queue, &Queue) -> Done,
 ) -> Result<crate::engine::Settled, Failure> {
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |before: &Queue, queue: &Queue| {
-        before_write(before, queue)?;
         unused(&engine.settings, id)?;
         let goal = queue.goal(id);
         let missing = files::missing(&engine.settings, goal).into_iter();
         let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
         missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
-            return Ok(());
+            return before_write(before, queue);
         }
         Err(Failure::Lines(missing.join("\n")))
     };

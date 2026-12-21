@@ -545,7 +545,11 @@ fn scripts_put_braces_around_a_variable_before_such_a_character() {
         let dir = file.split('/').next().unwrap();
         ["tests", "extensions", "packaging", "examples"].contains(&dir)
     });
-    for script in ["tests/lib.sh", "extensions/github/ci", "packaging/pack.sh"] {
+    for script in [
+        "tests/cargo.sh",
+        "extensions/github/ci",
+        "packaging/pack.sh",
+    ] {
         assert!(files.iter().any(|file| file == script), "{script}");
     }
     for file in files {

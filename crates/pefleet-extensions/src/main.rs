@@ -15,6 +15,7 @@ mod grep;
 mod issue;
 mod jq;
 mod json;
+mod land;
 mod review;
 mod run;
 mod split;
@@ -245,6 +246,13 @@ const EXTENSIONS: &[Extension] = &[
         run: tracker::run,
     },
     Extension {
+        name: "trunk/land",
+        needs: &[],
+        changes: Some("moves the trunk forward"),
+        settings: &[],
+        run: land::run,
+    },
+    Extension {
         name: "trunk/merged",
         needs: &[],
         changes: None,
@@ -263,12 +271,14 @@ fn main() -> ExitCode {
     match ask(&name) {
         Ok(Answer::Fine) => ExitCode::SUCCESS,
         Ok(Answer::Says(text)) => say(0, &text),
+        Ok(Answer::FixBytes(text)) => say(10, &text),
         Ok(Answer::Fix(text)) => say(10, text.as_bytes()),
         Ok(Answer::Partly(text, why)) => {
             note(&why);
             say(0, &text)
         }
         Err(End::Person(text)) => say(20, &text),
+        Ok(Answer::LaterBytes(text)) => say(30, &text),
         Err(End::Later(text)) => say(30, text.as_bytes()),
         Err(End::Unanswered(why)) => {
             note(&why);

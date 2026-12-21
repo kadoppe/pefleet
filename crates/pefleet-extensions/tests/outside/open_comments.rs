@@ -9,7 +9,7 @@ use crate::scene::{Goal, Said};
 
 const OPEN_COMMENTS: &str = "github/open-comments";
 
-/// Whose comments count, as `tests/extensions.sh` has it: alice and bob
+/// Only comments by alice and bob count here
 pub const PEOPLE: &str = "github:1001 github:1002";
 
 /// A user of GitHub in the form of the API

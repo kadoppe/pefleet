@@ -125,6 +125,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the event `next`
   - the event `opened`
   - the event `paused`
+  - the event `planned_follow_up`
   - the event `reply`
   - the event `unpaused`
   - the event `updated`

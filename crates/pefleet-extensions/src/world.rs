@@ -202,3 +202,13 @@ impl World {
         std::env::var_os("PEFLEET_SANDBOX").map(PathBuf::from)
     }
 }
+
+impl World {
+    pub fn unattended(&self) -> bool {
+        set("PEFLEET_STEP_APPROVED_BY").is_some_and(|by| by == "conditions" || by == "follower")
+    }
+
+    pub fn rejected_bases(&self) -> OsString {
+        set("PEFLEET_GOAL_REJECTED_BASES").unwrap_or_default()
+    }
+}

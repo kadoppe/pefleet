@@ -199,3 +199,87 @@ impl Git {
         Ok(found)
     }
 }
+
+/// Landing uses the real index, even when the gate opened without a person.
+/// Its Git diagnostics go straight to the caller except on the two writes.
+pub struct Landing(Vec<(&'static str, OsString)>);
+
+impl Landing {
+    pub fn new(unattended: bool) -> Self {
+        let mut set = vec![("LC_ALL", "C".into())];
+        if unattended {
+            set.push(("GIT_NO_REPLACE_OBJECTS", "1".into()));
+        }
+        Self(set)
+    }
+
+    pub fn quiet(&self, args: &[&OsStr]) -> Result<Output, End> {
+        run::output_of(OsStr::new("git"), args, &self.0, b"")
+            .map_err(|e| End::Broken(e.to_string()))
+    }
+
+    pub fn ask(&self, args: &[&OsStr]) -> Result<Output, End> {
+        let mut out = Vec::new();
+        let (status, _) = run::stream(OsStr::new("git"), args, &self.0, |input| {
+            input.read_to_end(&mut out)
+        })
+        .map_err(|e| End::Broken(e.to_string()))?;
+        Ok(Output {
+            code: status.code(),
+            out,
+            err: String::new(),
+            has_read_all: true,
+        })
+    }
+
+    pub fn stream<T>(
+        &self,
+        args: &[&OsStr],
+        read: impl FnOnce(&mut dyn std::io::Read) -> std::io::Result<T>,
+    ) -> Result<T, End> {
+        let (status, value) = run::stream(OsStr::new("git"), args, &self.0, read)
+            .map_err(|e| End::Broken(e.to_string()))?;
+        if !status.success() {
+            return Err(End::No);
+        }
+        Ok(value)
+    }
+
+    pub fn change(&self, args: &[&OsStr], action: Option<OsString>) -> Result<Output, End> {
+        let mut set = self.0.clone();
+        if let Some(action) = action {
+            set.push(("GIT_REFLOG_ACTION", action));
+        }
+        run::output_together(OsStr::new("git"), args, &[], &set)
+            .map_err(|e| End::Broken(e.to_string()))
+    }
+
+    pub fn read(&self, args: &[&OsStr]) -> Result<Vec<u8>, End> {
+        let output = self.ask(args)?;
+        if !output.succeeded() {
+            return Err(End::No);
+        }
+        Ok(output.out)
+    }
+
+    pub fn commit(&self, name: &OsStr) -> Result<Option<String>, End> {
+        let mut rev = name.to_owned();
+        rev.push("^{commit}");
+        let out = self.ask(&[
+            OsStr::new("rev-parse"),
+            OsStr::new("-q"),
+            OsStr::new("--verify"),
+            &rev,
+        ])?;
+        Ok(out.succeeded().then(|| line(&out.out)))
+    }
+
+    pub fn contains(&self, tip: &str, ancestor: &str) -> Result<bool, End> {
+        let args = ["merge-base", "--is-ancestor", ancestor, tip].map(OsStr::new);
+        match self.ask(&args)?.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(End::No),
+        }
+    }
+}

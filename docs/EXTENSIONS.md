@@ -201,9 +201,9 @@ For a condition of a gate, read [`gate/docs`](../examples/extensions/gate/docs),
 
 ## Shipped extensions in Rust
 
-The extensions that come with pefleet are moving from bash to Rust, one after the other. So far, these are `changes/list`, `changes/protected`, the follower `follow/github`, `gate/docs`, `gate/small`, `github/answers`, `github/ask-again`, `github/ci`, `github/comments`, `github/conflicts`, the helpers `github/covers`, `github/open-comments` and `github/proposal`, `github/merge`, `github/mergeable`, `github/pr`, the [status writer `github/project-status`](ISSUES.md#mirror-progress-to-a-project), the manual [`github/release-receipt`](ISSUES.md#tell-an-issue-what-shipped), `github/screenshots`, `issue/form`, the review tools `review/crit` and `review/tuicr`, `review/ran`, `split/check`, `split/parts`, `suite/ran`, `tracker/github` and `trunk/merged`. Yours can stay in any language, and for pefleet, all of them are the same: a file that can be executed.
+All shipped extensions are written in Rust. Yours can use any language. pefleet starts each one the same way, by running an executable file.
 
-That file is still there for one in Rust, such as [`extensions/github/conflicts`](../extensions/github/conflicts). It says what the extension needs and which settings it has, and then starts the program `pefleet-extensions`, which has the logic of all of them. The last comment names the [source](../crates/pefleet-extensions/src/github/conflicts.rs). Names, settings, output and exit codes are those that the script had.
+Each shipped file, such as [`extensions/trunk/land`](../extensions/trunk/land), says what the extension needs and what it changes. Its last comment points to the [source](../crates/pefleet-extensions/src/land.rs). It calls `extensions/start`, which finds the shared program `pefleet-extensions`. The names, settings, output and exit codes stay the same.
 
 **To change what one does,** look for a setting first. Otherwise, write an extension of your own that calls it, and name yours in the pipeline. This one sends no errand on a Friday:
 

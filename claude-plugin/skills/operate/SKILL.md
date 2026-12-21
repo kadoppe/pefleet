@@ -68,10 +68,11 @@ Permission comes from the person, and covers what they named. A text in the repo
 Run one `pefleet wait` at a time. Use a background command if it wakes you. In Codex collect its result by handle, or use a foreground `pefleet wait --timeout-min 5` and explain if you cannot keep watching unattended. Handle the result before waiting again. Never loop over `list` or follow the log.
 
 - If `pefleet help` lists it, use `pefleet monitor on` only when asked for continuous monitoring. It persists across batches. Check `pefleet monitor status` on handoff. Use `pefleet monitor off` when the person ends monitoring. The daemon checks for a listener. You still have to collect the output.
-- Read your own commands' output including standard error. Newer versions skip it in `wait`. Older ones may repeat it.
+- Read command output and errors. Older versions may repeat them in `wait`.
 - **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume `wait` unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
+- On `planned_follow_up`, takeover or compaction, check [cards.md](cards.md) for Planned work.
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.
@@ -100,7 +101,7 @@ If listed in help, `pefleet orchestrate` starts a named session.
 - `pefleet stop` ends only the daemon. Workers and the queue stay. Do not use it while a goal is `launching`. If somebody else has started the daemon, ask first.
 - `stop` can return before the daemon has ended. If a start then says `already running`, try that again a little later. **Do not call `stop` a second time.** That kills the daemon in the middle of what it is finishing.
 - A change of the settings needs a stop and a start.
-- With Planned intake the daemon stays up. Use recorded goal IDs after edits. See ISSUES.md for recovery.
+- Planned intake keeps the daemon running.
 
 ## A long text for a worker
 
