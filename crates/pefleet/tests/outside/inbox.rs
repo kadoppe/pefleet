@@ -1251,6 +1251,10 @@ fn a_decision_before_the_first_goal_is_stored_even_with_no_inbox_open() {
         let warning = "No inbox is open";
         assert!(said.contains(warning), "{said}");
         assert!(rules.contains(warning) && rules.contains("already stored"));
+        // The next session can check the same name before asking again.
+        s.set("CODEX_THREAD_ID", "next");
+        let state: Value = serde_json::from_str(&s.run("card --state missing-row")).unwrap();
+        assert_eq!(state["state"], "open");
         let shown = s.run("inbox --here");
         assert_eq!(shown.matches(title).count(), 1, "{shown}");
         assert!(

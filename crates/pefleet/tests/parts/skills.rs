@@ -868,9 +868,18 @@ fn filing_and_starting_work_are_separate_decisions_across_a_handoff() {
         "resume the requested work",
         "another channel",
         "If the card fails",
+        "refused write or close",
+        "Do not ask twice",
+        "by title only",
+        "pefleet card NAME FILE",
+        "pefleet card --state NAME",
         "Never create a queue",
     ] {
         assert!(cards.contains(rule), "missing {rule}");
     }
     assert!(!cards.contains("put the whole report into the chat too"));
+    let feedback = read(&root().join("claude-plugin/skills/give-feedback/SKILL.md"));
+    assert!(feedback.contains("Only their direct yes in chat to that exact draft"));
+    let setup = read(&root().join("claude-plugin/skills/setup/SKILL.md"));
+    assert!(setup.contains("only to the change named in that question"));
 }

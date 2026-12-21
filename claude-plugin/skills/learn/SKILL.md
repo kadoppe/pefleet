@@ -66,11 +66,11 @@ Show the person the text of the goal and these two steps. If the project has a p
 
 Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, the worker sends what it reads to its model.
 
-Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `pefleet add --steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if there is no single quote in it. Otherwise write it to a file in the temporary directory of your session, or elsewhere outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. If `STATE/policy.md` exists and `pefleet help` lists `--fits`, say so when you ask, and add `--fits 'a goal for learning pefleet, removed afterwards'`. Then run `pefleet doctor` again.
+If the daemon is running, include the immediate start in the decision to add the goal. Otherwise ask separately about starting the daemon. With permission to add, write the steps to `STATE/learn-steps.json`, and add the goal with `pefleet add --steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if there is no single quote in it. Otherwise write it to a file in the temporary directory of your session, or elsewhere outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. If `STATE/policy.md` exists and `pefleet help` lists `--fits`, say so when you ask, and add `--fits 'a goal for learning pefleet, removed afterwards'`. Then run `pefleet doctor` again.
 
 ## 5. Start and watch
 
-1. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
+1. If the daemon is stopped and permission to start it is missing, wait. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
 2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents", "Workers in tmux" and "Workers in Orca" in the documentation.
 3. Wait as the skill `operate` says, with one `pefleet wait` at a time. If another session looks after this queue, as the person has said, leave `wait` to that one, and ask the person to tell you when the notification comes.
 
@@ -90,7 +90,7 @@ What can happen on the way:
 
 ## 7. Keep it or not, and clean up
 
-Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows the worktree and the worker. Only if `pefleet help` lists `rm <id> [--keep]` does `rm` end them too, and `clean` before it does no harm.
+Show what you are going to do. Separate a decision to merge from permission to delete or clean up. **Keep this order.** After `rm`, pefleet no longer knows the worktree and the worker. Only if `pefleet help` lists `rm <id> [--keep]` does `rm` end them too, and `clean` before it does no harm.
 
 | | To keep the work | To throw it away |
 |---|---|---|

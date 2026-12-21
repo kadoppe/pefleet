@@ -92,7 +92,7 @@ Name what the chosen pipeline needs beyond editing and committing, such as runni
 
 ## 5. Write
 
-Write what the yes covers. "Yes, but without the rule" is a yes to the rest.
+Apply each yes only to the change named in that question. Leave other proposals pending.
 
 1. Make git ignore `.pefleet/` before you create the queue.
 2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script, so **put every value into single quotes**, as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the second word as a command each time pefleet is called. `check` gives a hint for simple lines of this kind after its `OK`, and does not find all. If the value has a single quote itself, put the commands into a script. `settings.conf` in `.pefleet-project/` is the opposite: no quotes there.
