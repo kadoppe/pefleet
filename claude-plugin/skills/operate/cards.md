@@ -18,7 +18,7 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - No secrets in a card.
 - After an answer in the chat to a question without a goal: `pefleet card --close NAME`.
 
-For a proposal to continue a taken Planned issue, follow [the continuation checks](../add-goals/planned.md) before acting. Only the personal agent handles these questions. The automatic `planned-intake` notice never grants permission.
+If `pefleet help` lists `card --planned`, check `pefleet inbox --here` and the current Planned preview on handoff, after a gap or on `planned_follow_up`. A pf- notice asks for inspection only. Read the existing disposition even with no goals. Never replace or close a managed question as an ordinary card. For a proposal to continue a taken Planned issue, follow [the continuation checks](../add-goals/planned.md) before acting. Only the personal agent handles these questions. The automatic `planned-intake` notice never grants permission.
 
 **If `pefleet help` lists `card --take`,** the person can answer in `pefleet inbox`, and this counts too:
 

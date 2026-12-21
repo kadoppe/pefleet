@@ -198,6 +198,13 @@ pub struct WorkOnIssue {
     pub generation: u64,
     pub entry: Option<String>,
     pub active: bool,
+    // Local triage also needs these facts when the mirror is disabled.
+    #[serde(skip)]
+    pub parked: Vec<String>,
+    #[serde(skip)]
+    pub needs_owner: bool,
+    #[serde(skip)]
+    pub finished: Option<String>,
     pub target: &'static str,
     pub reason: &'static str,
     pub goals: String,
@@ -382,6 +389,8 @@ impl Queue {
             let p = self.progress(item)?;
             let mut owner = false;
             let mut active = false;
+            let mut parked = Vec::new();
+            let mut needs_owner = false;
             if t.goals.is_empty() || url.is_empty() {
                 return Err("empty issue record".into());
             }
@@ -392,6 +401,10 @@ impl Queue {
                 {
                     return Err("check linked goals".into());
                 }
+                if matches!(g.status(), Status::Park { .. }) {
+                    parked.push(g.id().to_owned());
+                }
+                needs_owner |= g.for_person().is_some();
                 active |= !matches!(g.status(), Status::Done { .. }) || g.has_errand();
                 owner |= g.for_person().is_some_and(|f| {
                     f.is_now()
@@ -425,6 +438,13 @@ impl Queue {
                     generation: p.generation,
                     entry: p.entry.clone(),
                     active,
+                    parked,
+                    needs_owner,
+                    finished: p
+                        .whole
+                        .as_ref()
+                        .filter(|_| complete)
+                        .map(|w| w.commit.clone()),
                     target,
                     reason,
                     goals: t.in_words(),

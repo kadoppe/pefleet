@@ -1,5 +1,5 @@
 //! The goal `a` as an extension finds it: its branch, its worktree, its state, and its pull requests on GitHub, which is
-//! `tests/fake-gh`. `tests/extensions.sh` has the same for the extensions that are still scripts.
+//! `tests/fake-gh`.
 
 #[path = "../../../../tests/fixture.rs"]
 mod fixture;

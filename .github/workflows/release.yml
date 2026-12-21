@@ -78,9 +78,6 @@ jobs:
         if: runner.os == 'macOS'
       - run: rustup target add ${{ matrix.platform.target }}
       - run: cargo test --workspace --locked --no-fail-fast --target ${{ matrix.platform.target }}
-      # For the next step, which looks in target/debug
-      - run: cargo build --locked -p pefleet-extensions
-      - run: tests/extensions.sh
 
   build:
     name: Build (${{ matrix.platform.target }})

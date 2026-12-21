@@ -431,6 +431,22 @@ impl Position {
         let mut told = BTreeMap::new();
         let mut events = Vec::new();
         for card in &open {
+            if card.answers.is_empty()
+                && card.goal.is_none()
+                && card.from == "pefleet Planned follow-up"
+                && let Some(revision) = card.rest.get("planned_notice").and_then(Value::as_u64)
+                && self.planned.insert(card.name.clone(), revision) != Some(revision)
+            {
+                events.push(Event::new(
+                    "planned_follow_up",
+                    None,
+                    card.asked_at,
+                    format!(
+                        "Check remaining work in {} with inbox --here and issues --planned",
+                        card.name
+                    ),
+                ));
+            }
             let Some(answer) = card.waiting_answer() else {
                 continue;
             };

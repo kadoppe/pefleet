@@ -19,6 +19,9 @@ pub struct Position {
     #[serde(default)]
     /// The last announcement of each still waiting answer.
     pub answers: BTreeMap<String, Time>,
+    // Keep the revision even while the issue is away from the selection.
+    #[serde(default)]
+    pub planned: BTreeMap<String, u64>,
     pub version: Option<String>,
 }
 

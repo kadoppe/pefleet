@@ -1065,6 +1065,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
 | `kept` | A goal whose work is merged cannot be cleaned up |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
+| `planned_follow_up` | Inspect one [taken Planned issue](ISSUES.md#when-a-taken-issue-needs-attention) in this queue's inbox. The text names its card. The event grants no permission and `goal` is `null` |
 | `answer` | The person [has answered a card](#reading-an-answer). The text has the command that reads it. `goal` is `null` for a question that is about none |
 | `closed` | Only with `--card`: the card is not open any more |
 | `updated` | This is the first call since [pefleet was updated](INSTALL.md#updating). Follow only the advice for your session, [Claude Code](#skills-for-claude-code) or [Codex CLI](#skills-for-codex-cli). If neither session is detected the configured agent supplies the advice. `goal` is `null` |
