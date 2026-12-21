@@ -661,11 +661,31 @@ fn receipt_mode_keeps_daemon_absence_across_short_calls() {
     });
 }
 
+/// Stand in for a host forwarding short notices across turns.
+fn watch_queue(s: &Scene) -> (crate::scene::Daemon, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader};
+    let (watch, pipe) = s.unread_pipe("monitor watch");
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(pipe).lines() {
+            if send.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    (watch, receive)
+}
+
+fn wake(s: &Scene, receive: &std::sync::mpsc::Receiver<String>) -> Value {
+    let line = receive.recv_timeout(Duration::from_secs(15)).unwrap();
+    let id = line.strip_prefix("pefleet batch ").unwrap();
+    let batch: Value = serde_json::from_str(&s.run(&format!("monitor pending {id}"))).unwrap();
+    assert_eq!(batch["batch"], id);
+    batch
+}
+
 #[test]
 fn watch_wakes_the_same_idle_operator_and_keeps_listening_through_work() {
-    use std::io::{BufRead, BufReader};
-    use std::sync::mpsc;
-
     play_on_one_terminal(|s| {
         s.set("PEFLEET_TICK_SECS", "1");
         s.set("CLAUDE_CODE_SESSION_ID", "operator");
@@ -675,25 +695,8 @@ fn watch_wakes_the_same_idle_operator_and_keeps_listening_through_work() {
         assert!(poll(s)["batch"].is_null());
         crate::inbox::answer_in_the_file(s);
 
-        // Stand in for the host forwarding lines even between turns. Only the
-        // original operator opens the batch and confirms collection.
-        let (mut watch, pipe) = s.unread_pipe("monitor watch");
-        let (send, receive) = mpsc::channel();
-        let host = std::thread::spawn(move || {
-            for line in BufReader::new(pipe).lines() {
-                send.send(line.unwrap()).unwrap();
-            }
-        });
-        let wake = || {
-            let line = receive.recv_timeout(Duration::from_secs(15)).unwrap();
-            let batch: Value = serde_json::from_str(&s.run("monitor pending")).unwrap();
-            assert_eq!(
-                line,
-                format!("pefleet batch {}", batch["batch"].as_str().unwrap())
-            );
-            batch
-        };
-        let answer = wake();
+        let (mut watch, receive) = watch_queue(s);
+        let answer = wake(s, &receive);
         assert_eq!(answer["events"][0]["event"], "answer");
         assert!(!answer.to_string().contains("Why?"));
         add_gated(s, "a");
@@ -701,7 +704,7 @@ fn watch_wakes_the_same_idle_operator_and_keeps_listening_through_work() {
         daemon.ends();
         assert_eq!(s.status("a"), "gate");
         ack(s, &answer);
-        let gate = wake();
+        let gate = wake(s, &receive);
         assert!(
             gate["events"]
                 .as_array()
@@ -710,8 +713,17 @@ fn watch_wakes_the_same_idle_operator_and_keeps_listening_through_work() {
                 .any(|e| e["event"] == "gate")
         );
         ack(s, &answer);
+        s.refused("monitor pending");
+        s.refused(&format!(
+            "monitor pending {}",
+            answer["batch"].as_str().unwrap()
+        ));
         assert_eq!(
-            serde_json::from_str::<Value>(&s.run("monitor pending")).unwrap(),
+            serde_json::from_str::<Value>(&s.run(&format!(
+                "monitor pending {}",
+                gate["batch"].as_str().unwrap()
+            )))
+            .unwrap(),
             gate
         );
         ack(s, &gate);
@@ -723,7 +735,6 @@ fn watch_wakes_the_same_idle_operator_and_keeps_listening_through_work() {
         assert!(s.run("card --take release").contains("Why?"));
         s.run("monitor off");
         watch.ends();
-        host.join().unwrap();
     });
 }
 
@@ -761,5 +772,51 @@ fn watch_reconnects_without_stealing_a_stalled_listener_or_acknowledging_on_exit
             read(&path).trim(),
             format!("pefleet batch {}", replay["batch"].as_str().unwrap())
         );
+    });
+}
+
+#[test]
+fn watch_deadline_rearms_in_the_idle_session_without_a_user_prompt() {
+    use std::sync::mpsc;
+
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.set("CLAUDE_CODE_SESSION_ID", "original");
+        crate::inbox::write_card(s, "Release?");
+        s.run("card release card.json");
+        s.run("monitor on");
+        let s = &*s;
+        std::thread::scope(|scope| {
+            let (send, receive) = mpsc::channel();
+            // The local host reports a deadline, then forwards the next line.
+            // The operator is idle until the host wakes it.
+            let operator = scope.spawn(move || {
+                let (mut watch, pipe) = s.unread_pipe("monitor watch");
+                s.wait_until("first scan", || {
+                    s.run("monitor status").contains("Last follow scan")
+                });
+                drop(pipe);
+                watch.ends();
+                let status = s.run("monitor status");
+                assert!(status.contains("on, ready") && status.contains("listener now: absent"));
+                let (watch, notices) = watch_queue(s);
+                s.wait_until("replacement", || {
+                    s.run("monitor status").contains("present (follow)")
+                });
+                send.send(()).unwrap();
+                let batch = wake(s, &notices);
+                let id = batch["batch"].as_str().unwrap();
+                assert_eq!(batch["events"][0]["event"], "answer");
+                ack(s, &batch);
+                assert!(
+                    s.run("monitor status")
+                        .contains(&format!("Last collected: {id}"))
+                );
+                drop(watch);
+            });
+            receive.recv_timeout(Duration::from_secs(15)).unwrap();
+            crate::inbox::answer_in_the_file(s);
+            operator.join().unwrap();
+        });
     });
 }

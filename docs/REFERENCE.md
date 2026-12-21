@@ -38,7 +38,7 @@
 | `monitor on`, `monitor off`, `monitor status` | [Ask the daemon to report a missing queue listener](OPERATING.md#when-you-expect-continuous-monitoring), cancel the request or show its state. Off by default. The request stays with the queue until you cancel it |
 | `wait --follow --json [--timeout-min N]` | [Subscribe to queue events](OPERATING.md#collecting-batches) with monitoring on. With a limit, return one pending batch or timeout. A bounded call can replay an outstanding batch even after monitoring stops |
 | `monitor watch` | With monitoring on, [send short notices to the operator](OPERATING.md#resuming-in-the-same-conversation) on the exclusive follow subscription. Each line is `pefleet batch ID` |
-| `monitor pending` | While monitoring is on, print the current offer as JSON with `batch` and `events`, or `null` if none. Reads without moving the cursor or starting a listener |
+| `monitor pending ID` | While monitoring is on, print the matching offer as JSON with `batch` and `events`. Requires the ID from the notice and refuses stale IDs. Reads without moving the cursor or starting a listener |
 | `monitor ack ID` | Confirm that the operator collected this batch. Leaves answers and goals untouched |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `wait --card NAME [--card NAME]... [--timeout-min N]` | End as soon as the person [has answered](OPERATING.md#reading-an-answer) one of these cards. Needs no queue |

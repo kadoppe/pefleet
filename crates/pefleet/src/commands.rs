@@ -2148,16 +2148,16 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             engine.need_own_home().map_err(failure)?;
             return wait::wait(engine, None, wait::Mode::Watch);
         }
-        ["pending"] => {
+        ["pending", id] => {
             engine.need_own_home().map_err(failure)?;
             if monitor::read(home)? == State::Off {
                 return told("Monitoring is off");
             }
             let (_, delivery) = monitor::delivery::load(home)?;
-            let batch = delivery
-                .pending
-                .map(|offer| serde_json::json!({"batch": offer.id, "events": offer.events}));
-            say(&batch.unwrap_or(serde_json::Value::Null).to_string());
+            let Some(offer) = delivery.pending.filter(|offer| offer.id == *id) else {
+                return told("No matching pending batch. Check monitor status");
+            };
+            say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
         ["ack", id] => {
@@ -2165,7 +2165,7 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(monitor::delivery::ack(engine, id)?);
             return Ok(());
         }
-        _ => return told("usage: monitor on|off|status|watch|pending|ack ID"),
+        _ => return told("usage: monitor on|off|status|watch|pending ID|ack ID"),
     };
     let phase = match state {
         State::Off => "off".to_string(),
