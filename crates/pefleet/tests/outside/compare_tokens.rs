@@ -66,11 +66,19 @@ fn each_worker_and_the_director_count_once() {
 #[test]
 fn a_partial_or_repeated_report_is_no_total() {
     play_on_one_terminal(|s| {
-        let mut goal = json!({"goal":"red","tokens_complete":true,"steps":[{"step":"main","tokens":{"m":{"input":1,"cache_write":2,"cache_read":3,"output":4}}}]});
+        let mut goal = json!({
+            "goal": "red", "status": "done", "tokens_complete": true,
+            "steps": [{"step":"main", "tokens":{
+                "m":{"input":1, "cache_write":2, "cache_read":3, "output":4}
+            }}]
+        });
         let red = goal.to_string();
         goal["goal"] = "blue".into();
         let both = format!("{red}\n{goal}");
         let mut bad = vec![red.clone(), format!("{both}\n{goal}")];
+        goal["status"] = "running".into();
+        bad.push(format!("{red}\n{goal}"));
+        goal["status"] = "done".into();
         goal["tokens_complete"] = false.into();
         bad.push(format!("{red}\n{goal}"));
         goal["tokens_complete"] = true.into();

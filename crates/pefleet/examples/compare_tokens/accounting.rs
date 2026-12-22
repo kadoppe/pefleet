@@ -23,7 +23,7 @@ fn pair(report: &str) -> Option<Usage> {
         let [step] = goal["steps"].as_array()?.as_slice() else {
             return None;
         };
-        if goal["tokens_complete"] != true || step["step"] != "main" {
+        if goal["status"] != "done" || goal["tokens_complete"] != true || step["step"] != "main" {
             return None;
         }
         let used: Usage = serde_json::from_value(step["tokens"].clone()).ok()?;

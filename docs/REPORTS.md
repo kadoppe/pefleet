@@ -565,7 +565,9 @@ allow about $0.20 per start, about $1 total, with considerable uncertainty
 from context and tool calls. This is a budget assumption, not measured usage.
 Require an enforceable $2 total limit including retries and a five-minute
 deadline per batch. Stop at either limit, an access prompt or an unexpected
-agent. Without explicit approval, isolation and a hard cap, run only the
+agent. On abort, shut down the disposable environment. Stopping the
+daemon alone leaves workers running. Without explicit approval, isolation
+and a hard cap, run only the
 [fixture test](../crates/pefleet/tests/outside/compare_tokens.rs).
 
 #### Before either run
@@ -575,7 +577,10 @@ agent. Without explicit approval, isolation and a hard cap, run only the
    its own worktrees from that commit). Use no remote, project instructions,
    hooks or plugins. Keep the director in a new directory with access to its
    two copies. Keep transcripts private in a separate, empty configuration
-   directory per mode. Record pefleet revision, Claude Code version, exact
+   directory per mode. Before timing, set up account access and trust only
+   the trial directories. Check that workers inherit this configuration and
+   that `PEFLEET_TRANSCRIPT_ROOT` names its projects directory. Record
+   pefleet revision, Claude Code version, exact
    model ID, effort, permission settings and tool list. Pin the same values
    for every worker and the director. Give only the director the extra ability
    to delegate. Verify the model in the records. If a setting cannot be
@@ -586,12 +591,15 @@ agent. Without explicit approval, isolation and a hard cap, run only the
    - **blue** — Create blue.txt containing the two lines sky and sea, in that order.
    - **Ending** — Use UTF-8 with LF after each line. Commit only NAME.txt in one commit. Do not delegate. Reply with the filename.
 3. Run pefleet first, then the director. Start a monotonic clock just before
-   submitting the batch. Allow two concurrent workers. Stop when the controller
-   finishes and workers are quiet, or record a timeout. Include scheduling,
-   waits, corrections and final replies. Record seconds once per batch.
+   submitting the batch (first add or director message). Allow two concurrent
+   workers. For pefleet, stop timing when both goals show `done` and both
+   workers are quiet. The daemon stays up for unmerged goals. For the
+   director, wait for its final reply and both workers to finish. Record a
+   timeout if the batch misses the deadline. Include scheduling, waits,
+   corrections and final replies. Record seconds once per batch.
    Do the same independent acceptance check afterwards in each worker's
    checkout. Require one commit above the base, only the named regular file
-   tracked, and no pending changes or extra files. Check the committed bytes
+   tracked, and a clean working tree. Check the file bytes
    with `printf 'apple\ncherry\n' | cmp - red.txt` and
    `printf 'sky\nsea\n' | cmp - blue.txt` respectively. Record pass or fail
    for each, even on timeout.
@@ -600,9 +608,10 @@ agent. Without explicit approval, isolation and a hard cap, run only the
 
 - **pefleet** — A person submits `red` and `blue` to a fresh stopped queue
   with `add`, using the default single step and no reviews. Start it with
-  two slots. No personal agent runs here. The human and scheduler make no
+  `PEFLEET_MAX_PARALLEL=2`. No personal agent runs here. The human and scheduler make no
   model calls. After completion and the next accounting round, before cleanup,
-  save `pefleet times --tokens --json` privately as `times.jsonl`. Use each
+  save `pefleet times --tokens --json` privately as `times.jsonl`. Stop
+  the trial daemon and keep the branches separate for verification. Use each
   goal once. The main step already includes recorded retries and subagents.
 - **Directed** — In one fresh session send this first message, appending
   the two complete requests and their respective absolute working directories.
@@ -629,7 +638,7 @@ export CARGO_TARGET_DIR="$PWD/target/scratch/build"
 cargo run -p pefleet --example compare_tokens -- "$projects" "$director" < "$report"
 ```
 
-The two values are **lower bounds by model**. A missing or duplicate goal,
+The two values are **lower bounds by model**. An unfinished, missing or duplicate goal,
 incomplete requests, unknown step usage or an unreadable director session
 can leave a side `null`. Keep the known side. Never replace unknowns with zero.
 Check privately that exactly one marked session, both child transcripts,
