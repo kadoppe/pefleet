@@ -80,6 +80,7 @@ impl Entry<'_> {
             (PAUSED, _) => "paused",
             (_, "gate") if self.is_asked() => "asked…",
             (_, "gate") if self.card_errand().is_some_and(|(is_failed, _)| !is_failed) => "card…",
+            (_, "park") if self.value["permission_timeout"] == true => "permTO",
             (_, "park") => "parked",
             (_, why) => why,
         }
@@ -376,6 +377,18 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     };
     pages.put(0, &title, Style::bold(INK));
     pages.put(0, &where_it_is(entry, now), MID);
+    let direct = number(value, "direct").unwrap_or_default();
+    if direct > 0 || value["permission_timeout"] == true {
+        let held = words(value, "held").join(", ");
+        pages.put(
+            0,
+            &format!("{direct} directly waiting on [{held}]"),
+            Style::bold(INK),
+        );
+    }
+    if value["permission_timeout"] == true {
+        pages.warn(0, "Automatic permission review timed out. Only after verifying no command can still run, use back-to-gate ID --idle TOKEN with the current request token.");
+    }
     put_reviews(&mut pages, entry, now, reading);
     let is_goal = entry.why() != "card";
     if card.is_object() && is_goal {

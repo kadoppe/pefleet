@@ -10,6 +10,8 @@ use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
 use serde_json::{Value, json};
 
+pub(crate) const PERMISSION_TIMEOUT: &str = "Worker reports automatic permission review timed out before start. No decision. Check for writers and pending prompts. Change the review route before retrying.";
+
 /// The blocker of an errand whose worker would meet a usage limit
 const USAGE_LIMIT: &str = "usage-limit";
 
@@ -452,6 +454,12 @@ impl Goal {
             | Status::Done { .. }
             | Status::Other(_) => Vec::new(),
         }
+    }
+
+    /// Only a report about this request, never a general timeout or a live dialog.
+    pub fn permission_timeout(&self) -> bool {
+        matches!(self.status(), Status::Park { .. })
+            && self.get("park_reason") == PERMISSION_TIMEOUT
     }
 
     /// What a check has asked a person to look at again, as long as nobody has decided about it

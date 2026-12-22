@@ -284,3 +284,142 @@ fn a_goal_that_has_started_from_rejected_work_says_so_and_the_command_it_names_l
         assert!(s.dir().join("b.txt").exists());
     });
 }
+
+#[test]
+fn permission_timeout_returns_only_an_idle_attempt_to_review() {
+    crate::scene::play(|s| {
+        s.repository();
+        at_the_gate(s, "a");
+        s.run("approve a");
+        s.run("tick");
+        let parked = |token: &str| {
+            s.replies(
+                "a",
+                &format!("PEFLEET_NEED_HUMAN: {token} permission-timeout-before-start"),
+                "idle 99",
+            );
+            s.run("tick");
+            assert_eq!(s.status("a"), "park");
+            format!("back-to-gate a --idle {token}")
+        };
+        let return_to_gate = |command: &str| {
+            let approved = s.goal("a")["approvals"].as_array().unwrap().last().unwrap()["at"]
+                .as_i64()
+                .unwrap();
+            s.wait_until("a distinct gate stop", || crate::common::now() > approved);
+            s.run(command);
+        };
+        let first = parked(s.token("a").trim());
+        s.run("add b B --resources suite");
+        s.run("add c C --after b");
+        s.behave("b", "working");
+        s.run("tick");
+        assert_eq!(s.status("b"), "pending");
+        let list = s.run("list");
+        assert!(
+            list.contains("1 directly waiting")
+                && list.contains("automatic permission review timed out"),
+            "{list}"
+        );
+        let inbox = s.run("inbox");
+        assert!(
+            inbox.contains("1 directly waiting") && inbox.contains("suite"),
+            "{inbox}"
+        );
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        s.refused(&first);
+        let processes = |busy: bool| {
+            if s.terminal == "tmux" {
+                // Keep the session PID in the agent list, as fake-tmux does without procinfo.
+                let pid = format!("900{}", pane.trim_start_matches('%'));
+                let mut table = format!("{pid} 1 {pid} S+\n");
+                if busy {
+                    table.push_str(&format!("200 {pid} 200 S\n"));
+                }
+                write(&s.stage.stub.join("ps"), &table);
+            } else {
+                s.stage.processes(&pane, busy.then_some("S"));
+            }
+        };
+        processes(true);
+        let why = s.refused(&first);
+        assert!(why.contains("command"), "{why}");
+        s.run("tick");
+        assert_eq!(s.status("b"), "pending");
+        processes(false);
+        s.stage.agent("pf-a", "blocked 101");
+        s.refused(&first);
+        s.stage.agent("pf-a", "idle 102");
+        let dirty = s.worktree("a").join("a.txt");
+        let original = read(&dirty);
+        write(&dirty, "unfinished");
+        s.refused(&first);
+        write(&dirty, &original);
+        return_to_gate(&first);
+        s.run("tick");
+        assert_eq!(s.status("b"), "running");
+        assert_eq!(s.status("a"), "gate");
+        assert!(s.run("list").contains("review route"));
+        s.run("approve a");
+        s.run("tick");
+        assert_eq!(s.status("a"), "waiting");
+        s.finish("b");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        let second = parked(s.token("a").trim());
+        assert_ne!(first, second);
+        s.refused(&first);
+        assert_eq!(s.status("a"), "park");
+        s.git("commit -q --allow-empty -m moved");
+        return_to_gate(&second);
+        s.run("approve a");
+        s.run("tick");
+        assert!(s.last_request("a").contains("git merge --ff"));
+        s.finish("a");
+        s.run("tick");
+        assert_ne!(s.tip("pefleet/a"), s.tip("main"));
+        assert_ne!(s.status("a"), "done");
+        s.git("-C ../repo.worktrees/a merge -q --no-edit main");
+        write(&s.goal_dir("a").join("tested"), &s.tip("pefleet/a"));
+        s.finish("a");
+        let tested = s.tip("pefleet/a");
+        s.run("tick");
+        assert_eq!(s.tip("main"), tested);
+    });
+}
+
+#[test]
+fn permission_timeout_survives_restart_and_fits_a_narrow_inbox() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        at_the_gate(s, "a");
+        s.run("approve a");
+        s.run("tick");
+        let token = s.token("a");
+        s.replies(
+            "a",
+            &format!(
+                "PEFLEET_NEED_HUMAN: {} permission-timeout-before-start",
+                token.trim()
+            ),
+            "idle 99",
+        );
+        s.run("add b B --resources suite,land");
+        s.run("add c C --after b");
+        for _ in 0..2 {
+            s.run("run");
+            assert_eq!(s.status("a"), "park");
+            assert_eq!(s.status("b"), "pending");
+        }
+        let (mut screen, _view) = s.narrow_inbox();
+        screen.wait_for(crate::common::pty::BEGIN);
+        let list = screen.screen();
+        assert!(
+            list.lines().any(|row| row.contains("permTO")
+                && row.contains("1 direct")
+                && row.contains('a')
+                && row.trim_end().ends_with('s')),
+            "{list}"
+        );
+    });
+}

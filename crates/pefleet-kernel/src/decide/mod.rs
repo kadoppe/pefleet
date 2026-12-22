@@ -270,6 +270,15 @@ pub fn decide(
             alive,
             token,
         } => work.resume(goal, text, *alive, token)?,
+        Event::BackToGate {
+            goal,
+            request,
+            seen,
+            facts,
+        } => {
+            work.unmoved_for_person(goal, seen.as_ref())?;
+            work.return_idle(goal, request, facts)?;
+        }
         Event::Accept {
             goal,
             seen,

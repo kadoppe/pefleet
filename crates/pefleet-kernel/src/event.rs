@@ -288,6 +288,13 @@ pub enum Event {
         alive: bool,
         token: Token,
     },
+    /// A person confirms that no work from this request can still run.
+    BackToGate {
+        goal: String,
+        request: String,
+        seen: Option<Stamp>,
+        facts: Facts,
+    },
     /// `checks` are the answers of the checks so far, in order. `seen` is needed unless there is no such goal.
     Accept {
         goal: String,
@@ -467,6 +474,7 @@ impl Event {
             // With a stamp, this is a round that cleans up.
             Event::Clean { seen, .. } => seen.is_none(),
             Event::Continue { .. }
+            | Event::BackToGate { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
             | Event::AskCard { .. }
@@ -791,6 +799,7 @@ impl Event {
             | Event::Approve { .. }
             | Event::Reject { .. }
             | Event::Continue { .. }
+            | Event::BackToGate { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
             | Event::AskWorker { .. }

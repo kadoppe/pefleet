@@ -44,10 +44,21 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         true => tidy::notes(settings, queue, now),
         false => BTreeMap::new(),
     };
-    let goals = queue.goals().iter();
-    let next_round = queue.next_round(&settings.kernel);
-    let rows = goals.map(|goal| {
-        let mut row = row(settings, queue, goal, &next_round, now);
+    let waits = queue.waits(&settings.kernel);
+    let rows = waits.all().map(|(goal, on)| {
+        let mut row = row(settings, queue, goal, on, now);
+        let direct = waits.directly_blocked(goal.id());
+        if (direct > 0 || goal.permission_timeout())
+            && let Some(needs) = goal.for_person()
+        {
+            let age = needs
+                .since
+                .map(|at| fmt_secs((now - at).max(0)))
+                .unwrap_or_default();
+            let held = goal.holds(settings.kernel.park_holds).join(",");
+            let note = &row[NOTE];
+            row[NOTE] = format!("{direct} directly waiting on [{held}] · {age} · {note}");
+        }
         if let Some(over) = over.get(goal.id()) {
             let note = &mut row[NOTE];
             *note = match note.as_str() {
@@ -64,18 +75,12 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     align(&rows)
 }
 
-fn row(
-    settings: &Settings,
-    queue: &Queue,
-    goal: &Goal,
-    next_round: &[String],
-    now: Time,
-) -> [String; 6] {
+fn row(settings: &Settings, queue: &Queue, goal: &Goal, on: &[Wait], now: Time) -> [String; 6] {
     let quiet = quiet(settings, queue, goal, now);
     let status = goal.get("status");
     let turn = turn(settings, goal, now);
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
-        let on = in_words(&queue.waits_for(goal, next_round, &settings.kernel));
+        let on = in_words(on);
         if on.is_empty() { "(ready)".into() } else { on }
     } else if goal.waits_for_reset().is_some() {
         Wait::UsageLimit.to_string()

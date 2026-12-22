@@ -1262,6 +1262,7 @@ impl Player {
         | Event::StartCheck { facts, .. }
         | Event::AskConditions { facts, .. }
         | Event::CheckAnswered { facts, .. }
+        | Event::BackToGate { facts, .. }
         | Event::Accept { facts, .. }) = event
         else {
             panic!("{need:?} has no place in {event:?}");
@@ -1324,6 +1325,10 @@ impl Player {
                     .chance(20)
                     .then(|| "uncommitted changes: 1".to_string());
                 facts.unmet = Some(unmet.into_iter().collect());
+            }
+            Need::Quiescence => {
+                facts.commands = Some(self.rng.chance(50));
+                facts.uncommitted = Some(0);
             }
             Need::Commands => facts.commands = Some(self.rng.chance(50)),
             Need::Commit => {

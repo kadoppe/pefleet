@@ -307,6 +307,20 @@ pub fn supply(
                 repo.current_branch()
             });
         }
+        Need::Quiescence => {
+            let group = terminal(settings, goal)
+                .and_then(|terminal| terminal.process_group(&Handle::of(goal).worker()))
+                .filter(|group| *group > 0);
+            let table = Processes::list(&settings.ps());
+            let Some((group, table)) = group.zip(table).filter(|(g, t)| t.group_of(*g) == Some(*g))
+            else {
+                return Err("Cannot verify the worker process group. Leave it parked and inspect its terminal.".into());
+            };
+            facts.commands = Some(table.started_by(group) > 0);
+            facts.uncommitted = Some(
+                changes(settings, goal).ok_or("Cannot inspect the worktree. Leave it parked.")?,
+            );
+        }
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
         Need::Commit => {
             let tip = hear_branch_tip(settings, goal);

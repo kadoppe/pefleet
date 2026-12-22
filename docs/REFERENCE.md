@@ -49,6 +49,7 @@
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
 | `ask <id> <question>`, `ask <id>` | [Ask the worker](GATES.md#asking-the-worker-something) of a goal at a gate something. It answers and changes nothing, and the goal stays at its gate. The question can [come from a file](#a-text-from-a-file). Without a question, show what was asked and answered at this gate |
 | `continue <id> [text]` | Resume a parked goal, or let one that waits for the end of a [usage limit](OPERATING.md#when-the-agents-have-reached-their-usage-limit) try again now. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
+| `back-to-gate <id> --idle TOKEN` | After [a permission review timeout](TROUBLESHOOTING.md#when-automatic-permission-review-times-out), confirm that the request cannot still write and return to the preceding gate |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `pause <id>... [--off]` | Pause goals at their gates, or end the pause: no watcher runs for them and no errand is sent meanwhile. Approving, rejecting and `rm` work as before. Only for a person to decide. See [Pausing a goal at its gate](OPERATING.md#pausing-a-goal-at-its-gate) |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |

@@ -164,6 +164,20 @@ impl<'a> Waits<'a> {
         self.all().find(|(goal, _)| goal.id() == id)
     }
 
+    /// Count a goal once even when it needs two resources of this holder.
+    pub fn directly_blocked(&self, id: &str) -> usize {
+        let mut places = self.behind.get(id).cloned().unwrap_or_default();
+        places.dedup();
+        places
+            .into_iter()
+            .filter(|&i| {
+                self.on[i].iter().any(|w|
+            matches!(w, Wait::Resource { held_by, .. } if held_by.iter().any(|h| h == id))
+        )
+            })
+            .count()
+    }
+
     /// The goals that cannot go on before this one does, also because of others in between. Slots do not count.
     pub fn holds_up<'b>(&'b self, id: &'b str) -> Vec<&'b str> {
         let mut seen = HashSet::from([id]);

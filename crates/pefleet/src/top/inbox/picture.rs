@@ -517,13 +517,16 @@ fn put_entry(
     let kind = end - 12;
     grid.put(kind, y, entry.kind(), if is_chosen { INK } else { MID });
     let waiting = match list(entry.value, "holds_up").len() {
+        _ if entry.value["direct"].as_u64().unwrap_or(0) > 0 => {
+            format!("{} direct", entry.value["direct"])
+        }
         0 => String::new(),
         1 => "1 waits".into(),
         many => format!("{many} wait"),
     };
     let mut room = kind - 1;
     if !waiting.is_empty() {
-        room -= columns(&waiting).max(7) + 1;
+        room = room.saturating_sub(columns(&waiting).max(7) + 1);
         grid.put(room + 1, y, &waiting, Style::bold(INK));
     }
     let mark = if reader.is_new(entry) { " new" } else { "" };

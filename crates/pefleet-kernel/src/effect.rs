@@ -123,6 +123,8 @@ pub enum Need {
     Unmet,
     /// [`crate::Facts::commands`]
     Commands,
+    /// A fresh process list and worktree status. Unknown is an error here.
+    Quiescence,
     /// [`crate::Facts::commit`]
     Commit,
     /// [`crate::Facts::head`]
