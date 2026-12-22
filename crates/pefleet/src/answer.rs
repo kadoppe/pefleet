@@ -64,6 +64,7 @@ pub enum Say<'a> {
 
 /// Where answers go: the cards, and each queue of the view with its home
 pub struct Places {
+    pub inbox: Engine,
     pub cards: Cards,
     pub queues: Vec<(String, Arc<Settings>)>,
 }
@@ -71,8 +72,17 @@ pub struct Places {
 /// Answer this entry, as it was on the screen. Returns the answer as the view has it, or why nothing has changed, for the
 /// person.
 pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
+    let reply = |say| {
+        let answer = into_card(&places.cards, entry, say, via)?;
+        // Only the view that saved the reply gets here. The cards lock
+        // is gone and a failed notification cannot undo the answer.
+        if !answer.is_null() && entry["card"]["to"].is_null() {
+            notify_without_daemon(places, &entry["card"]);
+        }
+        Ok(answer)
+    };
     if !entry["verdict"].is_object() {
-        return into_card(&places.cards, entry, say, via);
+        return reply(say);
     }
     let gate = || AtGate::of(places, entry);
     if entry["verdict"]["parked"] == true {
@@ -80,7 +90,7 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
             Say::Yes => gate()?.accept(),
             Say::Reject(feedback) => gate()?.send_back(feedback),
             // The rest is for its card, as before the review.
-            say => into_card(&places.cards, entry, say, via),
+            say => reply(say),
         };
     }
     match say {
@@ -89,8 +99,37 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         Say::Ask(question) => gate()?.ask(question),
         // It stands above what an agent has still to read.
         Say::Back if entry["answered"]["state"] == "to_apply" => gate()?.take_back(),
-        say => into_card(&places.cards, entry, say, via),
+        say => reply(say),
     }
+}
+
+/// A daemon can exit at a gate. Its gap warning cannot run then, even
+/// if the last listener ended without delivering anything.
+fn notify_without_daemon(places: &Places, card: &Value) {
+    let Some((_, settings)) = places.queues.iter().find(|(home, _)| card["home"] == *home) else {
+        return;
+    };
+    let home = &settings.home;
+    if settings.check_home().is_err()
+        || daemon::running(home).is_some()
+        || !crate::monitor::read(home)
+            .is_ok_and(|state| state != pefleet_kernel::monitor::State::Off)
+    {
+        return;
+    }
+    // Relative commands of another queue would run in the wrong directory.
+    let engine = &places.inbox;
+    let project = pefleet_kernel::text::visible(settings.project_name());
+    // Do not wait for a repository lock in the interactive view.
+    let trusted = engine
+        .settings
+        .notifier()
+        .is_none_or(|program| !engine.is_in_home(program.path.as_ref()) || engine.has_own_home());
+    engine.show(
+        &format!("pefleet: unread inbox reply ({project})"),
+        "The daemon is stopped. Return to the original conversation and check pefleet monitor status and pefleet inbox --here.",
+        trusted,
+    );
 }
 
 /// Pause the goal of an entry at its gate, or end the pause, and say what has come of it. Unlike a yes or no, this changes

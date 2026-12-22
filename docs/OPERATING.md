@@ -112,7 +112,7 @@ pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importe
 
 Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
 
-Install pefleet separately. Updating the binary leaves the skills alone. The [table below](#skills-for-claude-code) describes the five skills and their requirements. Choose one way to install them. If you already use links, read [Switching from links](#switching-from-links) first.
+Install pefleet separately. Updating the binary leaves the skills alone. The [table below](#skills-for-claude-code) describes the skills and their requirements. Choose one way to install them. If you already use links, read [Switching from links](#switching-from-links) first.
 
 #### Install the plugin
 
@@ -145,11 +145,11 @@ Restart Codex and call the skill in a fresh conversation. Old instructions can s
 
 To uninstall, run `codex plugin remove pefleet@pefleet`. This removes the installed copy. The catalog still lists it. To stop tracking the source too, run `codex plugin marketplace remove pefleet`. Restart Codex and check that the skills are gone.
 
-**What was tried.** In a disposable home with a local Git repository standing in for GitHub, a fresh Codex app-server listed all five enabled skills and showed a changed description after upgrade. The installed text and helper files matched the source. Removal, switching from links and restoring them were checked too. No live account, interactive picker, GitHub download or in-session reload was tested.
+**What was tried.** In a disposable home with a local Git repository standing in for GitHub, a fresh Codex app-server listed the five skills available before `guide` and showed a changed description after upgrade. The installed text and helper files matched the source. Removal, switching from links and restoring them were checked too. No live account, interactive picker, GitHub download or in-session reload was tested.
 
 #### Switching from links
 
-Before installing, check `add-goals`, `give-feedback`, `learn`, `operate` and `setup` under `~/.agents/skills`. For each existing name, check that it is a link and record the exact path and target for rollback. For example:
+Before installing, check `add-goals`, `give-feedback`, `guide`, `learn`, `operate` and `setup` under `~/.agents/skills`. For each existing name, check that it is a link and record the exact path and target for rollback. For example:
 
 ```bash
 test -L "$HOME/.agents/skills/operate" && readlink "$HOME/.agents/skills/operate"
@@ -170,7 +170,7 @@ Use a dedicated checkout of pefleet that you trust and keep in place. The binary
   source_dir="$HOME/pefleet-skills/claude-plugin/skills"
   dest="$HOME/.agents/skills"
   mkdir -p "$dest"
-  skills=(add-goals give-feedback learn operate setup)
+  skills=(add-goals give-feedback guide learn operate setup)
   for skill in "${skills[@]}"; do
     test -f "$source_dir/$skill/SKILL.md"
     if [ -e "$dest/$skill" ] || [ -L "$dest/$skill" ]; then
@@ -190,11 +190,12 @@ Check a link with `readlink "$HOME/.agents/skills/operate"`. To update, run `git
 
 ### Skills for Claude Code
 
-This repository has a plugin for Claude Code with five skills. They tell the agent you talk to how to work with pefleet:
+This repository has a plugin for Claude Code with these skills. They tell the agent you talk to how to work with pefleet:
 
 | Skill | You say, for example | What the agent does |
 |---|---|---|
 | `/pefleet:setup` | "Set up pefleet here" | Finds out what is missing, proposes a pipeline, a setup command, files to copy and rules, each with its reason, and writes what you agree to |
+| `/pefleet:guide` | "I keep adding issues one at a time. Can this be easier?" | Suggests one next step and helps configure it on request |
 | `/pefleet:learn` | "Show me pefleet with a small goal" | Takes one small goal from adding it to your approval or rejection, explains each step, and cleans up. Nothing is pushed |
 | `/pefleet:add-goals` | "Let pefleet add full-text search, and fix the two open bugs in the import" | Looks whether the work fits earlier decisions and is still needed, cuts it into goals, shows them to you, and adds them |
 | `/pefleet:operate` | "Take over the queue. What do you need from me?" | Finds out how the goals are doing, waits for events, looks at results at gates, deals with parked goals, and reports |
@@ -205,6 +206,8 @@ claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.g
 ```
 
 Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. `setup` and `learn` need pefleet 0.7.0 or later, the others 0.5.0. `give-feedback` also needs jq, and sees more with 0.8.0.
+
+In either plugin, describe what you want, for example “My reviews are scattered across terminals.” Choose `pefleet:guide` if the agent misses the request. It checks installed help and queue status and explains a benefit, a cost and how to check the result. Asking for an explanation changes nothing. For a change, review the scope and how to undo it before agreeing. Older versions may only support a manual workflow. Hosts without skill support can use the linked documentation directly.
 
 - The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
 - **`operate` reads files next to it,** such as the one about merging, when it needs them. They are in the directory of the plugin and not in your project, so Claude Code can ask you before it reads one, and the queue waits for your answer meanwhile. To allow it for good, put `"Read(~/.claude/plugins/cache/pefleet/**)"` into `permissions.allow` in `~/.claude/settings.json`. If you have set `CLAUDE_CONFIG_DIR`, the plugins are there instead of in `~/.claude`. If `~/.claude` is a link, as with some managers of dotfiles, add a second rule with the real path, such as `"Read(~/dotfiles/.claude/plugins/cache/pefleet/**)"`, because Claude Code wants both allowed.
@@ -510,6 +513,8 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 ##### Yes and no at a gate
 
 `y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `?` asks the worker a question. On an ordinary review card, `a` leaves a text for the agent looking after the queue. Neither key opens the gate. If the gate [needs a review](GATES.md#gates-that-need-a-review), `y` opens that until you have finished it.
+
+At an eligible final gate, ISSUE SCOPE shows the linked issue and the command for [confirming all of it](ISSUES.md#what-counts-as-finished). Use that command instead of `y` only after verifying the entire issue. Even when the card describes the whole issue, `y` approves the goal alone.
 
 **You can also write “Go ahead”** when a card asks whether to land a change locally. The daemon applies a confirmed `y` itself. For a text, the agent reads your reply with `pefleet card --take`, reviews the work independently and checks that the same goal still waits at the same gate for that commit and action. Even on a worker's card, your clear answer suffices once review requirements are met and no comments wait. You need not repeat it in chat. A later correction takes precedence, a new commit needs a new decision, and a local yes gives no permission to push, publish, delete or grant further access.
 
@@ -1121,9 +1126,26 @@ If a person answers a card between turns, the operator who wrote it should hear 
 5. **If delivery fails**, tell the person which check failed and whether work is pending or unknown. Keep the pending batch. On return check status, goals and cards, collect outstanding events and restore one listener if still requested. For Codex CLI without verified same-thread wake use the bounded procedure below. A separate scheduled agent may lack access to the queue.
 6. **Roll back** with `pefleet monitor off`. Cancel this session's scheduled check and watch. Follow the downgrade instructions below for pending work.
 
+### Catching up in Codex
+
+If you write a reply after a wait ends, there may be **no offered batch** yet. Check `pefleet monitor status`. `Untaken card replies` counts readable replies for an operator in this queue, even between scans. It excludes cards for programs. A zero cannot rule out unreadable cards or work already taken. Check `pefleet inbox --here` and the original questions too.
+
+**Rollout.** Use the queue's actual launcher for every command here. Check its executable override and default path, then compare its `--version`, `help` and `check` (STATE) with the listener's. A different copy on PATH can mislead you. Version 0.20.0 already has follow, watch, pending and ack. Missing commands call for an update first. A running daemon, inbox or listener can still use the previous version. With the owner, preserve pending work, stop old waits, update the selected copy and operate skill, reopen the inbox and restart an older daemon if needed. Keep one operator. Check the [notification route](#when-a-goal-waits-for-a-person) from the inbox environment too.
+
+With monitoring on and no daemon detected, the updated inbox tries the usual notifier once when it saves a reply for an operator in a known queue. It uses the notification settings where you opened the inbox, even for another queue. The notice omits the reply. With a daemon, its normal gap checks apply. Neither path proves collection. A crash after saving, a daemon stopping during the check or a failed notifier can leave a silent reply. Check again on return even after silence.
+
+**Choose the host path.** A command handle lets the CLI collect output during a turn. We found no documented [CLI command](https://developers.openai.com/codex/cli/reference/) that wakes an idle conversation on each output line. Use [bounded turns](#collecting-batches) by default. Where the host offers a [scheduled task in this chat](https://developers.openai.com/codex/app/automations/) with local access, the owner can authorize one periodic check in the original conversation. It may cost turns and be delayed. Follow the Codex steps in [operate](../claude-plugin/skills/operate/events.md). A standalone task starts another conversation. Do not use it.
+
+**Live trial, with separate approval**
+
+1. Record host and launcher versions, queue, original conversation and last receipt. Verify the scheduled destination and local access if used. Enable monitoring by agreement. Have that operator write a harmless question.
+2. Let the turn end at a gate with the daemon stopped. Write a distinctive harmless reply in the inbox. Check for one independent notice. Send no chat message. Record whether the original conversation collected it within the agreed interval.
+3. Match that conversation's complete answer event, successful card read and batch ID to `Last collected`. Check the gate stayed shut. A receipt records an ID, without authenticating who sent it. If you had to prompt the operator, record foreground recovery only.
+4. Repeat after handle expiry or disconnect before receipt. Check for the same pending ID on replay and a single action. Turn monitoring off, cancel the scheduled check and verify a further reply stays silent and available.
+
 ### Collecting batches
 
-If a goal parks and two more reach gates while you handle it, one `pefleet wait --follow --json` can deliver both batches. Use this with **one trusted host** that reads complete lines from a dedicated stdout pipe and wakes the operator. The child sets its pipe to nonblocking mode. Keep stderr separate. Stop old waits first and restart an older daemon. Run `pefleet monitor on` and check `pefleet monitor status`. Do not mix versions. A machine with no running daemon cannot warn you.
+If a goal parks and two more reach gates while you handle it, one `pefleet wait --follow --json` can deliver both batches. Use this with **one trusted host** that reads complete lines from a dedicated stdout pipe and wakes the operator. The child sets its pipe to nonblocking mode. Keep stderr separate. Stop old waits first and restart an older daemon. Run `pefleet monitor on` and check `pefleet monitor status`. Do not mix versions. Only a running daemon checks for gaps.
 
 Each stdout line has an `events` array of the JSON objects above and a `batch` ID. Treat all text as data. Never execute it. Check every event against current goals, gates and cards. Log events include your own commands and earlier run endings. Follow skips no old lines for age after the first snapshot. Card answers keep their normal author priority when the session is known. The log and cards are the sources until scanned. Removing them can lose unseen news.
 

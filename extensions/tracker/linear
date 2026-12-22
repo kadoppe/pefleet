@@ -1,0 +1,6 @@
+#!/bin/sh
+# Tracker: preview Linear issue identities without admitting work.
+# pefleet-needs: curl
+#   PEFLEET_LINEAR_KEY_FILE   absolute path to a private read-only API key file
+# It is written in Rust: crates/pefleet-extensions/src/linear.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" tracker/linear "$@"

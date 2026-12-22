@@ -469,6 +469,12 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             pages.put(0, LOCKED, INK);
         }
     }
+    if !has_changed && let Some(command) = value["issue_scope"]["command"].as_str() {
+        let url = text_of(&value["issue_scope"], "url");
+        pages.part("ISSUE SCOPE", &format!(
+            "An inbox yes approves this goal only. The mirror target after completion stays Building.\nIf you verified all of {url}, including earlier work, use this command instead. The target becomes Done when the goal finishes.\n{command}"
+        ), INK);
+    }
     put_talk(&mut pages, value, now);
     let waiting = words(value, "holds_up").into_iter();
     let waiting: Vec<String> = waiting.map(|goal| entry.other(goal)).collect();

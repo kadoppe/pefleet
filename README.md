@@ -85,13 +85,13 @@ If git asks who you are, or the goal is parked, see [If the quick start stops](d
 
 ## Skills for Codex CLI
 
-[Install the five skills as one plugin](docs/OPERATING.md#skills-for-codex-cli) or use the manual links there and restart Codex. Set `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf` and run `pefleet orchestrate`. Select `pefleet:operate` in the skill picker to look after the queue. To return to a closed conversation, run `pefleet orchestrate resume UUID` with its thread ID. Without the setting you get Claude Code. Choose workers separately with `PEFLEET_AGENT_KIND`.
+[Install the skills as one plugin](docs/OPERATING.md#skills-for-codex-cli) or use the manual links there and restart Codex. Set `PEFLEET_ORCHESTRATE_KIND=codex` in the queue's `pefleet.conf` and run `pefleet orchestrate`. Select `pefleet:operate` in the skill picker to look after the queue. To return to a closed conversation, run `pefleet orchestrate resume UUID` with its thread ID. Without the setting you get Claude Code. Choose workers separately with `PEFLEET_AGENT_KIND`.
 
 A [real Codex worker](docs/TERMINALS.md#what-has-been-tested) has run in Herdr. Starting and resuming your own session have been tested with a stand-in only. Skill discovery was checked offline. Using the skills in a live conversation remains untested.
 
 ## Skills for Claude Code
 
-An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, ask you for decisions, and draft feedback about pefleet. Five skills tell it how:
+An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, ask you for decisions, and draft feedback about pefleet. You can also ask which feature would help with a problem, such as too many reviews.
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git

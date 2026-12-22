@@ -1,6 +1,7 @@
 //! The commands, except for `adopt`.
 
 mod add;
+mod dashboard;
 mod planned;
 
 use std::fs::{self, OpenOptions};
@@ -418,11 +419,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         if !engine.store.path.is_file() {
             return told(missing_inbox_queue(&engine.settings));
         }
-        (Some(engine.settings), Vec::new())
+        (Some(engine.settings.clone()), Vec::new())
     } else {
         let others = other_queues(&engine);
         (
-            need_queue(&engine).is_ok().then_some(engine.settings),
+            need_queue(&engine).is_ok().then(|| engine.settings.clone()),
             others,
         )
     };
@@ -470,6 +471,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     }
     if top::has_terminal() {
         let places = answer::Places {
+            inbox: engine,
             cards: cards()?,
             queues: queues_here,
         };
@@ -875,7 +877,16 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 /// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
 /// too, because a program that asks again and again has nothing else to show.
 fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work] [--all]";
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all] | state --html";
+    if words == ["--html"] {
+        let (found, problem) = state_of(&engine.settings, &state::Ask::default());
+        let page = dashboard::page(&found);
+        let mut out = std::io::stdout().lock();
+        if let Err(error) = out.write_all(page.as_bytes()).and_then(|_| out.flush()) {
+            return told(format!("cannot write the dashboard: {error}"));
+        }
+        return problem.map_or(Ok(()), told);
+    }
     let mut ask = state::Ask::default();
     let mut all = false;
     let mut words = Options::of(words, USAGE);
@@ -1936,6 +1947,23 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         ));
     } else {
         say("Last collected: none confirmed");
+    }
+    // A reply between scans need not belong to an offer yet. A receipt
+    // can also precede the operator taking a reply.
+    if let (Ok(cards), Ok(place)) = (
+        cards::Cards::of(engine.settings.given.as_ref()),
+        cards::Place::of(&engine.settings),
+    ) {
+        let count = cards
+            .all()
+            .iter()
+            .filter(|card| place.has(card) && card.to.is_none() && card.waiting_answer().is_some())
+            .count();
+        say(&format!(
+            "Untaken card replies: {count} visible in this queue"
+        ));
+    } else {
+        say("Untaken card replies: unknown");
     }
     if let Some(offer) = delivery.pending {
         say(&format!(

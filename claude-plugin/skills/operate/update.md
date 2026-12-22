@@ -11,3 +11,5 @@ This is for the event `updated` of `pefleet wait`, and for when you or the perso
 3. Ask the person to restart Codex CLI. In Claude Code ask them to type `/reload-plugins` in this session, or to start it again. You cannot do that yourself. If it says that it was not applied, the choice that it offers is theirs.
 4. When it is done, call this skill again. The text that you have read stays as it was, also that of the files next to it, and the newer one counts.
 5. A daemon that was started before the update goes on with the old version. If you do not know, ask. Offer to [stop and start it](SKILL.md#the-daemon).
+
+After urgent work, if a newly available capability solves a problem the person raised, offer `pefleet:guide` once for that outcome. Check the installed help and matching release notes first. Skip previous offers and refusals, including across reloads where visible.

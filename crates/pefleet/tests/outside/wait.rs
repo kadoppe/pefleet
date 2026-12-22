@@ -820,3 +820,65 @@ fn watch_deadline_rearms_in_the_idle_session_without_a_user_prompt() {
         });
     });
 }
+
+#[test]
+fn codex_recovers_a_reply_between_turns_without_a_daemon_at_the_gate() {
+    play_on_one_terminal(|s| {
+        use crate::inbox::{goal_at_gate, send, send_later, write_card};
+
+        no_daemon_needed(s);
+        goal_at_gate(s);
+        s.set("CODEX_THREAD_ID", "operator");
+        write_card(s, "Ready?");
+        let tip = s.tip("pefleet/search");
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            tip.trim()
+        ));
+        s.run("monitor on");
+        ack(s, &poll(s));
+        let (mut watch, pipe) = s.unread_pipe("monitor watch");
+        s.wait_until("listener", || {
+            s.run("monitor status").contains("present (follow)")
+        });
+        drop(pipe);
+        watch.ends();
+
+        s.forget("CODEX_THREAD_ID");
+        let (mut view, _inbox) = s.view("inbox --here");
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Why so?");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        s.set("CODEX_THREAD_ID", "operator");
+        let status = s.run("monitor status");
+        assert!(status.contains("Daemon: stopped") && status.contains("no offered batch"));
+        assert!(status.contains("Untaken card replies: 1"), "{status}");
+        assert!(!status.contains("Why so?"));
+        let reply = poll(s);
+        assert_eq!(reply["events"][0]["event"], "answer");
+        let taken: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+        assert_eq!(taken["text"], "Why so?");
+        assert_eq!(taken["own"], true);
+        assert!(taken["taken_at"].is_null());
+        // The operator lost the result handle after taking the answer, before ack.
+        assert_eq!(poll(s), reply);
+        let again: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+        assert!(again["taken_at"].is_number());
+        s.set("CODEX_THREAD_ID", "other");
+        s.refused("card --take --goal search");
+        s.set("CODEX_THREAD_ID", "operator");
+        ack(s, &reply);
+        let status = s.run("monitor status");
+        assert!(status.contains("Untaken card replies: 0"));
+        assert!(status.contains(&format!(
+            "Last collected: {}",
+            reply["batch"].as_str().unwrap()
+        )));
+        assert_eq!(s.status("search"), "gate");
+        assert_eq!(s.notices_about("unread inbox reply"), 1);
+        assert_eq!(s.notices_about("Why so?"), 0);
+    });
+}

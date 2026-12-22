@@ -16,7 +16,7 @@ For manual intake you or your agent write the prompt. [Automatic intake](#start-
 
 ## Switching it on
 
-For GitHub, you need the GitHub CLI with a login. Put this into `pefleet.conf`:
+For Linear, see [Preview Linear issues](#preview-linear-issues). For GitHub, you need the GitHub CLI with a login. Put this into `pefleet.conf`:
 
 ```bash
 PEFLEET_TRACKER=tracker/github
@@ -34,6 +34,40 @@ PEFLEET_GITHUB_ISSUES=owner/repository
 | `PEFLEET_GITHUB_CONFIG` | empty | The `GH_CONFIG_DIR` of another account to ask with. Empty means the usual login |
 
 People are named by ID, because a login can be changed, and somebody else can then take the old one. To find yours, run `gh api user --jq '"github:\(.id)"'`. `pefleet doctor` says if the program, what it needs or the list of people is missing. It does not know the settings that begin with `PEFLEET_GITHUB`, so run `pefleet issues` once to see whether those are right. A project [cannot set](TEAM.md#settings-of-a-project) any of these.
+
+## Preview Linear issues
+
+To see which issues in one workflow state already have goals, use the main checkout of the intended local repository. This preview searches only what the account can see. **Leave intake disabled.** Linear supports neither manual admission nor automatic starts here. Ordinary `issues`, `--candidates`, `--next`, `add --from` and project updates are unavailable with this tracker.
+
+1. Use a trusted installation of curl (7.55 or newer) on PATH. Store a personal Linear API key with read access only, limited to the intended team, in a regular file owned by you with mode 600 outside all repositories and queues. Keep the key out of commands, environment variables, prompts and logs. Set only the path in private `pefleet.conf`:
+
+   ```sh
+   PEFLEET_TRACKER=tracker/linear
+   PEFLEET_LINEAR_KEY_FILE=/absolute/private/path/linear.key
+   ```
+
+2. In a queue without another binding, stage private `planned.json` beside `queue.json`. Use the workspace UUID for `project`, team UUID for `repository`, workspace URL key for `field` and workflow state UUID for `option`. Obtain the IDs from a trusted administrator or the Linear GraphQL explorer (`organization`, `teams` and `workflowStates`). Check the team and workspace yourself. These names belong to the shared selection format. The team does not choose a local repository. Use the selected queue's policy and pipeline as in [Planned setup](#start-implementation-from-planned). They grant no permission here.
+
+   ```json
+   {
+     "enabled": false,
+     "project": "WORKSPACE-UUID",
+     "repository": "TEAM-UUID",
+     "field": "demo",
+     "option": "WORKFLOW-STATE-UUID",
+     "pipeline": "quick-trunk",
+     "policy": "Only reviewed work.\n",
+     "fits": "Inspect the maintenance backlog"
+   }
+   ```
+
+3. Run `pefleet issues --planned --json`. Check the IDs, team and state names and the final `complete` flag. Compare the visible, unarchived issues with Linear. Completeness covers the returned pages only. Hidden issues and moves during pagination may go unseen. To check one current issue, run `pefleet issues --planned --url https://linear.app/demo/issue/DEV-1 --json`. A trailing title slug is optional. Use the current identifier after a move. Lookup must agree with the selection on both stable item and current URL.
+4. Look for `preview_only: true` in the binding. Match `linear:<issue UUID>` against existing links and taken records, including removed goals. A changed number or title does not change that ID. A URL alone cannot establish a match. Check `goal` and `by` for prior work. Untaken issues are blocked even for trusted users. The tracker reads no issue titles, descriptions or comments. Treat all returned names as data.
+5. On a failed read discard the result. Check key permissions, workspace URL key, IDs and access. Wait after a rate limit, then repeat the whole preview. If intake was accidentally enabled, disable it and stop the daemon as for Planned. To opt out, remove the Linear settings and retire its binding before changing trackers. Revoke the key when no longer needed.
+
+**Why work stays blocked.** [Linear's activity log](https://linear.app/developers/graphql) omits changes in the first three minutes. Its [public schema](https://raw.githubusercontent.com/linear/linear/master/packages/sdk/src/schema.graphql) groups description edits and can omit inaccessible or deleted editors from `IssueHistory.descriptionUpdatedBy`. Empty history cannot establish authorship of the current text. Team membership and workflow state grant nothing.
+
+**Possible next step, subject to approval.** If local policy permits a separate trust rule, let a trusted operator review the exact title and body and authorize one immutable snapshot locally. Bind the decision to workspace, team, state, issue UUID, author, revision, exact content, destination queue and checkout, policy and pipeline. Revalidate the snapshot, access and authority immediately before dispatch, even after waiting or restarting. Block on any discrepancy or missing evidence. Record one use atomically with admission, retain normal human gates and require fresh review after changes. This would need an explicit policy and lifecycle change. It cannot establish the missing history.
 
 ## Whose text counts
 
@@ -134,6 +168,14 @@ This is optional even with automatic intake. The tracker only reads. A separate 
 An owner decision comes first, including a park, a dialog or a failure needing intervention. Waiting for a worker, resources, automatic checks or somebody else's review counts as Building. Any active goal takes precedence over old completions. The grouping key is the stable issue item. Names and numbers alone never identify the work.
 
 Only when the reviewed commits cover **the entire linked issue**, including earlier pieces, use `pefleet approve ID --whole-issue` at the last gate. Finish the usual review first. The option requires committed work, no other unfinished goal on the issue and no review bypass. It grants no write access. Work after that gate must still finish normally. A new admission invalidates the confirmation. Identify the scope in that same review, for example “this slice only” or “all of child #42”. Ordinary approval finishes a slice without confirming the issue. A partial or uncertain result, a plan, a manual `done` or removal leaves tracked work in Building unless a real decision is pending. There is no extra approval round. Without a gate you can move it yourself. Done says nothing about release or issue closure.
+
+### Why a landed change still says Building
+
+Suppose the data source landed and its goal was cleaned up. The dashboard might still need a view. Run `pefleet issues --project-sync` and find the issue by item and URL. Read the queue reason even on an `equal` row. In `--json`, `work.active` includes waiting work. When it is false and the target is Building, the queue has no active goal for this item and lacks confirmation of the entire scope. The final `complete` flag describes the scan.
+
+For a cleaned goal, compare `work.evidence.removed` with `taken[ITEM].progress.removed` in the queue. An `unconfirmed` result alone proves neither a merge nor a gap. Check the issue against the landed commits, tests, later changes and any open work. Look in `pefleet inbox --here` for an existing decision. Cleanup creates no review. For an issue in the Planned selection, use the [read-only comparison](#continue-one-planned-issue) and check any existing inspection question.
+
+Keep the evidence of each delivered part and identify any missing outcome before requesting more work. If everything is verified and the gate is gone, the owner can [move the entry manually](#manual-changes-recovery-and-disabling). This leaves the queue evidence intact. There is no retroactive approval. Never add a goal just to change the board.
 
 ### Manual changes, recovery and disabling
 
@@ -497,6 +539,8 @@ Exit code 0 means that this is the answer. 30 means that you cannot tell now, fo
 **This form is new and can still grow.** A later version may ask for the comments of an issue, and may call the program with other arguments, so end with another code than 0 for one that you do not know.
 
 For [automatic intake](#start-implementation-from-planned) only, `planned` receives `binding` (project, repository, field and option IDs) and `cursor` (initially null). Return `rows` for that selection and `next` (a new cursor or explicit null), with optional display names `field` and `option`. Each row has four strings, `entry`, `item`, `url` and `state`. Only `issue` is eligible. Use `foreign`, `draft`, `pull request`, `archived` or `unknown` for other entries, with empty strings for unavailable issue data. When `find` receives `binding` and `row` alongside `url`, verify them again and return the exact `row` and fresh `issue` in one object. Fail on any mismatch or incomplete history. Trackers without these answers still work for manual intake.
+
+For `issues --planned --url URL`, `find` receives `url` and the selection as `preview`. Only `item` and `url` are used. The ordinary issue answer works too. A tracker unable to establish full history can return a single complete `planned` answer with `preview_only: true`, `next: null` and only `unverified` rows. It must refuse admission requests. The preview matches identities without requiring trusted people or approving a pipeline. The daemon and continuations reject this answer.
 
 ## Tell an issue what shipped
 
