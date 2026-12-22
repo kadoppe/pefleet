@@ -19,6 +19,7 @@ mod extensions;
 mod follow;
 mod gates;
 mod goals;
+mod guide;
 mod inbox;
 mod issues;
 mod landing;

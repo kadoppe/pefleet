@@ -6,7 +6,7 @@
     {
       "name": "pefleet",
       "source": "./claude-plugin",
-      "description": "Set up pefleet in a repository, learn it, put goals into its queue, look after it, and give feedback"
+      "description": "Choose and configure pefleet features, learn pefleet, put goals into its queue, look after it, and give feedback"
     }
   ]
 }

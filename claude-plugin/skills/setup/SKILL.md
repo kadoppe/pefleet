@@ -14,9 +14,9 @@ You find out what can be found out, and the person decides. Write and install no
 3. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
    - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-4. Run `pefleet check` for the state directory (STATE). If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
+4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
 5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
-6. Use the person's language and the listed skill names, such as `pefleet:learn`.
+6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
 
 ## For this skill
 
@@ -104,4 +104,4 @@ Apply each yes only to the change named in that question. Leave other proposals 
 
 - Say what is set now, and what is still open.
 - `doctor` looks at what the goals in the queue need. So it can say nothing yet about a program that only a shipped pipeline needs, such as the GitHub CLI. jq is needed only by extensions of the person's own that use it, and no shipped one. Say that it should run again after the first goal with that pipeline is added, and before the daemon starts.
-- Start no daemon and add no goal. Offer the next step: one small goal, with the skill `learn`, which also tries the setup.
+- Start no daemon and add no goal. For a first trial offer one small goal with `learn`. For a returning user unsure which pipeline fits, offer `pefleet:guide` once.

@@ -112,7 +112,7 @@ pefleet add search --prompt-file brief.md --pipeline full-pr --fits "the importe
 
 Codex may ask to read companion files or run commands. If background commands cannot wake the agent, `operate` can wait in the foreground for a limited time. Do not count on unattended monitoring after a turn ends. In Codex, `give-feedback` uses queue evidence and skips session histories. It still needs jq for the privacy check. The two agents share findings but keep separate dates for the last run so Claude Code can still look at sessions Codex left out.
 
-Install pefleet separately. Updating the binary leaves the skills alone. The [table below](#skills-for-claude-code) describes the five skills and their requirements. Choose one way to install them. If you already use links, read [Switching from links](#switching-from-links) first.
+Install pefleet separately. Updating the binary leaves the skills alone. The [table below](#skills-for-claude-code) describes the skills and their requirements. Choose one way to install them. If you already use links, read [Switching from links](#switching-from-links) first.
 
 #### Install the plugin
 
@@ -145,11 +145,11 @@ Restart Codex and call the skill in a fresh conversation. Old instructions can s
 
 To uninstall, run `codex plugin remove pefleet@pefleet`. This removes the installed copy. The catalog still lists it. To stop tracking the source too, run `codex plugin marketplace remove pefleet`. Restart Codex and check that the skills are gone.
 
-**What was tried.** In a disposable home with a local Git repository standing in for GitHub, a fresh Codex app-server listed all five enabled skills and showed a changed description after upgrade. The installed text and helper files matched the source. Removal, switching from links and restoring them were checked too. No live account, interactive picker, GitHub download or in-session reload was tested.
+**What was tried.** In a disposable home with a local Git repository standing in for GitHub, a fresh Codex app-server listed the five skills available before `guide` and showed a changed description after upgrade. The installed text and helper files matched the source. Removal, switching from links and restoring them were checked too. No live account, interactive picker, GitHub download or in-session reload was tested.
 
 #### Switching from links
 
-Before installing, check `add-goals`, `give-feedback`, `learn`, `operate` and `setup` under `~/.agents/skills`. For each existing name, check that it is a link and record the exact path and target for rollback. For example:
+Before installing, check `add-goals`, `give-feedback`, `guide`, `learn`, `operate` and `setup` under `~/.agents/skills`. For each existing name, check that it is a link and record the exact path and target for rollback. For example:
 
 ```bash
 test -L "$HOME/.agents/skills/operate" && readlink "$HOME/.agents/skills/operate"
@@ -170,7 +170,7 @@ Use a dedicated checkout of pefleet that you trust and keep in place. The binary
   source_dir="$HOME/pefleet-skills/claude-plugin/skills"
   dest="$HOME/.agents/skills"
   mkdir -p "$dest"
-  skills=(add-goals give-feedback learn operate setup)
+  skills=(add-goals give-feedback guide learn operate setup)
   for skill in "${skills[@]}"; do
     test -f "$source_dir/$skill/SKILL.md"
     if [ -e "$dest/$skill" ] || [ -L "$dest/$skill" ]; then
@@ -190,11 +190,12 @@ Check a link with `readlink "$HOME/.agents/skills/operate"`. To update, run `git
 
 ### Skills for Claude Code
 
-This repository has a plugin for Claude Code with five skills. They tell the agent you talk to how to work with pefleet:
+This repository has a plugin for Claude Code with these skills. They tell the agent you talk to how to work with pefleet:
 
 | Skill | You say, for example | What the agent does |
 |---|---|---|
 | `/pefleet:setup` | "Set up pefleet here" | Finds out what is missing, proposes a pipeline, a setup command, files to copy and rules, each with its reason, and writes what you agree to |
+| `/pefleet:guide` | "I keep adding issues one at a time. Can this be easier?" | Suggests one next step and helps configure it on request |
 | `/pefleet:learn` | "Show me pefleet with a small goal" | Takes one small goal from adding it to your approval or rejection, explains each step, and cleans up. Nothing is pushed |
 | `/pefleet:add-goals` | "Let pefleet add full-text search, and fix the two open bugs in the import" | Looks whether the work fits earlier decisions and is still needed, cuts it into goals, shows them to you, and adds them |
 | `/pefleet:operate` | "Take over the queue. What do you need from me?" | Finds out how the goals are doing, waits for events, looks at results at gates, deals with parked goals, and reports |
@@ -205,6 +206,8 @@ claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.g
 ```
 
 Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. `setup` and `learn` need pefleet 0.7.0 or later, the others 0.5.0. `give-feedback` also needs jq, and sees more with 0.8.0.
+
+In either plugin, describe what you want, for example “My reviews are scattered across terminals.” Choose `pefleet:guide` if the agent misses the request. It checks installed help and queue status and explains a benefit, a cost and how to check the result. Asking for an explanation changes nothing. For a change, review the scope and how to undo it before agreeing. Older versions may only support a manual workflow. Hosts without skill support can use the linked documentation directly.
 
 - The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
 - **`operate` reads files next to it,** such as the one about merging, when it needs them. They are in the directory of the plugin and not in your project, so Claude Code can ask you before it reads one, and the queue waits for your answer meanwhile. To allow it for good, put `"Read(~/.claude/plugins/cache/pefleet/**)"` into `permissions.allow` in `~/.claude/settings.json`. If you have set `CLAUDE_CONFIG_DIR`, the plugins are there instead of in `~/.claude`. If `~/.claude` is a link, as with some managers of dotfiles, add a second rule with the real path, such as `"Read(~/dotfiles/.claude/plugins/cache/pefleet/**)"`, because Claude Code wants both allowed.
