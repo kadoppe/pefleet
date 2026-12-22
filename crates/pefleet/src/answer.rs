@@ -64,6 +64,7 @@ pub enum Say<'a> {
 
 /// Where answers go: the cards, and each queue of the view with its home
 pub struct Places {
+    pub inbox: Engine,
     pub cards: Cards,
     pub queues: Vec<(String, Arc<Settings>)>,
 }
@@ -116,10 +117,12 @@ fn notify_without_daemon(places: &Places, card: &Value) {
     {
         return;
     }
-    let engine = Engine::new(Settings::clone(settings));
+    // Relative commands of another queue would run in the wrong directory.
+    let engine = &places.inbox;
     let project = pefleet_kernel::text::visible(settings.project_name());
     // Do not wait for a repository lock in the interactive view.
-    let trusted = settings
+    let trusted = engine
+        .settings
         .notifier()
         .is_none_or(|program| !engine.is_in_home(program.path.as_ref()) || engine.has_own_home());
     engine.show(

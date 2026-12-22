@@ -323,3 +323,33 @@ fn inbox_home_changes_during_refresh() {
         view.wait_until_it_shows("The queue has changed");
     });
 }
+
+#[test]
+fn an_inbox_reply_uses_the_inbox_notifier_even_for_another_queue() {
+    play_on_one_terminal(|s| {
+        let other = peer(s);
+        s.set("PEFLEET_HOME", other.to_str().unwrap());
+        s.run("run");
+        s.run("monitor on");
+        write_card(s, "Other question");
+        s.run("card release card.json");
+        let program = other.join("notify");
+        let marker = other.join("called");
+        crate::common::script(
+            &program,
+            &format!("#!/bin/bash\ntouch '{}'\n", marker.display()),
+        );
+        write(
+            &other.join("pefleet.conf"),
+            &format!("PEFLEET_NOTIFY='{}'\n", program.display()),
+        );
+
+        s.forget("PEFLEET_HOME");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Other question");
+        say_yes(&mut view, "Answer yes to");
+        view.wait_until_it_shows("Not read yet.");
+        assert!(!marker.exists());
+        assert_eq!(s.notices_about("unread inbox reply"), 1);
+    });
+}

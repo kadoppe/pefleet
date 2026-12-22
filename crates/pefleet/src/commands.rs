@@ -408,11 +408,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         if !engine.store.path.is_file() {
             return told(missing_inbox_queue(&engine.settings));
         }
-        (Some(engine.settings), Vec::new())
+        (Some(engine.settings.clone()), Vec::new())
     } else {
         let others = other_queues(&engine);
         (
-            need_queue(&engine).is_ok().then_some(engine.settings),
+            need_queue(&engine).is_ok().then(|| engine.settings.clone()),
             others,
         )
     };
@@ -460,6 +460,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
     }
     if top::has_terminal() {
         let places = answer::Places {
+            inbox: engine,
             cards: cards()?,
             queues: queues_here,
         };
