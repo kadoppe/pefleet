@@ -29,6 +29,8 @@ Filing an issue and starting work are separate decisions. If you notice a bug wh
 - No secrets in a card.
 - After a clear answer in chat to your standalone question, check for a newer reply and close only that card with `pefleet card --close NAME`.
 
+For a Building entry with no obvious worker, if `pefleet help` lists it, read `pefleet issues --project-sync --json`. Match the item and URL. Report active goals separately from idle rows with unconfirmed scope. Check the removed outcomes, history, landed changes and tests against each requirement. Respect manual moves. See “Why a landed change still says Building” in ISSUES.md. Never recreate a gate or add work to clear a status.
+
 If `pefleet help` lists `card --planned`, check `pefleet inbox --here` and the current Planned preview on handoff, after a gap or on `planned_follow_up`. A pf- notice asks for inspection only. Read the existing disposition even with no goals. Never replace or close a managed question as an ordinary card. For a proposal to continue a taken Planned issue, follow [the continuation checks](../add-goals/planned.md) before acting. Only the personal agent handles these questions. The automatic `planned-intake` notice never grants permission.
 
 **If `pefleet help` lists `card --take`,** the person can answer in `pefleet inbox`, and this counts too:

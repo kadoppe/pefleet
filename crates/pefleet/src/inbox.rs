@@ -451,6 +451,17 @@ fn of_queue(
             let talk = gates.cards.talk(gates.home, goal).ok().flatten();
             entry["talk"] = json!(talk.map(|talk| talk.said).unwrap_or_default());
             add_verdict(&mut entry, settings, goal, work, gates, rank);
+            if entry["keys"]["yes"] == true
+                && entry["rank"] != ANSWERED
+                && elsewhere.is_none()
+                && let Some(tip) = entry["commit"].as_str()
+                && queue.can_review_whole_issue(id, tip)
+            {
+                entry["issue_scope"] = json!({
+                    "url": goal.get("from")["url"],
+                    "command": settings.command(&format!("approve {id} --whole-issue")),
+                });
+            }
         } else if entry["needs_person"]["why"] == "park" && !settings.review_tool().is_empty() {
             add_parked(&mut entry, settings, goal, work, gates.home);
         }
