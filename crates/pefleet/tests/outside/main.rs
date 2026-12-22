@@ -13,6 +13,7 @@ mod ask_again;
 mod card_errands;
 mod change;
 mod comments;
+mod compare_tokens;
 mod daemon;
 mod errands;
 mod extensions;
