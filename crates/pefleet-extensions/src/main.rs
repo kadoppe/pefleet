@@ -16,6 +16,7 @@ mod issue;
 mod jq;
 mod json;
 mod land;
+mod linear;
 mod review;
 mod run;
 mod split;
@@ -244,6 +245,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: tracker::SETTINGS,
         run: tracker::run,
+    },
+    Extension {
+        name: "tracker/linear",
+        needs: &["curl"],
+        changes: None,
+        settings: linear::SETTINGS,
+        run: linear::run,
     },
     Extension {
         name: "trunk/land",

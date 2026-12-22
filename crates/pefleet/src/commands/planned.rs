@@ -108,16 +108,27 @@ pub(super) fn preview(engine: &Engine, args: &[&str]) -> Done {
     if let ["--planned", "--next", url, "--json"] = args {
         return next::preview(engine, url);
     }
-    let json = match args {
-        ["--planned"] => false,
-        ["--planned", "--json"] | ["--json", "--planned"] => true,
-        _ => return told("usage: issues --planned [--json]"),
+    let (json, url) = match args {
+        ["--planned"] => (false, None),
+        ["--planned", "--url", url] => (false, Some(*url)),
+        ["--planned", "--url", url, "--json"] => (true, Some(*url)),
+        ["--planned", "--json"] | ["--json", "--planned"] => (true, None),
+        _ => return told("usage: issues --planned [--url URL] [--json]"),
     };
     need_queue(engine)?;
     let b = binding(&engine.settings)
         .map_err(String::from)?
         .ok_or_else(|| String::from("stage planned.json first"))?;
-    let scan = scan(engine, &b, true);
+    let identity = url
+        .map(|url| tracker::preview_identity(&engine.settings, &b.selection, url))
+        .transpose()?;
+    let mut scan = scan(engine, &b, true);
+    if let Some((item, url)) = identity {
+        scan.rows.retain(|r| r["item"] == item && r["url"] == url);
+        if scan.problem.is_none() && scan.rows.len() != 1 {
+            return told("issue missing, changed or ambiguous in the current selection");
+        }
+    }
     report::show(&scan, json);
     if let Some(problem) = scan.problem {
         return told(problem);
@@ -207,13 +218,34 @@ fn inventory(
     b: &Binding,
     header: &mut Value,
     rows: &mut Vec<Row>,
+    preview: bool,
 ) -> Result<(), Problem> {
     let mut seen = BTreeSet::new();
     let mut cursor = Value::Null;
     loop {
         ready(engine)?;
-        let page = tracker::planned(&engine.settings, &b.selection, &cursor)
-            .map_err(|_| "incomplete scan, check tracker access and binding IDs")?;
+        let page =
+            tracker::planned(&engine.settings, &b.selection, &cursor).map_err(|failure| {
+                if preview && let Failure::Told(why) = failure {
+                    complain(&crate::shown::visible(why.as_bytes()));
+                }
+                "incomplete scan, check tracker access and binding IDs"
+            })?;
+        // A preview-only answer must be self-contained. Never mix it with
+        // admissible pages or use it to prepare a continuation.
+        if page.preview_only {
+            if !cursor.is_null()
+                || !page.next.is_null()
+                || !preview
+                || page
+                    .rows
+                    .iter()
+                    .any(|r| r.state != "unverified" || r.item.is_empty() || r.url.is_empty())
+            {
+                return Err("preview only, cannot verify complete edit history");
+            }
+            header["preview_only"] = json!(true);
+        }
         let names = json!({"field":page.field,"option":page.option});
         if !cursor.is_null() && header["names"] != names {
             return Err("selection changed during scan");
@@ -238,9 +270,14 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
     let prepared = b.unchanged(s).and_then(|()| b.steps(s));
     scan.header["policy_matches"] =
         json!(private(s, policy::POLICY).as_ref().ok() == Some(&b.policy));
-    let listed = inventory(engine, b, &mut scan.header, &mut rows);
+    let listed = inventory(engine, b, &mut scan.header, &mut rows, preview);
     scan.complete = listed.is_ok();
-    scan.problem = listed.err().or_else(|| prepared.as_ref().err().copied());
+    let preview_only = scan.header["preview_only"] == true;
+    scan.problem = if preview_only {
+        listed.err()
+    } else {
+        listed.err().or_else(|| prepared.as_ref().err().copied())
+    };
     let queue = if preview {
         engine
             .store
@@ -299,6 +336,8 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
             Ok("taken")
         } else if let Some(why) = scan.problem {
             Err(why)
+        } else if preview_only {
+            Err("preview only, cannot verify complete edit history")
         } else if row.state != "issue" {
             match row.state.as_str() {
                 "foreign" | "draft" | "pull request" | "archived" => Ok("out of scope"),
@@ -319,7 +358,7 @@ fn scan(engine: &Engine, b: &Binding, preview: bool) -> Scan {
         }
         scan.rows.push(result);
     }
-    if scan.complete && scan.problem.is_none() {
+    if !preview_only && scan.complete && scan.problem.is_none() {
         follow_up::inspect(engine, b, &entries, &mut scan, preview);
     }
     scan

@@ -291,7 +291,7 @@ fn run(engine: &Engine, url: &str, request: Option<(Request, Option<String>)>) -
     b.unchanged(s).map_err(String::from)?;
     let steps = b.steps(s).map_err(String::from)?;
     let mut rows = Vec::new();
-    inventory(engine, &b, &mut Value::Null, &mut rows).map_err(String::from)?;
+    inventory(engine, &b, &mut Value::Null, &mut rows, false).map_err(String::from)?;
     let row = rows
         .iter()
         .find(|r| r.url == url)
@@ -454,7 +454,7 @@ pub(super) fn recheck(e: &Engine, row: &Row, snapshot: &Value) -> Done {
         return told("Planned binding or daemon changed");
     }
     let mut rows = Vec::new();
-    inventory(e, &b, &mut Value::Null, &mut rows).map_err(String::from)?;
+    inventory(e, &b, &mut Value::Null, &mut rows, false).map_err(String::from)?;
     if !rows.contains(row)
         || rows
             .iter()

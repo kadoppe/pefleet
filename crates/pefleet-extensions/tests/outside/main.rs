@@ -12,6 +12,7 @@ mod follow;
 mod form;
 mod gate;
 mod land;
+mod linear;
 mod merge;
 mod open_comments;
 mod pr;

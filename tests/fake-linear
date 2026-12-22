@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stand-in for curl. Only accept a read with a private header on stdin.
+set -eu
+cd "$(dirname "$0")"
+test "$1" = -q
+test "$(cat)" = "Authorization: lin_api_fixture"
+case "$*" in
+  *lin_api_fixture*|*mutation*|*description*|*title*) exit 1 ;;
+  *"https://api.linear.app/graphql") ;;
+  *) exit 1 ;;
+esac
+echo called >> calls
+case "$*" in
+  *'"after":"more"'*) cat second ;;
+  *'issue(id:'*) cat lookup ;;
+  *) cat first ;;
+esac
+case "$(tail -n 1 first)" in
+  401|429) ;;
+  *) printf '\n200' ;;
+esac

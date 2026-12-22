@@ -132,6 +132,8 @@ pub(crate) struct Row {
 
 #[derive(serde::Deserialize)]
 pub(crate) struct Page {
+    #[serde(default)]
+    pub preview_only: bool,
     pub rows: Vec<Row>,
     pub next: Value,
     pub field: Option<String>,
@@ -179,4 +181,20 @@ pub(crate) fn current(
         return told("the issue or its selection changed".into());
     }
     Ok((issue, answer))
+}
+
+/// Resolve a URL for display only. A normal find answer also contains these fields.
+/// This cannot supply an Issue to any admission path.
+pub(crate) fn preview_identity(
+    settings: &Settings,
+    binding: &Selection,
+    url: &str,
+) -> Result<(String, String), Failure> {
+    let answer = ask(settings, "find", &json!({"url":url,"preview":binding}))?;
+    match (answer["item"].as_str(), answer["url"].as_str()) {
+        (Some(item), Some(url)) if !item.is_empty() && !url.is_empty() => {
+            Ok((item.into(), url.into()))
+        }
+        _ => told("tracker did not identify the issue".into()),
+    }
 }
