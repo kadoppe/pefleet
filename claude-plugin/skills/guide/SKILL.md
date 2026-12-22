@@ -10,13 +10,13 @@ Start with the outcome in the person's words. Ask only for a missing fact that c
 ## Before you begin
 
 1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. Run `pefleet help`.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
+3. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
    - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-3. Run `pefleet check`. It prints the directory with the state, called STATE here. For advice alone, leave the queue as it is, even if missing. Otherwise, if there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
-4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
-5. Talk to the person in the language that they use.
-6. Use listed skill names such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
+4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
+5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
+6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
 
 ## For this skill
 
@@ -40,7 +40,7 @@ Give one next step, its benefit, a real cost and an observable check. Offer deta
 
 ## If they want a change
 
-1. Show the exact change, affected queue, people and future work, what stays untouched and how to undo it. Put that scope and rollback in a named decision card when the queue, `card` command and host support it. Follow cards.md beside the loaded `operate` skill. Check for a pending question before creating one. Otherwise ask in chat. Wait for explicit approval. Interest in details grants nothing.
+1. Show the exact change, affected queue, people and future work, what stays untouched and how to undo it. Follow the shared card rules above for each decision. Include the scope and rollback on the card. Wait for explicit approval. Interest in details grants nothing.
 2. Recheck the target and current values. If anything material changed, ask again. Follow the selected skill only for the approved part. Keep its trust, privacy and approval checks. Never infer permission to start workers, approve gates or post. If blocked, stop.
 3. Verify with a fresh read of the exact setting or queue and the success check. Report pending or unknown results after interruption or lost replies. If GitHub or a worker is silent, reconcile with the queue before retrying. Silence grants nothing. Explain how to restore the previous value and what persists.
 

@@ -10,13 +10,13 @@ Explain each step when it happens, in one or two sentences, and not everything a
 ## Before you begin
 
 1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. Run `pefleet help`.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
+3. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
    - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-3. Run `pefleet check`. It prints the directory with the state, called STATE here. For advice alone, leave the queue as it is, even if missing. Otherwise, if there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
-4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
-5. Talk to the person in the language that they use.
-6. Use listed skill names such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
+4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
+5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
+6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
 
 ## For this skill
 
@@ -66,11 +66,11 @@ Show the person the text of the goal and these two steps. If the project has a p
 
 Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, the worker sends what it reads to its model.
 
-Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `pefleet add --steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if there is no single quote in it. Otherwise write it to a file in the temporary directory of your session, or elsewhere outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. If `STATE/policy.md` exists and `pefleet help` lists `--fits`, say so when you ask, and add `--fits 'a goal for learning pefleet, removed afterwards'`. Then run `pefleet doctor` again.
+If the daemon is running, include the immediate start in the decision to add the goal. Otherwise ask separately about starting the daemon. With permission to add, write the steps to `STATE/learn-steps.json`, and add the goal with `pefleet add --steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if there is no single quote in it. Otherwise write it to a file in the temporary directory of your session, or elsewhere outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. If `STATE/policy.md` exists and `pefleet help` lists `--fits`, say so when you ask, and add `--fits 'a goal for learning pefleet, removed afterwards'`. Then run `pefleet doctor` again.
 
 ## 5. Start and watch
 
-1. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
+1. If the daemon is stopped and permission to start it is missing, wait. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
 2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents", "Workers in tmux" and "Workers in Orca" in the documentation.
 3. Wait as the skill `operate` says, with one `pefleet wait` at a time. If another session looks after this queue, as the person has said, leave `wait` to that one, and ask the person to tell you when the notification comes.
 
@@ -90,7 +90,7 @@ What can happen on the way:
 
 ## 7. Keep it or not, and clean up
 
-Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows the worktree and the worker. Only if `pefleet help` lists `rm <id> [--keep]` does `rm` end them too, and `clean` before it does no harm.
+Show what you are going to do. Separate a decision to merge from permission to delete or clean up. **Keep this order.** After `rm`, pefleet no longer knows the worktree and the worker. Only if `pefleet help` lists `rm <id> [--keep]` does `rm` end them too, and `clean` before it does no harm.
 
 | | To keep the work | To throw it away |
 |---|---|---|

@@ -5,24 +5,24 @@ description: "Set up a repository for pefleet in a short conversation: find out 
 
 # Set up a repository for pefleet
 
-You find out what can be found out, and the person decides. Write and install nothing before their yes. Put everything that they have to decide into one message with one question at its end, not into an interview.
+You find out what can be found out, and the person decides. Write and install nothing before their yes. Present the setup together. Give each change they can accept independently its own card as in "Before you begin".
 
 ## Before you begin
 
 1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
-2. Run `pefleet help`.
+2. **Before asking for a decision**, even before a goal exists, read [the card rules](../operate/cards.md) relative to this skill and check for an existing card first. Repeat for pending decisions when you switch skills, resume or receive a reply. If the rules are missing, report the pending decision and why you cannot proceed.
+3. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
    - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
-3. Run `pefleet check`. It prints the directory with the state, called STATE here. For advice alone, leave the queue as it is, even if missing. Otherwise, if there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
-4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
-5. Talk to the person in the language that they use.
-6. Use listed skill names such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
+4. Run `pefleet check` for the state directory (STATE). Leave the queue unchanged for advice alone. If work needs a missing queue, check for a wrapper or existing queue before proposing `pefleet init`. Get consent first and keep `.pefleet/` out of Git.
+5. Use only commands and options in `pefleet help`. For details see the installed version's README at `https://github.com/kadoppe/pefleet/raw/v<version>/README.md` (use `pefleet --version`) and the pages under "Documentation". If that version is missing, use `main`.
+6. Use the person's language and the listed skill names, such as `pefleet:learn`. Skip unsolicited suggestions already made or declined in the available context.
 
 ## For this skill
 
 - **This skill needs pefleet 0.7.0.** If `pefleet help` does not list `doctor`, `allow` and `start`, say so and offer the update as above. Do not replace a missing command with steps of your own.
 - **The person may have never seen pefleet.** Say what a word means when you use it for the first time: a goal is a piece of work with a result, a worker is the agent that does it, a worktree is the copy of the repository in which it works, a gate is a point where the goal waits for the person, and the daemon is the program in the background that starts the workers.
-- In point 3 above, do not ask about the queue yet. It is part of the proposal. Until there is one, STATE is the directory that `pefleet doctor` prints.
+- In point 4 above, do not ask about the queue yet. It is part of the proposal. Until there is one, STATE is the directory that `pefleet doctor` prints.
 - Before proposing `pefleet init`, ask whether the project already uses a wrapper or a queue elsewhere. If `pefleet help` lists `inbox --here`, offer `PEFLEET_HOME='<queue-dir>' pefleet inbox --here` with the trusted absolute directory containing `queue.json`. Check for a stale `PEFLEET_QUEUE` in the environment or `pefleet.conf` first. For all worktrees, propose `git config --local pefleet.home '<queue-dir>'` only with permission. Clear any `PEFLEET_HOME` override first. See “Where the state is” in the reference for their version.
 
 ## 1. Is it set up already?
@@ -92,7 +92,7 @@ Name what the chosen pipeline needs beyond editing and committing, such as runni
 
 ## 5. Write
 
-Write what the yes covers. "Yes, but without the rule" is a yes to the rest.
+Apply each yes only to the change named in that question. Leave other proposals pending.
 
 1. Make git ignore `.pefleet/` before you create the queue.
 2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script, so **put every value into single quotes**, as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the second word as a command each time pefleet is called. `check` gives a hint for simple lines of this kind after its `OK`, and does not find all. If the value has a single quote itself, put the commands into a script. `settings.conf` in `.pefleet-project/` is the opposite: no quotes there.

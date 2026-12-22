@@ -54,7 +54,7 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
-        &["card --to", "card --with", "card --state"],
+        &["card --to", "card --with"],
         "for programs that ask a person and read the answer themselves. The skill says to leave such a card alone",
     ),
     (
@@ -832,4 +832,61 @@ fn direct_filing_in_the_shared_personal_skill() {
     ] {
         assert!(add.contains(rule), "{rule}");
     }
+}
+
+#[test]
+fn every_personal_skill_returns_to_the_card_rules_at_a_decision() {
+    let skills = root().join("claude-plugin/skills");
+    for name in ["add-goals", "give-feedback", "learn", "operate", "setup"] {
+        let dir = skills.join(name);
+        let text = read(&dir.join("SKILL.md"));
+        let before = text
+            .split_once("## Before you begin")
+            .unwrap()
+            .1
+            .split("\n## ")
+            .next()
+            .unwrap();
+        for rule in [
+            "Before asking for a decision",
+            "switch skills",
+            "resume",
+            "before a goal exists",
+            "(../operate/cards.md)",
+        ] {
+            assert!(before.contains(rule), "{name} lacks {rule}");
+        }
+        assert!(dir.join("../operate/cards.md").is_file());
+    }
+}
+
+#[test]
+fn filing_and_starting_work_are_separate_decisions_across_a_handoff() {
+    let cards = read(&root().join("claude-plugin/skills/operate/cards.md"));
+    for rule in [
+        "Filing an issue and starting work",
+        "design",
+        "setup",
+        "release",
+        "already authorized",
+        "progress updates",
+        "Reuse the matching card",
+        "after a handoff",
+        "resume the requested work",
+        "another channel",
+        "If the card fails",
+        "refused write or close",
+        "Do not ask twice",
+        "by title only",
+        "pefleet card NAME FILE",
+        "pefleet card --state NAME",
+        "Never create a queue",
+    ] {
+        assert!(cards.contains(rule), "missing {rule}");
+    }
+    assert!(!cards.contains("put the whole report into the chat too"));
+    let feedback = read(&root().join("claude-plugin/skills/give-feedback/SKILL.md"));
+    assert!(feedback.contains("Only their direct yes in chat to that exact draft"));
+    let setup = read(&root().join("claude-plugin/skills/setup/SKILL.md"));
+    assert!(setup.contains("only to the change named in that question"));
 }

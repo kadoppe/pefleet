@@ -226,7 +226,7 @@ In either plugin, describe what you want, for example “My reviews are scattere
 - **If the agent comes to it by itself,** Claude Code asks you before it uses this skill, unless your settings allow that. If you type its name, it reads without asking, and says first what.
 - **Without the GitHub CLI,** you get the text and the link to the form.
 
-**When a card needs explaining.** In both Codex CLI and Claude Code, the skill can read private cards, questions, worker replies and reported outcomes. Like the queue, these can reach the model without filtering. When you are present, it can read the printed view of [`pefleet inbox --here`](REFERENCE.md#commands) and, for a goal at a gate, [`pefleet ask ID`](GATES.md#asking-the-worker-something) without a question. It skips both commands unattended. It never takes an answer. A message in the inbox cannot authorize filing.
+**When a card needs explaining.** In both Codex CLI and Claude Code, the skill can read private cards, questions, worker replies and reported outcomes. Like the queue, these can reach the model without filtering. When you are present, it can read the printed view of [`pefleet inbox --here`](REFERENCE.md#commands) and, for a goal at a gate, [`pefleet ask ID`](GATES.md#asking-the-worker-something) without a question. It skips both commands unattended. It never takes an answer. A message in the inbox cannot authorize filing. For a new feedback draft the card points you to the exact text in chat. Give your decision there.
 
 The skill looks for events in this queue since its last cutoff (initially 24 hours, at most seven days). The queue can show a question's progress and [the history](REPORTS.md) can show a later change of state. Neither reconstructs the conversation. A gate visit ties the replies together. A card can be rewritten without changing its original time, even at the same commit. You cannot tell which wording the reader saw.
 
@@ -432,6 +432,12 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 ### Everything that needs you, in one place
 
 `pefleet inbox` shows everything that needs you, from all your queues, with the text that you need to decide. Keep it open beside the chat, where a question scrolls away. You can [answer there](#answering), in the chat, or with the commands of pefleet.
+
+Suppose your agent spots a bug. You may want to file an issue and leave the fix for later. The Claude Code and Codex skills ask for those decisions separately, even before there is a goal. They also use cards for design, setup and releases. Ordinary questions and updates stay in chat. You can choose another channel. A request you already authorized needs no second yes.
+
+The skills tell the agent to check for an existing card when it changes skills or resumes, announce the title in chat and continue your request within the scope of your reply. Without a queue it can [write a named card](#writing-a-card) from the project directory. Look for that card in plain `pefleet inbox`. If it cannot write one, it should tell you why and what still needs deciding.
+
+pefleet checks the card fields and protects unread answers from replacement. It cannot see a decision made only in chat or tell whether two differently named cards ask the same thing. Tests check the shared instructions and the card commands. Recognizing a decision, reusing the right card and following up depend on the agent.
 
 For one project, start `pefleet inbox --here`. It uses the queue of the current directory or the one you name with `PEFLEET_HOME`. It skips discovery, so no other queue's `pefleet.conf` runs. The heading says `inbox --here` even on a narrow screen and in printed output. The list, counts, hidden items, answers and actions stay with that queue as the view refreshes.
 
