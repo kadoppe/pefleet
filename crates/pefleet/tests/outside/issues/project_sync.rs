@@ -34,6 +34,83 @@ fn wait(s: &Scene, expected: &str) {
 }
 
 #[test]
+fn project_sync_explains_a_cleaned_slice_without_requesting_more_work() {
+    play_on_one_terminal(|s| {
+        setup(s, false, true);
+        s.steps(&json!([{"name":"work","prompt":"x"},{"name":"look","type":"gate"}]));
+        add(s, "slice", "--steps-file steps.json");
+        s.behave("slice", "commit:data");
+        s.run("tick");
+        let active = s.run("issues --project-sync");
+        assert!(
+            active.contains("work in progress") && !active.contains("no active goal"),
+            "{active}"
+        );
+        s.run("tick");
+        let daemon = s.daemon();
+        wait(s, "v");
+        s.run("approve slice");
+        wait(s, "vb");
+        drop(daemon);
+        s.git("merge -q pefleet/slice");
+        s.run("tick");
+        s.run("tick");
+        assert!(s.has_left("slice"));
+        let progress = &queue(s)["taken"]["github:i"]["progress"];
+        assert_eq!(progress["removed"]["slice"], "unconfirmed");
+        assert!(progress["whole"].is_null());
+        let preview = s.run("issues --project-sync");
+        assert!(
+            preview.contains("slice (no longer in the queue)")
+                && preview.contains("Building  whole issue completion unconfirmed")
+                && preview.contains("no active goal")
+                && preview.contains("inspect"),
+            "{preview}"
+        );
+        assert!(!s.run("inbox --here").contains("slice"));
+        assert_eq!(moves(s), "vb");
+    });
+}
+
+#[test]
+fn project_sync_offers_whole_issue_review_only_at_an_eligible_gate() {
+    play_on_one_terminal(|s| {
+        setup(s, false, false);
+        s.steps(&json!([{"name":"work","prompt":"x"},{"name":"early","type":"gate"},{"name":"look","type":"gate"}]));
+        add(s, "fix", "--steps-file steps.json");
+        s.behave("fix", "commit:fix");
+        s.run("tick");
+        s.run("tick");
+        assert!(!s.run("inbox --here").contains("--whole-issue"));
+        s.run("approve fix");
+        s.run("tick");
+        add(s, "other", "--again");
+        assert!(!s.run("inbox --here").contains("--whole-issue"));
+        s.run("rm other");
+        crate::inbox::write_card(s, "Review the fix");
+        let tip = s.tip("pefleet/fix");
+        s.run(&format!(
+            "card --goal fix --commit {} card.json",
+            tip.trim()
+        ));
+        let inbox = s.run("inbox --here");
+        assert!(
+            inbox.contains("approve fix --whole-issue")
+                && inbox.contains("https://github.com/ada/tools/issues/1")
+                && inbox.contains("Building")
+                && inbox.contains("Done"),
+            "{inbox}"
+        );
+        crate::inbox::answer_in_the_file(s);
+        let answered = s.run("inbox --here");
+        assert!(
+            answered.contains("Why?") && !answered.contains("--whole-issue"),
+            "{answered}"
+        );
+    });
+}
+
+#[test]
 fn project_sync_preview_and_disabled_daemon_never_write() {
     play_on_one_terminal(|s| {
         setup(s, false, false);

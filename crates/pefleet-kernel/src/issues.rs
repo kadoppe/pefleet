@@ -256,19 +256,25 @@ impl Queue {
         Some(json!([self.group(item), scope]))
     }
 
-    pub(crate) fn confirm_issue(
-        &mut self,
+    /// Scope only. The inbox checks ordinary approval separately, and approval
+    /// checks the observed issue group again under the queue lock.
+    pub fn can_review_whole_issue(&self, id: &str, commit: &str) -> bool {
+        self.review_scope(id, commit, None).is_ok()
+    }
+
+    fn review_scope(
+        &self,
         id: &str,
         commit: &str,
-        seen: &Value,
-    ) -> Result<(), String> {
+        seen: Option<&Value>,
+    ) -> Result<(String, Progress, String), String> {
         let g = self.goal(id).ok_or("missing goal")?;
         let item = g.get("from")["item"]
             .as_str()
             .ok_or("--whole-issue needs --from")?
             .to_owned();
-        let mut p = self.progress(&item)?;
-        if self.issue_group(id).as_ref() != Some(seen)
+        let p = self.progress(&item)?;
+        if seen.is_some_and(|group| self.issue_group(id).as_ref() != Some(group))
             || commit.is_empty()
             || g.get("base_commit") == commit
             || g.only_planned()
@@ -286,12 +292,22 @@ impl Queue {
         {
             return Err("--whole-issue needs the final review of committed work and no other unfinished goal on this issue".into());
         }
+        Ok((item, p, g.step_name()))
+    }
+
+    pub(crate) fn confirm_issue(
+        &mut self,
+        id: &str,
+        commit: &str,
+        seen: &Value,
+    ) -> Result<(), String> {
+        let (item, mut p, gate) = self.review_scope(id, commit, Some(seen))?;
         // A personal review can establish new evidence for an older admission.
         p.generation = p.generation.max(1);
         p.whole = Some(Coverage {
             goal: id.into(),
             commit: commit.into(),
-            gate: g.step_name(),
+            gate,
             generation: p.generation,
             finished: false,
         });
