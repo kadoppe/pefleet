@@ -99,6 +99,7 @@ fn linear_disabled_and_foreign_reads_do_not_send_the_key() {
         for url in [
             "https://linear.app.evil/demo/issue/DEV-1",
             "https://linear.app/other/issue/DEV-1",
+            "https://linear.app/demo/issue/DEV-1/%2e.",
         ] {
             assert!(
                 s.refused(&format!("issues --planned --url {url}"))
@@ -106,6 +107,14 @@ fn linear_disabled_and_foreign_reads_do_not_send_the_key() {
             );
         }
         assert!(!s.home().join("calls").exists());
+    });
+}
+
+#[test]
+fn linear_reads_every_page_and_rejects_stalled_or_interrupted_scans() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        setup(s, false);
         let page = read(&s.home().join("first"));
         says(s, "second", &page);
         let mut first: Value = serde_json::from_str(&page).unwrap();
@@ -116,14 +125,31 @@ fn linear_disabled_and_foreign_reads_do_not_send_the_key() {
         says(s, "first", &first.to_string());
         let text = s.run("issues --planned");
         assert!(text.contains("DEV-1") && text.contains("DEV-2"), "{text}");
-        let mut moved: Value = serde_json::from_str(&page).unwrap();
-        moved["data"]["workflowState"]["issues"]["nodes"][0]["state"]["id"] = json!(TEAM);
-        says(s, "second", &moved.to_string());
-        assert!(s.refused("issues --planned").contains("workflow state"));
-        says(s, "second", &first.to_string());
-        assert!(s.refused("issues --planned").contains("incomplete"));
-        says(s, "second", "{");
-        let error = s.refused("issues --planned");
-        assert!(!error.contains("DEV-2") && !error.contains("lin_api_fixture"));
+        check_bad_pages(s, &page);
+    });
+}
+
+fn check_bad_pages(s: &Scene, page: &str) {
+    let mut moved: Value = serde_json::from_str(page).unwrap();
+    moved["data"]["workflowState"]["issues"]["nodes"][0]["state"]["id"] = json!(TEAM);
+    says(s, "second", &moved.to_string());
+    assert!(s.refused("issues --planned").contains("workflow state"));
+    let mut stalled: Value = serde_json::from_str(page).unwrap();
+    stalled["data"]["workflowState"]["issues"]["pageInfo"]["endCursor"] = json!("more");
+    says(s, "second", &stalled.to_string());
+    assert!(s.refused("issues --planned").contains("incomplete"));
+    says(s, "second", "{");
+    let error = s.refused("issues --planned");
+    assert!(!error.contains("DEV-2") && !error.contains("lin_api_fixture"));
+}
+
+#[test]
+fn linear_does_not_report_an_old_selection_when_the_binding_changes() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        setup(s, false);
+        let changed = read(&s.home().join("planned.json")).replace(STATE, ID);
+        says(s, "replace-binding", &changed);
+        assert!(s.refused("issues --planned").contains("binding changed"));
     });
 }

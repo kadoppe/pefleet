@@ -10,6 +10,7 @@ case "$*" in
   *) exit 1 ;;
 esac
 echo called >> calls
+if [ -f replace-binding ]; then mv replace-binding planned.json; fi
 case "$*" in
   *'"after":"more"'*) cat second ;;
   *'issue(id:'*) cat lookup ;;

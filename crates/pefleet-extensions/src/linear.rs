@@ -175,6 +175,10 @@ impl Binding {
                     && identifier(key)
                     && (parts.len() == 3
                         || parts.len() == 4
+                            && !matches!(
+                                parts[3].to_ascii_lowercase().replace("%2e", ".").as_str(),
+                                "." | ".."
+                            )
                             && parts[3]
                                 .bytes()
                                 .all(|b| b.is_ascii_alphanumeric() || b"-_%.".contains(&b))) =>
@@ -268,7 +272,8 @@ pub fn run(world: &World) -> Result<Answer, End> {
         }
         names = selection;
         let issues = &data["workflowState"]["issues"];
-        for node in issues["nodes"].as_array().ok_or_else(incomplete)? {
+        let nodes = issues["nodes"].as_array().ok_or_else(incomplete)?;
+        for node in nodes {
             let row = b.row(node)?;
             if !urls.insert(row["url"].as_str().ok_or_else(incomplete)?.to_owned())
                 || !ids.insert(row["item"].as_str().ok_or_else(incomplete)?.to_owned())
@@ -279,17 +284,24 @@ pub fn run(world: &World) -> Result<Answer, End> {
         }
         let info = &issues["pageInfo"];
         let cursor = info.get("endCursor").ok_or_else(incomplete)?;
-        match info["hasNextPage"].as_bool() {
-            Some(false) if cursor.is_null() || cursor.is_string() => break,
-            Some(true)
-                if cursor.as_str().is_some_and(|s| {
-                    !s.is_empty() && s.len() < 4096 && seen.insert(s.to_owned())
-                }) =>
-            {
-                after = cursor.clone()
+        let more = info["hasNextPage"].as_bool().ok_or_else(incomplete)?;
+        if nodes.is_empty() {
+            if more || !cursor.is_null() || !after.is_null() {
+                return Err(incomplete());
             }
-            _ => return Err(incomplete()),
+            break;
         }
+        let end = cursor
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() < 4096)
+            .ok_or_else(incomplete)?;
+        if !seen.insert(end.to_owned()) {
+            return Err(incomplete());
+        }
+        if !more {
+            break;
+        }
+        after = cursor.clone();
     }
     Ok(Answer::Says(json::as_jq_writes(
         &json!({"rows":rows,"next":null,"field":names["field"],"option":names["option"],"preview_only":true}),

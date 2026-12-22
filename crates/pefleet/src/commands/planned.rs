@@ -129,6 +129,11 @@ pub(super) fn preview(engine: &Engine, args: &[&str]) -> Done {
             return told("issue missing, changed or ambiguous in the current selection");
         }
     }
+    if scan.header["preview_only"] == true
+        && binding(&engine.settings).map_err(String::from)?.as_ref() != Some(&b)
+    {
+        return told("binding changed, repeat the preview");
+    }
     report::show(&scan, json);
     if let Some(problem) = scan.problem {
         return told(problem);
