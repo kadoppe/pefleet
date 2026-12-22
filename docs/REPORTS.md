@@ -424,6 +424,20 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 
 `pefleet state --all` prints the same queues as JSON, one line for each, and `top --from FILE` shows such a file too.
 
+## A queue in the browser
+
+To see what needs you and which goals hold up others, run these in the project:
+
+```bash
+view=$(mktemp -d) && pefleet state --html > "$view/queue.html" && printf '%s\n' "$view/queue.html"
+```
+
+Open the printed file with your browser's **Open File** command. The page needs no server, scripts or network. It shows one queue at the local time printed at the top. **Reloading alone shows the old snapshot.** To refresh in the same shell, run `pefleet state --html > "$view/queue.html"` again and reload after it succeeds. If it fails, disregard the page. Delete the file when finished.
+
+The first group shows who needs you, excluding gates that wait for others or a worker. The other groups show work in progress, goals that wait and finished goals. Step numbers include the current step. Elapsed time starts when the goal entered its current state. Unknown means the record is missing or the time is in the future. A quiet worker has reached the same silence threshold as in [the state object](#the-whole-queue-for-other-programs). If the daemon is down, a running goal may still be listed.
+
+Use `--html` alone. It reads the same state as plain `pefleet state` and changes nothing. It shows categories of reasons and leaves out messages, prompts, commands, links to issues and transcript text. Keep the file private. Project, goal, step and resource names are visible. Use `pefleet list` to check the current reasons before deciding.
+
 ## The whole queue for other programs
 
 `pefleet state` prints one JSON object on one line, for programs that show the queue:

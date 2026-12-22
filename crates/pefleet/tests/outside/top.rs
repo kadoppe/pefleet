@@ -141,3 +141,61 @@ fn goal_details_show_the_branch_and_recent_events_of_this_goal() {
         assert!(!screen.contains("sent back to old"));
     });
 }
+
+#[test]
+fn browser_snapshot_shows_progress_without_private_text_or_writes() {
+    play_on_one_terminal(|s| {
+        s.steps(&serde_json::json!([
+            {"name":"build","prompt":"private-request"},
+            {"name":"review","type":"gate","note":"private-note"}
+        ]));
+        s.run("add first private-prompt --steps-file steps.json");
+        s.run("add active private-prompt --steps-file steps.json");
+        s.run("add later private-prompt --after active");
+        s.behave("active", "working");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("first"), "gate");
+        s.edit("later", "fits", serde_json::json!("private-credential"));
+        s.edit(
+            "later",
+            "steps",
+            serde_json::json!([{"name":"<img>&","prompt":"private-step"}]),
+        );
+        let queue = s.home().join("queue.json");
+        let before = read(&queue);
+        let page = s.run("state --html");
+        for part in [
+            "Needs you",
+            "Gate decision",
+            "review",
+            "2 of 2",
+            "running",
+            "pending",
+            "Elapsed",
+            "0h",
+            "After active",
+            "Unknown",
+            "Snapshot",
+            "No daemon",
+            "default-src 'none'",
+        ] {
+            assert!(page.contains(part), "{part}: {page}");
+        }
+        assert!(page.contains("&lt;img&gt;&amp;"), "{page}");
+        assert!(!page.contains("<img>"));
+        assert!(!page.contains("private-"));
+        assert_eq!(read(&queue), before);
+    });
+}
+
+#[test]
+fn browser_snapshot_warns_when_the_queue_cannot_be_read() {
+    play_on_one_terminal(|s| {
+        let queue = s.home().join("queue.json");
+        write(&queue, "{");
+        let page = s.refused("state --html");
+        assert!(page.contains("Queue unavailable"), "{page}");
+        assert_eq!(read(&queue), "{");
+    });
+}
