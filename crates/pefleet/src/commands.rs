@@ -1895,6 +1895,23 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     } else {
         say("Last collected: none confirmed");
     }
+    // A reply between scans need not belong to an offer yet. A receipt
+    // can also precede the operator taking a reply.
+    if let (Ok(cards), Ok(place)) = (
+        cards::Cards::of(engine.settings.given.as_ref()),
+        cards::Place::of(&engine.settings),
+    ) {
+        let count = cards
+            .all()
+            .iter()
+            .filter(|card| place.has(card) && card.to.is_none() && card.waiting_answer().is_some())
+            .count();
+        say(&format!(
+            "Untaken card replies: {count} visible in this queue"
+        ));
+    } else {
+        say("Untaken card replies: unknown");
+    }
     if let Some(offer) = delivery.pending {
         say(&format!(
             "Pending: {} events since {}. Collect in the owning host. If disconnected replay with {}",

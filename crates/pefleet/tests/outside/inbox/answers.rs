@@ -623,3 +623,27 @@ fn a_gate_that_waits_for_others_is_listed_while_it_has_an_answer_and_hidden_if_t
         assert!(is_hidden(s), "{}", inbox(s));
     });
 }
+
+#[test]
+fn only_a_monitored_queue_warns_of_an_inbox_reply_without_a_daemon() {
+    play_on_one_terminal(|s| {
+        let (mut view, _inbox) = view_with_question(s);
+        for mode in ["on", "off"] {
+            s.run(&format!("monitor {mode}"));
+            say_yes(&mut view, "Answer yes to");
+            view.wait_until_it_shows("Not read yet.");
+            assert_eq!(s.notices_about("unread inbox reply"), 1);
+            send(&mut view, "u");
+            view.wait_until_it_shows("Taken back.");
+        }
+
+        // Leave the usual gap warning to the running daemon.
+        s.run("monitor on");
+        s.run("add a A");
+        s.behave("a", "human");
+        let _daemon = waiting_daemon(s);
+        say_yes(&mut view, "Answer yes to");
+        view.wait_until_it_shows("Answered release.");
+        assert_eq!(s.notices_about("unread inbox reply"), 1);
+    });
+}
