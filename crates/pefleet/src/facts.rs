@@ -308,8 +308,13 @@ pub fn supply(
             });
         }
         Need::Quiescence => {
+            // Some terminals read by name but look up processes by pane.
+            // A person may have moved the worker to a different pane.
+            let handle = Handle::of(goal);
+            let worker = handle.worker();
             let group = terminal(settings, goal)
-                .and_then(|terminal| terminal.process_group(&Handle::of(goal).worker()))
+                .filter(|t| matches!(t.namesake(&worker), Ok(None)))
+                .and_then(|t| t.process_group(&worker))
                 .filter(|group| *group > 0);
             let table = Processes::list(&settings.ps());
             let Some((group, table)) = group.zip(table).filter(|(g, t)| t.group_of(*g) == Some(*g))
@@ -320,6 +325,8 @@ pub fn supply(
             facts.uncommitted = Some(
                 changes(settings, goal).ok_or("Cannot inspect the worktree. Leave it parked.")?,
             );
+            // The terminal may have gone away or started work during the probes.
+            facts.worker = Some(state(presence(settings, goal)));
         }
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
         Need::Commit => {

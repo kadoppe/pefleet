@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const DIR: &str = ".pefleet-project";
 const INCLUDE: &str = ".worktreeinclude";
-const WORK: [&[&str]; 8] = [
+const WORK: [&[&str]; 9] = [
     &["start"],
     &["add", "b", "B"],
     &["change", "a", "--pipeline", "quick-pr"],
@@ -28,6 +28,7 @@ const WORK: [&[&str]; 8] = [
     &["tick"],
     &["continue", "a"],
     &["accept", "a"],
+    &["back-to-gate", "a", "--idle", "t1"],
 ];
 
 /// A repository `repo` with a queue at the usual place

@@ -16,7 +16,7 @@ d   pending    -        -      slot              -
 e   waiting    2/2 two  -      (ready)           -
 f   pending    -        -      res:y             -
 g   waiting    -        -      slot              has feedback to address
-h   park       -        -      -                 urgent; why\nnot
+h   park       -        -      -                 2 directly waiting on [r] · urgent; why\nnot
 i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
 j   park       -        -      -                 -
 k   pending    -        -      res:r             -

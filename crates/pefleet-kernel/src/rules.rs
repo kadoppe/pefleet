@@ -462,6 +462,30 @@ impl Goal {
             && self.get("park_reason") == PERMISSION_TIMEOUT
     }
 
+    /// The approval this request could return to, subject to fresh observations.
+    pub fn permission_approval(&self) -> Option<Time> {
+        if !self.permission_timeout()
+            || self.text("token").is_none()
+            || self.get("prompted_step") != &json!(self.step_idx())
+            || self.has_errand()
+            || self.check_run().is_some()
+            || !self.get("done_ready_at").is_null()
+            || self.reached_commit().is_empty()
+            || !self.cur_step()?.is_work()
+        {
+            return None;
+        }
+        let gate = self.step(self.step_idx().checked_sub(1)?)?;
+        let approval = items(self.get("approvals")).last()?;
+        if !gate.is_gate()
+            || gate.flag("only_if_asked")
+            || get(approval, "gate") != gate.get("name")
+        {
+            return None;
+        }
+        get(approval, "at").as_i64()
+    }
+
     /// What a check has asked a person to look at again, as long as nobody has decided about it
     pub fn look_again(&self) -> Option<String> {
         let look = self.get("look");

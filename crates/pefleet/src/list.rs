@@ -53,11 +53,11 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         {
             let age = needs
                 .since
-                .map(|at| fmt_secs((now - at).max(0)))
+                .map(|at| format!("{} · ", fmt_secs(now.saturating_sub(at).max(0))))
                 .unwrap_or_default();
             let held = goal.holds(settings.kernel.park_holds).join(",");
             let note = &row[NOTE];
-            row[NOTE] = format!("{direct} directly waiting on [{held}] · {age} · {note}");
+            row[NOTE] = format!("{direct} directly waiting on [{held}] · {age}{note}");
         }
         if let Some(over) = over.get(goal.id()) {
             let note = &mut row[NOTE];

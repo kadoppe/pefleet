@@ -386,7 +386,7 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
             Style::bold(INK),
         );
     }
-    if value["permission_timeout"] == true {
+    if value["can_return"] == true {
         pages.warn(0, "Automatic permission review timed out. Only after verifying no command can still run, use back-to-gate ID --idle TOKEN with the current request token.");
     }
     put_reviews(&mut pages, entry, now, reading);

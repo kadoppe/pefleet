@@ -350,30 +350,14 @@ impl Work<'_> {
         use crate::event::{Record, Screen, Worker};
         let goal = self.parked(id)?;
         self.not_checked(goal)?;
-        if !goal.permission_timeout()
-            || request.is_empty()
-            || goal.text("token") != Some(request)
-            || goal.get("prompted_step") != &json!(goal.step_idx())
-            || goal.has_errand()
-            || goal.check_run().is_some()
-            || !goal.get("done_ready_at").is_null()
-        {
+        if request.is_empty() || goal.text("token") != Some(request) || !goal.permission_timeout() {
             return Err(Refusal::no(
                 "No matching permission timeout for this request. Inspect the current worker.",
             ));
         }
-        let gate = goal.step_idx().checked_sub(1).and_then(|i| goal.step(i));
-        let approval = json::items(goal.get("approvals")).last();
-        if !gate.is_some_and(|g| {
-            g.is_gate()
-                && !g.flag("only_if_asked")
-                && approval.is_some_and(|a| get(a, "gate") == g.get("name"))
-        }) || !goal.cur_step().is_some_and(|s| s.is_work())
-        {
-            return Err(Refusal::no(
-                "This work must immediately follow a review gate.",
-            ));
-        }
+        let approved_at = goal.permission_approval().ok_or(Refusal::no(
+            "This must be an unfinished request immediately after an approved review gate.",
+        ))?;
         let commit = facts.commit.as_deref().ok_or(Refusal::need(Need::Commit))?;
         let head = facts.head.as_deref().ok_or(Refusal::need(Need::Head))?;
         if facts.git_silent
@@ -412,10 +396,7 @@ impl Work<'_> {
         let now = self.now;
         // Verdicts and reviews name a stop by gate and second. Never reuse
         // the previous stop, even after a clock adjustment.
-        if !approval
-            .and_then(|a| get(a, "at").as_i64())
-            .is_some_and(|at| at < now)
-        {
+        if approved_at >= now {
             return Err(Refusal::no(
                 "Cannot distinguish this stop from the previous approval yet. Check the clock and confirm again later.",
             ));

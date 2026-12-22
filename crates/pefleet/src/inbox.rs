@@ -432,6 +432,7 @@ fn of_queue(
             "direct": waits.directly_blocked(id),
             "held": goal.holds(settings.kernel.park_holds),
             "permission_timeout": goal.permission_timeout(),
+            "can_return": goal.permission_approval().is_some(),
             "commands": commands(settings, queue, goal, &settings.kernel),
             "look": if has_place { facts::how_to_look(settings, goal) } else { None },
             "diff": diff(goal),

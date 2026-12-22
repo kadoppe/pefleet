@@ -1615,12 +1615,18 @@ fn back_to_gate(engine: &Engine, words: &[&str]) -> Done {
     if card::worker(engine).is_some() {
         return told("Only the owner can confirm the worker is idle.");
     }
-    if let Some(left) = comments_left(engine, id) {
-        return told(format!(
-            "Resolve the review before returning to the gate. Otherwise {left}"
-        ));
+    let _reviews = reviews::lock_reviews(&engine.settings, id)?;
+    let queue = engine.store.read()?;
+    if let Some(goal) = queue.goal(id) {
+        let mut all = reviews::of_goal(&engine.settings, id);
+        all.retain(|review| facts::is_stopped_at(goal, review.record.at()));
+        if all.iter().any(|review| review.is_open) || !reviews::with_comments(&all).is_empty() {
+            return told(
+                "A review is open or comments are waiting. Resolve them before returning to the gate.",
+            );
+        }
     }
-    let seen = engine.store.read()?.stamp(id);
+    let seen = queue.stamp(id);
     let asked = engine.ask(Some(id), &|known| Event::BackToGate {
         goal: (*id).into(),
         request: (*request).into(),

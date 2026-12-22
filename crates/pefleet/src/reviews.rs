@@ -771,6 +771,18 @@ pub struct New {
     held: File,
 }
 
+/// Keep another process from opening a review while a person returns
+/// a parked goal to its gate. Take this before the queue lock.
+pub fn lock_reviews(settings: &Settings, id: &str) -> Result<File, String> {
+    let dir = files::reviews_path(settings, id)?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|error| format!("cannot write into {}: {error}", dir.display()))?;
+    lock(&dir.join("lock"))
+}
+
 /// Begin a review, if there is none of the same thing. With `again`, the one that is open ends first. Two that do this at the
 /// same moment get one review.
 pub fn begin(
@@ -783,8 +795,16 @@ pub fn begin(
     let dir = files::reviews_path(settings, at.goal)?;
     let failed = |error| format!("cannot write into {}: {error}", dir.display());
     let private = |dir: &Path| DirBuilder::new().recursive(true).mode(0o700).create(dir);
-    private(&dir).map_err(failed)?;
-    let _locked = lock(&dir.join("lock"))?;
+    let _locked = lock_reviews(settings, at.goal)?;
+    // The goal may have gone back to review while we waited for the lock.
+    if !settings
+        .store()
+        .read()?
+        .goal(at.goal)
+        .is_some_and(|goal| is_stopped_at(goal, at))
+    {
+        return Err("The goal has moved on. Open its current stop instead.".into());
+    }
     if let Some(open) = open(settings, at, subject) {
         let is_older = open.differs_from(subject);
         match again {

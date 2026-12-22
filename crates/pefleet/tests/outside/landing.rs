@@ -355,6 +355,11 @@ fn permission_timeout_returns_only_an_idle_attempt_to_review() {
         write(&dirty, "unfinished");
         s.refused(&first);
         write(&dirty, &original);
+        if s.terminal == "herdr" {
+            s.agent_is_now("a", "pf-a", "moved");
+            assert!(s.refused(&first).contains("process group"));
+            s.agent_is_now("a", "pf-a", &pane);
+        }
         return_to_gate(&first);
         s.run("tick");
         assert_eq!(s.status("b"), "running");
