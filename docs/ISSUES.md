@@ -135,6 +135,14 @@ An owner decision comes first, including a park, a dialog or a failure needing i
 
 Only when the reviewed commits cover **the entire linked issue**, including earlier pieces, use `pefleet approve ID --whole-issue` at the last gate. Finish the usual review first. The option requires committed work, no other unfinished goal on the issue and no review bypass. It grants no write access. Work after that gate must still finish normally. A new admission invalidates the confirmation. Identify the scope in that same review, for example “this slice only” or “all of child #42”. Ordinary approval finishes a slice without confirming the issue. A partial or uncertain result, a plan, a manual `done` or removal leaves tracked work in Building unless a real decision is pending. There is no extra approval round. Without a gate you can move it yourself. Done says nothing about release or issue closure.
 
+### Why a landed change still says Building
+
+Suppose the data source landed and its goal was cleaned up. The dashboard might still need a view. Run `pefleet issues --project-sync` and find the issue by item and URL. Read the queue reason even on an `equal` row. In `--json`, `work.active` includes waiting work. When it is false and the target is Building, the queue has no active goal for this item and lacks confirmation of the entire scope. The final `complete` flag describes the scan.
+
+For a cleaned goal, compare `work.evidence.removed` with `taken[ITEM].progress.removed` in the queue. An `unconfirmed` result alone proves neither a merge nor a gap. Check the issue against the landed commits, tests, later changes and any open work. Look in `pefleet inbox --here` for an existing decision. Cleanup creates no review. For an issue in the Planned selection, use the [read-only comparison](#continue-one-planned-issue) and check any existing inspection question.
+
+Keep the evidence of each delivered part and identify any missing outcome before requesting more work. If everything is verified and the gate is gone, the owner can [move the entry manually](#manual-changes-recovery-and-disabling). This leaves the queue evidence intact. There is no retroactive approval. Never add a goal just to change the board.
+
 ### Manual changes, recovery and disabling
 
 The first scan skips work already over. Current and new linked goals can claim a unique Planned entry. Once claimed, the exact entry stays pinned even after cleanup. A deleted entry is never recreated or replaced. A different status, even Planned again, suspends updates on that row. To resume return that same row to the `expected` value in preview. The board never confirms completion or permits another goal. The existing taken record still applies.

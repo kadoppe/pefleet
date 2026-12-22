@@ -5,6 +5,7 @@
 | Skill | What it does |
 |---|---|
 | `/pefleet:setup` | Finds out what pefleet needs in a repository, proposes it with reasons, and writes what you agree to |
+| `/pefleet:guide` | Suggests one way to improve the current workflow and helps configure it on request |
 | `/pefleet:learn` | Shows you pefleet with one small goal in your repository, and cleans up afterwards |
 | `/pefleet:add-goals` | Files an issue on request or turns a wish into goals, shows them to you, and puts them into the queue |
 | `/pefleet:operate` | Looks after a queue: the daemon, gates, parked goals, and reports to you |
@@ -28,6 +29,7 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
   - **In `SKILL.md`:** what is needed all the time. What must not be done without being told, how to wait, and what to read again after a compaction stand near its top.
   - **In a file next to it:** what is needed only in some situations, such as [a gate](skills/operate/gate.md), [a parked goal](skills/operate/parked.md), [a card](skills/operate/cards.md) or [a merge](skills/operate/merge.md). The table in `SKILL.md` names each file with the situation in which to read it, and a test compares the two. `allowed-tools` lets Claude Code read these files without asking, but only until the next message of the person. A rule that belongs to a situation goes into its file. If breaking it does harm before anybody would open that file, it goes into `SKILL.md`.
   - **An event of `wait`** is named in `SKILL.md`. If there is more to say than a line, that goes into `events.md` or the file about its subject.
+- Keep the guide’s situations, help names, handoffs and section titles current. The outside tests in `guide.rs` follow them from both marketplaces.
 - Do not repeat options, defaults or formats. Name the section of the documentation that has them.
 - "Before you begin" is the same in all skills, and a test compares them. Change it everywhere. What only some skills need stands below it, under "For this skill".
 - What a worker may do is explained in `setup` and in `learn`, in the same words, and a test compares them. Change both.
