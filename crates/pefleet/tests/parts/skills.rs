@@ -638,7 +638,7 @@ fn queue_delegation_in_both_skills() {
 }
 
 #[test]
-fn both_plugins_ship_the_same_five_skills() {
+fn both_plugins_ship_the_same_skills() {
     use serde_json::{Value, json};
     use std::os::unix::fs::PermissionsExt;
 
@@ -695,7 +695,14 @@ fn both_plugins_ship_the_same_five_skills() {
     assert!(!skills.is_symlink());
     let actual = inventory(&skills);
     let mut expected = BTreeSet::new();
-    for name in ["add-goals", "give-feedback", "learn", "operate", "setup"] {
+    for name in [
+        "add-goals",
+        "give-feedback",
+        "guide",
+        "learn",
+        "operate",
+        "setup",
+    ] {
         let file = format!("{name}/SKILL.md");
         let text = read(&skills.join(&file));
         let header = text

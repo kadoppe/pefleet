@@ -424,6 +424,20 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 
 `pefleet state --all` prints the same queues as JSON, one line for each, and `top --from FILE` shows such a file too.
 
+## A queue in the browser
+
+To see what needs you and which goals hold up others, run these in the project:
+
+```bash
+view=$(mktemp -d) && pefleet state --html > "$view/queue.html" && printf '%s\n' "$view/queue.html"
+```
+
+Open the printed file with your browser's **Open File** command. The page needs no server, scripts or network. It shows one queue at the local time printed at the top. **Reloading alone shows the old snapshot.** To refresh in the same shell, run `pefleet state --html > "$view/queue.html"` again and reload after it succeeds. If it fails, disregard the page. Delete the file when finished.
+
+Goals that need you come first, excluding gates that wait for others or a worker. If the queue is damaged, a warning replaces all rows. The other groups show work in progress, goals that wait and finished goals. Step numbers include the current step. Elapsed time starts when the goal entered its current state. Unknown means the record is missing or the time is in the future. A quiet worker has reached the same silence threshold as in [the state object](#the-whole-queue-for-other-programs). If the daemon is down, a running goal may still be listed.
+
+Use `--html` alone. It reads the same state as plain `pefleet state` and changes nothing. It shows categories of reasons and leaves out messages, prompts, commands, links to issues and transcript text. Keep the file private. Project, goal, step and resource names are visible. Use `pefleet list` to check the current reasons before deciding.
+
 ## The whole queue for other programs
 
 `pefleet state` prints one JSON object on one line, for programs that show the queue:
@@ -549,3 +563,116 @@ With `--json`, each object has `tokens_complete` in addition, and each step has 
 | `tokens_complete` | `false` if requests are missing. The numbers are then those of the other requests |
 | `tokens` | The tokens by model. `{}` if there was no request, or none is recorded and `tokens_complete` is `false`. `null` if they are unknown |
 | `input`, `cache_write`, `cache_read`, `output` | As the columns above |
+
+### Comparing two goals with an agent directing two workers
+
+Would a person use fewer tokens by giving two edits to pefleet or by asking one
+agent to delegate them? Compare **one batch** in each mode. A director can
+discuss both tasks in one answer, so there is no honest split of its costs
+between tasks. No live results are available. Leave the comparison open.
+
+**Decision before spending anything.** Ask the account owner for one trial
+on a disposable machine with Claude Code and a dedicated metered account.
+Allow only the model service and local work on the toy repositories. Budget
+for five agent starts (two workers on each side and one director). For planning,
+allow about $0.20 per start, about $1 total, with considerable uncertainty
+from context and tool calls. This is a budget assumption, not measured usage.
+Require an enforceable $2 total limit including retries and a five-minute
+deadline per batch. Stop at either limit, an access prompt or an unexpected
+agent. On abort, shut down the disposable environment. Stopping the
+daemon alone leaves workers running. Without explicit approval, isolation
+and a hard cap, run only the
+[fixture test](../crates/pefleet/tests/outside/compare_tokens.rs).
+
+#### Before either run
+
+1. Make an empty Git repository with a single empty commit. Record its SHA.
+   Prepare two fresh copies from it per mode, one per worker (pefleet creates
+   its own worktrees from that commit). Use no remote, project instructions,
+   hooks or plugins. Keep the director in a new directory with access to its
+   two copies. Keep transcripts private in a separate, empty configuration
+   directory per mode. Before timing, set up account access and trust only
+   the trial directories. Check that workers inherit this configuration and
+   that `PEFLEET_TRANSCRIPT_ROOT` names its projects directory. Record
+   pefleet revision, Claude Code version, exact
+   model ID, effort, permission settings and tool list. Pin the same values
+   for every worker and the director. Give only the director the extra ability
+   to delegate. Verify the model in the records. If a setting cannot be
+   matched, record the difference and withhold conclusions.
+2. Use these exact requests, replacing NAME with the goal ID in the common
+   ending. Give each worker only its own task and the ending.
+   - **red** — Create red.txt containing the two lines apple and cherry, in that order.
+   - **blue** — Create blue.txt containing the two lines sky and sea, in that order.
+   - **Ending** — Use UTF-8 with LF after each line. Commit only NAME.txt in one commit. Do not delegate. Reply with the filename.
+3. Run pefleet first, then the director. Start a monotonic clock just before
+   submitting the batch (first add or director message). Allow two concurrent
+   workers. For pefleet, stop timing when both goals show `done` and both
+   workers are quiet. The daemon stays up for unmerged goals. For the
+   director, wait for its final reply and both workers to finish. Record a
+   timeout if the batch misses the deadline. Include scheduling, waits,
+   corrections and final replies. Record seconds once per batch.
+   Do the same independent acceptance check afterwards in each worker's
+   checkout. Require one commit above the base, only the named regular file
+   tracked, and a clean working tree. Check the file bytes
+   with `printf 'apple\ncherry\n' | cmp - red.txt` and
+   `printf 'sky\nsea\n' | cmp - blue.txt` respectively. Record pass or fail
+   for each, even on timeout.
+
+#### What to count
+
+- **pefleet** — A person submits `red` and `blue` to a fresh stopped queue
+  with `add`, using the default single step and no reviews. Start it with
+  `PEFLEET_MAX_PARALLEL=2`. No personal agent runs here. The human and scheduler make no
+  model calls. After completion and the next accounting round, before cleanup,
+  save `pefleet times --tokens --json` privately as `times.jsonl`. Stop
+  the trial daemon and keep the branches separate for verification. Use each
+  goal once. The main step already includes recorded retries and subagents.
+- **Directed** — In one fresh session send this first message, appending
+  the two complete requests and their respective absolute working directories.
+  Keep the backticks around the marker.
+
+  ~~~text
+  Batch `compare-pair`. Start two same-model subagents in parallel, one per
+  directory. Pass each its request verbatim. Wait for both, report each
+  result in one line and stop. Do not edit files or start other agents.
+  ~~~
+
+  The queue report cannot see this operator. The offline example asks the
+  same Claude Code driver for the session starting at the marker. This counts
+  the director and its native subagents together. Never add their files or
+  a provider total again. Keep retries within the original sessions. Count
+  new replies, even when the text repeats. Multiple records of one answer ID
+  count once. No manual restarts or reruns.
+
+From the source checkout, with absolute paths to the director's private
+Claude Code projects root, its starting directory and the saved queue report:
+
+```bash
+export CARGO_TARGET_DIR="$PWD/target/scratch/build"
+cargo run -p pefleet --example compare_tokens -- "$projects" "$director" < "$report"
+```
+
+The two values are **lower bounds by model**. An unfinished, missing or duplicate goal,
+incomplete requests, unknown step usage or an unreadable director session
+can leave a side `null`. Keep the known side. Never replace unknowns with zero.
+Check privately that exactly one marked session, both child transcripts,
+all attempts and final replies are present. A missing child with no recorded
+launch, a cut final line or work after accounting can escape detection.
+Mark any gap, interrupted run or independently launched process incomplete
+even with numeric output. Keep raw records, paths and IDs out of the report.
+
+Record one row per mode and model, dated in UTC, with the setup above:
+
+| Mode | Model | Seconds | Red | Blue | Retries | Fresh input | Cache write | Cache read | Output | Gaps |
+|---|---|---|---|---|---|---|---|---|---|---|
+| pefleet | pending | — | — | — | — | — | — | — | — | unmeasured |
+| Directed | pending | — | — | — | — | — | — | — | — | unmeasured |
+
+Only compare successful matched batches with intact records. Subtract the
+directed row from pefleet separately for each token column. Note repeated
+instructions in both worker prompts, pefleet completion requests, the director
+copying tasks, tool output returned to it and its repeated summary. Record
+where repetition occurred without quoting text. The counters cannot attribute
+tokens to specific phrases. Cache warming in the second batch, different
+session contexts and unrecorded calls limit even a complete pair. One pair
+cannot establish a general saving.

@@ -1,6 +1,7 @@
 //! The commands, except for `adopt`.
 
 mod add;
+mod dashboard;
 mod planned;
 
 use std::fs::{self, OpenOptions};
@@ -866,7 +867,16 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 /// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
 /// too, because a program that asks again and again has nothing else to show.
 fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work] [--all]";
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all] | state --html";
+    if words == ["--html"] {
+        let (found, problem) = state_of(&engine.settings, &state::Ask::default());
+        let page = dashboard::page(&found);
+        let mut out = std::io::stdout().lock();
+        if let Err(error) = out.write_all(page.as_bytes()).and_then(|_| out.flush()) {
+            return told(format!("cannot write the dashboard: {error}"));
+        }
+        return problem.map_or(Ok(()), told);
+    }
     let mut ask = state::Ask::default();
     let mut all = false;
     let mut words = Options::of(words, USAGE);

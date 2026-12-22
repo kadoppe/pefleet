@@ -161,6 +161,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `github/project_status.rs` | Reads the bound Project through the tracker helpers and assigns one selected status by entry ID. The tracker itself only reads | All above but `main` |
 | `github/release_receipt.rs` | A person previews and approves a public release comment on an issue. `git.rs` checks the landing and `state.rs` keeps the private receipt across invocations | All above but `main` |
 | `github/proposal.rs`, `github/answers.rs`, `github/comments.rs` | Comments on pull requests: the errands that propose and carry out, the cards, and the replies on GitHub. Only `proposal.rs` posts. The keys of errands and the files for the worker are made of the bytes that jq made them of, and the files in `proposals/` are read and changed as jq did, so that old and new can take turns | All above but `main` |
+| `linear.rs` | Read-only Linear selection and issue identities for preview. Never supplies issue text for admission | `answer`, `json`, `run`, `world` |
 | `tracker.rs`, `tracker/planned.rs` | Project selection and current membership, and what GitHub knows about issues: `tracker/github`. It passes on what strangers wrote as it is, and judges nothing | All above but `main`, `github/mergeable.rs` and `github/merge.rs` |
 
 Five of them have an example in shell, in `examples/extensions/`, for people who write their own. Whatever runs the shipped
