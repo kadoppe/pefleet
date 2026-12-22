@@ -483,6 +483,25 @@ fn without_a_daemon_nothing_is_answered_at_a_gate() {
     });
 }
 
+// Once the card has an answer, every round can lock it for cleanup.
+// Keep the daemon out of that section until it has actually stopped.
+fn stop_between_card_writes(s: &Scene, daemon: &mut crate::scene::Daemon) {
+    let _guard = pefleet::flock::hold(&s.stage.dir.join("state/cards/.lock")).unwrap();
+    daemon.signal(libc::SIGSTOP);
+    let pid = daemon.pid().cast_signed();
+    let mut status = 0;
+    s.wait_until("daemon stopped", || {
+        // SAFETY: pid names our child and status is writable for this call.
+        let result = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED | libc::WNOHANG) };
+        if result == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        {
+            return false;
+        }
+        assert!(result >= 0);
+        result == pid && libc::WIFSTOPPED(status)
+    });
+}
+
 #[test]
 fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit() {
     play_on_one_terminal(|s| {
@@ -492,7 +511,7 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         s.run(&format!("card --goal search --commit {tip} card.json"));
         let mut daemon = waiting_daemon(s);
         // It is there, but makes no round.
-        daemon.signal(libc::SIGSTOP);
+        stop_between_card_writes(s, &mut daemon);
         let (mut view, mut inbox) = s.view("inbox");
         // A text for the agent is another answer, and stays when this one goes.
         view.wait_until_it_shows("a write");
@@ -519,7 +538,7 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         assert!(!s.home().join("verdicts/ignored").exists());
 
         // Somebody commits after the yes.
-        daemon.signal(libc::SIGSTOP);
+        stop_between_card_writes(s, &mut daemon);
         say_yes(&mut view, &question);
         view.wait_until_it_shows("The next round applies it.");
         s.git("-C ../repo.worktrees/search commit -q --allow-empty -m more");
@@ -535,7 +554,7 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         send(&mut view, "n");
         view.wait_until_it_shows("What has to change?");
         send_later(&mut view, "this");
-        daemon.signal(libc::SIGSTOP);
+        stop_between_card_writes(s, &mut daemon);
         send_later(&mut view, "\r");
         view.wait_until_it_shows("no: this");
         inbox.signal(libc::SIGSTOP);
