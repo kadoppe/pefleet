@@ -360,6 +360,9 @@ pub(in crate::commands) fn preview(e: &Engine, args: &[&str]) -> Done {
             if let Some(goals) = w["goals"].as_str() {
                 line += &format!("  {goals}  {}  {}", text(&w["target"]), text(&w["reason"]));
             }
+            if w["active"] == false && w["target"] == "Building" {
+                line += "  (no active goal, inspect the issue against landed changes and tests before deciding what remains)";
+            }
             say(&visible(line.as_bytes()));
         }
         say(&format!(

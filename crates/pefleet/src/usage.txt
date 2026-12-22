@@ -82,11 +82,11 @@ Usage: pefleet <command> [arguments]
                            show which gates opened without a person, the newest last, also those of goals that
                            were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
-  state [--span 3h] [--work] [--all]
+  state [--span 3h] [--work] [--all] | state --html
                            print everything about the queue as one JSON object, for programs that show it. --span
                            is how far back its history goes. --work adds what the workers use their tools for,
                            which can contain secrets. --all prints a line for each queue of yours that a daemon
-                           has run for, if one runs or goals are open
+                           has run for, if one runs or goals are open. --html alone prints a local browser snapshot
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
