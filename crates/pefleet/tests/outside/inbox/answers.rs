@@ -662,7 +662,9 @@ fn only_a_monitored_queue_warns_of_an_inbox_reply_without_a_daemon() {
         s.behave("a", "human");
         let _daemon = waiting_daemon(s);
         say_yes(&mut view, "Answer yes to");
-        view.wait_until_it_shows("Answered release.");
+        // The view may stay on the card or move to the newly parked goal.
+        view.wait_until_it_shows("u takes it back");
+        assert_eq!(taken(s)["answer"], "yes");
         assert_eq!(s.notices_about("unread inbox reply"), 1);
     });
 }
