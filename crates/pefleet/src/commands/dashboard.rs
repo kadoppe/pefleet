@@ -74,6 +74,7 @@ fn reasons(goal: &Value, quiet_from: Option<i64>) -> String {
     } else if !need.is_null() {
         reasons.push(
             match need["why"].as_str() {
+                Some("gate") if need["paused_since"].is_number() => "Gate paused",
                 Some("gate") => "Gate decision",
                 Some("park") => "Parked for a decision",
                 Some("ready") => "Ready to accept",
@@ -127,10 +128,14 @@ pub(super) fn page(state: &Value) -> String {
     if state["daemon"].is_null() {
         html.push_str("<p><strong>No daemon running.</strong> Goals may have stopped moving.</p>");
     }
-    let goals = state["goals"].as_array().expect("state has goals");
     if !state["queue"]["problem"].is_null() {
         html.push_str("<p><strong>Queue unavailable or damaged.</strong> Check the queue before relying on this view.</p>");
-    } else if goals.is_empty() {
+        // A field meant to be a name may contain a whole object in a damaged queue.
+        html.push_str("</main>\n");
+        return html;
+    }
+    let goals = state["goals"].as_array().expect("state has goals");
+    if goals.is_empty() {
         html.push_str("<p>No goals in this queue.</p>");
     }
     for (i, title) in ["Needs you", "Running", "Waiting and pending", "Done"]

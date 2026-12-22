@@ -156,6 +156,8 @@ fn browser_snapshot_shows_progress_without_private_text_or_writes() {
         s.run("tick");
         s.run("tick");
         assert_eq!(s.status("first"), "gate");
+        s.run("add queued private-prompt --after active");
+        s.edit("queued", "status", serde_json::json!("waiting"));
         s.edit("later", "fits", serde_json::json!("private-credential"));
         s.edit(
             "later",
@@ -170,8 +172,10 @@ fn browser_snapshot_shows_progress_without_private_text_or_writes() {
             "Gate decision",
             "review",
             "2 of 2",
-            "running",
-            "pending",
+            "<td>running</td>",
+            "<td>waiting</td>",
+            "<td>pending</td>",
+            "May be stale",
             "Elapsed",
             "0h",
             "After active",
@@ -193,6 +197,18 @@ fn browser_snapshot_shows_progress_without_private_text_or_writes() {
 fn browser_snapshot_warns_when_the_queue_cannot_be_read() {
     play_on_one_terminal(|s| {
         let queue = s.home().join("queue.json");
+        s.run("add broken private-prompt");
+        s.edit(
+            "broken",
+            "steps",
+            serde_json::json!([{"name":{"prompt":"private-value"}}]),
+        );
+        let before = read(&queue);
+        let page = s.run("state --html");
+        assert!(!page.contains("private-"), "{page}");
+        assert!(page.contains("Queue unavailable"), "{page}");
+        assert_eq!(read(&queue), before);
+
         write(&queue, "{");
         let page = s.refused("state --html");
         assert!(page.contains("Queue unavailable"), "{page}");

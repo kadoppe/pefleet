@@ -645,6 +645,11 @@ fn texts_of_workers_come_only_if_asked_for() {
     );
     assert_eq!(object["wire"].as_array().unwrap().len(), 4);
 
+    let page = run(&stage, "herdr", &["state", "--html"], "");
+    assert_eq!(page.code, Some(0));
+    assert!(!page.out.contains("SECRET"));
+    assert!(!page.out.contains("PROMPT"));
+
     let found = run(&stage, "herdr", &["state", "--work"], "");
     let object = parsed(&found.out);
     assert_eq!(object["goals"][0]["doing"]["text"], "SECRET");
