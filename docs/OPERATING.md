@@ -692,7 +692,7 @@ pefleet card --ask search     # one goal, also if its card is about older work
 pefleet card --ask --all      # every parked goal or goal at a gate without a card
 ```
 
-The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says the same about the card as [the request before a gate](PIPELINES.md#a-card-for-the-gate), and that it must read the work again. It is told to write the card and nothing else: no change, no commit, no push. The goal stays parked or at its gate. While a worker writes a card for a parked goal, `continue` and `accept` wait for you to try again after it finishes. Nothing asks for a card by itself, because each costs the tokens for reading the work. So try one goal before you use `--all`.
+The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says the same about the card as [the request before a gate](PIPELINES.md#a-card-for-the-gate), and that it must read the work again. It is told to write the card and nothing else: no change, no commit, no push. The goal stays parked or at its gate. While a worker writes a card for a parked goal, `continue` and `accept` are refused. Try again when it finishes. Nothing asks for a card by itself, because each costs the tokens for reading the work. So try one goal before you use `--all`.
 
 - **The daemon sends the errands,** at most `PEFLEET_MAX_ERRANDS` at the same time, and those of watchers count too. The goals come in the order in which `inbox` lists them.
 - **`inbox` and `list` show how far it is:** asked for, being written, or why there is none. In the list of `inbox`, the word is `card…` until it has ended. Until the errand has begun, you can approve and reject as always. Then `approve` and `y` are refused until it has ended, and `reject` cancels it.
@@ -701,6 +701,7 @@ The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says th
 - **If it fails,** you are notified with the reason, and nothing is tried again until somebody asks again. If the worker is only busy, or the terminal or git gives no answer, the next rounds try again until the timeout of the goal.
 - **pefleet does not prevent a commit,** but it notices one: if the branch has moved when the errand ends, also when it has failed, you are notified. It can be a commit of yours.
 - **A card that somebody else has written meanwhile stays.** The worker cannot replace it, as long as it is about the work as it is now.
+- If a parked goal already has a question or a statement that nothing is open for the next [gate for questions](GATES.md#gates-for-questions), `--all` skips it. Asking by ID explains why. Replacing that record would prevent `accept` from using it.
 - A worker cannot ask. If you use `adopt --park` and the goal has no card, the command shows how to write one yourself.
 
 #### A checker for the text of cards

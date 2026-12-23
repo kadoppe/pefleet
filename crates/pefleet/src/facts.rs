@@ -434,6 +434,8 @@ fn declaration(screen: &str, id: &str, token: &str) -> Screen {
 pub enum FoundCard {
     /// None, or one for another stop
     Missing,
+    /// The next gate needs the question or the statement that nothing is open.
+    Questions,
     /// The person has answered one, and nobody has read that. It must not get lost, so no other card can take its place.
     Answered,
     /// One about older work
@@ -441,8 +443,16 @@ pub enum FoundCard {
     Fits,
 }
 
-/// The card of a goal at a gate. Fails if git gives no answer, or if nobody can say where the cards are.
+/// Asking for a park card would replace the statement needed by accept.
+pub fn keeps_questions(settings: &Settings, goal: &Goal) -> bool {
+    matches!(goal.status(), GoalStatus::Park { .. }) && asks(settings, goal) != Asks::Unsaid
+}
+
+/// The card of a parked goal or one at a gate. Fails if git gives no answer, or if nobody can say where the cards are.
 pub fn card_of(settings: &Settings, goal: &Goal) -> Result<FoundCard, String> {
+    if keeps_questions(settings, goal) {
+        return Ok(FoundCard::Questions);
+    }
     fit_of(settings, goal, stored_card(settings, goal)?)
 }
 
@@ -486,7 +496,7 @@ fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
         Err(why) => return Some(vec![format!("the card cannot be read: {why}")]),
     };
     Some(match fit_of(settings, goal, card).ok()? {
-        FoundCard::Fits | FoundCard::Answered => Vec::new(),
+        FoundCard::Fits | FoundCard::Answered | FoundCard::Questions => Vec::new(),
         FoundCard::Missing => vec![format!("there is no card for {stop}")],
         FoundCard::Changed => vec![format!(
             "the card for {stop} is about older work, so write it again"

@@ -297,7 +297,12 @@ impl Stop {
         })
     }
 
-    pub fn before_park(goal: &Goal, token: &str) -> Option<Stop> {
+    /// An errand keeps its key even if a reminder gives it a new declaration token.
+    pub fn for_park(goal: &Goal, token: &str) -> Option<Stop> {
+        if matches!(goal.status(), Status::Park { .. }) && goal.writes_card() {
+            let key = goal.get("errand").get("key")?.as_str()?;
+            return Stop::of(goal).filter(|_| key.strip_prefix("card:") == Some(token));
+        }
         (matches!(goal.status(), Status::Running { .. }) && goal.text("token") == Some(token)).then(
             || Stop {
                 why: "park".into(),
@@ -311,7 +316,13 @@ impl Stop {
 
     /// Is this the gate for questions after the step of the goal, in this turn of it? Also while the goal is parked there
     fn is_question_of(&self, goal: &Goal) -> bool {
-        let gate = goal.next_question().map(|gate| gate.name());
+        // A parked goal can be on a card errand. That does not end a question for the next gate.
+        let gate = goal
+            .step_idx()
+            .checked_add(1)
+            .and_then(|index| goal.step(index))
+            .filter(|step| step.is_only_if_asked())
+            .map(|gate| gate.name());
         self.is_gate()
             && gate.is_some()
             && self.gate == gate
@@ -322,9 +333,13 @@ impl Stop {
     /// Is the goal at this stop, or still on its way to it?
     fn holds_for(&self, goal: &Goal) -> bool {
         if let Some(token) = &self.request {
+            let step = goal
+                .get("errand")
+                .get("step_token")
+                .unwrap_or_else(|| goal.get("token"));
             return self.why == "park"
                 && matches!(goal.status(), Status::Running { .. } | Status::Park { .. })
-                && goal.text("token") == Some(token);
+                && step == token;
         }
         let Some(after) = self.after else {
             return Stop::of(goal).as_ref() == Some(self);

@@ -593,6 +593,9 @@ fn a_park_card_errand_does_not_complete_the_step() {
             request.contains("> needs a human decision: please choose an approach"),
             "{request}"
         );
+        let errand = s.goal("search");
+        let writing = errand["token"].as_str().unwrap();
+        assert!(request.contains(&format!("--park {writing}")));
         assert!(s.run("list").contains("its worker writes the card"));
         s.refused("continue search");
         s.refused("accept search");
@@ -601,6 +604,8 @@ fn a_park_card_errand_does_not_complete_the_step() {
         s.run("tick");
         assert_eq!(results(s, "search"), ["done"], "{}", s.log());
         assert_eq!(s.goal("search")["token"], token);
+        write_card(s, "Late");
+        s.refused(&format!("card --goal search --park {writing} card.json"));
         s.refused("accept search");
         assert_eq!(s.status("search"), "park");
         assert!(s.run("inbox").contains(TITLE));
@@ -633,5 +638,21 @@ fn a_park_card_can_be_asked_of_a_new_worker_in_bulk() {
             s.last_request("search")
                 .contains("This is a request from pefleet.\n\nA\n")
         );
+    });
+}
+
+#[test]
+fn asking_for_a_park_card_does_not_retry_a_failed_setup() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set(NEW_WORKER, "1");
+        s.set("PEFLEET_WORKTREE_SETUP", "exit 1");
+        s.run("add search A");
+        s.run("tick");
+        assert_eq!(s.status("search"), "park");
+        s.run("card --ask --all");
+        s.run("tick");
+        assert_eq!(s.log().matches("SETUP search: started").count(), 1);
+        assert_eq!(s.status("search"), "park");
     });
 }

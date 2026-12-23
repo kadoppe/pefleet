@@ -199,15 +199,15 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let me = engine.asker();
-    let is_ahead =
-        wish.park.is_some() || about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+    let is_ahead = (wish.park.is_some() && !about.is_asked)
+        || about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
     let worker = worker(engine);
     // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
     // At its gate, the goal has such an errand only as long as its worker writes the card.
     let worker = worker.or_else(|| {
         // Somebody at a terminal is a person.
         let is_nobody = me.is_none() && !std::io::stderr().is_terminal();
-        let is_worker = is_ahead || (about.is_asked && is_nobody);
+        let is_worker = wish.park.is_some() || is_ahead || (about.is_asked && is_nobody);
         wish.goal.filter(|_| is_worker).map(String::from)
     });
     let is_errand = about.is_asked && worker.as_deref() == wish.goal;
@@ -227,6 +227,15 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let locked = lock(engine, &cards)?;
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
+    if let Some(token) = wish.park {
+        let current = queue.as_ref().and_then(|q| q.goal(name));
+        if current.and_then(|goal| Stop::for_park(goal, token)) != card.stop {
+            return told(format!("{name} is no longer running this request"));
+        }
+        if is_errand && current.is_some_and(|goal| facts::keeps_questions(&engine.settings, goal)) {
+            return told("leave the statement for the gate for questions in place");
+        }
+    }
     if place.is_over(&card, queue.as_ref()) {
         let goal = card.about().unwrap_or(name);
         return told(format!("{goal} has moved on in the meantime"));
@@ -818,7 +827,12 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
                 old.push(goal.id());
                 continue;
             }
-            Ok(FoundCard::Fits | FoundCard::Answered) if id.is_none() => continue,
+            Ok(FoundCard::Fits | FoundCard::Answered | FoundCard::Questions) if id.is_none() => {
+                continue;
+            }
+            Ok(FoundCard::Questions) => Some(
+                "the worker has already said whether it has questions for the next gate for questions. A park card would replace that answer".into(),
+            ),
             Ok(FoundCard::Fits) => Some("there is a card already".into()),
             Ok(FoundCard::Answered) => {
                 let take = format!("card --take --goal {}", goal.id());
@@ -895,7 +909,7 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
     }
     if asked + under_way + failed == 0 && old.is_empty() {
         say(if includes_park {
-            "no missing cards at gates or parked goals"
+            "no more cards to request at gates or parked goals"
         } else {
             "every goal at a gate has a card"
         });
@@ -949,7 +963,7 @@ fn about_goal(
         return told(format!("no such goal: {id}"));
     };
     let stop = match park {
-        Some(token) => Stop::before_park(goal, token)
+        Some(token) => Stop::for_park(goal, token)
             .ok_or_else(|| format!("{id} is no longer running this request"))?,
         None => {
             let Some(stop) = Stop::of(goal).or_else(|| Stop::ahead(goal)) else {

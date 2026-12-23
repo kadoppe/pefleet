@@ -616,6 +616,9 @@ fn a_question_survives_a_park_and_the_checks_of_the_step() {
         }
         assert_eq!(s.status("a"), "park", "{}", s.log());
         fs::remove_file(draft).unwrap();
+        s.run("card --ask --all");
+        assert!(s.goal("a")["card_wish"].is_null());
+        assert!(s.refused("card --ask a").contains("gate for questions"));
         s.run("accept a");
         assert_eq!(s.step("a"), "2/3 decisions");
         assert!(s.run("inbox").contains("Which format?"));

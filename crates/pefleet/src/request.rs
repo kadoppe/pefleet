@@ -316,7 +316,7 @@ impl Requests<'_> {
         }
         parts.push(Part::frame(format!(
             "\n--- The card ---\n{decision} Write the card from which the person decides. {} If the command refuses the card, correct that. If it fails for another reason, do not declare completion, but ask for a person, with the reason.\n",
-            self.card_form(goal, None)
+            self.card_form(goal, goal.text("token").filter(|_| parked))
         )));
         parts.extend(self.rules(goal, &goal.duty().name)?);
         trim_end(&mut parts);
