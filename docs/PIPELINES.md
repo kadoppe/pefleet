@@ -135,7 +135,7 @@ Rules are text added to the request for each step, and to errands. [What a worke
 
 ### Notes of the worker
 
-Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to write down what it decided, what it left out and what it could not check. These notes go into `{{state}}/notes.md`, also if your requests do not mention them. They are no condition for completion, and a worker with nothing to say writes none. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
+Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to record findings worth keeping, what it decided, what it left out and what it could not check. The worker appends these notes to `{{state}}/notes.md`, even if your requests do not mention them. [Tidying](WORKTREES.md#cleaning-up) keeps this file. Notes in a directory that git ignores disappear with the worktree. A worker can finish without writing notes if it has nothing to say or cannot write the file. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
 
 ### A card for the gate
 

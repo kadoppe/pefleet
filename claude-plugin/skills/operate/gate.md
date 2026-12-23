@@ -2,6 +2,8 @@
 
 For a refusal or a possible withdrawal, follow [withdraw.md](withdraw.md) first. Finishing an evaluation requires consent even if its conclusion is to drop the idea.
 
+If `github/conflicts` or `follow/github` warns about a stale base or a larger diff after a merge, show the person the affected pull request and ask them to check its base and diff before merging. A warning gives no permission to push.
+
 **Quick decisions first.** If `pefleet gates` shows `quick_decision` as `true` for a goal, its pipeline says that the person needs only a minute. Leave out those that are not up to the person now: `errand` is `true`, `conditions.state` is `due` or `asking`, or `next_move.next` is neither `you` nor `null`. Look at the others before all other goals, however long those have waited, and put them at the top of every report, with one question each. Say what `approve` and `reject` do there: if the gate is the last step, both outcomes of a completed evaluation can end with `approve`, and `reject` sends the worker back to work. Without this key, your version does not know quick decisions.
 
 1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it. If `look` is not `null`, the goal has been here before, and a check of a later step wants a person to look again: show them what it names. Approving then also approves what the worker has added since. If `fits` is not `null`, it says why the goal was added. If `STATE/policy.md` says something else by now, tell the person.
