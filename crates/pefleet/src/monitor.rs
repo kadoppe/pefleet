@@ -12,8 +12,40 @@ use pefleet_kernel::Queue;
 use pefleet_kernel::monitor::{self, Listener, Notice, State};
 use serde_json::json;
 
+use crate::cards::{self, Cards, Place};
 use crate::engine::{Engine, now};
 use crate::flock;
+
+/// Saved with the answer when the inbox takes responsibility for notification.
+pub const FALLBACK: &str = "notified_without_daemon";
+
+fn outstanding(
+    engine: &Engine,
+    position: Option<&delivery::Position>,
+    delivery: &delivery::Delivery,
+) -> Option<(Cards, pefleet_kernel::cards::Card)> {
+    let cards = Cards::of(engine.settings.given.as_ref()).ok()?;
+    let place = Place::of(&engine.settings).ok()?;
+    let card = cards.all().into_iter().find(|card| {
+        if !place.has(card) || card.to.is_some() {
+            return false;
+        }
+        let Some(answer) = card.waiting_answer() else {
+            return false;
+        };
+        // An offered answer may already be in the owner's hands. A later
+        // answer on the same card has a different key.
+        let key = cards::answer_key(card, answer);
+        let told = |pos: &delivery::Position| pos.answers.contains_key(&key);
+        answer.rest.get(FALLBACK) != Some(&serde_json::Value::Bool(true))
+            && !position.is_some_and(told)
+            && !delivery
+                .pending
+                .as_ref()
+                .is_some_and(|offer| told(&offer.next))
+    })?;
+    Some((cards, card))
+}
 
 /// Separate from wait.json, which is replaced on each save.
 pub const WAITING: &str = "wait.lock";
@@ -181,7 +213,7 @@ impl Monitor {
         }
         let revision = delivery::revision(home);
         let evidence = || -> Result<_, String> {
-            let (_, d) = delivery::load(home)?;
+            let (position, d) = delivery::load(home)?;
             let live = listener(home)?;
             let follow = live == Listener::Present
                 && flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())?;
@@ -203,15 +235,23 @@ impl Monitor {
             } else {
                 live
             };
+            let reply = if matches!(before, State::Alerted { replies: false, .. })
+                && seen != Listener::Present
+            {
+                outstanding(engine, position.as_ref(), &d)
+            } else {
+                None
+            };
             Ok((
                 seen,
+                reply,
                 d.pending.map(|p| p.id),
                 Some((live == Listener::Present, follow)),
             ))
         };
-        let (seen, pending, reader) = evidence().unwrap_or_else(|why| {
+        let (seen, reply, pending, reader) = evidence().unwrap_or_else(|why| {
             *warning = Some(why);
-            (Listener::Broken, None, None)
+            (Listener::Broken, None, None, None)
         });
         let prior = if self.continuous {
             before
@@ -220,7 +260,7 @@ impl Monitor {
         };
         self.continuous = true;
         let at = now();
-        if monitor::observe(queue, prior, seen, at).0 == before {
+        if monitor::observe(queue, prior, seen, at, reply.is_some()).0 == before {
             self.pending = pending;
             return Ok(Notice::None);
         }
@@ -239,7 +279,10 @@ impl Monitor {
         self.pending = pending;
         let current = lock.read()?;
         current.check_usable()?;
-        let (after, notice) = monitor::observe(&current, prior, seen, at);
+        // The owner may have taken it, or the person withdrawn it, while
+        // we waited for the queue lock. Recheck just the candidate.
+        let unread = reply.is_some_and(|(cards, card)| cards.same(&card).as_ref() == Some(&card));
+        let (after, notice) = monitor::observe(&current, prior, seen, at, unread);
         if before != after {
             save(engine, after)?;
         }
@@ -252,6 +295,13 @@ fn report(engine: &Engine, notice: Notice) {
     let command = |words| engine.settings.command(words);
     let (title, body) = match notice {
         Notice::None => return,
+        Notice::Replies => {
+            let title = "pefleet: unread inbox replies";
+            let body = "Return to the original conversation. Check pefleet monitor status and pefleet inbox --here.";
+            engine.log(&format!("MONITOR {title}: {body}"));
+            engine.notify(title, body);
+            return;
+        }
         Notice::Ended => {
             engine.log("MONITOR no unfinished goals remain");
             return;

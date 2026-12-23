@@ -73,11 +73,16 @@ pub struct Places {
 /// person.
 pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
     let reply = |say| {
-        let answer = into_card(&places.cards, entry, say, via)?;
+        // Assign the notice before publishing the answer so a starting
+        // daemon cannot also claim the same reply.
+        let fallback = !matches!(say, Say::Back)
+            && entry["card"]["to"].is_null()
+            && needs_fallback(places, &entry["card"]);
+        let answer = into_card(&places.cards, entry, say, via, fallback)?;
         // Only the view that saved the reply gets here. The cards lock
         // is gone and a failed notification cannot undo the answer.
-        if !answer.is_null() && entry["card"]["to"].is_null() {
-            notify_without_daemon(places, &entry["card"]);
+        if fallback {
+            notify_without_daemon(&places.inbox);
         }
         Ok(answer)
     };
@@ -105,28 +110,26 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
 
 /// A daemon can exit at a gate. Its gap warning cannot run then, even
 /// if the last listener ended without delivering anything.
-fn notify_without_daemon(places: &Places, card: &Value) {
+fn needs_fallback(places: &Places, card: &Value) -> bool {
     let Some((_, settings)) = places.queues.iter().find(|(home, _)| card["home"] == *home) else {
-        return;
+        return false;
     };
     let home = &settings.home;
-    if settings.check_home().is_err()
-        || daemon::running(home).is_some()
-        || !crate::monitor::read(home)
+    settings.check_home().is_ok()
+        && daemon::running(home).is_none()
+        && crate::monitor::read(home)
             .is_ok_and(|state| state != pefleet_kernel::monitor::State::Off)
-    {
-        return;
-    }
+}
+
+fn notify_without_daemon(engine: &Engine) {
     // Relative commands of another queue would run in the wrong directory.
-    let engine = &places.inbox;
-    let project = pefleet_kernel::text::visible(settings.project_name());
     // Do not wait for a repository lock in the interactive view.
     let trusted = engine
         .settings
         .notifier()
         .is_none_or(|program| !engine.is_in_home(program.path.as_ref()) || engine.has_own_home());
     engine.show(
-        &format!("pefleet: unread inbox reply ({project})"),
+        "pefleet: unread inbox reply",
         "The daemon is stopped. Return to the original conversation and check pefleet monitor status and pefleet inbox --here.",
         trusted,
     );
@@ -586,7 +589,13 @@ fn asked_in(card: &Value) -> String {
 }
 
 /// Put an answer into the card of this entry, for an agent.
-fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
+fn into_card(
+    cards: &Cards,
+    entry: &Value,
+    say: Say,
+    via: &str,
+    fallback: bool,
+) -> Result<Value, String> {
     let shown: Card = serde_json::from_value(entry["card"].clone())
         .map_err(|_| "There is no card that can be answered.".to_string())?;
     // What was answered since then is not in the `id`.
@@ -613,7 +622,12 @@ fn into_card(cards: &Cards, entry: &Value, say: Say, via: &str) -> Result<Value,
         locked.write(&card)?;
         return Ok(Value::Null);
     }
-    let answer = make_answer(&card, say, via)?;
+    let mut answer = make_answer(&card, say, via)?;
+    if fallback {
+        answer
+            .rest
+            .insert(crate::monitor::FALLBACK.into(), json!(true));
+    }
     // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
     // the same for a second time.
     if !is_as_shown(&card) {
@@ -738,25 +752,25 @@ mod tests {
     fn nobody_answers_without_having_seen_the_answer_before() {
         let scratch = Scratch::new("test").unwrap();
         let (cards, old) = one_card(&scratch);
-        into_card(&cards, &old, Say::No, "").unwrap();
-        let refused = into_card(&cards, &old, Say::Yes, "").unwrap_err();
+        into_card(&cards, &old, Say::No, "", false).unwrap();
+        let refused = into_card(&cards, &old, Say::Yes, "", false).unwrap_err();
         assert!(refused.contains("already"), "{refused}");
         let waiting = shown(&cards);
         take(&cards);
         // Neither the opposite nor the same once more
         for say in [Say::Yes, Say::No, Say::Text("a")] {
-            let refused = into_card(&cards, &old, say, "").unwrap_err();
+            let refused = into_card(&cards, &old, say, "", false).unwrap_err();
             assert!(refused.contains("Look at that first"), "{refused}");
         }
-        let late = into_card(&cards, &waiting, Say::Back, "").unwrap_err();
+        let late = into_card(&cards, &waiting, Say::Back, "", false).unwrap_err();
         assert!(late.contains("Too late"), "{late}");
         assert_eq!(cards.all()[0].answers.len(), 1);
         // Whoever has seen it can say more.
-        into_card(&cards, &shown(&cards), Say::Text("a"), "").unwrap();
+        into_card(&cards, &shown(&cards), Say::Text("a"), "", false).unwrap();
         // This is not the answer that was on the screen.
-        let refused = into_card(&cards, &waiting, Say::Back, "").unwrap_err();
+        let refused = into_card(&cards, &waiting, Say::Back, "", false).unwrap_err();
         assert!(refused.contains("another answer"), "{refused}");
-        into_card(&cards, &shown(&cards), Say::Back, "").unwrap();
+        into_card(&cards, &shown(&cards), Say::Back, "", false).unwrap();
         assert_eq!(cards.all()[0].answers.len(), 1);
     }
 }

@@ -69,6 +69,11 @@ pub fn key(card: &Card) -> String {
     key_in(place.unwrap_or_default(), kind, &card.name)
 }
 
+/// The identity used by both the committed and the offered wait cursor.
+pub fn answer_key(card: &Card, answer: &Answer) -> String {
+    format!("{} {}", key(card), answer.at)
+}
+
 /// The same for the statement that nothing is open, which takes the place of the card of its goal
 fn key_of_nothing(said: &Nothing) -> String {
     key_in(&said.home, "goal", &said.goal)

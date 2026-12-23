@@ -667,4 +667,27 @@ fn only_a_monitored_queue_warns_of_an_inbox_reply_without_a_daemon() {
         assert_eq!(taken(s)["answer"], "yes");
         assert_eq!(s.notices_about("unread inbox reply"), 1);
     });
+    crate::scene::play_with_fake_clock(|s| {
+        let (mut view, _inbox) = view_with_question(s);
+        // A stopped daemon leaves this reply to the inbox. Starting up
+        // with that answer still outstanding must not report it again.
+        s.run("monitor on");
+        say_yes(&mut view, "Answer yes to");
+        view.wait_until_it_shows("Not read yet.");
+        assert_eq!(s.notices_about("unread inbox reply"), 1);
+        s.run("add a A");
+        s.behave("a", "human");
+        let _daemon = waiting_daemon(s);
+        s.wait_until("missing", || {
+            s.run("monitor status").contains("on, missing")
+        });
+        s.ahead(180);
+        s.wait_until("warning", || s.notices_about("no queue wait") == 1);
+        s.behave("b", "human");
+        s.run("add b B");
+        s.wait_until("another round", || s.status("b") == "park");
+        assert_eq!(s.notices_about("unread inbox replies"), 0);
+        assert_eq!(taken(s)["answer"], "yes");
+        assert_eq!(s.notices_about("unread inbox reply"), 1);
+    });
 }

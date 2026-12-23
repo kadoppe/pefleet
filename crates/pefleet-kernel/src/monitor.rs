@@ -8,8 +8,14 @@ use serde::{Deserialize, Serialize};
 pub enum State {
     Off,
     Ready,
-    Missing { since: Time },
-    Alerted { since: Time },
+    Missing {
+        since: Time,
+    },
+    Alerted {
+        since: Time,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replies: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -39,6 +45,7 @@ pub enum Notice {
     Ended,
     Uncollected,
     Stalled,
+    Replies,
 }
 
 /// Time for the owner to handle news before waiting again, in awake seconds.
@@ -62,7 +69,13 @@ impl State {
     }
 }
 
-pub fn observe(queue: &Queue, state: State, listener: Listener, now: Time) -> (State, Notice) {
+pub fn observe(
+    queue: &Queue,
+    state: State,
+    listener: Listener,
+    now: Time,
+    unread: bool,
+) -> (State, Notice) {
     use Listener::{Absent, Present, Unknown};
     use State::{Alerted, Missing, Off, Ready};
 
@@ -92,7 +105,9 @@ pub fn observe(queue: &Queue, state: State, listener: Listener, now: Time) -> (S
             // After a restart there is no previous sample. An older receipt
             // cannot clear this gap just because the listener reconnected.
             let during_gap = match state {
-                Missing { since } | Alerted { since } => since < collected && collected <= offered,
+                Missing { since } | Alerted { since, .. } => {
+                    since < collected && collected <= offered
+                }
                 _ => false,
             };
             if (previous || during_gap) && fresh(queue, offered, now) {
@@ -108,12 +123,30 @@ pub fn observe(queue: &Queue, state: State, listener: Listener, now: Time) -> (S
     };
     let since = since.min(now);
     let since = match state {
+        Alerted {
+            since,
+            replies: false,
+        } if unread && listener != Listener::Broken => {
+            return (
+                Alerted {
+                    since,
+                    replies: true,
+                },
+                Notice::Replies,
+            );
+        }
         Alerted { .. } => return (state, Notice::None),
         Missing { since: old } if old <= now => old.min(since),
         _ => since,
     };
     if queue.sleeps().awake(since, now) >= GRACE {
-        (Alerted { since }, loss)
+        (
+            Alerted {
+                since,
+                replies: false,
+            },
+            loss,
+        )
     } else {
         (Missing { since }, Notice::None)
     }

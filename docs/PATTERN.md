@@ -2330,6 +2330,8 @@ For ordinary waits the daemon samples the shared lock of a queue wait. It reads 
 
 The daemon records a gap before sending a warning. That avoids repeating it after a restart at the cost of possibly missing a notification if the daemon dies between the two. The record belongs to the queue but lives apart from the position of `wait`, which the listener replaces on its own and the person may reset.
 
+The same gap record remembers one additional warning for unread replies. The daemon checks open operator cards against the answer keys in both the committed and offered positions. This leaves the owner time to act on an event already delivered. A reply that the inbox will announce because the daemon appears stopped carries that fact from its first write, so a daemon starting at the same time cannot announce it too. All three observations are about notification, never permission to act.
+
 ### What the issue behind a goal says
 
 A goal that is made from an issue is seldom better than the issue. If that does not say when the work is done, the worker

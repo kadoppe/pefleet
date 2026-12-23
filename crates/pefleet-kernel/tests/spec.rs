@@ -1439,6 +1439,8 @@ fn monitor_data() {
         queue: Value,
         before: State,
         listener: Listener,
+        #[serde(default)]
+        unread: bool,
         now: Time,
         after: State,
         notice: Notice,
@@ -1449,7 +1451,13 @@ fn monitor_data() {
     for sample in samples {
         let queue = Queue::from_json(sample.queue).expect(&sample.name);
         assert_eq!(
-            observe(&queue, sample.before, sample.listener, sample.now),
+            observe(
+                &queue,
+                sample.before,
+                sample.listener,
+                sample.now,
+                sample.unread
+            ),
             (sample.after, sample.notice),
             "{}",
             sample.name

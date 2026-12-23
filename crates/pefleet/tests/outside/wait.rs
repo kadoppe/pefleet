@@ -626,6 +626,8 @@ fn receipt_between_daemons_starts_a_new_grace_even_with_more_news() {
         s.wait_until("scan resumed", || {
             s.notices_about("queue wait resumed") == 3
         });
+        // First the offer, then its receipt covered the still untaken reply.
+        assert_eq!(s.notices_about("unread inbox replies"), 0);
     });
 }
 
@@ -880,5 +882,93 @@ fn codex_recovers_a_reply_between_turns_without_a_daemon_at_the_gate() {
         assert_eq!(s.status("search"), "gate");
         assert_eq!(s.notices_about("unread inbox reply"), 1);
         assert_eq!(s.notices_about("Why so?"), 0);
+    });
+}
+
+#[test]
+fn monitor_groups_unread_replies_after_the_warning_and_preserves_replay() {
+    crate::scene::play_with_fake_clock(|s| {
+        s.set("CODEX_THREAD_ID", "owner");
+        s.run("add a A");
+        s.behave("a", "human");
+        let daemon = crate::inbox::waiting_daemon(s);
+        s.run("monitor on");
+        assert_eq!(news(s), "park a");
+        let missing = || read(&s.home().join("monitor.json")).contains("missing");
+        s.wait_until("missing", missing);
+        s.ahead(180);
+        s.wait_until("warning", || s.notices_about("no queue wait") == 1);
+        crate::inbox::write_card(s, "Secret title");
+        s.run("card program --to x/y card.json");
+        crate::inbox::answer_in_the_file(s);
+        for i in 0..6 {
+            s.run(&format!("card private{i} card.json"));
+        }
+        assert_eq!(s.notices_about("unread inbox replies"), 0);
+        let reply = |i, at| {
+            let file = fs::read_dir(s.stage.dir.join("state/cards"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|path| {
+                    path.to_string_lossy()
+                        .ends_with(&format!("-card-private{i}.json"))
+                })
+                .unwrap();
+            let mut card: Value = serde_json::from_str(&read(&file)).unwrap();
+            if card["answers"].is_null() {
+                card["answers"] = json!([]);
+            }
+            card["answers"].as_array_mut().unwrap().push(json!({
+                "answer":"text", "text":"Secret answer", "at":at, "via":"inbox"
+            }));
+            write(&file, &card.to_string());
+        };
+        for i in 0..6 {
+            reply(i, now() + 180);
+        }
+        let alerts = || s.notices_about("unread inbox replies");
+        s.wait_until("one summary", || alerts() == 1);
+        let log = s.log();
+        let notice = log
+            .lines()
+            .find(|line| line.contains("MONITOR pefleet: unread inbox replies"))
+            .unwrap();
+        assert!(notice.contains("pefleet inbox --here"), "{notice}");
+        for private in ["Secret", "private0", s.home().to_str().unwrap()] {
+            assert!(!notice.contains(private), "{notice}");
+        }
+        drop(daemon);
+        let _daemon = s.daemon();
+        s.wait_until("restart", || s.log().matches("RUN waiting").count() >= 2);
+        assert_eq!(alerts(), 1);
+        let batch = poll(s);
+        assert_eq!(
+            batch["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["event"] == "answer")
+                .count(),
+            6
+        );
+        assert_eq!(batch, poll(s));
+        for i in 0..6 {
+            assert!(
+                s.run(&format!("card --take private{i}"))
+                    .contains("Secret answer")
+            );
+        }
+        ack(s, &batch);
+        let listener = s.wait_in_background();
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        assert_eq!(alerts(), 1);
+        drop(listener);
+        s.wait_until("another gap", missing);
+        s.ahead(400);
+        s.wait_until("another warning", || s.notices_about("no queue wait") == 2);
+        assert!(s.run("card --take program --to x/y").contains("Why?"));
+        reply(0, now() + 400);
+        s.wait_until("another summary", || alerts() == 2);
     });
 }

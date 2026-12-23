@@ -9,7 +9,7 @@
 
 ## Continuous monitoring
 
-If `pefleet help` lists `wait --follow`, check `pefleet monitor status` for daemon, listener, pending work and last collection. Check the independent notification route with the person. The request survives a gap. Never turn it back on automatically. On return reconcile `pefleet list`, the cards you wrote and any pending work, even if the daemon ended. Do not start another operator or send input to a terminal.
+If `pefleet help` lists `wait --follow`, check `pefleet monitor status` for daemon, listener, pending work and last collection. Check the independent notification route with the person. The request survives a gap. An unread reply notice can cover several replies during one gap. In the original conversation check `pefleet inbox --here` when available and reconcile pending batches and earlier actions before acting. A notice takes no answer and confirms no batch. Never turn it back on automatically. On return reconcile `pefleet list`, the cards you wrote and any pending work, even if the daemon ended. Do not start another operator or send input to a terminal.
 
 **Local Claude Code with Monitor**, if `pefleet help` lists `monitor watch` and this conversation owns the queue:
 

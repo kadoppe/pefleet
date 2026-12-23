@@ -1863,7 +1863,9 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         State::Off => "off".to_string(),
         State::Ready => "on, ready".to_string(),
         State::Missing { since } => format!("on, missing since {}", local_time(since)),
-        State::Alerted { since } => format!("on, alerted for the gap since {}", local_time(since)),
+        State::Alerted { since, .. } => {
+            format!("on, alerted for the gap since {}", local_time(since))
+        }
     };
     say(&format!("Monitoring (last recorded): {phase}"));
     let listener = match monitor::listener(home) {

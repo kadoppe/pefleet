@@ -930,10 +930,29 @@ fn monitor_preserves_a_failed_attempt_and_rearms_after_idle() {
             s.wait_until("attempt", || {
                 read(&calls).matches("no queue wait").count() > count
             });
+            if count == 0 {
+                crate::inbox::write_card(s, "Secret title");
+                s.run("card private card.json");
+                crate::inbox::answer_in_the_file(s);
+                s.wait_until("summary attempt", || {
+                    read(&calls).contains("unread inbox replies")
+                });
+                let sent = read(&calls);
+                let summary = sent
+                    .lines()
+                    .find(|line| line.contains("unread inbox replies"))
+                    .unwrap();
+                assert!(summary.contains("pefleet inbox --here"), "{summary}");
+                for text in ["Why?", "Secret", "private", s.home().to_str().unwrap()] {
+                    assert!(!summary.contains(text), "{summary}");
+                }
+                assert!(s.run("card --take private").contains("Why?"));
+            }
             s.run(&format!("done {id}"));
             assert_eq!(daemon.ends(), Some(0));
             assert!(read(&s.home().join("monitor.json")).contains("ready"));
         }
+        assert_eq!(read(&calls).matches("unread inbox replies").count(), 1);
         assert!(s.log().contains("failed with exit code 3"));
         assert_eq!(read(&calls).matches("no queue wait").count(), 2);
         assert!(read(&calls).contains("pefleet wait"));

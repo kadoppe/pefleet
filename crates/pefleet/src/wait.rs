@@ -463,7 +463,7 @@ impl Position {
             let Some(answer) = card.waiting_answer() else {
                 continue;
             };
-            let key = format!("{} {}", cards::key(card), answer.at);
+            let key = cards::answer_key(card, answer);
             // If the clock was set back, nobody waits for it to catch up.
             let passed = |since: Time, secs| !(since..since + secs).contains(&now);
             // That others know it already tells the author nothing.
