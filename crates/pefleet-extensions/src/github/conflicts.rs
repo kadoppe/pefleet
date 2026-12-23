@@ -17,12 +17,14 @@ const LONGEST: usize = 3800;
 
 /// The baseRefOid of a pull request can be older than the commit at its base. The target of baseRef is not.
 const QUERY: &str = "query($url: URI!) { resource(url: $url) { ... on PullRequest {
-  number state mergeable headRefOid baseRefName baseRef { target { oid } } } } }";
+  number state additions deletions mergeable headRefOid baseRefName baseRef { target { oid } } } } }";
 
 /// What GitHub says about a pull request
 #[derive(Debug, Deserialize, PartialEq)]
 struct Pull {
     number: u64,
+    #[serde(flatten)]
+    diff: super::stack::Diff,
     #[serde(flatten)]
     state: State,
 }
@@ -82,6 +84,9 @@ pub fn run(world: &World) -> Result<Answer, End> {
     let mut tries = 1;
     let live = loop {
         let live = ask(world, &known)?;
+        if let Some(warning) = stack_warning(&live, &known) {
+            return Err(End::Person(warning.into_bytes()));
+        }
         let Some(unknown) = live.iter().find(|one| one.is(&Merge::Unknown)) else {
             break live;
         };
@@ -105,6 +110,37 @@ pub fn run(world: &World) -> Result<Answer, End> {
         return Err(End::Person(why.into()));
     }
     Ok(Answer::Fix(request))
+}
+
+/// Check before sending any errand. Merging an obsolete base into a branch cannot fix the stack.
+fn stack_warning(live: &[Live], known: &[Object<state::PullRequest>]) -> Option<String> {
+    for (i, one) in live.iter().enumerate() {
+        let Some(Pull {
+            number,
+            diff,
+            state: State::Open { base_ref_name, .. },
+            ..
+        }) = &one.pull
+        else {
+            continue;
+        };
+        let mut merged = live[..i].iter().filter(|lower| {
+            matches!(lower.state(), State::Merged)
+                && lower.url.rsplit_once("/pull/").map(|(repo, _)| repo)
+                    == one.url.rsplit_once("/pull/").map(|(repo, _)| repo)
+        });
+        if merged.clone().any(|lower| lower.branch == **base_ref_name) {
+            return Some(format!(
+                "#{number} still targets a merged branch. Check its base before merging"
+            ));
+        }
+        if merged.next().is_some()
+            && let Some(text) = diff.warning(*number, known[i].diff_lines)
+        {
+            return Some(text);
+        }
+    }
+    None
 }
 
 fn ask(world: &World, known: &[Object<state::PullRequest>]) -> Result<Vec<Live>, End> {
@@ -156,7 +192,7 @@ fn request(live: &[Live], goal: &str, segments: Option<&str>) -> String {
 
     let (mut keys, mut conflicts) = (Vec::new(), Vec::new());
     for one in live {
-        if let Some(Pull { number, state }) = &one.pull
+        if let Some(Pull { number, state, .. }) = &one.pull
             && let State::Open {
                 mergeable: Merge::Conflicting,
                 head_ref_oid,
