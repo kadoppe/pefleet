@@ -12,6 +12,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do not push.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
 - These files must exist. The declaration alone does not count. A relative path starts at the working directory:
@@ -37,6 +38,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -67,6 +69,7 @@ This step was rejected. Continue from your earlier work and address the followin
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -108,6 +111,7 @@ this
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. You may push, but push only what this step asks for. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -132,6 +136,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this step you may create and switch to other branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -169,6 +174,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch feature/x). Commit your changes to this branch. Do not switch branches. The worktree is on pefleet/a now, so switch back to feature/x first. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -195,6 +201,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - Do not push.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
@@ -232,6 +239,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this errand you may create and switch to other branches. You may push, but push only what this errand asks for. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -263,6 +271,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this errand you may create and switch to other branches. You may push, but push only what this errand asks for. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -296,6 +305,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this errand you may create and switch to other branches. You may push, but push only what this errand asks for. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -324,6 +334,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - Do not push.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
@@ -349,6 +360,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes. In this errand you may create and switch to other branches. You may push, but push only what this errand asks for. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -383,6 +395,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Change nothing in it. Do not commit, do not push, do not switch branches, and do not remove the worktree.
 
@@ -420,6 +433,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Change nothing in it. Do not commit, do not push, do not switch branches, and do not remove the worktree.
 
@@ -457,6 +471,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal.
 - Do not push.
 
@@ -488,6 +503,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Change nothing in it. Do not commit, do not push, do not switch branches, and do not remove the worktree.
 
@@ -524,6 +540,7 @@ Only for the review
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this errand asks for. It is not a step of the goal. Write no card.
 - Do not push.
 
@@ -544,6 +561,7 @@ For all: DIR/home/goals/a
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - Do not push.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
@@ -591,6 +609,7 @@ A person has answered what you asked. Put the answers into your result as decide
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - Do not push.
 - Your notes for later steps and for the person go into `DIR/home/goals/a/notes.md`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.
@@ -623,6 +642,7 @@ Fix it
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -641,6 +661,7 @@ Use plan B
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push, unless the additional instructions directly above these ground rules ask for it in so many words. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.
@@ -658,6 +679,7 @@ Carry on from where you stopped.
 - When all the work is finished, declare it on a line of its own at the end of your reply. The line is `PEFLEET_DONE`, a colon and a space, then `a` and `0a1b2c3d` separated by a space. Write it as plain text without backticks.
 - When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `PEFLEET_NEED_HUMAN`, a colon and a space, then `0a1b2c3d` and the reason. Plain text, no backticks.
 - If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.
+- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.
 - Do only what this step asks for. Do not go on to the work of later steps.
 - The working directory is a git worktree used only for this goal (branch pefleet/a). Commit your changes to this branch. Do not switch branches. Do not push. Do not remove the worktree.
 - The work does not count as finished while there are uncommitted changes.

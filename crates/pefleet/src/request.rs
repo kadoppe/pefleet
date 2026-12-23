@@ -489,6 +489,7 @@ impl Requests<'_> {
             ),
             // A step, a rule or another ground rule can say itself what to do then, and this must not go before it.
             "- If something that you were told to use is not there, such as a skill, a command or a file, and nothing tells you what to do then: ask for a human decision in this way if the result depends on it. Otherwise go on, and say in your reply, and in your notes and your card if you are asked for them, what was missing and what you used in its place.".to_string(),
+            "- For routine work, run one step per shell call. For longer sequences, if you may write files, use a short script and review it before running it. Never bypass a permission check, change permission settings or answer a prompt for a person.".to_string(),
         ];
         let what = if goal.has_errand() { "errand" } else { "step" };
         if goal.has_errand() {
