@@ -577,7 +577,7 @@ impl Requests<'_> {
             && let Some(notes) = self.notes(goal)
         {
             lines.push(format!(
-                "- Your notes for later steps and for the person go into `{}`, and not into the repository: what you decided, what you left out, and what you could not check. Add to what is there. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.",
+                "- Your notes for later steps and for the person go into `{}`. Include findings you want to keep after the goal ends, what you decided, what you left out and what you could not check. Append to this file. Keep notes out of the repository. When pefleet removes a worktree, files that git ignores go with it. If you have nothing to say, write none. If you cannot write there, go on without, and do not ask a person because of it. What you are asked to write into the repository still belongs there.",
                 notes.display()
             ));
         }

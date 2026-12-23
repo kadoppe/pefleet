@@ -722,6 +722,26 @@ fn file_for_notes(s: &Scene) -> String {
 }
 
 #[test]
+fn a_worker_is_told_where_to_keep_findings_after_tidy() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.run("add a A");
+        s.run("tick");
+        let request = s.last_request("a");
+        let notes = s.goal_dir("a").join("notes.md");
+        let rule = format!(
+            "for the person go into `{}`. Include findings",
+            notes.display()
+        );
+        assert!(request.contains(&rule), "{request}");
+        assert!(
+            request.contains("files that git ignores go with it"),
+            "{request}"
+        );
+    });
+}
+
+#[test]
 fn a_worker_may_write_the_file_for_notes_that_its_request_names() {
     play(|s| {
         s.run("add a A");
