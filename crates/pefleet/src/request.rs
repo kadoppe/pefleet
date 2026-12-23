@@ -761,7 +761,7 @@ impl Requests<'_> {
     /// How a worker writes a card, whenever that is
     fn card_form(&self, goal: &Goal, park: Option<&str>) -> String {
         let id = goal.id();
-        let (commit, which) = match goal.text("branch") {
+        let (commit, which) = match goal.card_branch() {
             Some(branch) => (
                 " --commit SHA",
                 format!(

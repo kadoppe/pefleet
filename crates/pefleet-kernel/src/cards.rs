@@ -239,6 +239,14 @@ pub fn is_program(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
 }
 
+impl Goal {
+    /// Without a repository or worktree, a branch name is only a plan for later.
+    pub fn card_branch(&self) -> Option<&str> {
+        self.text("repo").or_else(|| self.text("worktree"))?;
+        self.text("branch")
+    }
+}
+
 /// Where a goal has stopped for a person, or will stop next
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Stop {

@@ -235,7 +235,7 @@ pub fn hear_branch_tip(settings: &Settings, goal: &Goal) -> Result<String, Strin
 /// that was killed looks like that, and a card would look old then.
 pub fn commit_of_work(settings: &Settings, goal: &Goal) -> Result<String, String> {
     let tip = hear_branch_tip(settings, goal)?;
-    match goal.text("branch") {
+    match goal.card_branch() {
         Some(branch) if tip.is_empty() => {
             Err(format!("git does not say where the branch {branch} is"))
         }
