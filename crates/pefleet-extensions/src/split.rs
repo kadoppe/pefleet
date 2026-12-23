@@ -1,7 +1,7 @@
 //! A goal whose work was split into several branches. `segments.json` says which: `split/check` wants them to show
 //! everything that the branch of the goal has, and `split/parts` prints what each of them changes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 
 use serde_json::json;
@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::answer::{Answer, End};
 use crate::git::{self, Git};
 use crate::state::{Segment, Split};
-use crate::world::World;
+use crate::world::{Setting, World};
 
 /// How many files a request names at most
 const NAMED: usize = 20;
@@ -306,6 +306,16 @@ fn first<'a>(lines: impl Iterator<Item = &'a [u8]>) -> String {
 
 // --- split/parts --------------------------------------------------------------------
 
+fn listed(split: &Split) -> Result<Vec<Part>, End> {
+    let segments = split.segments();
+    let parts = segments.and_then(|all| all.iter().map(|one| Part::of(one)).collect());
+    let wrong = || {
+        let file = split.path();
+        End::Broken(format!("{file} does not say which parts there are."))
+    };
+    parts.ok_or_else(wrong)
+}
+
 /// `split/parts`: one JSON object on each line, with the name, the branch, and the two commits between which its change is.
 /// One that does not differ from its base any more, for example because it is merged, is left out.
 pub fn parts(world: &World) -> Result<Answer, End> {
@@ -313,14 +323,7 @@ pub fn parts(world: &World) -> Result<Answer, End> {
     if !split.is_there() {
         return Ok(Answer::Fine);
     }
-    let segments = split.segments();
-    let parts = segments.and_then(|all| all.iter().map(|one| Part::of(one)).collect());
-    let wrong = || {
-        let file = split.path();
-        End::Broken(format!("{file} does not say which parts there are."))
-    };
-    let parts: Vec<Part> = parts.ok_or_else(wrong)?;
-
+    let parts = listed(&split)?;
     let git = Git::plain();
     let mut found = Vec::new();
     for (n, Part { name, branch, base }) in parts.iter().enumerate() {
@@ -361,4 +364,128 @@ pub fn parts(world: &World) -> Result<Answer, End> {
         true => Answer::Fine,
         false => Answer::Says(found.join("\n").into()),
     })
+}
+
+// --- split/size ---------------------------------------------------------------------
+
+const LIMIT: &str = "PEFLEET_PR_LINES";
+const DELETED: &str = "PEFLEET_PR_DELETED";
+const IGNORE: &str = "PEFLEET_PR_IGNORE";
+pub const SIZE_SETTINGS: &[Setting] = &[
+    (LIMIT, "500"),
+    (DELETED, "0"),
+    (
+        IGNORE,
+        "**/tests/**,**/test/**,**/generated/**,**/docs/**,**/*.md,**/*.lock,**/package-lock.json",
+    ),
+];
+
+/// Count a branch once, at the same commit when it is the base of another part.
+pub fn size(world: &World) -> Result<Answer, End> {
+    let number = |key: &str| {
+        world
+            .setting(key)
+            .to_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or_else(|| End::Broken(format!("{key} must be a non-negative integer")))
+    };
+    let limit = number(LIMIT)?;
+    let weight = number(DELETED)?;
+    if weight > 100 {
+        return Err(End::Broken(format!("{DELETED} must be between 0 and 100")));
+    }
+    let ignore = world.setting(IGNORE);
+    let ignore = ignore
+        .to_str()
+        .ok_or_else(|| End::Broken(format!("cannot read {IGNORE}")))?;
+    let mut paths = Vec::new();
+    if ignore != "-" {
+        for glob in ignore.split(',') {
+            if glob.is_empty() {
+                return Err(End::Broken(format!("empty pattern in {IGNORE}")));
+            }
+            paths.push(format!(":(top,glob,exclude){glob}"));
+        }
+    }
+
+    let git = Git::of(".");
+    let start = world
+        .start()
+        .ok_or_else(|| End::Broken("missing PEFLEET_GOAL_BASE".into()))?;
+    let start = git
+        .commit(&start)?
+        .ok_or_else(|| End::Broken("cannot read PEFLEET_GOAL_BASE".into()))?;
+    let split = Split::of(world)?;
+    let branches = if split.is_there() {
+        let parts = listed(&split)?;
+        if parts.is_empty() {
+            return Err(End::Broken(format!("no parts in {}", split.path())));
+        }
+        parts
+            .into_iter()
+            .map(|part| (part.branch, part.base))
+            .collect()
+    } else {
+        vec![(world.branch()?, String::new())]
+    };
+
+    let mut tips = HashMap::new();
+    let mut large = Vec::new();
+    for (branch, base) in branches {
+        let tip = git
+            .commit(OsStr::new(&local(&branch)))?
+            .ok_or_else(|| End::Broken(format!("cannot read branch {branch}")))?;
+        // Like split/check, start at the goal's original commit for an external base.
+        let below = tips.get(&base).unwrap_or(&start);
+        let from = git
+            .fork(below, &tip)?
+            .ok_or_else(|| End::Broken(format!("no common history for {branch} and {below}")))?;
+        let (added, deleted) = counts(&git, &from, &tip, &paths)?;
+        if added * 100 + deleted * u128::from(weight) > u128::from(limit) * 100 {
+            large.push(format!("{branch}: {added} added, {deleted} deleted"));
+        }
+        tips.insert(branch, tip);
+    }
+    if large.is_empty() {
+        return Ok(Answer::Fine);
+    }
+    Ok(Answer::Fix(format!(
+        "Over the review limit of {limit} lines (counting {weight}% of deletions):\n{}\nConsider splitting the work if each part can ship on its own.",
+        large.join("\n")
+    )))
+}
+
+/// Git quotes newlines in paths. Only the two numbers before the path matter, and binary files have neither.
+fn counts(git: &Git, from: &str, to: &str, paths: &[String]) -> Result<(u128, u128), End> {
+    let mut args = vec![
+        "diff",
+        "--numstat",
+        "--find-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        from,
+        to,
+        "--",
+    ];
+    args.extend(paths.iter().map(String::as_str));
+    let stats = git.read(&args)?;
+    let mut total = (0, 0);
+    for line in lines(&stats) {
+        let mut fields = line.split(|b| *b == b'\t');
+        let (added, deleted) = (fields.next(), fields.next());
+        if (added, deleted) == (Some(&b"-"[..]), Some(&b"-"[..])) {
+            continue;
+        }
+        let count = |field: Option<&[u8]>| {
+            field
+                .and_then(|n| std::str::from_utf8(n).ok())
+                .and_then(|n| n.parse::<u64>().ok())
+                .map(u128::from)
+                .ok_or_else(|| End::Broken("cannot read git diff --numstat".into()))
+        };
+        total.0 += count(added)?;
+        total.1 += count(deleted)?;
+    }
+    Ok(total)
 }
