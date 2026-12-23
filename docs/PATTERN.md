@@ -1191,6 +1191,10 @@ The number of parked goals also says something about the queue. If the same reas
 the prompts lack instructions, the goals are too large, or too few permissions are granted in
 advance.
 
+### A permission timeout before work begins
+
+An automatic review can expire without a decision. An idle terminal cannot prove that a detached command has ended. Only a person can confirm that, for the specific request. [Returning to the preceding gate](TROUBLESHOOTING.md#when-automatic-permission-review-times-out) also requires a matching report and fresh observations. It uses the same queue write as a return after a check, so no crash can leave a released worker eligible for `continue`. The gate asks for another decision and the normal scheduling rules apply again.
+
 ### Workers go on after a park
 
 Park is a state of the orchestrator. It does not stop the worker, which may finish and declare

@@ -377,8 +377,20 @@ impl Scene {
     }
 
     #[track_caller]
-    fn start_view(&self, name: &str, mut command: Command) -> (Pty, Daemon) {
-        let pty = Pty::new();
+    fn start_view(&self, name: &str, command: Command) -> (Pty, Daemon) {
+        self.view_on(name, command, Pty::new())
+    }
+
+    pub fn narrow_inbox(&self) -> (Pty, Daemon) {
+        let pty = Pty::like(crate::common::pty::Kind {
+            columns: 40,
+            lines: 10,
+            ..Default::default()
+        });
+        self.view_on("inbox", self.pefleet("inbox"), pty)
+    }
+
+    fn view_on(&self, name: &str, mut command: Command, pty: Pty) -> (Pty, Daemon) {
         pty.give_to(&mut command);
         command.stderr(File::create(self.stage.stub.join(format!("{name}.said"))).unwrap());
         let top = Daemon(command.spawn().unwrap());
@@ -844,8 +856,11 @@ exec git \"$@\"",
     /// this state then, such as `idle 99`. The terminal sees the state as new only if its second word has changed.
     #[track_caller]
     pub fn declares(&self, id: &str, token: &str, state: &str) {
+        self.replies(id, &format!("PEFLEET_DONE: {id} {token}"), state);
+    }
+
+    pub fn replies(&self, id: &str, line: &str, state: &str) {
         let screen = OpenOptions::new().append(true).open(self.screen_file(id));
-        let line = format!("PEFLEET_DONE: {id} {token}");
         writeln!(screen.unwrap(), "⏺ {line}").unwrap();
         self.report(
             id,

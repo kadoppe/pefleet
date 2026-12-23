@@ -344,6 +344,76 @@ impl Work<'_> {
         )))
     }
 
+    /// The person has checked for detached writers too. Neither the screen nor
+    /// an empty list of child processes alone can establish that.
+    pub fn return_idle(&mut self, id: &str, request: &str, facts: &Facts) -> Done {
+        use crate::event::{Record, Screen, Worker};
+        let goal = self.parked(id)?;
+        self.not_checked(goal)?;
+        if request.is_empty() || goal.text("token") != Some(request) || !goal.permission_timeout() {
+            return Err(Refusal::no(
+                "No matching permission timeout for this request. Inspect the current worker.",
+            ));
+        }
+        let approved_at = goal.permission_approval().ok_or(Refusal::no(
+            "This must be an unfinished request immediately after an approved review gate.",
+        ))?;
+        let commit = facts.commit.as_deref().ok_or(Refusal::need(Need::Commit))?;
+        let head = facts.head.as_deref().ok_or(Refusal::need(Need::Head))?;
+        if facts.git_silent
+            || commit.is_empty()
+            || commit != head
+            || commit != goal.reached_commit()
+        {
+            return Err(Refusal::no(
+                "Cannot verify the approved commit. Inspect the branch and worktree.",
+            ));
+        }
+        let record = facts.record.as_ref().ok_or(Refusal::need(Need::Record))?;
+        if matches!(record, Record::Found(t) if t.background || t.agents || t.model || !t.tools.is_empty())
+        {
+            return Err(Refusal::no(
+                "The worker may still be active. Inspect its open calls.",
+            ));
+        }
+        let worker = facts.worker.as_ref().ok_or(Refusal::need(Need::Worker))?;
+        let screen = facts.screen.as_ref().ok_or(Refusal::need(Need::Screen))?;
+        if *worker != Worker::Idle
+            || !matches!(screen, Screen::Human {human, after_done:false} if human == super::round::BEFORE_START)
+        {
+            return Err(Refusal::no(
+                "Cannot confirm an idle worker with the same timeout. Inspect its terminal.",
+            ));
+        }
+        let (Some(running), Some(changes)) = (facts.commands, facts.uncommitted) else {
+            return Err(Refusal::need(Need::Quiescence));
+        };
+        if running || changes != 0 {
+            return Err(Refusal::no(
+                "A command may still be writing or the worktree has changes. Leave it parked and inspect it.",
+            ));
+        }
+        let now = self.now;
+        // Verdicts and reviews name a stop by gate and second. Never reuse
+        // the previous stop, even after a clock adjustment.
+        if approved_at >= now {
+            return Err(Refusal::no(
+                "Cannot distinguish this stop from the previous approval yet. Check the clock and confirm again later.",
+            ));
+        }
+        let message = "Automatic permission review timed out before start. Fix the review route and recheck the base and scope before approving again.";
+        self.update(id, |g| {
+            g.set(
+                "look",
+                json!({"check":"permission", "text":message, "commit":commit, "at":now}),
+            )
+        });
+        self.queue.back_to_gate(id, now);
+        self.arrive_at_gate(id);
+        self.reply(format!("{id} is back at its gate. {message}"));
+        Ok(())
+    }
+
     /// Resume a parked goal at the step where it stopped, with a new token. Also one that waits for the end of a usage
     /// limit, because a person can know better than the agent when that is. The message is kept in the queue until a
     /// worker has been given it: there may be none now, or the request may not arrive.

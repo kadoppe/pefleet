@@ -613,7 +613,12 @@ impl Work<'_> {
     }
 }
 
+pub(super) const BEFORE_START: &str = "permission-timeout-before-start";
+
 fn human_decision(asked: &str) -> String {
+    if asked == BEFORE_START {
+        return crate::rules::PERMISSION_TIMEOUT.into();
+    }
     let reason: String = asked.chars().take(200).collect();
     format!("needs a human decision: {reason}")
 }

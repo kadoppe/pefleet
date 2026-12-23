@@ -10,6 +10,8 @@ use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
 use serde_json::{Value, json};
 
+pub(crate) const PERMISSION_TIMEOUT: &str = "Worker reports automatic permission review timed out before start. No decision. Check for writers and pending prompts. Change the review route before retrying.";
+
 /// The blocker of an errand whose worker would meet a usage limit
 const USAGE_LIMIT: &str = "usage-limit";
 
@@ -452,6 +454,36 @@ impl Goal {
             | Status::Done { .. }
             | Status::Other(_) => Vec::new(),
         }
+    }
+
+    /// Only a report about this request, never a general timeout or a live dialog.
+    pub fn permission_timeout(&self) -> bool {
+        matches!(self.status(), Status::Park { .. })
+            && self.get("park_reason") == PERMISSION_TIMEOUT
+    }
+
+    /// The approval this request could return to, subject to fresh observations.
+    pub fn permission_approval(&self) -> Option<Time> {
+        if !self.permission_timeout()
+            || self.text("token").is_none()
+            || self.get("prompted_step") != &json!(self.step_idx())
+            || self.has_errand()
+            || self.check_run().is_some()
+            || !self.get("done_ready_at").is_null()
+            || self.reached_commit().is_empty()
+            || !self.cur_step()?.is_work()
+        {
+            return None;
+        }
+        let gate = self.step(self.step_idx().checked_sub(1)?)?;
+        let approval = items(self.get("approvals")).last()?;
+        if !gate.is_gate()
+            || gate.flag("only_if_asked")
+            || get(approval, "gate") != gate.get("name")
+        {
+            return None;
+        }
+        get(approval, "at").as_i64()
     }
 
     /// What a check has asked a person to look at again, as long as nobody has decided about it

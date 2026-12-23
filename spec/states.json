@@ -752,6 +752,25 @@
       "refuse": {"kind": "no", "text": "a is not parked"}
     },
     {
+      "event": {"type": "back_to_gate", "request": "t1", "facts": {}},
+      "states": [
+        "pending", "waiting", "launching", "running", "gate", "gate+errand",
+        "gate+errand, launching", "done", "done+errand", "running, check queued",
+        "running, check later", "running, check running"
+      ],
+      "refuse": {"kind": "no", "text": "a is not parked"}
+    },
+    {
+      "event": {"type": "back_to_gate", "request": "t1", "facts": {}},
+      "states": ["park, check cancelled", "park, check of accept"],
+      "refuse": {"kind": "no", "text": "the check c/a of a still runs. Try again when it has ended"}
+    },
+    {
+      "event": {"type": "back_to_gate", "request": "t1", "facts": {}},
+      "states": ["park"],
+      "refuse": {"kind": "no", "text": "No matching permission timeout for this request. Inspect the current worker."}
+    },
+    {
       "event": {"type": "finish"},
       "states": [
         "pending",

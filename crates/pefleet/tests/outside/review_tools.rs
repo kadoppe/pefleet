@@ -939,6 +939,10 @@ fn a_parked_goal_is_reviewed_and_accepted_with_a_yes_in_inbox() {
         view.wait_until_it_shows("http://localhost:5");
         let range = format!(" {} {} ", s.tip("main").trim(), tip(s));
         assert!(shown(s)[0].ends_with(&range), "{:?}", shown(s));
+        assert!(
+            s.refused("back-to-gate a --idle old")
+                .contains("review is open")
+        );
         finish(s, &tip(s), "0\n");
         view.wait_until_it_shows("without a comment. Accept it? y");
         // Its check can find what it looks for by now.

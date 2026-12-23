@@ -315,7 +315,7 @@ search  gate  3/4 await-review  -  -  waiting for review for 5h: look again (tru
 - **What you do:** read what the check names, such as `landing.diff`, and then `approve`. That approves the work as it is now, with what the worker added. The goal gets in line again, and the worker merges only what is new. `reject` works as at every gate.
 - **As long as the goal is parked,** nothing is different: `accept` lands it at once. Each check that `accept` runs starts the minutes again. Once the goal is back at the gate, `accept` refuses and says so.
 - **Conditions do not open the gate** for such a goal. A person has to look.
-- This is only about checks that answer `20`. A goal that is parked for another reason, such as a timeout or a question of the worker, stays parked.
+- This timer is only about checks that answer `20`. A person can separately [return an idle worker after a permission timeout](TROUBLESHOOTING.md#when-automatic-permission-review-times-out). A goal that is parked for another reason, such as a timeout or a question of the worker, stays parked.
 - `trunk/land` also answers `20` if commits of another goal would land too, or if your checkout is in the way. The approval does not change that, so it asks again. Then use `accept` while the goal is parked.
 - Goals that wait for this one with `--after ID@land` wait again, as after a rejection.
 - No shipped pipeline has this key. Goals get a copy of their steps from `add`, so those in the queue stay as they are.

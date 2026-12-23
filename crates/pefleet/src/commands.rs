@@ -65,7 +65,15 @@ const ALONE: &[&str] = &[
 
 /// The commands after which something is going to happen that somebody has to hear of. `ask` is one of them only with a
 /// question.
-const MOVES_GOALS: &[&str] = &["add", "approve", "ask", "reject", "continue", "accept"];
+const MOVES_GOALS: &[&str] = &[
+    "add",
+    "approve",
+    "ask",
+    "reject",
+    "continue",
+    "accept",
+    "back-to-gate",
+];
 
 /// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
 /// is about all of them.
@@ -115,6 +123,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "tick",
         "run",
         "accept",
+        "back-to-gate",
         "doctor",
         "extension",
         "tidy",
@@ -233,6 +242,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
             engine.run_with_intake(planned::job(settings))
         }
         "continue" => resume(engine, rest),
+        "back-to-gate" => back_to_gate(engine, rest),
         "accept" => accept(engine, rest),
         "adopt" => {
             need_named_terminal(&engine.settings)?;
@@ -1606,6 +1616,38 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
         .and_then(|queue| queue.goal(&id))
         .filter(parked);
     parked.map_or(Ok(()), |_| Err(Failure::Exit(1)))
+}
+
+fn back_to_gate(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let [id, "--idle", request] = words else {
+        return told("usage: back-to-gate <id> --idle TOKEN");
+    };
+    if card::worker(engine).is_some() {
+        return told("Only the owner can confirm the worker is idle.");
+    }
+    let _reviews = reviews::lock_reviews(&engine.settings, id)?;
+    let queue = engine.store.read()?;
+    if let Some(goal) = queue.goal(id) {
+        let mut all = reviews::of_goal(&engine.settings, id);
+        all.retain(|review| facts::is_stopped_at(goal, review.record.at()));
+        if all.iter().any(|review| review.is_open) || !reviews::with_comments(&all).is_empty() {
+            return told(
+                "A review is open or comments are waiting. Resolve them before returning to the gate.",
+            );
+        }
+    }
+    let seen = queue.stamp(id);
+    let asked = engine.ask(Some(id), &|known| Event::BackToGate {
+        goal: (*id).into(),
+        request: (*request).into(),
+        seen: seen.clone(),
+        facts: known.facts.clone(),
+    });
+    match asked.map_err(failure)? {
+        Some(settled) => finish(engine, engine.follow(settled)).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// Accept the current step of a parked goal as complete. The conditions are checked again, and the goal moves on

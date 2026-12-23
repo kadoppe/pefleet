@@ -1,5 +1,7 @@
 Bring `{{target}}` into the finished work. The work has been approved, and other goals may be waiting until it has landed. What was approved needs no further review, neither by you nor by another agent or an advisor. After you have declared completion, pefleet moves `{{target}}` to your last commit by itself. Never commit to `{{target}}` or move it, and do not touch any other worktree.
 
+If automatic permission review times out before the merge starts, stop. Do not repeat the request or change permissions. Only if no command started, no prompt is pending and nothing can still write, use exactly `permission-timeout-before-start` as the reason on your human decision line. Otherwise describe what may still run. A live approval prompt is for the person. After a new approval, check the current target and approved scope again.
+
 1. `git merge --ff --no-edit "refs/heads/{{target}}"`. Never rebase, and merge nothing else.
 2. If there are conflicts, keep the changes of `{{target}}` and fit the work of this goal to them. In the message of the merge commit, name the files and say how you resolved each one. If a conflict needs a decision about how the software should behave, abort the merge and ask for a human decision.
 3. Change nothing that the merge does not need. The one exception is what stands under "Additional instructions" further down, if this request has such a part: these come from a person, so do that now, in a commit of its own. A person looks again at every change outside of the files with conflicts before it lands.

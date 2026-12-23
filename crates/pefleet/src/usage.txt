@@ -162,6 +162,8 @@ Usage: pefleet <command> [arguments]
   ask <id> <question>      ask the worker of a goal at a gate something. It answers and changes nothing, and the goal
                            stays at its gate. Needs a daemon
   ask <id>                 show what was asked and answered at the gate where the goal is
+  back-to-gate <id> --idle TOKEN
+                           return to review after confirming no command can run after a permission timeout
   accept <id>              accept a parked goal that has met its conditions since, and move on
   pause <id>... [--off]    pause goals at their gates, or no longer: no watcher runs and no errand is sent meanwhile.
                            Approve, reject and rm work as before. Only a person decides that: an agent uses it

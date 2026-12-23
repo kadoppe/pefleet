@@ -51,7 +51,7 @@ pub fn before(settings: &Settings, words: &[String]) -> Done {
     if let Some(why) = broken(settings) {
         return told(why);
     }
-    let works = ["add", "adopt", "start", "run", "tick", "continue", "accept"].contains(&command)
+    let works = ["add", "adopt", "start", "run", "tick", "continue", "accept", "back-to-gate"].contains(&command)
         // This copies steps like `add`. The other changes have to work, because they repair the queue.
         || command == "change" && words.iter().any(|word| word == "--pipeline");
     // A daemon goes on with what it has, and so do the commands beside it.

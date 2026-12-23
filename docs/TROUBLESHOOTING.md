@@ -2,6 +2,16 @@
 
 How a goal gets parked and how you hear of it is in [Running a queue](OPERATING.md#when-a-goal-waits-for-a-person).
 
+## When automatic permission review times out
+
+A merge can wait for automatic permission review until the request expires. Nobody has declined it. The shipped landing request tells the worker to report `permission-timeout-before-start` on its human decision line only if nothing started and no approval or work is pending. A report alone releases nothing.
+
+`inbox` shows **permTO** for this report, **dialog** for a live question and **parked** for other stops. The age is the time at this stop. **1 direct** means one goal waits for resources this goal holds, even if it needs two of them. The detail still lists indirect waits too. In `list`, compare the resources in brackets with `res:` in WAITING-ON.
+
+1. Check the worker's terminal and command history. A live prompt needs your decision there. If a command might still start or write, including a detached job, leave the goal parked until you can establish what happened. Keep other people from using that worker during recovery.
+2. If the review expired before anything started and the worker is idle, take TOKEN from its latest human decision line. Run `pefleet back-to-gate ID --idle TOKEN`. This confirms that nothing from that request can still write. pefleet also checks the current request, terminal, available transcript, processes, clean worktree and approved commit. It cannot reliably detect detached jobs or distinguish a command in the worker’s own process group from a helper. Finish open reviews and resolve comments first. If it cannot verify the stop, keep exclusion and investigate. For an older or ambiguous report, resolve the cause and use `continue` with explicit instructions once safe.
+3. The goal returns to the preceding review gate and gives up its resources, including the landing slot. The command neither authorizes a merge nor answers a prompt. Fix the review route before approving again. Check the current base and scope, including any earlier instructions you need to give again. On approval the step waits for its resources and gets a fresh request. Normal merge, test and scope checks still apply. If review times out again, stop and investigate the route with the person responsible.
+
 ## Dealing with a parked goal
 
 Look at the worker in its terminal, then choose:

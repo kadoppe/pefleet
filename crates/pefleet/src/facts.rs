@@ -307,6 +307,27 @@ pub fn supply(
                 repo.current_branch()
             });
         }
+        Need::Quiescence => {
+            // Some terminals read by name but look up processes by pane.
+            // A person may have moved the worker to a different pane.
+            let handle = Handle::of(goal);
+            let worker = handle.worker();
+            let group = terminal(settings, goal)
+                .filter(|t| matches!(t.namesake(&worker), Ok(None)))
+                .and_then(|t| t.process_group(&worker))
+                .filter(|group| *group > 0);
+            let table = Processes::list(&settings.ps());
+            let Some((group, table)) = group.zip(table).filter(|(g, t)| t.group_of(*g) == Some(*g))
+            else {
+                return Err("Cannot verify the worker process group. Leave it parked and inspect its terminal.".into());
+            };
+            facts.commands = Some(table.started_by(group) > 0);
+            facts.uncommitted = Some(
+                changes(settings, goal).ok_or("Cannot inspect the worktree. Leave it parked.")?,
+            );
+            // The terminal may have gone away or started work during the probes.
+            facts.worker = Some(state(presence(settings, goal)));
+        }
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
         Need::Commit => {
             let tip = hear_branch_tip(settings, goal);
