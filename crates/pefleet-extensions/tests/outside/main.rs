@@ -8,6 +8,8 @@ mod comments;
 mod conflicts;
 mod covers;
 mod crit;
+#[path = "../../../../tests/extension_headings.rs"]
+mod extension_headings;
 mod follow;
 mod form;
 mod gate;
@@ -27,3 +29,8 @@ mod tracker;
 mod trunk;
 mod tuicr;
 mod unpushed;
+
+#[test]
+fn the_shipped_extensions_say_what_they_are() {
+    extension_headings::check(&scene::root(), "extensions").unwrap_or_else(|why| panic!("{why}"));
+}

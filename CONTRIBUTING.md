@@ -70,7 +70,7 @@ PEFLEET_BEFORE=/path/to/pefleet-0.10.0-aarch64-apple-darwin/pefleet \
 
 The older program meets the stand-ins of today, and until `s.update()` a test can use only what 0.10.0 has. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal, but only for that older release. If 0.10.0 cannot work with the stand-ins at all any more, put the oldest release that can into the job `update` in `ci.yml`, and say why there.
 
-Run `cargo test -p pefleet-extensions` after changing a shipped extension, its launcher, `tests/fake-gh` or `tests/fake-cards`.
+Before asking for review, run `cargo test -p pefleet-extensions` after changing a shipped extension, its launcher, `tests/fake-gh` or `tests/fake-cards`. If the heading check fails, describe the kind of extension and what it does on the second line of the file it names (for example, `# Check: the goal adds no TODO.`). Run the check again before review.
 
 `tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it also calls the real git instead of `/usr/bin/git`, which only looks that one up, and it puts bash 3.2 first in `PATH`, as CI does. In the tests that it runs, git knows no name of a person, as on the Linux machines of CI. If a busy machine makes tests fail, `cargo test` is the calmer way.
 

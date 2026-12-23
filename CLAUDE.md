@@ -15,7 +15,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 
 - Run `cargo build` before testing pefleet on its own, and make no release build ([why](CONTRIBUTING.md#building-and-testing)).
 - Run only the tests that your change can affect, and everything once at the end ([how](CONTRIBUTING.md#building-and-testing)).
-- Run `cargo test -p pefleet-extensions` if you change a shipped extension, its launcher or its stand-ins ([more](CONTRIBUTING.md#building-and-testing)).
+- Before asking for review, run `cargo test -p pefleet-extensions` if you change a shipped extension, its launcher or its stand-ins ([more](CONTRIBUTING.md#building-and-testing)).
 - Write a new test from outside in Rust with the stand-ins ([how](CONTRIBUTING.md#writing-a-test-from-outside)).
 - Write the output of a test run to a file and read that. Do not run the tests again to see more of it.
 - Check that each new test fails without your change ([more](CONTRIBUTING.md#what-a-change-needs)).
