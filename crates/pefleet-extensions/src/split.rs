@@ -450,8 +450,8 @@ pub fn size(world: &World) -> Result<Answer, End> {
         return Ok(Answer::Fine);
     }
     Ok(Answer::Fix(format!(
-        "Over the review limit of {limit} lines (counting {weight}% of deletions):\n{}\nConsider splitting the work if each part can ship on its own.",
-        large.join("\n")
+        "Over the review limit of {limit} lines (counting {weight}% of deletions): {}\nConsider splitting the work if each part can ship on its own.",
+        large.join(", ")
     )))
 }
 

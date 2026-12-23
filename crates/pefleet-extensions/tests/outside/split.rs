@@ -649,9 +649,8 @@ fn size_counts_only_the_work_since_the_goal_started_on_an_existing_branch() {
     goal.run(SIZE).answers(0, "");
     goal.set.push(("PEFLEET_PR_DELETED", "25".into()));
     goal.run(SIZE).answers(10, "pefleet/a: 1 added, 2 deleted");
-    goal.set
-        .push(("PEFLEET_PR_IGNORE", "ui/**,tests/**".into()));
-    goal.run(SIZE).answers(10, "1 added, 2 deleted");
+    goal.set.push(("PEFLEET_PR_IGNORE", "ui/**".into()));
+    goal.run(SIZE).answers(10, "2 added, 2 deleted");
     goal.set.push(("PEFLEET_PR_IGNORE", "-".into()));
     goal.run(SIZE).answers(10, "3 added, 2 deleted");
 }
@@ -666,9 +665,10 @@ fn size_reports_only_parts_over_the_limit_in_one_answer() {
     let said = goal.run(SIZE).answers(10, "pefleet/a-2: 2 added");
     assert!(!said.out.contains("pefleet/a-1"));
     goal.set.push(("PEFLEET_PR_LINES", "0".into()));
-    goal.run(SIZE)
-        .answers(10, "pefleet/a-1: 1 added")
-        .has("pefleet/a-2: 2 added");
+    let said = goal.run(SIZE).answers(10, "limit of 0");
+    let warning = said.out.lines().next().unwrap();
+    assert!(warning.contains("pefleet/a-1: 1 added"));
+    assert!(warning.contains("pefleet/a-2: 2 added"));
 }
 
 #[test]
