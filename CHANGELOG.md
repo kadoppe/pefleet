@@ -4,6 +4,24 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-23
+
+### Added
+
+- A worked procedure and an offline example compare token reports for two small goals with one agent directing two workers.
+- Save `pefleet state --html` to a local HTML file to see decisions, progress and dependencies in a browser. Run it again to refresh.
+- Preview visible Linear issues in one team's workflow state with `tracker/linear` and match existing goals by issue UUID. Use `pefleet issues --planned --url URL` to check one issue. Linear admission remains blocked because edit history can be incomplete.
+- Ask `pefleet:guide` in Claude Code or Codex how to make everyday work easier, for example when reviews pile up. It explains one option and helps configure it if you ask.
+
+### Changed
+
+- `pefleet inbox` shows how to confirm the whole linked issue at an eligible final review. A normal yes still approves only the goal.
+- `pefleet issues --project-sync` points out when Building has no active goal and explains what to inspect after cleanup.
+
+### Fixed
+
+- The Claude Code and Codex skills now check for an inbox card before asking for a decision, even before a goal exists or after a handoff. Filing an issue and starting work get separate decisions.
+
 ## 0.20.0 - 2026-12-21
 
 ### Added
