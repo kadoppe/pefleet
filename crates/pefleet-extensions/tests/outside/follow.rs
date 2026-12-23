@@ -635,8 +635,8 @@ fn follow_github_notices_a_merge_that_leads_nowhere() {
     says(
         &look(&goal, &a),
         "you",
-        "base:12",
-        "1 of 3 merged; #12 can be merged, but that would not bring it to main",
+        "base:12@11",
+        "1 of 3 merged; #12 still targets the branch of merged #11. Check its base before merging",
     );
     merged_at(&goal, 12, 3);
     merged_at(&goal, 13, 2);
@@ -1364,4 +1364,49 @@ fn a_newer_commit_of_the_author_is_an_answer_and_one_of_somebody_else_is_none() 
         "",
         "#30 waits for bob to answer what you wrote",
     );
+}
+
+#[test]
+fn stale_stack_after_retargeting_survives_another_check() {
+    let goal = followed_stack();
+    goal.change_pull(12, "additions", json!(60));
+    goal.change_pull(12, "deletions", json!(40));
+    goal.run("github/pr").answers(0, "");
+    goal.change_pull(12, "additions", json!(2060));
+    assert_eq!(only(&look(&goal, &["a"]))["next"], "merge");
+    goal.run("github/conflicts").answers(0, "");
+    merged_at(&goal, 11, 1);
+    goal.change_pull(12, "baseRefName", json!("main"));
+    goal.run("github/pr").answers(0, "");
+    goal.run("github/conflicts")
+        .answers(20, "#12 went from 100 to 2100 changed lines");
+    let said = look(&goal, &["a"]);
+    assert_eq!(only(&said)["next"], "you");
+    assert_eq!(only(&said)["url"], url(12));
+    said.has("#12 went from 100 to 2100 changed lines");
+    goal.change_pull(12, "additions", json!(61));
+    goal.run("github/conflicts").answers(0, "");
+    assert_eq!(only(&look(&goal, &["a"]))["next"], "merge");
+}
+
+#[test]
+fn stale_stack_is_visible_while_a_review_is_pending() {
+    let goal = followed_stack();
+    merged_at(&goal, 11, 1);
+    goal.change_pull(12, "moves", moves(&[asks(1, json!([asked("bob")]))]));
+    let said = look(&goal, &["a"]);
+    assert_eq!(only(&said)["next"], "you");
+    said.has("#12 still targets the branch of merged #11");
+    goal.run("github/conflicts")
+        .answers(20, "#12 still targets");
+    goal.change_pull(12, "baseRefName", json!("main"));
+    goal.change_pull(
+        12,
+        "moves",
+        moves(&[
+            asks(1, json!([asked("bob")])),
+            ("mergeable", json!("CONFLICTING")),
+        ]),
+    );
+    assert_eq!(only(&look(&goal, &["a"]))["next"], "worker");
 }

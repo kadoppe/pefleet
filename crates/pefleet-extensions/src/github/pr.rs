@@ -25,6 +25,8 @@ pub const CHANGES: &str = "closes old draft pull requests if PEFLEET_GITHUB_CLOS
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pull {
+    #[serde(flatten)]
+    diff: super::stack::Diff,
     url: Word,
     state: State,
     is_draft: bool,
@@ -96,7 +98,17 @@ pub fn run(world: &World) -> Result<Answer, End> {
             _ => pull.head_ref_oid.to_string(),
         };
         let is_complete = here.as_ref() == Some(&head);
-        found.push((pull.state, pull.listed(name, head)));
+        let mut entry = pull.listed(name, head);
+        // A watch check after a merge must not make an inflated diff the new baseline.
+        if found.iter().any(|(state, _)| *state == State::Merged)
+            && let Some(old) = before
+                .iter()
+                .find(|old| old.url == entry.url && old.branch == *name)
+            && old.diff_lines.is_some()
+        {
+            entry.diff_lines = old.diff_lines;
+        }
+        found.push((pull.state, entry));
         problems += &problems_of(&pull, branch, is_complete, &found);
     }
     if !problems.is_empty() {
@@ -295,7 +307,7 @@ fn repositories(remotes: &[u8]) -> Vec<(String, String)> {
 
 /// The pull request that counts for a branch, if there is one
 fn pull_of(world: &World, branch: &str, owners: &[String]) -> Result<Option<Pull>, End> {
-    let fields = "url,state,isDraft,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner";
+    let fields = "url,state,isDraft,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner,additions,deletions";
     let list = [
         "pr", "list", "--head", branch, "--state", "all", "--json", fields,
     ];
@@ -337,6 +349,7 @@ impl Pull {
             is_draft: self.is_draft,
             head_ref_oid,
             base_ref_name: self.base_ref_name.to_string(),
+            diff_lines: self.diff.lines(),
         }
     }
 }

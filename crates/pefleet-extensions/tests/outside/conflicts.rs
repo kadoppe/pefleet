@@ -74,6 +74,8 @@ fn github_conflicts_waits_for_the_answer() {
     // Three times, and each time about all of them
     assert_eq!(goal.gh_calls("api graphql"), 9);
     goal.change_pull(1, "state", json!("MERGED"));
+    goal.run(CONFLICTS).answers(20, "#2 still targets");
+    goal.change_pull(2, "baseRefName", json!("main"));
     goal.run(CONFLICTS).answers(10, "");
 }
 

@@ -26,7 +26,7 @@ use crate::world::World;
 mod reviews;
 
 /// What is asked about each pull request. No name of a team: GitHub refuses the whole query if the login may not read it.
-const FIELDS: &str = "fragment moves on PullRequest { number state isDraft headRefName headRefOid baseRefName mergedAt reviewDecision mergeable mergeStateStatus
+const FIELDS: &str = "fragment moves on PullRequest { number state isDraft headRefName headRefOid baseRefName additions deletions mergedAt reviewDecision mergeable mergeStateStatus
   isCrossRepository headRepositoryOwner { login } baseRepository { parent { nameWithOwner } } isInMergeQueue autoMergeRequest { enabledAt }
   reviewRequests(first: 20) { totalCount nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } } } }
   latestOpinionatedReviews(first: 20, writersOnly: true) { nodes { state submittedAt author { login } } }
@@ -390,6 +390,7 @@ struct Goal {
     owners: BTreeSet<String>,
     /// The addresses in `prs.json` that lead to a repository which is a remote here
     urls: BTreeSet<String>,
+    diff_lines: BTreeMap<String, u64>,
 }
 
 fn found(asked: &Asked, repos: &BTreeMap<String, Option<Repo>>, notes: &mut String) -> Found {
@@ -524,6 +525,15 @@ fn goal(
         remotes: repo.remotes.clone(),
         owners: repo.owners(),
         urls: urls.collect(),
+        diff_lines: prs
+            .iter()
+            .filter_map(|one| {
+                Some((
+                    one.get("url")?.as_str()?.into(),
+                    one.get("diffLines")?.as_u64()?,
+                ))
+            })
+            .collect(),
     })
 }
 
@@ -630,6 +640,8 @@ struct Parent {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Open {
+    #[serde(flatten)]
+    diff: crate::github::stack::Diff,
     #[serde(deserialize_with = "given")]
     review_decision: Option<String>,
     mergeable: String,
@@ -1109,6 +1121,32 @@ fn judged(goal: &Goal, chosen: &Chosen, n: usize) -> Move {
                 .open
                 .as_ref()
                 .expect("an open one has what an open one has");
+            if let Some(old) = base.filter(|base| base.pull.state == State::Merged) {
+                let merged = old.pull.number;
+                return moved(
+                    Next::You,
+                    format!("base:{number}@{merged}"),
+                    format!(
+                        "#{number} still targets the branch of merged #{merged}. Check its base before merging"
+                    ),
+                );
+            }
+            let merged_below = chosen.pulls[..n].iter().any(|(_, lower)| {
+                lower.is_some_and(|lower| {
+                    lower.pull.state == State::Merged && lower.place() == one.place()
+                })
+            });
+            if merged_below {
+                if let Some(text) = open
+                    .diff
+                    .warning(number, goal.diff_lines.get(&one.url).copied())
+                {
+                    return moved(Next::You, format!("diff:{number}"), text);
+                }
+                if open.mergeable == "CONFLICTING" {
+                    return conflict(number);
+                }
+            }
             return open_move(pr, open, below.map(|below| below.pull.number), &goal.target);
         }
         State::Merged => {}
@@ -1147,6 +1185,14 @@ fn judged(goal: &Goal, chosen: &Chosen, n: usize) -> Move {
         Next::Over,
         format!("over:{number}"),
         format!("#{number} is merged"),
+    )
+}
+
+fn conflict(number: u64) -> Move {
+    moved(
+        Next::Worker,
+        format!("conflict:{number}"),
+        format!("#{number} conflicts with its base"),
     )
 }
 
@@ -1213,11 +1259,7 @@ fn open_move(pr: &Pull, open: &Open, below: Option<u64>, target: &str) -> Move {
         return moved(Next::Others, None, format!("{n} merges by itself"));
     }
     if open.mergeable == "CONFLICTING" {
-        return moved(
-            Next::Worker,
-            format!("conflict:{number}"),
-            format!("{n} conflicts with its base"),
-        );
+        return conflict(number);
     }
     if matches!(checks, Some("FAILURE" | "ERROR")) {
         return moved(
