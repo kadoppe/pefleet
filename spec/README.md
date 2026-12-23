@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## Queue monitoring
 
-Each case in `monitor.json` gives the `queue`, the monitoring state `before`, the observed `listener` (present, absent or unknown) and `now` in Unix seconds. The result is the state `after` and the `notice` (none, loss, recovery or ended). A phase of missing or alerted carries the time `since` when absence was first observed. An optional `unread` says whether an operator reply still needs a notice. The `replies` notice sets `replies` on the alerted state until recovery or reset. Off and ready carry no time. No goal changes.
+Each case in `monitor.json` gives the `queue`, the monitoring state `before`, the observed `listener` and `now` in Unix seconds. The result is the state `after` and the `notice`. See [Listener and Notice](../crates/pefleet-kernel/src/monitor.rs) for the possible values. A phase of missing or alerted carries the time `since` when absence was first observed. An optional `unread` says whether an operator reply still needs a notice. The `replies` notice sets `replies` on the alerted state until recovery or reset. Off and ready carry no time. No goal changes.
 
 ## A case
 

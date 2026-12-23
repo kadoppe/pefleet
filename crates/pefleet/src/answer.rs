@@ -73,12 +73,9 @@ pub struct Places {
 /// person.
 pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
     let reply = |say| {
-        // Assign the notice before publishing the answer so a starting
-        // daemon cannot also claim the same reply.
-        let fallback = !matches!(say, Say::Back)
-            && entry["card"]["to"].is_null()
-            && needs_fallback(places, &entry["card"]);
-        let answer = into_card(&places.cards, entry, say, via, fallback)?;
+        let (answer, fallback) = into_card(&places.cards, entry, say, via, |card| {
+            needs_fallback(places, card)
+        })?;
         // Only the view that saved the reply gets here. The cards lock
         // is gone and a failed notification cannot undo the answer.
         if fallback {
@@ -110,8 +107,12 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
 
 /// A daemon can exit at a gate. Its gap warning cannot run then, even
 /// if the last listener ended without delivering anything.
-fn needs_fallback(places: &Places, card: &Value) -> bool {
-    let Some((_, settings)) = places.queues.iter().find(|(home, _)| card["home"] == *home) else {
+fn needs_fallback(places: &Places, card: &Card) -> bool {
+    let Some((_, settings)) = places
+        .queues
+        .iter()
+        .find(|(home, _)| card.home.as_ref() == Some(home))
+    else {
         return false;
     };
     let home = &settings.home;
@@ -594,8 +595,8 @@ fn into_card(
     entry: &Value,
     say: Say,
     via: &str,
-    fallback: bool,
-) -> Result<Value, String> {
+    needs_fallback: impl FnOnce(&Card) -> bool,
+) -> Result<(Value, bool), String> {
     let shown: Card = serde_json::from_value(entry["card"].clone())
         .map_err(|_| "There is no card that can be answered.".to_string())?;
     // What was answered since then is not in the `id`.
@@ -620,23 +621,26 @@ fn into_card(
         }
         card.answers.pop();
         locked.write(&card)?;
-        return Ok(Value::Null);
+        return Ok((Value::Null, false));
     }
     let mut answer = make_answer(&card, say, via)?;
-    if fallback {
-        answer
-            .rest
-            .insert(crate::monitor::FALLBACK.into(), json!(true));
-    }
     // Somebody has read an answer that this person has not seen, or their own one. They could say the opposite of it, or
     // the same for a second time.
     if !is_as_shown(&card) {
         return Err("Somebody has read an answer in the meantime. Look at that first.".into());
     }
+    // Check after waiting for the cards lock. Publish the decision with
+    // the answer so a starting daemon cannot also claim the same reply.
+    let fallback = card.to.is_none() && needs_fallback(&card);
+    if fallback {
+        answer
+            .rest
+            .insert(crate::monitor::FALLBACK.into(), json!(true));
+    }
     let given = given(&answer);
     card.answers.push(answer);
     locked.write(&card)?;
-    Ok(given)
+    Ok((given, fallback))
 }
 
 fn make_answer(card: &Card, say: Say, via: &str) -> Result<Answer, String> {
@@ -752,25 +756,25 @@ mod tests {
     fn nobody_answers_without_having_seen_the_answer_before() {
         let scratch = Scratch::new("test").unwrap();
         let (cards, old) = one_card(&scratch);
-        into_card(&cards, &old, Say::No, "", false).unwrap();
-        let refused = into_card(&cards, &old, Say::Yes, "", false).unwrap_err();
+        into_card(&cards, &old, Say::No, "", |_| false).unwrap();
+        let refused = into_card(&cards, &old, Say::Yes, "", |_| false).unwrap_err();
         assert!(refused.contains("already"), "{refused}");
         let waiting = shown(&cards);
         take(&cards);
         // Neither the opposite nor the same once more
         for say in [Say::Yes, Say::No, Say::Text("a")] {
-            let refused = into_card(&cards, &old, say, "", false).unwrap_err();
+            let refused = into_card(&cards, &old, say, "", |_| false).unwrap_err();
             assert!(refused.contains("Look at that first"), "{refused}");
         }
-        let late = into_card(&cards, &waiting, Say::Back, "", false).unwrap_err();
+        let late = into_card(&cards, &waiting, Say::Back, "", |_| false).unwrap_err();
         assert!(late.contains("Too late"), "{late}");
         assert_eq!(cards.all()[0].answers.len(), 1);
         // Whoever has seen it can say more.
-        into_card(&cards, &shown(&cards), Say::Text("a"), "", false).unwrap();
+        into_card(&cards, &shown(&cards), Say::Text("a"), "", |_| false).unwrap();
         // This is not the answer that was on the screen.
-        let refused = into_card(&cards, &waiting, Say::Back, "", false).unwrap_err();
+        let refused = into_card(&cards, &waiting, Say::Back, "", |_| false).unwrap_err();
         assert!(refused.contains("another answer"), "{refused}");
-        into_card(&cards, &shown(&cards), Say::Back, "", false).unwrap();
+        into_card(&cards, &shown(&cards), Say::Back, "", |_| false).unwrap();
         assert_eq!(cards.all()[0].answers.len(), 1);
     }
 }
