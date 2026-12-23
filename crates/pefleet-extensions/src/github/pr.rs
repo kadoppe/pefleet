@@ -104,7 +104,8 @@ pub fn run(world: &World) -> Result<Answer, End> {
             && let Some(old) = before
                 .iter()
                 .find(|old| old.url == entry.url && old.branch == *name)
-            && old.diff_lines.is_some()
+            && let Some(lines) = old.diff_lines
+            && (entry.diff_lines.is_none() || pull.diff.inflated(lines))
         {
             entry.diff_lines = old.diff_lines;
         }

@@ -452,7 +452,7 @@ Without its worker, a goal is not watched, unless you set `PEFLEET_ERRAND_NEW_WO
 
 After a merge in a stack, `github/conflicts` asks you to check an open pull request above it if it still targets the merged branch or its diff has grown sharply. It sends no conflict errand then. Check the base on GitHub and compare the diff with the intended change. If the branches need updating, start with the lowest open one and work upwards.
 
-For the comparison, `github/pr` records additions plus deletions as `diffLines` in `prs.json`. Once a lower pull request has merged, another check keeps the previous count for the same branch and pull request. A warning needs at least twice as many changed lines and at least 100 extra lines. A large intended change can trigger it too. Older files without a count still allow checks for stale bases and conflicts.
+For the comparison, `github/pr` records additions plus deletions as `diffLines` in `prs.json`. If a diff triggers a warning after a merge, another check keeps the earlier count for that branch and pull request. Otherwise it updates the count. A warning needs at least twice as many changed lines and at least 100 extra lines. A large intended change can trigger it too. Older files without a count still allow checks for stale bases and conflicts.
 
 Another one, [`github/ask-again`](#asking-for-another-review), sends no errand, but asks you a question. No shipped pipeline has it.
 

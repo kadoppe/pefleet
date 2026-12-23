@@ -1409,4 +1409,31 @@ fn stale_stack_is_visible_while_a_review_is_pending() {
         ]),
     );
     assert_eq!(only(&look(&goal, &["a"]))["next"], "worker");
+    goal.change_pull(
+        12,
+        "moves",
+        json!({"isDraft":true, "mergeable":"CONFLICTING"}),
+    );
+    assert_eq!(only(&look(&goal, &["a"]))["next"], "you");
+}
+
+#[test]
+fn stale_stack_uses_the_last_normal_diff_and_reports_each_merge() {
+    let goal = followed_stack();
+    goal.change_pull(13, "additions", json!(300));
+    goal.change_pull(13, "deletions", json!(0));
+    goal.run("github/pr").answers(0, "");
+    merged_at(&goal, 11, 1);
+    goal.change_pull(12, "baseRefName", json!("main"));
+    goal.change_pull(13, "additions", json!(600));
+    let first = only(&look(&goal, &["a"]));
+    goal.change_pull(13, "additions", json!(10));
+    goal.run("github/pr").answers(0, "");
+    merged_at(&goal, 12, 2);
+    goal.change_pull(13, "baseRefName", json!("main"));
+    goal.change_pull(13, "additions", json!(110));
+    let second = look(&goal, &["a"]);
+    second.has("#13 went from 10 to 110 changed lines");
+    assert_eq!(first["news"], json!(["diff:13@11"]));
+    assert_eq!(only(&second)["news"], json!(["diff:13@12"]));
 }

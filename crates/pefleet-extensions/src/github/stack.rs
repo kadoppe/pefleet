@@ -14,9 +14,14 @@ impl Diff {
     }
 
     /// Ignore small edits and ordinary fluctuations in a large pull request.
+    pub fn inflated(&self, before: u64) -> bool {
+        self.lines()
+            .is_some_and(|now| now.saturating_sub(before) >= 100 && now >= before.saturating_mul(2))
+    }
+
     pub fn warning(&self, number: u64, before: Option<u64>) -> Option<String> {
         let (before, now) = (before?, self.lines()?);
-        (now.saturating_sub(before) >= 100 && now >= before.saturating_mul(2)).then(|| {
+        self.inflated(before).then(|| {
             format!("#{number} went from {before} to {now} changed lines after a merge below it. Check its base and diff before merging")
         })
     }

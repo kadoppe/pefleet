@@ -1131,23 +1131,31 @@ fn judged(goal: &Goal, chosen: &Chosen, n: usize) -> Move {
                     ),
                 );
             }
-            let merged_below = chosen.pulls[..n].iter().any(|(_, lower)| {
-                lower.is_some_and(|lower| {
+            let merged_below = chosen.pulls[..n].iter().rev().find_map(|(_, lower)| {
+                lower.filter(|lower| {
                     lower.pull.state == State::Merged && lower.place() == one.place()
                 })
             });
-            if merged_below {
-                if let Some(text) = open
+            if let Some(lower) = merged_below
+                && let Some(text) = open
                     .diff
                     .warning(number, goal.diff_lines.get(&one.url).copied())
-                {
-                    return moved(Next::You, format!("diff:{number}"), text);
-                }
-                if open.mergeable == "CONFLICTING" {
-                    return conflict(number);
-                }
+            {
+                return moved(
+                    Next::You,
+                    format!("diff:{number}@{}", lower.pull.number),
+                    text,
+                );
             }
-            return open_move(pr, open, below.map(|below| below.pull.number), &goal.target);
+            let next = open_move(pr, open, below.map(|below| below.pull.number), &goal.target);
+            // Waiting for a reviewer should not hide a conflict after a merge.
+            if merged_below.is_some()
+                && open.mergeable == "CONFLICTING"
+                && next.next == Next::Others
+            {
+                return conflict(number);
+            }
+            return next;
         }
         State::Merged => {}
     }
