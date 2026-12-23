@@ -53,7 +53,7 @@ fn is_being_launched(goal: &Goal) -> bool {
 }
 
 fn is_parked(goal: &Goal) -> bool {
-    matches!(goal.status(), Status::Park { .. })
+    matches!(goal.status(), Status::Park { .. }) && !goal.has_errand()
 }
 
 fn has_running_check(goal: &Goal) -> bool {

@@ -59,7 +59,7 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
-        &["card --answer"],
+        &["card --answer", "card --park"],
         "for the worker that was asked something, and its request has the whole command",
     ),
     (

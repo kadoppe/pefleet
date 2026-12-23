@@ -441,7 +441,8 @@ fn an_adopted_agent_that_is_parked_goes_on_with_what_it_is_told() {
     play_only_on("herdr", |s| {
         let place = with_agent(s);
         let park = "--park 'waits for an answer'";
-        s.run(&adopt_with("impl", &place, "searcher", park));
+        let said = s.run(&adopt_with("impl", &place, "searcher", park));
+        assert!(said.contains("card --goal x --commit"), "{said}");
         assert!(s.run("list").contains("waits for an answer"));
         s.run("tick");
         assert_eq!(s.status("x"), "park");

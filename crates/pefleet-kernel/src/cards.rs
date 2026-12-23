@@ -250,6 +250,9 @@ pub struct Stop {
     /// then. Each time the goal comes to a gate, it has another one, and a fix for a check does not change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Time>,
+    /// A worker can ask for a decision before it parks. Only this request can reach that stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 impl Stop {
@@ -265,12 +268,14 @@ impl Stop {
                 why: "gate".into(),
                 gate: goal.cur_step().map(|gate| gate.name()),
                 since,
+                request: None,
                 after: None,
             }),
             Status::Park { .. } => Some(Stop {
                 why: "park".into(),
                 gate: None,
                 since: goal.time("parked_at"),
+                request: None,
                 after: None,
             }),
             _ => None,
@@ -287,8 +292,21 @@ impl Stop {
             why: "gate".into(),
             gate: Some(goal.next_gate()?.name()),
             since: None,
+            request: None,
             after: Some(goal.time("step_started_at")?),
         })
+    }
+
+    pub fn before_park(goal: &Goal, token: &str) -> Option<Stop> {
+        (matches!(goal.status(), Status::Running { .. }) && goal.text("token") == Some(token)).then(
+            || Stop {
+                why: "park".into(),
+                gate: None,
+                since: None,
+                after: None,
+                request: Some(token.into()),
+            },
+        )
     }
 
     /// Is this the gate for questions after the step of the goal, in this turn of it? Also while the goal is parked there
@@ -303,6 +321,11 @@ impl Stop {
 
     /// Is the goal at this stop, or still on its way to it?
     fn holds_for(&self, goal: &Goal) -> bool {
+        if let Some(token) = &self.request {
+            return self.why == "park"
+                && matches!(goal.status(), Status::Running { .. } | Status::Park { .. })
+                && goal.text("token") == Some(token);
+        }
         let Some(after) = self.after else {
             return Stop::of(goal).as_ref() == Some(self);
         };
@@ -344,6 +367,7 @@ impl Nothing {
                 why: "gate".into(),
                 gate: Some(goal.next_question()?.name()),
                 since: None,
+                request: None,
                 after: goal.time("step_started_at"),
             },
         };

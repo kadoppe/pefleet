@@ -476,7 +476,10 @@ fn fit_of(settings: &Settings, goal: &Goal, card: Option<Card>) -> Result<FoundC
 /// What is missing of the card that the worker was asked for. Nothing else counts: what is uncommitted can be of the person,
 /// and the worker would commit it or take it back if it heard of that.
 fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
-    let gate = goal.step_name();
+    let stop = match goal.status() {
+        GoalStatus::Park { .. } => "the parked goal".into(),
+        _ => format!("the gate {}", goal.step_name()),
+    };
     let card = match stored_card(settings, goal) {
         Ok(card) => card,
         // Waiting would not help, as it does with git.
@@ -484,9 +487,9 @@ fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
     };
     Some(match fit_of(settings, goal, card).ok()? {
         FoundCard::Fits | FoundCard::Answered => Vec::new(),
-        FoundCard::Missing => vec![format!("there is no card for the gate {gate}")],
+        FoundCard::Missing => vec![format!("there is no card for {stop}")],
         FoundCard::Changed => vec![format!(
-            "the card for the gate {gate} is about older work, so write it again"
+            "the card for {stop} is about older work, so write it again"
         )],
     })
 }

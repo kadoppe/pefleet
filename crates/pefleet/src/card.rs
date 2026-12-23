@@ -23,13 +23,14 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
+const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
 #[derive(Default)]
 struct Wish<'a> {
     goal: Option<&'a str>,
+    park: Option<&'a str>,
     commit: Option<&'a str>,
     from: Option<&'a str>,
     close: bool,
@@ -61,6 +62,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     while let Some(word) = options.pop() {
         match word {
             "--goal" => wish.goal = Some(options.value_of(word)?),
+            "--park" => wish.park = Some(options.value_of(word)?),
             "--commit" => wish.commit = Some(options.value_of(word)?),
             "--from" => wish.from = Some(options.value_of(word)?),
             "--close" => wish.close = options.flag(word)?,
@@ -148,6 +150,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     if wish.goal.is_some() || wish.with.is_some() {
         need_queue(engine)?;
     }
+    if wish.park.is_some() && (is_old || wish.goal.is_none()) {
+        return told(USAGE);
+    }
     if wish.commit.is_some() && (is_old || wish.goal.is_none()) {
         return told("--commit says what you have read of a goal, so it needs --goal and a text");
     }
@@ -174,7 +179,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     };
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
     let about = match wish.goal {
-        Some(goal) => about_goal(engine, goal, wish.commit)?,
+        Some(goal) => about_goal(engine, goal, wish.commit, wish.park)?,
         None => About::default(),
     };
     if let Some(stop) = &about.stop {
@@ -194,7 +199,8 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let me = engine.asker();
-    let is_ahead = about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
+    let is_ahead =
+        wish.park.is_some() || about.stop.as_ref().is_some_and(|stop| stop.after.is_some());
     let worker = worker(engine);
     // Nobody else can have looked at work that is not finished. Not every agent has a session that tells who it is.
     // At its gate, the goal has such an errand only as long as its worker writes the card.
@@ -293,6 +299,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         complain(&format!(
             "the card is stored, but its text was not checked: {why}. Go on, and do not stop or ask because of this. If you talk to the person, mention it once"
         ));
+    }
+    if (is_ahead || is_errand) && card.stop.as_ref().is_some_and(|stop| stop.why == "park") {
+        say(&format!("card \"{}\" is ready for the park", title(&card)));
+        return Ok(());
     }
     if let Some(gate) = card.stop.as_ref().filter(|_| is_ahead || is_errand) {
         let gate: String = harmless(gate.gate.as_deref().unwrap_or_default()).collect();
@@ -754,24 +764,27 @@ fn queue(engine: &Engine) -> Option<Queue> {
 
 // --- Asking for a card -------------------------------------------------------------
 
-/// Have the workers of goals at a gate write the cards that are missing there, or that of one goal. The rounds do that, one
+/// Have the workers of parked goals or goals at a gate write the cards that are missing there, or that of one goal. The rounds do that, one
 /// after the other, because a worker can take a while.
 fn ask(engine: &Engine, id: Option<&str>) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
-    let at_gate = |goal: &&Goal| matches!(goal.status(), Status::Gate { .. });
+    let stopped = |goal: &&Goal| Stop::of(goal).is_some();
     let goals: Vec<&Goal> = match id {
-        None => queue.goals().iter().filter(at_gate).collect(),
+        None => queue.goals().iter().filter(stopped).collect(),
         Some(id) => match queue.goal(id) {
             None => return told(format!("no such goal: {id}")),
-            Some(goal) if !at_gate(&goal) => {
+            Some(goal) if !stopped(&goal) => {
                 return told(format!(
-                    "{id} is not waiting at a gate, so it needs no card now"
+                    "{id} is not waiting at a gate or parked, so it needs no card now"
                 ));
             }
             Some(goal) => vec![goal],
         },
     };
+    let includes_park = goals
+        .iter()
+        .any(|g| matches!(g.status(), Status::Park { .. }));
     let limit = engine.settings.kernel.max_errands;
     if limit == 0 {
         return told("PEFLEET_MAX_ERRANDS is 0, so no worker gets an errand");
@@ -881,7 +894,11 @@ fn ask(engine: &Engine, id: Option<&str>) -> Done {
         return Err(Failure::Exit(1));
     }
     if asked + under_way + failed == 0 && old.is_empty() {
-        say("every goal at a gate has a card");
+        say(if includes_park {
+            "no missing cards at gates or parked goals"
+        } else {
+            "every goal at a gate has a card"
+        });
     }
     Ok(())
 }
@@ -892,6 +909,11 @@ pub fn out_of_reach(engine: &Engine, goal: &Goal, what: &str) -> Option<String> 
     let config = &engine.settings.kernel;
     match facts::presence(&engine.settings, goal) {
         Presence::Gone if goal.may_get_new_worker(config) => None,
+        Presence::Gone
+            if config.errand_new_worker && matches!(goal.status(), Status::Park { .. }) =>
+        {
+            Some("its worker is gone, and a new one has failed during this park".into())
+        }
         Presence::Gone if config.errand_new_worker => {
             Some("its worker is gone, and a new one has failed at this gate".into())
         }
@@ -916,16 +938,28 @@ struct About {
     is_asked: bool,
 }
 
-fn about_goal(engine: &Engine, id: &str, read: Option<&str>) -> Result<About, Failure> {
+fn about_goal(
+    engine: &Engine,
+    id: &str,
+    read: Option<&str>,
+    park: Option<&str>,
+) -> Result<About, Failure> {
     let queue = engine.store.read()?;
     let Some(goal) = queue.goal(id) else {
         return told(format!("no such goal: {id}"));
     };
-    let Some(stop) = Stop::of(goal).or_else(|| Stop::ahead(goal)) else {
-        return told(format!(
-            "{id} is {}, so there is nothing to decide about it now. A card is about a goal that is at a gate or parked, or whose worker is at the step before a gate. For a question of your own: pefleet card NAME FILE",
-            text(goal.get("status"))
-        ));
+    let stop = match park {
+        Some(token) => Stop::before_park(goal, token)
+            .ok_or_else(|| format!("{id} is no longer running this request"))?,
+        None => {
+            let Some(stop) = Stop::of(goal).or_else(|| Stop::ahead(goal)) else {
+                return told(format!(
+                    "{id} is {}, so there is nothing to decide about it now. A card is about a goal that is at a gate or parked, or whose worker is at the step before a gate. For a question of your own: pefleet card NAME FILE",
+                    text(goal.get("status"))
+                ));
+            };
+            stop
+        }
     };
     let some = |text: String| Some(text).filter(|text| !text.is_empty());
     Ok(About {
