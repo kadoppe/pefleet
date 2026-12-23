@@ -50,7 +50,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "pefleet"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "libc",
  "pefleet-kernel",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "pefleet-extensions"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "libc",
  "serde",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "pefleet-kernel"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "serde",
  "serde_json",
