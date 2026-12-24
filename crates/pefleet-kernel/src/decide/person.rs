@@ -320,6 +320,11 @@ impl Work<'_> {
     pub(super) fn parked(&self, id: &str) -> Result<&Goal, Refusal> {
         let parked = |g: &&Goal| matches!(g.status(), Status::Park { .. });
         let goal = self.queue.goal(id);
+        if goal.filter(parked).is_some_and(Goal::writes_card) {
+            return Err(Refusal::no(format!(
+                "the worker of {id} is writing its card. Try again when it has finished"
+            )));
+        }
         goal.filter(parked).ok_or_else(|| {
             // The person may have read that it is parked, and that `accept` is the way on.
             let back = goal.filter(|g| g.look_again().is_some());
@@ -427,6 +432,7 @@ impl Work<'_> {
             None => self.parked(id)?.clone(),
         };
         self.not_checked(goal)?;
+        self.update(id, Goal::forget_readings);
         let now = self.now;
         if !alive {
             self.update(id, |g| {
@@ -571,6 +577,7 @@ impl Work<'_> {
         ));
         self.go_on(id, next, commit);
         self.update(id, |g| {
+            g.forget_readings();
             g.set("accepted_by_human_at", now);
             g.del(&["done_ready_at", "parked_at", "look"]);
             if g.status() == Status::Launching {

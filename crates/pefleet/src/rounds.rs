@@ -53,7 +53,7 @@ fn is_being_launched(goal: &Goal) -> bool {
 }
 
 fn is_parked(goal: &Goal) -> bool {
-    matches!(goal.status(), Status::Park { .. })
+    matches!(goal.status(), Status::Park { .. }) && !goal.has_errand()
 }
 
 fn has_running_check(goal: &Goal) -> bool {
@@ -526,7 +526,7 @@ impl Engine {
         let (has_card, unknown) = match facts::card_of(&self.settings, goal) {
             Ok(FoundCard::Missing) => (false, None),
             Ok(FoundCard::Changed) => (!goal.wants_new_card(), None),
-            Ok(FoundCard::Fits | FoundCard::Answered) => (true, None),
+            Ok(FoundCard::Fits | FoundCard::Answered | FoundCard::Questions) => (true, None),
             Err(why) => (false, Some(why)),
         };
         let seen = goal.stamp();

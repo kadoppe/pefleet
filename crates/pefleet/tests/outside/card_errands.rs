@@ -528,3 +528,131 @@ fn a_daemon_that_dies_while_the_worker_writes_changes_nothing() {
         assert_eq!(s.prompts("search"), 2, "the goal and the errand");
     });
 }
+
+#[test]
+fn a_park_card_is_for_one_request_even_before_a_gate() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([{"name":"work","prompt":"I"},{"name":"look","type":"gate"}]));
+        s.run("add search A --steps-file steps.json");
+        s.behave("search", "working");
+        s.run("tick");
+        let goal = s.goal("search");
+        let token = goal["token"].as_str().unwrap();
+        let request = s.last_request("search");
+        assert!(request.contains(&format!("--park {token}")), "{request}");
+        write_card(s, TITLE);
+        let command = format!("card --goal search --park {token} card.json");
+        s.run(&command);
+        assert!(!s.run("inbox").contains(TITLE));
+        s.replies(
+            "search",
+            &format!("PEFLEET_NEED_HUMAN: {token} choose"),
+            "idle 99",
+        );
+        s.run("tick");
+        let shown = s.run("inbox");
+        for what in [
+            TITLE,
+            "Written by the worker",
+            "May this go onto main?",
+            "Nobody has tried",
+        ] {
+            assert!(shown.contains(what), "{shown}");
+        }
+        s.run("continue search try");
+        s.refused(&command);
+        assert!(!s.run("inbox").contains(TITLE));
+    });
+}
+
+#[test]
+fn a_park_card_can_be_written_without_a_gate() {
+    play_on_one_terminal(|s| {
+        s.run("add search A");
+        s.behave("search", "human");
+        s.run("tick");
+        write_as_the_request_says(s, "");
+        s.run("tick");
+        assert!(s.run("inbox").contains(TITLE));
+    });
+}
+
+#[test]
+fn a_park_card_errand_does_not_complete_the_step() {
+    play(|s| {
+        s.run("add search A");
+        s.behave("search", "human");
+        s.run("tick");
+        s.run("tick");
+        let token = s.goal("search")["token"].clone();
+        s.behave("search", "working");
+        s.run("card --ask search");
+        s.run("tick");
+        let request = s.last_request("search");
+        assert!(
+            request.contains("> needs a human decision: please choose an approach"),
+            "{request}"
+        );
+        let errand = s.goal("search");
+        let writing = errand["token"].as_str().unwrap();
+        assert!(request.contains(&format!("--park {writing}")));
+        assert!(s.run("list").contains("its worker writes the card"));
+        s.refused("continue search");
+        s.refused("accept search");
+        write_as_the_request_says(s, "");
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert_eq!(s.goal("search")["token"], token);
+        write_card(s, "Late");
+        s.refused(&format!("card --goal search --park {writing} card.json"));
+        s.refused("accept search");
+        assert_eq!(s.status("search"), "park");
+        assert!(s.run("inbox").contains(TITLE));
+    });
+}
+
+#[test]
+fn a_park_card_can_be_asked_of_a_new_worker_in_bulk() {
+    play(|s| {
+        s.repository();
+        s.run("add search A");
+        s.behave("search", "human");
+        s.run("tick");
+        s.run("tick");
+        s.worker_exits("search");
+        s.refused("card --ask search");
+        s.set(NEW_WORKER, "1");
+        s.behave("search", "working");
+        s.run("card --ask --all");
+        s.run("tick");
+        assert_eq!(s.opened(), 2, "{}", s.log());
+        write_as_the_request_says(s, &tip(s));
+        s.finish("search");
+        s.run("tick");
+        assert_eq!(results(s, "search"), ["done"], "{}", s.log());
+        assert_eq!(s.status("search"), "park");
+        assert!(s.run("inbox").contains(TITLE));
+        s.run("continue search try");
+        assert!(
+            s.last_request("search")
+                .contains("This is a request from pefleet.\n\nA\n")
+        );
+    });
+}
+
+#[test]
+fn asking_for_a_park_card_does_not_retry_a_failed_setup() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set(NEW_WORKER, "1");
+        s.set("PEFLEET_WORKTREE_SETUP", "exit 1");
+        s.run("add search A");
+        s.run("tick");
+        assert_eq!(s.status("search"), "park");
+        s.run("card --ask --all");
+        s.run("tick");
+        assert_eq!(s.log().matches("SETUP search: started").count(), 1);
+        assert_eq!(s.status("search"), "park");
+    });
+}

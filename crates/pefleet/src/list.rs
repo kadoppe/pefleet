@@ -154,7 +154,10 @@ fn note(
 ) -> Option<String> {
     let needs = goal.for_person();
     let why = needs.as_ref().map(|needs| needs.why);
-    if let Some(why) = why_parked(goal, why) {
+    if let Some(mut why) = why_parked(goal, why) {
+        for note in reading_notes(goal, now) {
+            why += &format!("; {note}");
+        }
         return Some(why);
     }
     let limit = goal.usage_limit().map(|limit| limit.in_words(now));

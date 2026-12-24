@@ -1,5 +1,7 @@
 # A parked goal
 
+Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before asking the person. If the card is missing, write one or ask the worker as described there. Wait for a card errand to end before using `continue` or `accept`.
+
 `pefleet list` has the reason. Look also at the worker's files and at what its terminal shows, then choose:
 
 | What you find | What to do |

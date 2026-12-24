@@ -239,6 +239,14 @@ pub fn is_program(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
 }
 
+impl Goal {
+    /// Without a repository or worktree, a branch name is only a plan for later.
+    pub fn card_branch(&self) -> Option<&str> {
+        self.text("repo").or_else(|| self.text("worktree"))?;
+        self.text("branch")
+    }
+}
+
 /// Where a goal has stopped for a person, or will stop next
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Stop {
@@ -250,6 +258,9 @@ pub struct Stop {
     /// then. Each time the goal comes to a gate, it has another one, and a fix for a check does not change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Time>,
+    /// A worker can ask for a decision before it parks. Only this request can reach that stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 impl Stop {
@@ -265,12 +276,14 @@ impl Stop {
                 why: "gate".into(),
                 gate: goal.cur_step().map(|gate| gate.name()),
                 since,
+                request: None,
                 after: None,
             }),
             Status::Park { .. } => Some(Stop {
                 why: "park".into(),
                 gate: None,
                 since: goal.time("parked_at"),
+                request: None,
                 after: None,
             }),
             _ => None,
@@ -287,13 +300,37 @@ impl Stop {
             why: "gate".into(),
             gate: Some(goal.next_gate()?.name()),
             since: None,
+            request: None,
             after: Some(goal.time("step_started_at")?),
         })
     }
 
+    /// An errand keeps its key even if a reminder gives it a new declaration token.
+    pub fn for_park(goal: &Goal, token: &str) -> Option<Stop> {
+        if matches!(goal.status(), Status::Park { .. }) && goal.writes_card() {
+            let key = goal.get("errand").get("key")?.as_str()?;
+            return Stop::of(goal).filter(|_| key.strip_prefix("card:") == Some(token));
+        }
+        (matches!(goal.status(), Status::Running { .. }) && goal.text("token") == Some(token)).then(
+            || Stop {
+                why: "park".into(),
+                gate: None,
+                since: None,
+                after: None,
+                request: Some(token.into()),
+            },
+        )
+    }
+
     /// Is this the gate for questions after the step of the goal, in this turn of it? Also while the goal is parked there
     fn is_question_of(&self, goal: &Goal) -> bool {
-        let gate = goal.next_question().map(|gate| gate.name());
+        // A parked goal can be on a card errand. That does not end a question for the next gate.
+        let gate = goal
+            .step_idx()
+            .checked_add(1)
+            .and_then(|index| goal.step(index))
+            .filter(|step| step.is_only_if_asked())
+            .map(|gate| gate.name());
         self.is_gate()
             && gate.is_some()
             && self.gate == gate
@@ -303,6 +340,15 @@ impl Stop {
 
     /// Is the goal at this stop, or still on its way to it?
     fn holds_for(&self, goal: &Goal) -> bool {
+        if let Some(token) = &self.request {
+            let step = goal
+                .get("errand")
+                .get("step_token")
+                .unwrap_or_else(|| goal.get("token"));
+            return self.why == "park"
+                && matches!(goal.status(), Status::Running { .. } | Status::Park { .. })
+                && step == token;
+        }
         let Some(after) = self.after else {
             return Stop::of(goal).as_ref() == Some(self);
         };
@@ -344,6 +390,7 @@ impl Nothing {
                 why: "gate".into(),
                 gate: Some(goal.next_question()?.name()),
                 since: None,
+                request: None,
                 after: goal.time("step_started_at"),
             },
         };

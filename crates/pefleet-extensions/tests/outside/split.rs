@@ -630,3 +630,55 @@ fn split_parts_without_an_answer_of_git() {
     let expected = "git cannot compare main and pefleet/a-1.";
     assert!(said.err.contains(expected), "{}", said.err);
 }
+
+const SIZE: &str = "split/size";
+
+#[test]
+fn size_counts_only_the_work_since_the_goal_started_on_an_existing_branch() {
+    let mut goal = goal_with_work();
+    goal.set = vec![
+        ("PEFLEET_GOAL_BASE", goal.tip("pefleet/a~1")),
+        ("PEFLEET_STEP_COMMIT", String::new()),
+        ("PEFLEET_PR_LINES", "1".into()),
+    ];
+    change(
+        &goal,
+        "pefleet/a",
+        "git rm -q sub/keep.txt one.txt; mkdir tests; echo test > tests/a; echo doc > README.md",
+    );
+    goal.run(SIZE).answers(0, "");
+    goal.set.push(("PEFLEET_PR_DELETED", "25".into()));
+    goal.run(SIZE).answers(10, "pefleet/a: 1 added, 2 deleted");
+    goal.set.push(("PEFLEET_PR_IGNORE", "ui/**".into()));
+    goal.run(SIZE).answers(10, "2 added, 2 deleted");
+    goal.set.push(("PEFLEET_PR_IGNORE", "-".into()));
+    goal.run(SIZE).answers(10, "3 added, 2 deleted");
+}
+
+#[test]
+fn size_reports_only_parts_over_the_limit_in_one_answer() {
+    let mut goal = goal_with_work();
+    goal.set.push(("PEFLEET_PR_LINES", "1".into()));
+    two_segments(&goal, "main");
+    goal.run(SIZE).answers(0, "");
+    change(&goal, "pefleet/a-2", "echo more > ui/more.txt");
+    let said = goal.run(SIZE).answers(10, "pefleet/a-2: 2 added");
+    assert!(!said.out.contains("pefleet/a-1"));
+    goal.set.push(("PEFLEET_PR_LINES", "0".into()));
+    let said = goal.run(SIZE).answers(10, "limit of 0");
+    let warning = said.out.lines().next().unwrap();
+    assert!(warning.contains("pefleet/a-1: 1 added"));
+    assert!(warning.contains("pefleet/a-2: 2 added"));
+}
+
+#[test]
+fn size_cannot_pass_with_bad_settings_or_missing_evidence() {
+    let mut goal = goal_with_work();
+    goal.set.push(("PEFLEET_PR_DELETED", "101".into()));
+    goal.run(SIZE).answers(1, "PEFLEET_PR_DELETED");
+    goal.set.pop();
+    write(&goal, "oops");
+    goal.run(SIZE).answers(1, "segments.json");
+    goal.segments(&[ONE]);
+    goal.run(SIZE).answers(1, "pefleet/a-1");
+}

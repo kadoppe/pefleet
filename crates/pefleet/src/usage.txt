@@ -112,11 +112,12 @@ Usage: pefleet <command> [arguments]
                            PEFLEET_REVIEW_TOOL names one. Without a terminal, it is printed once.
                            --here uses only the queue of this directory or PEFLEET_HOME and skips discovery
   card --planned URL FILE  record a private finding or ask about one continuation of a taken Planned issue
-  card --goal ID [--commit SHA] [--from TEXT] [--as-is] FILE
+  card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
                            "title: ...", or is - for the standard input. --commit is the one that you have read, and
-                           is required if the goal has a branch. --from says where to answer
+                           is required if the goal has a branch. --from says where to answer. Before asking for a
+                           human decision, the worker uses --park with the token of its current request
   card --goal ID --nothing-open
                            for the worker at the step before a gate with only_if_asked: no person has to decide
                            anything, so the goal goes past that gate. Without this and without a card, it is parked
@@ -133,8 +134,8 @@ Usage: pefleet <command> [arguments]
                            take a card away. One about a goal goes by itself when the goal moves on. With --say, `inbox`
                            shows the person for a day what came of their answer
   card --ask ID | --ask --all
-                           have the worker of a goal at a gate write the card that is missing there, or those of all
-                           such goals. Needs a daemon. At most PEFLEET_MAX_ERRANDS workers write at the same time
+                           ask the worker of a parked goal or one at a gate for its card. --all asks for missing cards.
+                           Needs a daemon. At most PEFLEET_MAX_ERRANDS workers write at the same time
   card --goal ID --answer FILE
                            for the worker of a goal, when somebody has asked it something: what it answers. At most
                            4000 characters

@@ -521,7 +521,12 @@ impl Work<'_> {
 
     /// Give a goal the token of a new request.
     fn use_token(&mut self, id: &str, token: &str) -> Done {
-        if self.queue.goals().iter().any(|g| g.get("token") == token) {
+        if self.queue.goals().iter().any(|g| {
+            g.get("token") == token
+                || g.get("errand")
+                    .get("step_token")
+                    .is_some_and(|step| step == token)
+        }) {
             return Err(Refusal::no("the token is in use"));
         }
         self.update(id, |g| {

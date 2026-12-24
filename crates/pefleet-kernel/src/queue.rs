@@ -276,6 +276,7 @@ enum Type {
 }
 
 const ERRAND_KEYS: &[(&str, Type)] = &[
+    ("step_token", Type::Text),
     ("key", Type::Text),
     ("watcher", Type::Text),
     ("text", Type::Text),
@@ -699,10 +700,14 @@ impl Goal {
     pub fn has_repair(&self) -> bool {
         self.has_errand() && !self.only_reads()
     }
-    /// Since when somebody wants this at the gate, and no worker has been asked for it so far
+    fn can_read(&self, reading: Reading) -> bool {
+        matches!(self.status(), Status::Gate { .. })
+            || (reading == Reading::Card && matches!(self.status(), Status::Park { .. }))
+    }
+    /// Since when somebody wants this at the stop, and no worker has been asked for it so far
     pub fn wished(&self, reading: Reading) -> Option<Time> {
         let at = get(self.get(reading.wish()), "at").as_i64();
-        at.filter(|_| matches!(self.status(), Status::Gate { .. }))
+        at.filter(|_| self.can_read(reading))
     }
     pub fn card_wished(&self) -> Option<Time> {
         self.wished(Reading::Card)
@@ -740,7 +745,7 @@ impl Goal {
     fn failure(&self, reading: Reading) -> Option<(Time, &str)> {
         let failed = self.get(reading.failed());
         let is_over = self.wished(reading).is_some() || self.reading() == Some(reading);
-        let here = matches!(self.status(), Status::Gate { .. }) && !is_over;
+        let here = self.can_read(reading) && !is_over;
         let why = get(failed, "why").as_str().filter(|_| here)?;
         Some((int(get(failed, "at")), why))
     }
