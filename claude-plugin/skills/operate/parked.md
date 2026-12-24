@@ -7,6 +7,7 @@ Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before 
 | What you find | What to do |
 |---|---|
 | Automatic permission review timed out | No person declined. Report the resource, direct wait count and age from `list`. Never repeat the same request. If `pefleet help` lists it, tell the person about `pefleet back-to-gate ID --idle TOKEN` only for a matching before-start report. They must confirm no prompt, command or detached writer can still run. Leave it parked if uncertain. Before fresh approval, check the review route has changed and review the base and scope again |
+| Verification needs sign-ins or other manual steps | Check that the worker has prepared what it can. Use one card with a numbered checklist in `decide` for all known steps in order. Give each safe address, window, account label and action as applicable. Leave sign-in to the person. Never request or record credentials. Once they confirm completion, `continue` in the same windows and sessions without signing out or undoing their work |
 | A dialog, a login or a missing permission | Tell the person where it is. Never answer it or suggest splitting a command to get around a prompt. Afterwards `continue` |
 | A question that the goal's text or an earlier decision answers | `continue` with the answer. Tell the person |
 | Any other question | Ask the person, with a recommendation |

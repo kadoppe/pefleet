@@ -20,6 +20,8 @@ use crate::settings::{ByName, Settings};
 pub const DONE_MARK: &str = "PEFLEET_DONE";
 pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
 
+const MANUAL_STEPS: &str = "For verification, list all known manual steps still needed in order as a numbered checklist in `decide`. For each, say where (safe address and window), which account by role or label if needed, and what to do. Never ask for credentials or put them in cards or logs, including the stop reason.";
+
 /// The file for notes in the directory of a goal
 const NOTES: &str = "notes.md";
 
@@ -287,8 +289,9 @@ impl Requests<'_> {
         let (where_now, decision) = if parked {
             (
                 "is parked".into(),
-                "Explain the choice that would let work resume. An answer leaves the goal parked."
-                    .into(),
+                format!(
+                    "Explain the choice that would let work resume. An answer leaves the goal parked. {MANUAL_STEPS}"
+                ),
             )
         } else {
             let gate = goal
@@ -606,7 +609,8 @@ impl Requests<'_> {
             ));
         }
         if !goal.has_errand() {
-            let rule = "- If you need a human decision, write a card before you stop. Explain the options, consequences and recommendation. Even if writing fails, report the reason with PEFLEET_NEED_HUMAN as above.";
+            lines.push(format!("- If verification needs a person, finish all preparation you can within this step and ask once on a single park card. Never sign in for them or automate sign-in. Resume in the same window and session for each account. Do not sign out or undo their work. {MANUAL_STEPS}"));
+            let rule = "- If you need a human decision or action, write a card before you stop. Explain the options, consequences and recommendation. Even if writing fails, report the reason with PEFLEET_NEED_HUMAN as above.";
             if let Some(gate) = goal.next_gate() {
                 lines.push(self.gate_rule(goal, &gate));
                 lines.push(format!("{rule} For this decision instead of the gate, use the same form with `--park {token}` after `--goal {id}`. An answer leaves the goal parked."));

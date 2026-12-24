@@ -656,3 +656,53 @@ fn asking_for_a_park_card_does_not_retry_a_failed_setup() {
         assert_eq!(s.status("search"), "park");
     });
 }
+
+#[test]
+fn verification_groups_manual_steps_on_one_park_card() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([{"name":"verify","prompt_file":"verify.md"}]));
+        s.run("add search A --steps-file steps.json");
+        s.behave("search", "working");
+        s.run("tick");
+        let request = s.last_request("search");
+        let goal = s.goal("search");
+        let token = goal["token"].as_str().unwrap();
+        assert!(request.contains(&format!("--park {token}")), "{request}");
+        for rule in [
+            "Finish all preparation",
+            "ask once",
+            "numbered checklist in `decide`",
+            "same window and session",
+            "Never sign in",
+            "cards or logs",
+        ] {
+            assert!(request.contains(rule), "missing {rule}");
+        }
+
+        let first = "1. Window A, edit.example.test: sign in as editor.";
+        let second = "2. Window B, read.example.test: sign in as reader.";
+        let card = json!({
+            "title": "Can you sign in for both checks?",
+            "about": "The test pages are ready.",
+            "decide": format!("{first}\n{second}"),
+            "recommend": "Use the two open windows.",
+            "unsure": "Search results still need checking.",
+        });
+        write(&s.dir().join("card.json"), &card.to_string());
+        s.run(&format!(
+            "card --goal search --park {token} --commit {} card.json",
+            tip(s)
+        ));
+        s.replies(
+            "search",
+            &format!("PEFLEET_NEED_HUMAN: {token} sign in for both checks"),
+            "idle 99",
+        );
+        s.run("tick");
+        let shown = s.run("inbox");
+        let (_, rest) = shown.split_once(first).expect("first sign-in");
+        assert!(rest.contains(second), "{shown}");
+        assert_eq!(s.status("search"), "park");
+    });
+}
