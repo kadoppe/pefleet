@@ -4,6 +4,29 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-24
+
+### Added
+
+- Workers now write an inbox card before stopping for a human decision. `pefleet card --ask ID` and `--ask --all` can request missing cards for parked goals. `adopt --park` shows how to write one yourself.
+- The optional `github/merge-stack` watcher waits for a listed person's approval and passing checks on each permitted commit, merges bottom first and reports where it stops.
+- Use `split/size` with `on_fail` set to `warn` to hear when a pull request exceeds your review limit. It counts added lines separately for each part of a goal. You can exclude paths and give deleted lines a weight.
+- After a merge in a stack, `github/conflicts` and `follow/github` warn you if a pull request above it still targets the merged branch or its diff has grown sharply.
+- `pefleet monitor status` shows untaken card replies even before a listener offers them. With monitoring on and the daemon stopped, the inbox sends a notice when you reply to an operator. Reopen the inbox after updating.
+
+### Changed
+
+- Workers are asked to prepare verification first, list all known sign-ins and other manual steps in order on one card, and resume in the same windows without signing out.
+- pefleet now tells workers to append findings worth keeping to the goal's `notes.md` and warns that files ignored by git disappear with the worktree.
+- pefleet asks workers to run one step per shell call so long commands are less likely to hold up work at a permission prompt. Permissions stay the same.
+
+### Fixed
+
+- After warning that queue monitoring has stopped, the daemon now sends one more notice if unread operator replies are waiting for delivery. Return to the original conversation and check `pefleet inbox --here`.
+- After automatic permission review times out before a merge starts, you can
+  confirm the worker is idle with `pefleet back-to-gate` to let other tests run.
+  The inbox and list show how many goals are waiting directly for resources.
+
 ## 0.21.0 - 2026-12-23
 
 ### Added
