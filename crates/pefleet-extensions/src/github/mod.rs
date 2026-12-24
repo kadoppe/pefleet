@@ -16,4 +16,5 @@ pub mod proposal;
 pub mod release_receipt;
 mod request;
 pub mod screenshots;
+pub mod stack;
 pub mod unpushed;

@@ -842,6 +842,8 @@ The last line goes to the standard error, and says why the follower is broken if
 
 `follow/github` needs the branch that the pull requests go into. It gets that as the requests do: the `target` that the goal got when its worktree was made, or else what `PEFLEET_BASE` (or `--base`) names, without the remote. So `origin/develop` stands for `develop`. If a pull request goes elsewhere, the follower says so.
 
+After a merge in a stack, `follow/github` reports `you` if an open pull request still targets the merged branch or [its diff has grown sharply](EXTENSIONS.md#shipped-watchers). This also stops `github/mergeable` from recommending a merge until you resolve the warning. The follower checks even while a review is pending or the worker is gone.
+
 **A review of a pull request of somebody else,** such as one of the [example](EXAMPLES.md#reviewing-a-pull-request-of-somebody-else), has no pull request of its own. `follow/github` follows the one that it reviews if the goal names it in `reviewing.json` in its state, as `{"url": "https://github.com/o/r/pull/12"}`, and has no `prs.json`. It counts only what you and the author of the pull request have done there since the goal came to its gate:
 
 - Until you write a comment or submit a review there, the move is yours: the review is ready. A pending review counts only once you submit it.

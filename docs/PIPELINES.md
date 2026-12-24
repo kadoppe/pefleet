@@ -135,7 +135,7 @@ Rules are text added to the request for each step, and to errands. [What a worke
 
 ### Notes of the worker
 
-Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to write down what it decided, what it left out and what it could not check. These notes go into `{{state}}/notes.md`, also if your requests do not mention them. They are no condition for completion, and a worker with nothing to say writes none. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
+Every step, and every errand that changes something, asks the worker in the [ground rules](#what-a-worker-reads) to record findings worth keeping, what it decided, what it left out and what it could not check. The worker appends these notes to `{{state}}/notes.md`, even if your requests do not mention them. [Tidying](WORKTREES.md#cleaning-up) keeps this file. Notes in a directory that git ignores disappear with the worktree. A worker can finish without writing notes if it has nothing to say or cannot write the file. pefleet starts Claude Code [with the permission for this one file](OPERATING.md#what-pefleet-allows-a-worker). Other files in `{{state}}` need yours.
 
 ### A card for the gate
 
@@ -165,7 +165,7 @@ All of them need worktrees and Claude Code. Designs, notes and records go to `{{
 - **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until it is [cleaned up](WORKTREES.md#cleaning-up), its pull requests are [watched](EXTENSIONS.md#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
 - **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).
 
-The step `split` in `full-pr` divides the work into several pull requests if it has more than about 500 changed lines, without tests, generated files and documents, or if it mixes concerns. It stays in one if no part is safe to release on its own, or if the change only deletes, moves or replaces mechanically. The worker judges this, and no check counts lines. For another size, write a rule into `$PEFLEET_HOME/rules/split.md`, such as `The guide for the size is about 300 lines, not 500.` Mixed concerns are still split then, unless the rule says otherwise.
+The step `split` in `full-pr` divides the work into several pull requests if it has more than about 500 changed lines, without tests, generated files and documents, or if it mixes concerns. It stays in one if no part is safe to release on its own, or if the change only deletes, moves or replaces mechanically. The worker judges this, and the shipped pipelines leave counting lines to the worker. For another size, write a rule into `$PEFLEET_HOME/rules/split.md`, such as `The guide for the size is about 300 lines, not 500.` Mixed concerns are still split then, unless the rule says otherwise.
 
 The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time, unless you give it [several places](CONCEPTS.md#several-places). To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
 
@@ -175,6 +175,7 @@ To change a pipeline, write only what differs into `$PEFLEET_HOME/pipelines/`, [
 |---|---|---|
 | `review/ran` | it has not started another agent in this step | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. By default any agent counts, whatever its task was |
 | `split/check` | `segments.json` is malformed, a branch lacks commits of the one before it, or something on the branch of the goal is [missing from the last branch](#fixes-after-a-split) | |
+| [`split/size`](#how-much-there-is-to-review) | any one part exceeds the review limit | `PEFLEET_PR_LINES`, `PEFLEET_PR_DELETED`, `PEFLEET_PR_IGNORE` |
 | `suite/ran` | there is no record that all tests passed on the files it has now. The worker writes the commit to `{{state}}/tested`. The check cannot see whether the tests really ran | |
 | `trunk/merged` | its branch does not contain the latest commits of the trunk | |
 | `trunk/land` | as for the two checks above. Otherwise it [puts the work on the trunk](#landing-on-the-trunk) | |
@@ -184,6 +185,29 @@ To change a pipeline, write only what differs into `$PEFLEET_HOME/pipelines/`, [
 `github/pr` and `github/screenshots` ask again later when GitHub cannot be reached or gives no answer. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
 
 The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
+
+### How much there is to review
+
+A cleanup that adds 300 lines and deletes 560 counts as 300 by default. To hear when any one pull request exceeds 500 lines, put this in `$PEFLEET_HOME/pipelines/full-pr.json`:
+
+```json
+{
+  "base": "full-pr",
+  "change": {
+    "split": { "add_checks": [{ "run": "split/size", "on_fail": "warn" }] }
+  }
+}
+```
+
+After `split/check`, the worker gets all oversized branches in one request. If any still exceed the limit on the second try, pefleet records one warning and goes on. For `quick-pr`, use the same check on `impl`.
+
+Without a split, the check compares the local goal branch with the commit where the goal started. This leaves out earlier work on an existing pull request. With a split, it does the same for the first part and compares each later branch with the earlier part it builds on. Git counts from the common ancestor. Changes merged from the target after the goal started can therefore count too. Binary files contribute no lines.
+
+Set these in `pefleet.conf`:
+
+- `PEFLEET_PR_LINES` is the limit per part, a whole number from zero up. A part exactly at the limit passes.
+- `PEFLEET_PR_DELETED` is the percentage of deletions to add, a whole number from 0 to 100. At 25 the cleanup counts as 440. Fractions count too.
+- `PEFLEET_PR_IGNORE` replaces the exclusions. By default the check skips directories named `tests`, `test`, `generated` and `docs`, and files matching `*.md`, `*.lock` or `package-lock.json` at any depth. Use comma-separated Git globs from the repository root, such as `PEFLEET_PR_IGNORE='**/tests/**,**/*_test.go,api/generated/**'`, or `-` to count every path.
 
 ### On top of a shipped pipeline
 

@@ -270,7 +270,7 @@ moves() {
   printf '%s\n' "${urls[@]}" > "$STUB/gh-moves.$$"
   answer=$(jq -c '[$ARGS.positional[] as $url | [.[] | select(.url == $url)][0]] as $prs
     | {data: ([$prs | to_entries[] | {key: "p\(.key)", value: (.value | if . == null then null else
-        {number: (.url | split("/") | last | tonumber), state, title: "EVIL title", body: "EVIL body", isDraft: false, headRefName: .branch, headRefOid, baseRefName,
+        {number: (.url | split("/") | last | tonumber), state, title: "EVIL title", body: "EVIL body", isDraft: false, headRefName: .branch, headRefOid, baseRefName, additions, deletions,
           mergedAt: (if .state == "MERGED" then "2026-01-01T00:00:00Z" else null end), reviewDecision: null, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
           isCrossRepository: false, headRepositoryOwner: {login: "o"}, baseRepository: {parent: null}, isInMergeQueue: false, autoMergeRequest: null,
           reviewRequests: {totalCount: 0, nodes: []}, latestOpinionatedReviews: {nodes: []},
@@ -379,7 +379,7 @@ graphql() {
         | $pages | '"$pages"' | {data: {resource: {number: $n, state: $state, commits: {nodes: [{commit: {oid: $oid, statusCheckRollup: .}}]}}}}' <<<"$pr" ;;
     *mergeable*)
       change "$url" 'if (.mergeable | type) == "array" and (.mergeable | length) > 1 then .mergeable |= .[1:] else . end'
-      jq -c '{data: {resource: {number: (.url | split("/") | last | tonumber), state, headRefOid, baseRefName,
+      jq -c '{data: {resource: {number: (.url | split("/") | last | tonumber), state, additions, deletions, headRefOid, baseRefName,
         mergeable: (if .state == "MERGED" then "UNKNOWN" elif (.mergeable | type) == "array" then .mergeable[0] else .mergeable // "MERGEABLE" end),
         baseRef: {target: {oid: (.baseTip // ("b" * 40))}}}}}' <<<"$pr" ;;
     *) echo "fake-gh: unsupported query" >&2; exit 2 ;;
