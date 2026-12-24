@@ -1,9 +1,12 @@
 //! The command `doctor`, with stand-ins for the terminals, the agent and the GitHub CLI.
 
+#[path = "../../../../tests/extension_headings.rs"]
+mod extension_headings;
+
 use crate::common;
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -1092,6 +1095,22 @@ fn a_focus_that_cannot_be_read_stops_nothing() {
 }
 
 #[test]
+fn a_missing_extension_heading_names_the_file_and_shows_a_fix() {
+    let stage = Stage::outside();
+    let file = stage.dir.join("extensions/demo/new");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let check = || extension_headings::check(&stage.dir, "extensions");
+    for body in ["#!/bin/sh", "#!/bin/sh\nexit 0"] {
+        script(&file, body);
+        let why = check().unwrap_err();
+        assert!(why.contains("extensions/demo/new"), "{why}");
+        assert!(why.contains("# Check: "), "{why}");
+    }
+    script(&file, "#!/bin/sh\n# Check: the goal adds no TODO.\nexit 0");
+    check().unwrap();
+}
+
+#[test]
 fn the_shipped_extensions_say_what_they_are_and_need() {
     say_what_they_are_and_need("extensions");
 }
@@ -1104,60 +1123,31 @@ fn the_examples_of_extensions_say_what_they_are_and_need() {
 
 #[track_caller]
 fn say_what_they_are_and_need(dir: &str) {
-    let mut seen = 0;
-    let kinds = fs::read_dir(root().join(dir)).unwrap().flatten();
-    // Beside them is a list of settings, and perhaps the .DS_Store of Finder.
-    for kind in kinds.filter(|kind| kind.path().is_dir()) {
-        for file in fs::read_dir(kind.path()).unwrap().flatten() {
-            let about = file.metadata().unwrap();
-            if !about.is_file() || about.permissions().mode() & 0o111 == 0 {
-                // An example is there to be used, and nothing else is beside them but the .DS_Store of Finder.
-                let is_hidden = file.file_name().as_encoded_bytes().starts_with(b".");
-                let path = file.path();
-                assert!(dir == "extensions" || is_hidden, "{}", path.display());
-                continue;
-            }
-            seen += 1;
-            let text = fs::read_to_string(file.path()).unwrap();
-            let first = text.lines().nth(1).unwrap();
-            let kinds = [
-                "# Check: ",
-                "# Watcher: ",
-                "# A condition for a gate: ",
-                "# Tracker: ",
-                "# Check of an issue: ",
-                "# Follower: ",
-                "# For a person: ",
-                "# Helper: ",
-                "# Review tool: ",
-            ];
-            // What is in changes/ only helps conditions.
-            let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
-            assert!(says_kind || kind.file_name() == "changes", "{first}");
-            // For one that is written in Rust, a test in crates/pefleet-extensions compares what it says with the program.
-            if text.contains("/extensions/start\"") {
-                continue;
-            }
-            let code = text
-                .lines()
-                .filter(|line| !line.trim_start().starts_with('#'));
-            let code: String = code.map(|line| format!("{line}\n")).collect();
-            // What a helper needs, the program that calls it needs too.
-            let used = [
-                ("crit", &["crit --"][..]),
-                ("jq", &["jq "]),
-                ("gh", &["PEFLEET_GH", "github/open-comments"]),
-            ];
-            let used = used
-                .iter()
-                .filter(|(_, signs)| signs.iter().any(|sign| code.contains(sign)));
-            let used: Vec<&str> = used.map(|(name, _)| *name).collect();
-            let mut needs = files::needs(&file.path());
-            needs.retain(|word| !word.starts_with("pefleet>="));
-            assert_eq!(needs, used, "{}", file.path().display());
+    for (file, text) in
+        extension_headings::check(&root(), dir).unwrap_or_else(|why| panic!("{why}"))
+    {
+        // For one that is written in Rust, a test in crates/pefleet-extensions compares what it says with the program.
+        if text.contains("/extensions/start\"") {
+            continue;
         }
+        let code = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'));
+        let code: String = code.map(|line| format!("{line}\n")).collect();
+        // What a helper needs, the program that calls it needs too.
+        let used = [
+            ("crit", &["crit --"][..]),
+            ("jq", &["jq "]),
+            ("gh", &["PEFLEET_GH", "github/open-comments"]),
+        ];
+        let used = used
+            .iter()
+            .filter(|(_, signs)| signs.iter().any(|sign| code.contains(sign)));
+        let used: Vec<&str> = used.map(|(name, _)| *name).collect();
+        let mut needs = files::needs(&file);
+        needs.retain(|word| !word.starts_with("pefleet>="));
+        assert_eq!(needs, used, "{}", file.display());
     }
-    assert!(seen > 0, "there is nothing in {dir}");
 }
 
 #[test]
