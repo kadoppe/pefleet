@@ -803,8 +803,10 @@ fn github_merge_takes_only_the_lowest_of_a_stack() {
     assert_eq!(states, ["MERGED", "OPEN", "OPEN"]);
     // Asked again, it says that the one that was allowed is merged, whatever is next now
     m.merge(&allowed).answers(0, "#11 is merged into main");
-    m.mergeable()
-        .answers(20, "#12 can be merged, but that would not bring it to main");
+    m.mergeable().answers(
+        20,
+        "#12 still targets the branch of merged #11. Check its base before merging",
+    );
     // GitHub has changed the base, because the branch is gone there
     m.goal.change_pull(12, "baseRefName", json!("main"));
     m.merge(&allowed).answers(0, "#11 is merged into main");

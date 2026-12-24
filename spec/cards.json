@@ -53,6 +53,7 @@
     { "name": "the goal has left the queue", "goal": null, "fit": "over", "end": "left" },
     { "name": "the goal is done", "goal": { "id": "a", "status": "done" }, "fit": "over", "end": "done" },
     { "name": "the worker is on an errand at that gate", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900, "errand": { "watcher": "w", "text": "x" } }, "tip": "c1", "files": "f1", "fit": "now" },
+    { "name": "a replacement card is still being written for this park", "card": { "stop": { "why": "park", "request": "step" } }, "goal": { "id": "a", "status": "park", "token": "errand", "errand": { "kind": "card", "step_token": "step" } }, "tip": "c2", "files": "f1", "fit": "changed" },
     { "name": "parked", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 800 }, "tip": "c1", "files": "f1", "fit": "now" },
     { "name": "parked, and it meets its conditions by now", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 800, "done_ready_at": 850 }, "tip": "c1", "files": "f1", "fit": "now" },
     { "name": "parked again", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 870 }, "tip": "c1", "files": "f1", "fit": "over" },

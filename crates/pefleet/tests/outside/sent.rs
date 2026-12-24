@@ -40,6 +40,26 @@ fn got(s: &Scene, id: &str) -> Vec<String> {
     request.trim_end().lines().map(String::from).collect()
 }
 
+#[test]
+fn the_worker_gets_shell_guidance_without_permission_to_bypass_checks() {
+    play_on_one_terminal(|s| {
+        s.run("add a 'Check the branches'");
+        s.behave("a", "working");
+        s.run("tick");
+        let request = s.last_request("a");
+        let (_, rules) = request
+            .split_once("--- Ground rules (from the orchestrator) ---")
+            .unwrap();
+        has(rules, "one step per shell call");
+        has(rules, "if you may write files");
+        has(rules, "review it before running it");
+        has(
+            rules,
+            "Never bypass a permission check, change permission settings or answer a prompt for a person.",
+        );
+    });
+}
+
 /// Everything in a directory, with the content of the files
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut all = BTreeMap::new();

@@ -24,6 +24,8 @@ pub struct PullRequest {
     /// The commit that the branch had here
     #[serde(default, rename = "headRefOid", deserialize_with = "word")]
     pub commit: Option<String>,
+    #[serde(rename = "diffLines")]
+    pub diff_lines: Option<u64>,
 }
 
 /// The same entry with everything that `github/pr` writes into it
@@ -37,6 +39,8 @@ pub struct NewPullRequest {
     /// The commit that the branch has here, also if GitHub has merged a later one
     pub head_ref_oid: String,
     pub base_ref_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_lines: Option<u64>,
 }
 
 /// The pull requests of the goal. `None` if `github/pr` has not written any file yet.

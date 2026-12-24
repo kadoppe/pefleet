@@ -235,7 +235,7 @@ pub fn hear_branch_tip(settings: &Settings, goal: &Goal) -> Result<String, Strin
 /// that was killed looks like that, and a card would look old then.
 pub fn commit_of_work(settings: &Settings, goal: &Goal) -> Result<String, String> {
     let tip = hear_branch_tip(settings, goal)?;
-    match goal.text("branch") {
+    match goal.card_branch() {
         Some(branch) if tip.is_empty() => {
             Err(format!("git does not say where the branch {branch} is"))
         }
@@ -434,6 +434,8 @@ fn declaration(screen: &str, id: &str, token: &str) -> Screen {
 pub enum FoundCard {
     /// None, or one for another stop
     Missing,
+    /// The next gate needs the question or the statement that nothing is open.
+    Questions,
     /// The person has answered one, and nobody has read that. It must not get lost, so no other card can take its place.
     Answered,
     /// One about older work
@@ -441,8 +443,16 @@ pub enum FoundCard {
     Fits,
 }
 
-/// The card of a goal at a gate. Fails if git gives no answer, or if nobody can say where the cards are.
+/// Asking for a park card would replace the statement needed by accept.
+pub fn keeps_questions(settings: &Settings, goal: &Goal) -> bool {
+    matches!(goal.status(), GoalStatus::Park { .. }) && asks(settings, goal) != Asks::Unsaid
+}
+
+/// The card of a parked goal or one at a gate. Fails if git gives no answer, or if nobody can say where the cards are.
 pub fn card_of(settings: &Settings, goal: &Goal) -> Result<FoundCard, String> {
+    if keeps_questions(settings, goal) {
+        return Ok(FoundCard::Questions);
+    }
     fit_of(settings, goal, stored_card(settings, goal)?)
 }
 
@@ -476,17 +486,20 @@ fn fit_of(settings: &Settings, goal: &Goal, card: Option<Card>) -> Result<FoundC
 /// What is missing of the card that the worker was asked for. Nothing else counts: what is uncommitted can be of the person,
 /// and the worker would commit it or take it back if it heard of that.
 fn unmet_card(settings: &Settings, goal: &Goal) -> Option<Vec<String>> {
-    let gate = goal.step_name();
+    let stop = match goal.status() {
+        GoalStatus::Park { .. } => "the parked goal".into(),
+        _ => format!("the gate {}", goal.step_name()),
+    };
     let card = match stored_card(settings, goal) {
         Ok(card) => card,
         // Waiting would not help, as it does with git.
         Err(why) => return Some(vec![format!("the card cannot be read: {why}")]),
     };
     Some(match fit_of(settings, goal, card).ok()? {
-        FoundCard::Fits | FoundCard::Answered => Vec::new(),
-        FoundCard::Missing => vec![format!("there is no card for the gate {gate}")],
+        FoundCard::Fits | FoundCard::Answered | FoundCard::Questions => Vec::new(),
+        FoundCard::Missing => vec![format!("there is no card for {stop}")],
         FoundCard::Changed => vec![format!(
-            "the card for the gate {gate} is about older work, so write it again"
+            "the card for {stop} is about older work, so write it again"
         )],
     })
 }

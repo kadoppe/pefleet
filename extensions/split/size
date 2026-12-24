@@ -1,0 +1,7 @@
+#!/bin/sh
+# Check: how much a person has to review in each part of the goal. Use with on_fail set to warn.
+#   PEFLEET_PR_LINES      upper limit per part (default: 500)
+#   PEFLEET_PR_DELETED    percentage of deleted lines to count (default: 0)
+#   PEFLEET_PR_IGNORE     comma-separated Git globs, or - for none (default: **/tests/**,**/test/**,**/generated/**,**/docs/**,**/*.md,**/*.lock,**/package-lock.json)
+# It is written in Rust: crates/pefleet-extensions/src/split.rs
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" split/size "$@"
