@@ -665,10 +665,7 @@ impl LandingFiles {
 /// An offer must never adopt an answer left by an earlier goal with this ID.
 pub fn stack_card_name() -> std::io::Result<String> {
     use std::io::Read;
-    let mut bytes = [0u8; 12];
-    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(format!(
-        "merge{:024x}",
-        u128::from_be_bytes([&[0; 4][..], &bytes].concat().try_into().expect("16 bytes"))
-    ))
+    let mut bytes = [0u8; 16];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes[4..])?;
+    Ok(format!("merge{:024x}", u128::from_be_bytes(bytes)))
 }

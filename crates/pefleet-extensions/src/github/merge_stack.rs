@@ -264,6 +264,7 @@ enum Phase {
         base: String,
         stacked: bool,
         uuid: Option<String>,
+        halted: Option<String>,
     },
     Finished(String),
 }
@@ -365,16 +366,19 @@ impl Record {
         self.close(w, &report)
     }
 
-    fn close(&self, w: &World, report: &str) -> Result<Answer, End> {
-        if matches!(
-            self.card_state(w).as_deref(),
-            Ok("open" | "taken" | "answered")
-        ) {
-            if self.card_state(w)? == "answered" {
+    fn retire(&self, w: &World, report: &str) -> Result<(), End> {
+        let status = self.card_state(w)?;
+        if matches!(status.as_str(), "open" | "taken" | "answered") {
+            if status == "answered" {
                 let _ = self.consent(w);
             }
             cards(w, &["--close", &self.name, "--say", report], b"")?;
         }
+        Ok(())
+    }
+
+    fn close(&self, w: &World, report: &str) -> Result<Answer, End> {
+        self.retire(w, report)?;
         Err(stop(report))
     }
 
@@ -408,15 +412,16 @@ impl Record {
         if current.plan != *p || !current.merged.starts_with(&self.merged) {
             return Err(stop("the permitted stack changed"));
         }
-        if let Phase::Reserved { index, .. } = &self.phase {
+        if let Phase::Reserved { index, halted, .. } = &self.phase {
             if *index != self.merged.len() {
                 return Err(stop("inconsistent reservation"));
             }
             if current.merged.len() == *index {
-                return Ok(Answer::LaterBytes(
-                    self.report("Merge unconfirmed. Inspect GitHub. No resend.")
-                        .into_bytes(),
-                ));
+                return Err(later("Merge unconfirmed. Inspect GitHub. No resend."));
+            }
+            if let Some(why) = halted.clone() {
+                self.merged = current.merged;
+                return self.finish(w, file, &why);
             }
             self.phase = Phase::Armed;
         }
@@ -450,12 +455,6 @@ impl Record {
             }
         }
         self.consent(w)?;
-        if advanced {
-            return Ok(Answer::Says(
-                self.report("Checking the next pull request on the next poll.")
-                    .into_bytes(),
-            ));
-        }
         let i = self.merged.len();
         let h = &p.heads[i];
         if let Some(why) = pull.waiting(&p.gate.target, &p.reviewers)? {
@@ -465,17 +464,20 @@ impl Record {
             }
             return Ok(Answer::Says(self.report(why).into_bytes()));
         }
+        if advanced {
+            return Ok(Answer::Says(
+                self.report("Checking the next pull request on the next poll.")
+                    .into_bytes(),
+            ));
+        }
         let g = &p.gate;
+        if let Some(previous) = self.merged.last() {
+            contains_previous(w, h, previous, &pull.base_ref_oid)?;
+        }
         let question = mergeable::question(w, &g.repo, &g.branch, &g.target);
         match mergeable::follow_up(w, &question)? {
             mergeable::Next::Pull(url) if url == h.url => (),
             _ => return Err(later("the follower did not confirm this pull request")),
-        }
-        if heads(w, g)? != p.heads
-            || Gate::current(w)? != *g
-            || state::says_something(w, "before-merge.md")?
-        {
-            return Err(stop("gate or work changed"));
         }
         let (fresh, names) = evidence::read(w, h, &p.reviewers)?;
         if fresh.id != p.ids[i]
@@ -502,11 +504,18 @@ impl Record {
         };
         let path = async_path(h)?;
         self.consent(w)?;
+        if heads(w, g)? != p.heads
+            || Gate::current(w)? != *g
+            || state::says_something(w, "before-merge.md")?
+        {
+            return Err(stop("gate or work changed"));
+        }
         self.phase = Phase::Reserved {
             index: i,
             base: fresh.base_ref_oid,
             stacked: may.stacked,
             uuid: None,
+            halted: None,
         };
         self.waits = 0;
         file.save(self).map_err(storage)?;
@@ -525,6 +534,30 @@ impl Record {
                 .into_bytes(),
         ))
     }
+}
+
+/// A consistent pair of base and default tips can still predate the lower merge.
+fn contains_previous(w: &World, h: &Head, previous: &str, tip: &str) -> Result<(), End> {
+    if previous == tip {
+        return Ok(());
+    }
+    let repo = merge::repository(&h.url, h.number).ok_or_else(|| stop("invalid repository"))?;
+    let path = format!("repos/{repo}/compare/{previous}...{tip}");
+    let out = gh::rest_output(w, &h.url, None, &path, &[]);
+    let missing = || later("cannot confirm the previous merge on the target");
+    if !out.succeeded() {
+        return Err(missing());
+    }
+    let answer: Value = serde_json::from_slice(&out.out).map_err(|_| missing())?;
+    let last = answer["commits"].as_array().and_then(|items| items.last());
+    if answer["status"] != "ahead"
+        || answer["base_commit"]["sha"] != previous
+        || answer["merge_base_commit"]["sha"] != previous
+        || !last.is_some_and(|c| c["sha"] == tip)
+    {
+        return Err(missing());
+    }
+    Ok(())
 }
 
 fn async_path(h: &Head) -> Result<String, End> {
@@ -599,18 +632,38 @@ pub fn run(w: &World) -> Result<Answer, End> {
                 "Unconfirmed merge at an earlier gate. Inspect GitHub.",
             ));
         }
+        record.retire(w, "This gate ended. No remaining permission.")?;
+        return start(w, &file, gate);
+    }
+    if matches!(record.phase, Phase::Offered)
+        && record.answer.is_none()
+        && record.card_state(w)? == "none"
+    {
         return start(w, &file, gate);
     }
     if let Phase::Finished(report) = &record.phase {
         return record.close(w, report);
     }
     match record.poll(w, &file, gate) {
-        Ok(Answer::LaterBytes(msg)) => Err(End::Person(msg)),
         Ok(answer) => Ok(answer),
         Err(err) if matches!(record.phase, Phase::Finished(_)) => Err(err),
-        Err(_) if matches!(record.phase, Phase::Reserved { .. }) => Err(stop(
-            &record.report("Cannot confirm merge. Inspect GitHub. No resend."),
-        )),
+        Err(err) if matches!(record.phase, Phase::Reserved { .. }) => {
+            if let Phase::Reserved { halted, .. } = &mut record.phase {
+                if let End::Person(reason) = err {
+                    *halted = Some(format!(
+                        "Stopped. {}. Inspect GitHub. No resend.",
+                        String::from_utf8_lossy(&reason)
+                    ));
+                }
+                if let Some(reason) = halted.clone() {
+                    file.save(&record).map_err(storage)?;
+                    return Err(stop(&record.report(&reason)));
+                }
+            }
+            Err(stop(
+                &record.report("Cannot confirm merge. Inspect GitHub. No resend."),
+            ))
+        }
         Err(End::Later(why)) if record.waits < 2 => {
             record.waits += 1;
             file.save(&record).map_err(storage)?;

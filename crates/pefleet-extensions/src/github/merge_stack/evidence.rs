@@ -11,7 +11,7 @@ const QUERY: &str = r#"query stackReview($url: URI!) {
  headRefName headRefOid baseRefName baseRefOid mergeCommit { oid } stack { __typename }
  baseRepository { id url mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed defaultBranchRef { name target { oid } } }
  isInMergeQueue isMergeQueueEnabled autoMergeRequest { __typename } mergeable mergeStateStatus reviewDecision
- reviewRequests(first: 1) { totalCount pageInfo { hasNextPage } nodes { __typename } }
+ reviewRequests(first: 100) { totalCount pageInfo { hasNextPage } nodes { __typename } }
  writers: latestOpinionatedReviews(first: 100, writersOnly: true) { ...Opinions }
  allReviews: latestOpinionatedReviews(first: 100, writersOnly: false) { ...Opinions }
  commits(last: 1) { nodes { commit { oid statusCheckRollup {
@@ -85,14 +85,14 @@ pub(super) fn read(w: &World, head: &Head, ids: &[String]) -> Result<(Pull, Vec<
     if !out.succeeded() {
         return Err(later("GitHub did not answer"));
     }
-    let mut doc: Value = serde_json::from_slice(&out.out).map_err(|_| incomplete())?;
-    if doc.get("errors").is_some() {
+    let doc: Value = serde_json::from_slice(&out.out).map_err(|_| incomplete())?;
+    if doc.get("errors").is_some() || !doc["data"]["resource"].is_object() {
         return Err(incomplete());
     }
     let Data {
         people,
         resource: p,
-    } = serde_json::from_value(doc["data"].take()).map_err(|_| incomplete())?;
+    } = serde_json::from_value(doc["data"].clone()).map_err(|_| incomplete())?;
     if people.len() != ids.len() {
         return Err(incomplete());
     }
@@ -163,7 +163,10 @@ impl Pull {
     pub fn stacked(&self) -> Result<bool, End> {
         if self.stack.is_null() {
             Ok(false)
-        } else if self.stack["__typename"] == "Stack" {
+        } else if matches!(
+            self.stack["__typename"].as_str(),
+            Some("Stack" | "PullRequestStack")
+        ) {
             Ok(true)
         } else {
             Err(incomplete())
@@ -193,12 +196,14 @@ impl Pull {
             }
         }
         for review in writers {
+            if !all.contains(review) {
+                return Err(incomplete());
+            }
             let user = &review["author"];
             if user["__typename"] == "User"
                 && user["id"] != author
                 && ids.iter().any(|id| user["id"] == *id)
                 && review["commit"]["oid"] == self.head_ref_oid
-                && all.contains(review)
             {
                 yes = true
             }
@@ -276,8 +281,14 @@ impl Pull {
         if default["name"] != target {
             return Err(stop("target is not the default branch"));
         }
-        let approved = self.approved(ids)?;
-        let green = self.green()?;
+        let approved = self.approved(ids);
+        let green = self.green();
+        // Even when one response is partial, report a definite veto from the other.
+        if let Err(e @ End::Person(_)) = green {
+            return Err(e);
+        }
+        let approved = approved?;
+        let green = green?;
         if self.mergeable == "CONFLICTING" || self.merge_state_status == "DIRTY" {
             return Err(stop("merge conflict"));
         }

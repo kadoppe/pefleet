@@ -1264,7 +1264,10 @@ fn merge_stack_requires_live_human_evidence_even_with_manual_overrides() {
         json!({"reviewDecision":"REVIEW_REQUIRED"}),
         json!({"mergeable":"UNKNOWN"}),
         json!({"baseRefOid":"d".repeat(40)}),
-        json!({"writers":{"nodes":[{"commit":{"oid":"b".repeat(40)},"author":{"id":"U_alice","__typename":"User","login":"alice"},"state":"APPROVED"}]}}),
+        {
+            let stale = json!({"commit":{"oid":"b".repeat(40)},"author":{"id":"U_alice","__typename":"User","login":"alice"},"state":"APPROVED"});
+            json!({"writers":{"nodes":[stale]},"allReviews":{"nodes":[stale]}})
+        },
         json!({"writers":{"nodes":[],"totalCount":0}}),
         json!({"commits":{"nodes":[{"commit":{"oid":m.head,"statusCheckRollup":{"state":"PENDING","contexts":{"nodes":[{"__typename":"StatusContext","context":"ci","state":"PENDING"}],"totalCount":1,"pageInfo":{"hasNextPage":false}}}}}]}}),
     ] {
@@ -1315,4 +1318,111 @@ fn merge_stack_reconciles_an_open_request_after_restart_without_retry() {
     m.goal.change_pull(12, "state", json!("MERGED"));
     m.goal.run(WATCH).answers(20, "1/1 merged");
     assert_eq!(m.mutations(), 1);
+}
+
+#[test]
+fn merge_stack_remembers_a_changed_upper_head_while_confirming_the_lower_one() {
+    let m = Merging::github_stack().watching().armed();
+    m.stub("gh-merge-async", "slow");
+    m.goal.run(WATCH);
+    assert_eq!(m.backgrounds(), 1);
+    m.goal.change_pull(13, "headRefOid", json!("a".repeat(40)));
+    m.goal.run(WATCH).answers(20, "#13");
+    m.goal.change_pull(13, "headRefOid", json!(m.head));
+    m.unstub("gh-merge-async");
+    for _ in 0..3 {
+        m.goal.run(WATCH);
+    }
+    assert_eq!(m.backgrounds(), 1);
+}
+
+#[test]
+fn merge_stack_refuses_inconsistent_reviews_and_checks_the_last_answer() {
+    let m = Merging::new().watching().armed();
+    let stranger = json!({"state":"APPROVED","author":{"__typename":"User","login":"bob","id":"U_bob"},"commit":{"oid":m.head}});
+    let alice = json!({"state":"APPROVED","author":{"__typename":"User","login":"alice","id":"U_alice"},"commit":{"oid":m.head}});
+    m.goal.change_pull(
+        12,
+        "strict",
+        json!({"writers":{"nodes":[alice,stranger],"totalCount":2}}),
+    );
+    m.goal.run(WATCH).answers(30, "#12");
+    assert_eq!(m.mutations(), 0);
+    m.goal.change_pull(12, "strict", json!({}));
+    m.stub("cards-stop", "1");
+    m.goal.run(WATCH).answers(20, "permission");
+    assert_eq!(m.mutations(), 0);
+}
+
+#[test]
+fn merge_stack_observes_a_pause_during_the_last_github_read() {
+    let m = Merging::new().watching().armed();
+    m.stub("pause-before-send", "1");
+    m.goal.run(WATCH).answers(30, "gate");
+    assert_eq!(m.mutations(), 0);
+}
+
+#[test]
+fn merge_stack_waits_for_main_to_contain_the_previous_merge() {
+    let m = Merging::github_stack().watching();
+    m.goal.change_pull(11, "state", json!("MERGED"));
+    m.goal.change_pull(12, "baseRefName", json!("main"));
+    m.goal.change_pull(
+        12,
+        "strict",
+        json!({"baseRefOid":"b".repeat(40),
+        "baseRepository":{"defaultBranchRef":{"target":{"oid":"b".repeat(40)}}}}),
+    );
+    let m = m.armed();
+    m.goal.run(WATCH).answers(30, "previous merge");
+    assert_eq!(m.backgrounds(), 0);
+}
+
+#[test]
+fn merge_stack_recovers_an_unwritten_offer_and_retires_it_at_the_next_gate() {
+    let m = Merging::new().watching();
+    m.goal.run(WATCH).answers(20, "inbox");
+    let dir = m.goal.stub("cards");
+    let first = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    fs::write(&first, r#"{"closed":true,"none":true}"#).unwrap();
+    m.goal.run(WATCH).answers(20, "inbox");
+    let offered = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p != &first)
+        .unwrap();
+    let mut gate: Value = serde_json::from_slice(&fs::read(m.goal.stub("gates")).unwrap()).unwrap();
+    gate["since"] = json!(8);
+    m.stub("gates", &gate.to_string());
+    m.goal.run(WATCH).answers(20, "inbox");
+    let old: Value = serde_json::from_slice(&fs::read(offered).unwrap()).unwrap();
+    assert_eq!(old["closed"], true);
+    assert_eq!(m.mutations(), 0);
+}
+
+#[test]
+fn merge_stack_reports_failed_checks_above_a_higher_numbered_merge_on_the_same_poll() {
+    let m = Merging::github_stack();
+    m.goal.change_pull(11, "url", json!(url(21)));
+    m.goal.write_prs();
+    let m = m.watching().armed();
+    m.goal.run(WATCH);
+    assert_eq!(m.goal.gh_calls("pulls/21/merge-async -f"), 1);
+    m.goal.change_pull(
+        12,
+        "strict",
+        json!({"commits":{"nodes":[{"commit":{
+            "oid":m.head,"statusCheckRollup":{"state":"PENDING","contexts":{"totalCount":2,
+            "pageInfo":{"hasNextPage":false},"nodes":[
+                {"__typename":"StatusContext","context":"ci","state":"PENDING"},
+                {"__typename":"CheckRun","id":"C2","status":"COMPLETED","conclusion":"FAILURE"}
+            ]}}
+        }}]}}),
+    );
+    m.goal
+        .run(WATCH)
+        .answers(20, "1/3 merged")
+        .has("#12")
+        .has("check did not pass");
+    assert_eq!(m.backgrounds(), 1);
 }

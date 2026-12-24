@@ -177,17 +177,21 @@ merging() {
   pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
   case "$what" in
     stackReview)
-      out=$(jq -c '
+      if [ -e "$STUB/pause-before-send" ] && grep -q 'query=query moves(' "$STUB/gh-calls.log"; then
+        jq '.paused_since = 8' "$STUB/gates" > "$STUB/gates.new" && mv "$STUB/gates.new" "$STUB/gates"
+      fi
+      out=$(jq -c --slurpfile pulls "$prs" '
         def page: {totalCount: length, nodes: ., pageInfo: {hasNextPage: false}};
+        (if any($pulls[0][]; .state=="MERGED") then "7"*40 else "b"*40 end) as $tip |
         {id:"U_alice",login:"alice",__typename:"User"} as $alice |
         ([{state:"APPROVED", author:$alice, commit:{oid:.headRefOid}}] | page) as $reviews |
         {data:{people:[$alice],resource:({
           id:"PR_\(.url|split("/")|last)",url,number:(.url|split("/")|last|tonumber),state,stack,
           viewerDidAuthor:true,author:{id:"U_ada"},isDraft:false,isCrossRepository:false,
-          headRefName:.branch,headRefOid,baseRefName,baseRefOid:("b"*40),
+          headRefName:.branch,headRefOid,baseRefName,baseRefOid:$tip,
           mergeCommit:(if .state=="MERGED" then {oid:("7"*40)} else null end),
           baseRepository:{id:"R_1",url:(.url|split("/pull/")[0]),mergeCommitAllowed:false,squashMergeAllowed:true,rebaseMergeAllowed:false,
-            defaultBranchRef:{name:"main",target:{oid:("b"*40)}}},
+            defaultBranchRef:{name:"main",target:{oid:$tip}}},
           isInMergeQueue:false,isMergeQueueEnabled:false,autoMergeRequest:null,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",
           reviewDecision:"APPROVED",reviewRequests:([]|page),writers:$reviews,allReviews:$reviews,
           commits:{nodes:[{commit:{oid:.headRefOid,statusCheckRollup:{state:"SUCCESS",
@@ -478,6 +482,7 @@ rest() {
   local host="$1" path url reviews="$STUB/gh-reviews.json" input; shift
   case "$*" in
     "--method PUT repos/"*"/merge-async -f "*) merge_async "$host" "$@"; return ;;
+    "repos/"*"/compare/"*) echo '{"status":"diverged"}'; return ;;
     "repos/"*"/merge-async/"*) merge_async_status "$host" "$1"; return ;;
   esac
   [ -e "$reviews" ] || echo '[]' > "$reviews"
