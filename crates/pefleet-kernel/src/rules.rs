@@ -523,13 +523,16 @@ impl Goal {
     /// one starts until a worker has done an errand. The key of an errand is no limit, because each commit can change it.
     pub fn may_get_new_worker(&self, config: &Config) -> bool {
         config.errand_new_worker
-            && matches!(self.status(), Status::Gate { .. })
+            && crate::cards::Stop::of(self).is_some()
             && !self.new_worker_failed()
     }
 
     /// Has an errand for a new worker failed at this stop, and has no worker done one since?
     pub fn new_worker_failed(&self) -> bool {
-        let since = self.int("gate_since");
+        let since = match self.status() {
+            Status::Park { .. } => self.int("parked_at"),
+            _ => self.int("gate_since"),
+        };
         let errands = items(self.get("errands")).iter().rev();
         let mut here = errands.take_while(|e| int(get(e, "at")) >= since);
         let last = here.find(|e| *get(e, "new_worker") == true || get(e, "result") == "done");
@@ -679,6 +682,10 @@ impl Goal {
             entry["kind"] = kind;
         }
         if new_worker {
+            if matches!(self.status(), Status::Park { .. }) {
+                // A replacement knows only the errand. On continue it needs the full step.
+                self.del(&["prompted_step", "done_ready_at"]);
+            }
             let errand = self.object("errand");
             errand.insert("launched_at".into(), Value::Null);
             entry["new_worker"] = true.into();
@@ -714,6 +721,13 @@ impl Goal {
                 if let Some(why) = why {
                     errand.insert("why".into(), why.into());
                 }
+            }
+        }
+        if let Some(token) = self.get("errand").get("step_token").cloned() {
+            if token.is_null() {
+                self.del(&["token"]);
+            } else {
+                self.set("token", token);
             }
         }
         if self.has_repair() {
@@ -1222,6 +1236,7 @@ impl Queue {
     /// Without prompted_step, no earlier declaration can pass for one of the step.
     pub(crate) fn back_to_gate(&mut self, id: &str, now: Time) {
         self.update(id, |g| {
+            g.forget_readings();
             g.set("step", g.step_idx().saturating_sub(1));
             g.set("status", "gate");
             g.set("gate_since", now);

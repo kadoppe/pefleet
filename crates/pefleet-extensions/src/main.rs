@@ -240,6 +240,13 @@ const EXTENSIONS: &[Extension] = &[
         run: split::parts,
     },
     Extension {
+        name: "split/size",
+        needs: &[],
+        changes: None,
+        settings: split::SIZE_SETTINGS,
+        run: split::size,
+    },
+    Extension {
         name: "suite/ran",
         needs: &[],
         changes: None,

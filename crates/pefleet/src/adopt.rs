@@ -774,5 +774,18 @@ fn tell(
         ));
         back += &format!(", then: {}", handover.undo(&name, old));
     }
+    if wish.park.is_some()
+        && queue.goal(id).is_some_and(|goal| {
+            matches!(
+                crate::facts::card_of(settings, goal),
+                Ok(crate::facts::FoundCard::Missing)
+            )
+        })
+    {
+        let card = settings.command(&format!("card --goal {id} --commit {tip} FILE"));
+        say(&format!(
+            "No card for this parked goal. After reading the work, write one for inbox with {card}"
+        ));
+    }
     say(&back);
 }

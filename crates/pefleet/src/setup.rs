@@ -56,6 +56,12 @@ impl Engine {
             return Ok((queue, None));
         }
 
+        if goal.writes_card() && matches!(goal.status(), pefleet_kernel::Status::Park { .. }) {
+            return Ok((
+                queue,
+                Some("a card request cannot run the worktree setup. Write the card by hand".into()),
+            ));
+        }
         self.need_own_home_to_launch(id)?;
         let worktree = text(goal.get("worktree"));
         let worktree = Path::new(&worktree);

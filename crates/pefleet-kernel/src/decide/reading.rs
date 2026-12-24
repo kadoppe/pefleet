@@ -1,4 +1,4 @@
-//! Errands that only read: having the worker of a goal at a gate write the card from which a person decides there, or answer
+//! Errands that only read: having the worker of a parked goal or one at a gate write the card from which a person decides there, or answer
 //! a question about its work
 
 use super::watch::Reach;
@@ -26,9 +26,9 @@ impl Work<'_> {
         let Some(goal) = self.queue.goal(id) else {
             return Err(Refusal::no(format!("no such goal: {id}")));
         };
-        if !matches!(goal.status(), Status::Gate { .. }) {
+        if crate::cards::Stop::of(goal).is_none() {
             return Err(Refusal::no(format!(
-                "{id} is not waiting at a gate, so it needs no card now"
+                "{id} is not waiting at a gate or parked, so it needs no card now"
             )));
         }
         if goal.paused_since().is_some() && !again {
@@ -130,7 +130,10 @@ impl Work<'_> {
             ));
             return Ok(());
         }
-        let text = format!("Write the card for the gate {}", self.goal(id).step_name());
+        let text = match self.goal(id).status() {
+            Status::Park { .. } => "Write the card for the parked goal".into(),
+            _ => format!("Write the card for the gate {}", self.goal(id).step_name()),
+        };
         self.send_to_read(turn, Reading::Card, unknown, &text)
     }
 
@@ -181,6 +184,9 @@ impl Work<'_> {
             Reach::Gone if goal.may_get_new_worker(self.config) => new_worker = true,
             Reach::Gone => {
                 let why = match self.config.errand_new_worker {
+                    true if matches!(goal.status(), Status::Park { .. }) => {
+                        "its worker is gone, and a new one has failed during this park"
+                    }
                     true => "its worker is gone, and a new one has failed at this gate",
                     false => {
                         "its worker is gone, and PEFLEET_ERRAND_NEW_WORKER does not allow a new one"
@@ -220,9 +226,12 @@ impl Work<'_> {
             self.put_reading_off(id, reading, "git does not answer");
             return Ok(());
         }
+        // A declaration for this errand must never satisfy accept for the parked step.
+        let parked = matches!(goal.status(), Status::Park { .. });
+        let step_token = goal.get("token").clone();
         self.use_token(id, turn.token)?;
         let kind = reading.kind();
-        let errand: Map = [
+        let mut errand: Map = [
             ("kind", kind.into()),
             ("watcher", "pefleet".into()),
             // Another one each time, so that a second try is never taken for the first
@@ -235,6 +244,9 @@ impl Work<'_> {
         .into_iter()
         .map(|(k, v): (&str, Value)| (k.to_string(), v))
         .collect();
+        if parked {
+            errand.insert("step_token".into(), step_token);
+        }
         self.update(id, |g| {
             g.open_errand(errand.clone(), turn.token, new_worker)
         });

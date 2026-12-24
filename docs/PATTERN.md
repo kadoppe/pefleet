@@ -1825,6 +1825,10 @@ yet, so such a card names the time at which the step before the gate began. A re
 The token would not do: a check that asks for a fix gives the worker another one, on the way to the same gate. A worker that
 recommends its own work proves nothing, so the card always says who wrote it, also if the agent has no session that pefleet knows.
 
+A worker that needs a decision before finishing writes a card for the park. The request token ties it to this attempt,
+because a person can resume the same step and face another decision there. A card errand saves and restores the parked
+step’s token so that finishing the card cannot count as finishing the step.
+
 pefleet asks for the card in its own part of the request and not in that of a step, because it is the same for every project.
 It also gives the worker the permission, since a question to a person at that point would stop the goal just before its gate.
 The permission is for this one command. That is why the worker passes the card to the command and writes no file: for the file it
@@ -2061,7 +2065,7 @@ crash in the middle, the next daemon finds an errand that has failed, and not a 
 the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
 damage it. The session can also be the reason why the worker ended.
 
-**A person can ask for an errand too: for the card that a goal at its gate does not have.** The worker knows the work best,
+**A person can ask for an errand too: for the missing card of a parked goal or one at a gate.** The worker knows the work best,
 and is idle. It is the same record, with the same token, declaration, nudge and timeout, but it changes nothing, and that decides the rest:
 
 - It needs no resources, no watchers and no checks, and leaves the warnings and the time of arrival at the gate alone. It is complete
@@ -2070,7 +2074,7 @@ and is idle. It is the same record, with the same token, declaration, nudge and 
 - Nobody can hold a worker back from a commit. So the errand keeps the commit at which it began, and the person hears if the branch
   has moved. The yes is refused meanwhile, as in every errand.
 - The command only notes the wish, and the rounds send the errand. So there is one place that sends, the limit holds for many wishes
-  too, and one that waits survives a crash. The wish is for this stop: it goes with the gate, or once somebody has written a card.
+  too, and one that waits survives a crash. The wish is for this stop: it goes when the goal moves on, or once somebody has written a card.
 - Nothing asks by itself, and a failure is not tried again by itself. A card costs the tokens for reading the work, and only
   the person knows whether they need it.
 - A worker does not replace the card of somebody who has looked at its work.

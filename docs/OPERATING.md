@@ -461,7 +461,7 @@ Use `pefleet init` only if you want a new queue.
 
 If the queue file is there but cannot be read, you see a warning and the cards known to belong to that queue. If the directory is replaced or a link leads to another queue, reopen the inbox before answering. Use plain `pefleet inbox` to see cards written outside a queue or for an unavailable project.
 
-The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
+The text is a **card**, which an agent writes [with `pefleet card`](#writing-a-card): the worker before its goal reaches a gate or when it needs a human decision, or the agent that looks after the queue. If it is from the worker, the card says so, and nobody else has looked at the work yet. A goal at a gate, a parked one or a worker at a dialog is in the list with or without a card. If the goal has a [theme](CONCEPTS.md#themes-and-the-focus), the line below the title says it. Without a card, you see the first line of its prompt, the reason and the commands, and for a gate or a parked goal that nobody has looked at it for you.
 
 With a [follower](#who-has-the-next-move), a gate is in the list only if the next move is yours. One that waits for others, for CI or for its worker is hidden, with or without a card, and the first line counts it: `4 need you · hidden: 25 wait for others, 3 for workers`. `h` shows what is hidden, and hides it again. Without a follower, nobody can say whose move it is, so every gate is listed.
 
@@ -653,6 +653,7 @@ CARD
 - `yes` is the number of the option that the key `y` stands for, such as `"yes": 1`. The answer is that option, and not a yes.
 - A question without a goal can also have `blocks`, with what waits for the answer. The title is one line of at most 100 characters, and all texts together have at most 4,000.
 - `--commit` is the commit that you have read, with at least 7 characters. It is required if the goal has a branch. If the branch is at another one, the card is refused: read what is new first.
+- **When a worker needs a decision**, it first writes a card with `pefleet card --goal ID --park TOKEN` and the usual commit and file arguments. The token comes from its current request. The card appears when the goal parks, even if the next step is a gate. An answer goes to the agent looking after the queue. The goal stays parked until someone acts. If the card fails, the worker still asks for help.
 - **The worker of the step before a gate writes the first card,** before it declares completion. [Every request before a gate](PIPELINES.md#a-card-for-the-gate) asks for it. So the card is there when the goal arrives. `--goal` takes a card for a goal whose worker is at that step, and says that the worker wrote it. If the goal does not get there, because it is parked or its step begins again, the card is over. Before a [gate for questions](GATES.md#gates-for-questions), it still counts while the goal is parked, and `accept` takes the goal to the gate. Whoever looks after the queue replaces it after reading the work unless you have already [answered the local landing question](#yes-and-no-at-a-gate). A goal without a card goes on all the same, for example if the worker could not write one, but not before a [gate for questions](GATES.md#gates-for-questions). You can [ask for it](#asking-the-worker-for-a-card) then.
 - **The worker may run `pefleet card` without asking you.** pefleet starts Claude Code with a permission for this one command, such as `--allowedTools=Bash(pefleet card:*)`. It is added to what your own settings allow, and what they deny stays denied. A second one is for the same command with `PEFLEET_HOME=` before it, which the request uses if you have set that variable, or if the goal works in another repository than that of the queue. Both are also there with the path of pefleet in place of its name.
 - **The request names the path of pefleet if the name could lead to another one,** as in `/path/to/pefleet card --goal search`. An older version may not understand what the request asks for. The name alone is used only if every `pefleet` in the `PATH` of pefleet itself is the one that writes the request. Workers can have another `PATH`, and [`doctor`](REFERENCE.md#check-or-doctor) sees only its own. If yours get one with another pefleet that the daemon does not have in its `PATH`, put that directory at the end of the `PATH` in `pefleet.conf`. Then requests name the path. If yours get none, put pefleet into their `PATH`.
@@ -684,14 +685,14 @@ Start `codex` once in your repository before the first goal, and say that you tr
 
 #### Asking the worker for a card
 
-A goal can be at its gate without a card: it got there with an older pefleet, its worker could not write one, or the work has changed since. Its worker can write it now:
+A goal can be parked or at its gate without a card: it got there with an older pefleet, its worker could not write one, or the work has changed since. Its worker can write it now:
 
 ```bash
 pefleet card --ask search     # one goal, also if its card is about older work
-pefleet card --ask --all      # every goal at a gate without a card
+pefleet card --ask --all      # every parked goal or goal at a gate without a card
 ```
 
-The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says the same about the card as [the request before a gate](PIPELINES.md#a-card-for-the-gate), and that it must read the work again. It is told to write the card and nothing else: no change, no commit, no push. The goal stays at its gate, and nobody but you opens that. Nothing asks for a card by itself, because each costs the tokens for reading the work. So try one goal before you use `--all`.
+The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says the same about the card as [the request before a gate](PIPELINES.md#a-card-for-the-gate), and that it must read the work again. It is told to write the card and nothing else: no change, no commit, no push. The goal stays parked or at its gate. While a worker writes a card for a parked goal, `continue` and `accept` are refused. Try again when it finishes. Nothing asks for a card by itself, because each costs the tokens for reading the work. So try one goal before you use `--all`.
 
 - **The daemon sends the errands,** at most `PEFLEET_MAX_ERRANDS` at the same time, and those of watchers count too. The goals come in the order in which `inbox` lists them.
 - **`inbox` and `list` show how far it is:** asked for, being written, or why there is none. In the list of `inbox`, the word is `card…` until it has ended. Until the errand has begun, you can approve and reject as always. Then `approve` and `y` are refused until it has ended, and `reject` cancels it.
@@ -700,7 +701,8 @@ The worker gets an [errand](EXTENSIONS.md#watching-goals-that-wait) that says th
 - **If it fails,** you are notified with the reason, and nothing is tried again until somebody asks again. If the worker is only busy, or the terminal or git gives no answer, the next rounds try again until the timeout of the goal.
 - **pefleet does not prevent a commit,** but it notices one: if the branch has moved when the errand ends, also when it has failed, you are notified. It can be a commit of yours.
 - **A card that somebody else has written meanwhile stays.** The worker cannot replace it, as long as it is about the work as it is now.
-- Not for a parked goal, and a worker cannot ask.
+- If a parked goal already has a question or a statement that nothing is open for the next [gate for questions](GATES.md#gates-for-questions), `--all` skips it. Asking by ID explains why. Replacing that record would prevent `accept` from using it.
+- A worker cannot ask. If you use `adopt --park` and the goal has no card, the command shows how to write one yourself.
 
 #### A checker for the text of cards
 

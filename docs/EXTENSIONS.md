@@ -438,7 +438,7 @@ Without its worker, a goal is not watched, unless you set `PEFLEET_ERRAND_NEW_WO
 - Afterwards it stays, as the old one would have. It gets the next errand or your feedback, and `clean` closes it.
 - **If an errand with a new worker fails, no other one starts while the goal is at this gate,** unless a worker has done an errand there since. Otherwise a worker that cannot run would be started again for each new commit. `list` says so. After a rejection, the next step gets a worker in any case.
 - **No worker starts while the worktree has uncommitted changes,** because they may be yours. You are notified once, and the watcher is asked again. With `PEFLEET_REQUIRE_COMMIT=0`, they do not matter. Without worktrees, pefleet does not look for them, and the worker starts in the directory of the goal, which can be your own checkout.
-- It is the same if you [ask for a card](OPERATING.md#asking-the-worker-for-a-card) and the worker is gone, but nothing is pushed then.
+- You can also [ask for a card](OPERATING.md#asking-the-worker-for-a-card) at a gate or while a goal is parked. The worker may push nothing. If a parked goal would need worktree setup, the errand fails without running that command. Write the card yourself in that case.
 - `PEFLEET_MAX_ERRANDS` counts this errand like any other. If `stop` comes in the middle of the start, the errand has failed. If pefleet is killed then, the next daemon says so, and until that runs, `approve` is refused.
 - A goal that is done gets no new worker. To end the watching there, you can close its worker.
 
