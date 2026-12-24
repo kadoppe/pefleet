@@ -1,5 +1,5 @@
 #!/bin/sh
-# Watcher at a review gate. Each head needs permission in the inbox and a human review on GitHub.
+# Watcher: merge a stack in order after inbox permission and a human review of each head.
 # pefleet-needs: gh
 # pefleet-changes: asks a person and merges approved pull requests on GitHub
 #   PEFLEET_GITHUB_MERGE_REVIEWERS   GitHub User node IDs of trusted people, separated by spaces
