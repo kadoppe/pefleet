@@ -97,3 +97,50 @@ fn asks_alice(refused: bool) {
         assert_eq!(s.log().contains(told), refused, "{}", s.log());
     });
 }
+
+#[test]
+fn merge_stack_requires_a_separate_choice_and_reports_the_merge_at_the_gate() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.git("remote add origin https://github.invalid/o/r");
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
+        s.set("PEFLEET_GITHUB_MERGE_REVIEWERS", "U_alice");
+        s.steps(&json!([
+            {"name":"pr","prompt":"P","checks":["github/pr"],"push":true},
+            {"name":"review","type":"gate","watch":["github/merge-stack"]}
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:one.txt");
+        s.run("tick");
+        s.pull("pefleet/a", 12, "OPEN");
+        s.change_pull(12, "isDraft", json!(false));
+        s.change_pull(12, "url", json!("https://github.invalid/o/r/pull/12"));
+        s.run("tick");
+        s.run("tick");
+        let dir = s.stage.dir.join("state/cards");
+        let mut open = cards(&dir);
+        assert_eq!(open.len(), 1, "{}", s.log());
+        let (file, mut card) = open.pop().unwrap();
+        let head = s.tip("pefleet/a");
+        assert!(card.to_string().contains(&format!("12@{head}")), "{card}");
+        let calls = || fs::read_to_string(s.stage.stub.join("gh-calls.log")).unwrap();
+        assert!(!calls().contains("mutation"));
+        card["answers"] =
+            json!([{"answer":"option","option":2,"text":card["options"][1],"at":5,"via":"inbox"}]);
+        write(&file, &card.to_string());
+        for _ in 0..4 {
+            s.run("tick");
+        }
+        assert_eq!(
+            calls().matches("query=mutation merge(").count(),
+            1,
+            "{}",
+            s.log()
+        );
+        assert!(calls().contains(&format!("head={head}")));
+        assert!(cards(&dir).is_empty(), "{}", s.log());
+        assert!(s.log().contains("1/1 merged"), "{}", s.log());
+        assert_eq!(s.status("a"), "gate");
+    });
+}

@@ -52,6 +52,26 @@ const FAILED: &[&str] = &["failed", "error", "errored", "canceled", "cancelled"]
 /// What GitHub says when only the asynchronous merge takes a pull request
 const STACK_REFUSAL: &str = "part of a stack";
 
+/// Send one request. The caller owns all decisions about permission and recovery.
+pub(super) fn submit(world: &World, may: &May) -> run::Output {
+    let fields = [
+        ("id", &*may.id),
+        ("head", &*may.commit),
+        ("method", may.method),
+    ];
+    gh::graphql_output(world, &may.url, MERGE, &fields)
+}
+
+pub(super) fn submit_async(world: &World, may: &May, path: &str) -> run::Output {
+    let method = may.method.to_ascii_lowercase();
+    let fields = [
+        ("merge_method", &*method),
+        ("merge_action", "direct_merge"),
+        ("sha", &*may.commit),
+    ];
+    gh::rest_output(world, &may.url, Some("PUT"), path, &fields)
+}
+
 pub fn run(world: &World) -> Result<Answer, End> {
     let start = Instant::now();
     let allowed = world.setting(ALLOWED);
@@ -85,12 +105,7 @@ pub fn run(world: &World) -> Result<Answer, End> {
     if may.stacked {
         return merge_in_background(world, &may, start);
     }
-    let fields = [
-        ("id", &*may.id),
-        ("head", &*may.commit),
-        ("method", may.method),
-    ];
-    let said = gh::graphql_output(world, &may.url, MERGE, &fields);
+    let said = submit(world, &may);
     let why = gh::said_why(&said.err).map(String::from);
     // Has GitHub refused it? If the connection broke or GitHub took too long, it can still be at it.
     let refused = is_refusal(&said.out);
@@ -127,13 +142,7 @@ fn merge_in_background(world: &World, may: &May, start: Instant) -> Result<Answe
         )));
     };
     let path = format!("repos/{repo}/pulls/{number}/merge-async");
-    let method = may.method.to_ascii_lowercase();
-    let fields = [
-        ("merge_method", &*method),
-        ("merge_action", "direct_merge"),
-        ("sha", &*may.commit),
-    ];
-    let said = gh::rest_output(world, &may.url, Some("PUT"), &path, &fields);
+    let said = submit_async(world, may, &path);
     let why = gh::said_why(&said.err).map(String::from);
     // Only a status of GitHub that says that the question was wrong is a refusal. Without one, GitHub can be at it. Too many
     // calls are no refusal either.
@@ -326,7 +335,7 @@ fn next_moved(world: &World, may: &May, is_over: &dyn Fn(u32) -> bool, tries: u3
 }
 
 /// `OWNER/REPOSITORY` from the address of the pull request with this number
-fn repository(url: &str, number: u64) -> Option<String> {
+pub(super) fn repository(url: &str, number: u64) -> Option<String> {
     let (_, rest) = url.split_once("://")?;
     let parts: Vec<&str> = rest.split('/').collect();
     let is = |part: &str| {
@@ -344,7 +353,7 @@ fn repository(url: &str, number: u64) -> Option<String> {
 }
 
 /// A word in an answer of the REST API: letters, digits, `-` and `_`, since it can go into a path or a text
-fn read_word(out: &[u8], key: &str) -> Option<String> {
+pub(super) fn read_word(out: &[u8], key: &str) -> Option<String> {
     let answer: Value = serde_json::from_slice(out).ok()?;
     let word = answer.get(key)?.as_str()?;
     let is_word = !word.is_empty()

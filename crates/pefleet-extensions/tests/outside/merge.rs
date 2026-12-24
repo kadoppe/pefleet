@@ -1169,3 +1169,150 @@ fn github_merge_says_whether_the_next_one_goes_into_the_target() {
         )
     );
 }
+
+const WATCH: &str = "github/merge-stack";
+
+impl Merging {
+    fn watching(mut self) -> Self {
+        let home = self.goal.path("home");
+        fs::create_dir_all(home.join("goals")).unwrap();
+        let dir = home.join("goals/a");
+        fs::rename(self.goal.path("state"), &dir).unwrap();
+        self.goal.set.extend([
+            ("PEFLEET_HOME", home.display().to_string()),
+            ("PEFLEET_GOAL_STATE", dir.display().to_string()),
+            ("PEFLEET_GITHUB_MERGE_REVIEWERS", "U_alice".into()),
+            ("PEFLEET_GITHUB_MERGE_BOTS", "alice".into()),
+            ("PEFLEET_GITHUB_MERGE_UNCHECKED", "1".into()),
+        ]);
+        let gate = json!({"goal":"a","gate":"await-review","since":7,"branch":"pefleet/a",
+            "worktree":self.goal.worktree(),"commit":self.head,"paused_since":null,"errand":false});
+        self.stub("gates", &gate.to_string());
+        self
+    }
+
+    fn armed(self) -> Self {
+        self.goal.run(WATCH).answers(20, "inbox");
+        assert_eq!(self.mutations() + self.backgrounds(), 0);
+        let path = fs::read_dir(self.goal.stub("cards"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut card: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(
+            card["card"]["decide"]
+                .as_str()
+                .unwrap()
+                .contains(&self.head)
+        );
+        card["answers"] = json!([{"answer":"option","option":2,"text":card["card"]["options"][1],"at":9,"via":"inbox"}]);
+        fs::write(path, card.to_string()).unwrap();
+        self.goal.run(WATCH).answers(0, "");
+        self
+    }
+}
+
+#[test]
+fn merge_stack_waits_for_the_new_base_and_never_repeats_an_async_send() {
+    let m = Merging::github_stack().watching().armed();
+    m.stub("gh-base-late", "1");
+    m.stub("gh-merge-async", "lost");
+    let first = m.goal.start(WATCH);
+    let second = m.goal.start(WATCH);
+    for child in [first, second] {
+        let said = Said::of_child(child);
+        assert!(
+            matches!(said.code, Some(0 | 20 | 30)),
+            "{}{}",
+            said.out,
+            said.err
+        );
+    }
+    m.goal.run(WATCH).has("#12");
+    assert_eq!(m.backgrounds(), 1);
+    assert_eq!(m.goal.on_github(11)["state"], "MERGED");
+    m.unstub("gh-base-late");
+    m.unstub("gh-merge-async");
+    m.goal.change_pull(12, "baseRefName", json!("main"));
+    for _ in 0..5 {
+        m.goal.run(WATCH);
+    }
+    m.goal.run(WATCH).answers(20, "3/3 merged");
+    assert_eq!(m.mutations(), 0);
+    assert_eq!(m.backgrounds(), 3);
+    let log = fs::read_to_string(m.goal.stub("gh-calls.log")).unwrap();
+    let puts: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("--method PUT"))
+        .collect();
+    for (line, n) in puts.iter().zip(11..=13) {
+        assert!(
+            line.contains(&format!("pulls/{n}/merge-async"))
+                && line.contains(&format!("sha={}", m.head)),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn merge_stack_requires_live_human_evidence_even_with_manual_overrides() {
+    let m = Merging::new().watching().armed();
+    for change in [
+        json!({"isDraft":true}),
+        json!({"reviewDecision":"REVIEW_REQUIRED"}),
+        json!({"mergeable":"UNKNOWN"}),
+        json!({"baseRefOid":"d".repeat(40)}),
+        json!({"writers":{"nodes":[{"commit":{"oid":"b".repeat(40)},"author":{"id":"U_alice","__typename":"User","login":"alice"},"state":"APPROVED"}]}}),
+        json!({"writers":{"nodes":[],"totalCount":0}}),
+        json!({"commits":{"nodes":[{"commit":{"oid":m.head,"statusCheckRollup":{"state":"PENDING","contexts":{"nodes":[{"__typename":"StatusContext","context":"ci","state":"PENDING"}],"totalCount":1,"pageInfo":{"hasNextPage":false}}}}}]}}),
+    ] {
+        m.goal.change_pull(12, "strict", change.clone());
+        let said = m.goal.run(WATCH);
+        assert_eq!(m.mutations(), 0, "{change}");
+        assert!(
+            matches!(said.code, Some(0 | 30)),
+            "{change} {}{}",
+            said.out,
+            said.err
+        );
+    }
+    m.goal.change_pull(12, "strict", json!({}));
+    m.goal.run(WATCH);
+    assert_eq!(m.mutations(), 1);
+}
+
+#[test]
+fn merge_stack_stops_on_blockers_and_does_not_rearm_itself() {
+    for change in [
+        json!({"headRefOid":"a".repeat(40)}),
+        json!({"reviewDecision":"CHANGES_REQUESTED"}),
+        json!({"isInMergeQueue":true}),
+        json!({"commits":{"nodes":[{"commit":{"oid":"a".repeat(40),"statusCheckRollup":null}}]}}),
+        json!({"allReviews":{"pageInfo":{"hasNextPage":true}}}),
+        json!({"writers":{"nodes":[{"state":"APPROVED","author":{"id":"U_alice","__typename":"Bot","login":"alice"}}]}}),
+    ] {
+        let m = Merging::new().watching().armed();
+        m.goal.change_pull(12, "strict", change.clone());
+        for _ in 0..3 {
+            m.goal.run(WATCH);
+        }
+        m.goal.change_pull(12, "strict", json!({}));
+        m.goal.run(WATCH).answers(20, "#12");
+        assert_eq!(m.mutations() + m.backgrounds(), 0, "{change}");
+    }
+}
+
+#[test]
+fn merge_stack_reconciles_an_open_request_after_restart_without_retry() {
+    let m = Merging::new().watching().armed();
+    m.stub("gh-merge", "slow");
+    m.goal.run(WATCH);
+    m.unstub("gh-merge");
+    m.goal.run(WATCH).answers(20, "#12");
+    assert_eq!(m.mutations(), 1);
+    m.goal.change_pull(12, "state", json!("MERGED"));
+    m.goal.run(WATCH).answers(20, "1/1 merged");
+    assert_eq!(m.mutations(), 1);
+}

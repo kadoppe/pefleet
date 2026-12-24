@@ -441,13 +441,60 @@ impl Receipt {
         sandbox: Option<PathBuf>,
         key: &str,
     ) -> std::io::Result<Self> {
+        if dir.starts_with(checkout) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Self::open(dir, sandbox, key, libc::LOCK_EX)
+    }
+
+    /// Only the actual watcher may take this lock. A preview runs on a disposable copy.
+    pub fn for_stack(world: &World, goal: &str) -> Result<Self, End> {
+        use std::os::unix::fs::DirBuilderExt;
+        let unsafe_state = || End::Person(b"Check the private merge state of this goal".to_vec());
+        let root = world.state()?;
+        let home = PathBuf::from(world.home().ok_or_else(unsafe_state)?);
+        if !root.is_absolute()
+            || root != home.join("goals").join(goal)
+            || root.canonicalize().ok().as_ref() != Some(&root)
+            || !goal.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            || world
+                .sandbox()
+                .is_some_and(|s| !s.canonicalize().is_ok_and(|s| root.starts_with(s)))
+        {
+            return Err(unsafe_state());
+        }
+        let dir = root.join("merge-stack");
+        if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(unsafe_state());
+            }
+        } else {
+            fs::File::open(&root)
+                .and_then(|d| d.sync_all())
+                .map_err(|_| unsafe_state())?;
+        }
+        Self::open(
+            &dir,
+            world.sandbox(),
+            "progress",
+            libc::LOCK_EX | libc::LOCK_NB,
+        )
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::WouldBlock {
+                End::Later("Another watcher is checking the stack".into())
+            } else {
+                unsafe_state()
+            }
+        })
+    }
+
+    fn open(dir: &Path, sandbox: Option<PathBuf>, key: &str, flags: i32) -> std::io::Result<Self> {
         use std::io::{Error, ErrorKind};
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let denied = || Error::from(ErrorKind::PermissionDenied);
         if !dir.is_absolute()
             || dir.canonicalize()?.as_os_str() != dir.as_os_str()
-            || dir.starts_with(checkout)
             || !key
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
@@ -478,7 +525,7 @@ impl Receipt {
             return Err(denied());
         }
         // SAFETY: the file remains open for the lifetime of this lock.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        if unsafe { libc::flock(lock.as_raw_fd(), flags) } != 0 {
             return Err(Error::last_os_error());
         }
         Ok(Self {
@@ -613,4 +660,15 @@ impl LandingFiles {
         fs::write(&path, text).map_err(|e| End::Broken(format!("{}: {e}", path.display())))?;
         Ok(false)
     }
+}
+
+/// An offer must never adopt an answer left by an earlier goal with this ID.
+pub fn stack_card_name() -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 12];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(format!(
+        "merge{:024x}",
+        u128::from_be_bytes([&[0; 4][..], &bytes].concat().try_into().expect("16 bytes"))
+    ))
 }

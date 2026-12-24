@@ -8,6 +8,7 @@ pub mod conflicts;
 pub mod covers;
 pub mod gh;
 pub mod merge;
+pub mod merge_stack;
 pub mod mergeable;
 pub mod open_comments;
 pub mod pr;

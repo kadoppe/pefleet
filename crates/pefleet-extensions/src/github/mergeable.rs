@@ -320,7 +320,7 @@ fn bot(name: &str) -> String {
 // --- The follower ---------------------------------------------------------------------------------------------------
 
 /// The goal as the follower is asked about it, in the form of the script: a variable that is not set is `null`.
-fn question(world: &World, repo: &str, branch: &str, target: &str) -> Vec<u8> {
+pub(super) fn question(world: &World, repo: &str, branch: &str, target: &str) -> Vec<u8> {
     let text = |value: Option<OsString>| value.map(|value| value.to_string_lossy().into_owned());
     let state = world
         .state()
@@ -333,7 +333,7 @@ fn question(world: &World, repo: &str, branch: &str, target: &str) -> Vec<u8> {
 }
 
 /// What the follower says about the goal
-enum Next {
+pub(super) enum Next {
     Over,
     /// This pull request is next, and only its merge is missing.
     Pull(String),
@@ -343,7 +343,7 @@ enum Next {
 
 /// Ask the follower first. It knows which pull requests belong to the goal, and which one is next. Every other answer is the
 /// end.
-fn follow_up(world: &World, question: &[u8]) -> Result<Next, End> {
+pub(super) fn follow_up(world: &World, question: &[u8]) -> Result<Next, End> {
     let looked = match follow::follow(world, question) {
         Ok(looked) => looked,
         Err(End::Unanswered(why)) => return Err(End::Later(last_line(&why).into())),

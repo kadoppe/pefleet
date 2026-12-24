@@ -6,6 +6,7 @@
 # What $STUB/cards-fit says is the key `fit` of an answer, such as "over" or null. If $STUB/cards-stop exists, the person writes
 # "stop" right after the next answer was taken.
 # shellcheck disable=SC2016  # the $ in the filters of jq
+if [ "$1" = gates ]; then cat "$STUB/gates"; exit $?; fi
 [ "$1" = card ] || { echo "fake-cards: unsupported: $*" >&2; exit 2; }
 shift; echo "$*" | tr '\n' ' ' >> "$STUB/cards.log"; echo >> "$STUB/cards.log"
 [ ! -e "$STUB/cards-down" ] || { echo "the cards are locked" >&2; exit 1; }
@@ -44,7 +45,7 @@ case "$what" in
     is '.closed | not' || no "there is no card $name"
     is --arg to "$to" '.to == $to' || no "$name is not for $to"
     is '.answers != []' || no "nobody has answered $name yet"
-    jq --argjson fit "$(cat "$STUB/cards-fit" 2>/dev/null || echo '"now"')" '.card as $card | .answers[-1] + {$fit, card: ($card | {title, about, decide, recommend, unsure, options: (.options // []), yes})}' "$file"
+    jq --arg name "$name" --argjson fit "$(cat "$STUB/cards-fit" 2>/dev/null || echo '"now"')" '.card as $card | .with as $with | .answers[-1] + {$fit, $with, name: $name, card: ($card | {title, about, decide, recommend, unsure, options: (.options // []), yes})}' "$file"
     change 'if .answers[-1].taken_at then . else .answers[-1].taken_at = (now | floor) end'
     [ ! -e "$STUB/cards-stop" ] || { rm "$STUB/cards-stop"; change '.answers += [{answer: "text", option: null, text: "stop", at: 2, taken_at: null}]'; } ;;
   close)

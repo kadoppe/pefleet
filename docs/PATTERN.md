@@ -2172,6 +2172,8 @@ answers who is next. A pull request that a bot has approved while a reviewer has
 and all the same nothing that a program should merge. So these conditions are in an extension of their own, and no part
 of pefleet knows what a review is.
 
+The manual permission above ends with the call. For a stack, a person can instead allow a finite list of exact heads on a separate program card. Only the watcher at that same stop can use it. It checks the answer, the current human review, the base and the checks again before each request. A watcher survives the shell and leaves the follower read-only. It records each possible send before making it. After a crash it can ask GitHub what landed. If the answer is uncertain, leaving a merge to a person is safer than issuing it twice.
+
 ### Where the time goes
 
 Why did a goal take so long? Often it was not the work. Measured by hand for one day, goals waited at

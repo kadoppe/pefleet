@@ -165,7 +165,7 @@ merging() {
   local what="$1" host="$3" arg url="" id="" head="" method="" pr out
   # These are what a permission rests on, and only the real one would notice that they are missing.
   case "$what $*" in
-    "mergeable "*"writersOnly: true"*|"merge "*"expectedHeadOid: \$head"*|stack\ *|merged\ *|above\ *) ;;
+    "stackReview "*"writersOnly: true"*|"mergeable "*"writersOnly: true"*|"merge "*"expectedHeadOid: \$head"*|stack\ *|merged\ *|above\ *) ;;
     *) echo "fake-gh: something is missing in the query" >&2; exit 2 ;;
   esac
   shift 3
@@ -176,6 +176,24 @@ merging() {
   [ ! -e "$STUB/gh-answer-$what" ] || { cat "$STUB/gh-answer-$what"; return; }
   pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
   case "$what" in
+    stackReview)
+      out=$(jq -c '
+        def page: {totalCount: length, nodes: ., pageInfo: {hasNextPage: false}};
+        {id:"U_alice",login:"alice",__typename:"User"} as $alice |
+        ([{state:"APPROVED", author:$alice, commit:{oid:.headRefOid}}] | page) as $reviews |
+        {data:{people:[$alice],resource:({
+          id:"PR_\(.url|split("/")|last)",url,number:(.url|split("/")|last|tonumber),state,stack,
+          viewerDidAuthor:true,author:{id:"U_ada"},isDraft:false,isCrossRepository:false,
+          headRefName:.branch,headRefOid,baseRefName,baseRefOid:("b"*40),
+          mergeCommit:(if .state=="MERGED" then {oid:("7"*40)} else null end),
+          baseRepository:{id:"R_1",url:(.url|split("/pull/")[0]),mergeCommitAllowed:false,squashMergeAllowed:true,rebaseMergeAllowed:false,
+            defaultBranchRef:{name:"main",target:{oid:("b"*40)}}},
+          isInMergeQueue:false,isMergeQueueEnabled:false,autoMergeRequest:null,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",
+          reviewDecision:"APPROVED",reviewRequests:([]|page),writers:$reviews,allReviews:$reviews,
+          commits:{nodes:[{commit:{oid:.headRefOid,statusCheckRollup:{state:"SUCCESS",
+            contexts:([{__typename:"CheckRun",id:"C_1",status:"COMPLETED",conclusion:"SUCCESS"}]|page)}}}]}
+        } * (.strict // {}))}}' <<<"$pr") || exit 2
+      ;;
     mergeable)
       out=$(jq -c '(.ready | if type == "array" then .[0] else . end) as $ready | {data: {resource: ({id: "PR_\(.url | split("/") | last)", number: (.url | split("/") | last | tonumber),
           title: "EVIL title", body: "EVIL body", state, isDraft: false, headRefName: .branch, headRefOid, baseRefName, reviewDecision: "APPROVED", mergeable: "MERGEABLE",
@@ -338,6 +356,7 @@ graphql() {
   case "$*" in
     *"query=query moves("*) moves "$@"; return ;;
     *"query=query answered("*) answered "$@"; return ;;
+    *"query=query stackReview("*) merging stackReview "$@"; return ;;
     *"query=query mergeable("*) merging mergeable "$@"; return ;;
     *"query=query stack("*) merging stack "$@"; return ;;
     *"query=query merged("*) merging merged "$@"; return ;;

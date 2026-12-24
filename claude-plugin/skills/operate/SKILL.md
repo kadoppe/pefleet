@@ -40,7 +40,7 @@ On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until 
 | [parked.md](parked.md) | Before you do anything about a parked goal, also after the event `ready` |
 | [cards.md](cards.md) | Before decisions, on replies, takeover or compaction |
 | [repair.md](repair.md) | Before you send a goal back, and when a check, CI or a conflict stops a pull request, or several goals at once. Also after the event `errand_failed` |
-| [merge.md](merge.md) | Before you merge, or say what can be merged |
+| [merge.md](merge.md) | Before merging, watching a stack or advising on a merge |
 | [events.md](events.md) | When `pefleet wait` has printed `next`, `opened`, `warning`, `reply` or `left_out`, `pefleet list` shows `usage-limit`, or you use `next_move` in `pefleet gates` |
 | [update.md](update.md) | After an update of pefleet, or the event `updated` |
 | [slow.md](slow.md) | When the person asks what slows the goals down, or the same wait comes again and again |

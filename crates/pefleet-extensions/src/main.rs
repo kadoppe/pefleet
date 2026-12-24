@@ -33,8 +33,8 @@ use std::process::ExitCode;
 
 use answer::{Answer, End};
 use github::{
-    answers, ask_again, ci, comments, conflicts, covers, merge, mergeable, open_comments, pr,
-    proposal, release_receipt, screenshots, unpushed,
+    answers, ask_again, ci, comments, conflicts, covers, merge, merge_stack, mergeable,
+    open_comments, pr, proposal, release_receipt, screenshots, unpushed,
 };
 use world::{Setting, World};
 
@@ -133,6 +133,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: Some(merge::CHANGES),
         settings: merge::SETTINGS,
         run: merge::run,
+    },
+    Extension {
+        name: "github/merge-stack",
+        needs: &["gh"],
+        changes: Some("asks a person and merges approved pull requests on GitHub"),
+        settings: merge_stack::SETTINGS,
+        run: merge_stack::run,
     },
     Extension {
         name: "github/mergeable",

@@ -36,7 +36,7 @@ const FIELDS: &str = "fragment moves on PullRequest { number state isDraft headR
 const AT_ONCE: usize = 25;
 
 /// More pull requests in `prs.json` are not what `github/pr` writes.
-const MOST: usize = 100;
+pub(crate) const MOST: usize = 100;
 
 pub fn look(world: &World) -> Result<Answer, End> {
     if world.args().first().is_none_or(|first| first != "look") {
@@ -538,7 +538,14 @@ fn goal(
 }
 
 /// Of `https://host/owner/repo/pull/N`: host, owner and repo, in small letters
-fn pull_request(url: &str) -> Option<String> {
+pub(crate) fn stack_remote(repo: &str, url: &str) -> Result<Option<String>, End> {
+    let Some(here) = Repo::of(repo)? else {
+        return Ok(None);
+    };
+    Ok(pull_request(url).filter(|place| here.remotes.contains(place)))
+}
+
+pub(crate) fn pull_request(url: &str) -> Option<String> {
     if url.chars().any(char::is_whitespace) {
         return None;
     }

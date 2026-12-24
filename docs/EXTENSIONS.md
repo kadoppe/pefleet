@@ -292,7 +292,7 @@ An extension can say two things about itself in comments that begin with `#`. Th
 
 If it uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs it. A daemon keeps its version until you restart it.
 
-**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `github/project-status`, `github/release-receipt`, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review), [`github/merge`](OPERATING.md#merging-what-you-have-allowed), and `github/comments` with [its check and helper](OPERATING.md#comments-on-your-pull-requests) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
+**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `github/merge-stack`, `github/project-status`, `github/release-receipt`, `trunk/land`, `github/pr`, [`github/ask-again`](#asking-for-another-review), [`github/merge`](OPERATING.md#merging-what-you-have-allowed), and `github/comments` with [its check and helper](OPERATING.md#comments-on-your-pull-requests) have one. If you have made your own copy of them, or call them from a program of yours, add the line.
 
 ### Trying one
 
@@ -441,6 +441,10 @@ Without its worker, a goal is not watched, unless you set `PEFLEET_ERRAND_NEW_WO
 - It is the same if you [ask for a card](OPERATING.md#asking-the-worker-for-a-card) and the worker is gone, but nothing is pushed then.
 - `PEFLEET_MAX_ERRANDS` counts this errand like any other. If `stop` comes in the middle of the start, the errand has failed. If pefleet is killed then, the next daemon says so, and until that runs, `approve` is refused.
 - A goal that is done gets no new worker. To end the watching there, you can close its worker.
+
+### Merging in order
+
+[`github/merge-stack`](OPERATING.md#waiting-for-a-stack-to-be-ready) belongs on a review gate after `github/pr`. It asks separately for permission, then checks one candidate per poll and reports completion or a stop with `20`. It sends no errands. It requires the real gate and goal state, so `extension run` on a copy cannot authorize or perform a merge. Leave the private `merge-stack` directory in the goal state alone until you have checked any outstanding request.
 
 ### Shipped watchers
 
