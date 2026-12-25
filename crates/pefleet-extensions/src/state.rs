@@ -449,8 +449,26 @@ impl Receipt {
 
     /// Only the actual watcher may take this lock. A preview runs on a disposable copy.
     pub fn for_stack(world: &World, goal: &str) -> Result<Self, End> {
-        use std::os::unix::fs::DirBuilderExt;
         let unsafe_state = || End::Person(b"Check the private merge state of this goal".to_vec());
+        let (_, root) = Self::roots(world, goal).map_err(|_| unsafe_state())?;
+        Self::private_dir(&root, "merge-stack").map_err(|_| unsafe_state())?;
+        Self::open(
+            &root.join("merge-stack"),
+            world.sandbox(),
+            "progress",
+            libc::LOCK_EX | libc::LOCK_NB,
+        )
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::WouldBlock {
+                End::Later("Another watcher is checking the stack".into())
+            } else {
+                unsafe_state()
+            }
+        })
+    }
+
+    fn roots(world: &World, goal: &str) -> Result<(PathBuf, PathBuf), End> {
+        let unsafe_state = || End::Person(b"Cannot verify private goal state".to_vec());
         let root = world.state()?;
         let home = PathBuf::from(world.home().ok_or_else(unsafe_state)?);
         if !root.is_absolute()
@@ -463,29 +481,21 @@ impl Receipt {
         {
             return Err(unsafe_state());
         }
-        let dir = root.join("merge-stack");
+        Ok((home, root))
+    }
+
+    fn private_dir(root: &Path, name: &str) -> std::io::Result<bool> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = root.join(name);
         if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir) {
             if e.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(unsafe_state());
+                return Err(e);
             }
+            Ok(false)
         } else {
-            fs::File::open(&root)
-                .and_then(|d| d.sync_all())
-                .map_err(|_| unsafe_state())?;
+            fs::File::open(root)?.sync_all()?;
+            Ok(true)
         }
-        Self::open(
-            &dir,
-            world.sandbox(),
-            "progress",
-            libc::LOCK_EX | libc::LOCK_NB,
-        )
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::WouldBlock {
-                End::Later("Another watcher is checking the stack".into())
-            } else {
-                unsafe_state()
-            }
-        })
     }
 
     fn open(dir: &Path, sandbox: Option<PathBuf>, key: &str, flags: i32) -> std::io::Result<Self> {
@@ -664,8 +674,133 @@ impl LandingFiles {
 
 /// An offer must never adopt an answer left by an earlier goal with this ID.
 pub fn stack_card_name() -> std::io::Result<String> {
+    Ok(format!("merge{}", offer_id()?))
+}
+
+pub fn offer_id() -> std::io::Result<String> {
     use std::io::Read;
     let mut bytes = [0u8; 16];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes[4..])?;
-    Ok(format!("merge{:024x}", u128::from_be_bytes(bytes)))
+    Ok(format!("{:024x}", u128::from_be_bytes(bytes)))
+}
+
+fn ci_storage(_: std::io::Error) -> End {
+    End::Person(b"Check the private CI retry records before retrying".to_vec())
+}
+
+/// A preview gets a copy of the goal directory. It must never use the queue's allowance.
+pub struct CiState {
+    home: PathBuf,
+    root: PathBuf,
+    sandbox: Option<PathBuf>,
+    goal: String,
+}
+
+impl CiState {
+    pub fn of(w: &World) -> Result<Self, End> {
+        let goal = w
+            .goal()
+            .and_then(|id| id.into_string().ok())
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| End::Person(b"No goal for CI".to_vec()))?;
+        let (home, root) = Receipt::roots(w, &goal)?;
+        Ok(Self {
+            home,
+            root,
+            sandbox: w.sandbox(),
+            goal,
+        })
+    }
+
+    pub fn current(&self) -> Option<Value> {
+        let queue: Value =
+            serde_json::from_slice(&fs::read(self.home.join("queue.json")).ok()?).ok()?;
+        let mut goals = queue["goals"]
+            .as_array()?
+            .iter()
+            .filter(|g| g["id"] == self.goal);
+        let g = goals.next()?;
+        goals.next().is_none().then(|| g.clone())
+    }
+
+    fn lock(&self, root: &Path, name: &str) -> Result<Receipt, End> {
+        Receipt::open(
+            &root.join("ci-retry"),
+            self.sandbox.clone(),
+            name,
+            libc::LOCK_EX | libc::LOCK_NB,
+        )
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::WouldBlock {
+                End::Later("Another process is checking a CI retry".into())
+            } else {
+                ci_storage(e)
+            }
+        })
+    }
+
+    pub fn ledger(&self, create: bool) -> Result<Option<(Receipt, bool)>, End> {
+        if !create
+            && !self
+                .home
+                .join("ci-retry")
+                .try_exists()
+                .map_err(ci_storage)?
+        {
+            return Ok(None);
+        }
+        let fresh = create && Receipt::private_dir(&self.home, "ci-retry").map_err(ci_storage)?;
+        Ok(Some((self.lock(&self.home, "progress")?, fresh)))
+    }
+
+    pub fn offer(&self, create: bool) -> Result<Option<Receipt>, End> {
+        if create {
+            Receipt::private_dir(&self.root, "ci-retry").map_err(ci_storage)?;
+        } else if !self
+            .root
+            .join("ci-retry")
+            .try_exists()
+            .map_err(ci_storage)?
+        {
+            return Ok(None);
+        }
+        self.lock(&self.root, "offer").map(Some)
+    }
+
+    pub fn answer_path(&self, id: &str) -> PathBuf {
+        self.root.join("ci-retry").join(format!("answer-{id}.json"))
+    }
+
+    pub fn answer(&self, id: &str) -> Result<Option<Vec<u8>>, End> {
+        use std::io::Read;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.answer_path(id));
+        let file = match file {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            other => other.map_err(ci_storage)?,
+        };
+        let meta = file.metadata().map_err(ci_storage)?;
+        let mut bytes = Vec::new();
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.uid() != fs::metadata(&self.root).map_err(ci_storage)?.uid()
+            || file
+                .take(16385)
+                .read_to_end(&mut bytes)
+                .map_err(ci_storage)?
+                > 16384
+        {
+            return Err(End::Person(b"Unsafe or oversized CI answer".to_vec()));
+        }
+        Ok(Some(bytes))
+    }
+    pub fn discard(&self, id: &str) -> Result<(), End> {
+        match fs::remove_file(self.answer_path(id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(ci_storage(e)),
+            _ => Ok(()),
+        }
+    }
 }

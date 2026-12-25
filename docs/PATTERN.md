@@ -1455,6 +1455,12 @@ worker the feedback and the remaining steps. The other was to start the agent wi
 settings under which the dialog does not appear. Then the same worker went through all the steps,
 and the approval at the gate was the only thing a person had to do.
 
+## Finishing work that needs no PR
+
+An empty branch could mean that the work is elsewhere or that the worker has done nothing. The worker can propose an explanation at an eligible step. Making the PR checks pass on that evidence would let it decide for itself. Instead the goal stops before the checks, at the same index so dependencies on later steps still wait. Only a person in inbox can waive the listed work. Rejection restores the same work step.
+
+The proposal and decision live in the queue. A fresh revision distinguishes two proposals even at the same commit in the same second. Recording the answer and the move together lets a second reader see that the question is over. The reason and links stay out of the shared history, as other free text does.
+
 ## Where to put gates
 
 Park is an unplanned stop. A **gate** is a planned one: an entry in the list of steps that says
@@ -2015,6 +2021,12 @@ before the rest is known.
 
 The worker gets the names and links of the failed checks, and not the logs. Strangers can write into
 logs and descriptions, and what a watcher prints is an instruction.
+
+For a failure unrelated to the change, the worker can give evidence in a file when the owner has
+allowed a retry. The last check of the errand can still verify who asked and which work was checked.
+It records the attempt before it asks GitHub. A crash can cost a retry, but a restart cannot spend
+the same minutes again. The watcher follows the result because a build can outlast the check.
+The key of the errand alone would confuse an old failure still on display with a new failure.
 
 Comments are different, because their text is the whole point. So the worker gets it, but only in a file, only from
 people whom the person has listed by ID, and with the request to propose and not to obey. A proposal is a card, and

@@ -4,7 +4,9 @@
 # requests to prs.json there. During an errand (watch_checks), one that a person has closed is fine. If the goal names
 # its pull request (PEFLEET_GOAL_PULL_REQUEST), only that one counts, and it has to exist and be open.
 # pefleet-needs: gh
-# pefleet-changes: closes old draft pull requests if PEFLEET_GITHUB_CLOSE_STALE is 1
+# pefleet-changes: closes old draft pull requests if PEFLEET_GITHUB_CLOSE_STALE is 1 and retries explicitly allowed CI jobs
 #   PEFLEET_GITHUB_CLOSE_STALE   1: close draft pull requests of this goal that a new split left behind (default: 0)
+#   PEFLEET_GITHUB_CI_IGNORE   check names ignored by github/ci
+#   PEFLEET_GITHUB_CI_RETRY_WORKFLOWS   space-separated host/owner/repo/workflow-id entries allowed one retry
 # It is written in Rust: crates/pefleet-extensions/src/github/pr.rs
 exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/pr "$@"

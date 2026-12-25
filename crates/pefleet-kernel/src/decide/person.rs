@@ -835,6 +835,7 @@ impl Work<'_> {
             g.cancel_check();
             g.end_errand("cancelled", None, now);
             g.set("status", status);
+            g.del(&["no_pr_request"]);
             g.set("marked_by_human_at", now);
             g.del(&[
                 "idle_since",

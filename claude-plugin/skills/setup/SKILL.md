@@ -58,6 +58,8 @@ Read this and do not ask for it:
 
 ## 4. Propose
 
+If the person wants automatic retries of unrelated CI failures and `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS` is among the settings in the documentation of their version, read “Retrying failed jobs” in EXTENSIONS.md. Ask which workflows they authorize after reviewing dependent jobs and costs. Leave it off without explicit permission.
+
 If `pefleet help` lists `--project-sync` and the owner asks for Project updates, follow “Mirror progress to a Project” in ISSUES.md. Before enabling intake check for umbrella issues and follow “Split independent outcomes before intake”. Stage the mirror disabled and show `pefleet issues --project-sync`. Only the owner enables writes. Never change account permissions or infer a grant from intake.
 
 Only when asked for automatic intake and `pefleet help` lists `--planned`, follow “Start implementation from Planned” in ISSUES.md. Have the owner review the policy, permissions and entire backlog in `pefleet issues --planned` before enabling. Check proposed names too, since title words can appear in branches and logs. Leave the daemon start to the operator.

@@ -255,6 +255,67 @@ pub fn head(settings: &Settings, goal: &Goal) -> String {
     repo.commit("HEAD").unwrap_or_default()
 }
 
+/// Facts for an explicit proposal. Record the whole family of split branches,
+/// including new ones the worker did not mention.
+pub fn no_pr_evidence(settings: &Settings, goal: &Goal, plan: &Value) -> Result<Value, String> {
+    let dir = files::goal_state_path(settings, goal.id())?;
+    if fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+        return Err("Unsafe goal directory".into());
+    }
+    let mut inputs = serde_json::Map::new();
+    for file in plan["files"].as_array().ok_or("Missing evidence list")? {
+        let name = file
+            .as_str()
+            .filter(|s| Path::new(s).file_name().and_then(|n| n.to_str()) == Some(*s))
+            .ok_or("Invalid evidence name")?;
+        let path = dir.join(name);
+        let value = match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
+            Ok(meta) if meta.is_file() && meta.len() <= LONGEST => {
+                use std::io::Read;
+                use std::os::unix::fs::OpenOptionsExt;
+                let file = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(path)
+                    .map_err(|e| e.to_string())?;
+                let mut bytes = Vec::new();
+                file.take(LONGEST + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| e.to_string())?;
+                if bytes.len() as u64 > LONGEST {
+                    return Err("Evidence too large".into());
+                }
+                fingerprint(&bytes).into()
+            }
+            _ => return Err(format!("Cannot read evidence from {name}")),
+        };
+        inputs.insert(name.into(), value);
+    }
+    let git = settings.git_for_questions();
+    let repo = Repo {
+        git: &git,
+        dir: Path::new(goal.text("worktree").ok_or("Missing worktree")?),
+    };
+    let branch = goal.text("branch").ok_or("Missing branch")?;
+    let prefix = format!("refs/heads/{branch}-");
+    let tips: std::collections::BTreeMap<_, _> = repo
+        .refs(&["refs/heads"])
+        .ok_or("Cannot read branches")?
+        .into_iter()
+        .filter(|r| r.name.starts_with(&prefix))
+        .map(|r| (r.name, r.commit))
+        .collect();
+    let current = repo.hear_current_branch()?;
+    let changes = repo.changes().ok_or("Cannot check the worktree")?;
+    let head = repo.commit("HEAD").ok_or("Cannot read HEAD")?;
+    let commit = commit_of_work(settings, goal)?;
+    Ok(
+        serde_json::json!({"commit":commit,"head":head,"branch":current,"clean":changes==0 && current.is_some(),
+        "tips":tips,"inputs":inputs,"artifacts":artifacts(settings,goal)}),
+    )
+}
+
 /// How many uncommitted changes there are in the worktree of a goal. 0 if they do not matter. Fails if git gives no
 /// answer.
 pub fn uncommitted(settings: &Settings, goal: &Goal) -> Result<usize, String> {
@@ -296,6 +357,17 @@ pub fn supply(
         }
         Need::Unmet => {
             let unmet = unmet(settings, goal)?;
+            let request = goal.get("no_pr_request");
+            if !request.is_null() && unmet.as_ref().is_some_and(Vec::is_empty) {
+                match no_pr_evidence(settings, goal, &request["plan"]) {
+                    Ok(evidence) => {
+                        facts.no_pr = Some(
+                            serde_json::json!({"revision":request["revision"],"evidence":evidence}),
+                        )
+                    }
+                    Err(_) => facts.git_silent = true,
+                }
+            }
             facts.git_silent |= unmet.is_none();
             facts.unmet = Some(unmet.unwrap_or_default());
             let worktree = goal.text("worktree").filter(|_| goal.duty().any_branch);

@@ -1276,6 +1276,43 @@ fn a_review_of_somebody_else_waits_for_the_author_after_the_person_has_written()
 }
 
 #[test]
+fn a_reviewers_thread_reply_starts_a_new_wait_for_the_author() {
+    let reply = |login: &str, at: &str| {
+        json!({"__typename": "PullRequestReview", "state": "COMMENTED",
+            "submittedAt": at, "author": {"login": login}})
+    };
+    let asked = comment("ada", "2026-01-02T00:00:00Z");
+    let first = comment("bob", "2026-01-03T00:00:00Z");
+    let stale = reply("bob", "2026-01-04T00:00:00Z");
+    let again = reply("ADA", "2026-01-05T00:00:00Z");
+    let other = reply("eve", "2026-01-06T00:00:00Z");
+    let answer = reply("BOB", "2026-01-07T00:00:00Z");
+    let goal = reviewing(json!([
+        {"items": [asked, first], "reviews": [stale, again, other]},
+        {"items": [asked, first], "reviews": [stale, again, other, answer]},
+    ]));
+    says(
+        &look(&goal, &["a"]),
+        "others",
+        "",
+        "#30 waits for bob to answer what you wrote",
+    );
+    says(
+        &look(&goal, &["a"]),
+        "you",
+        "answered:30@2026-01-07T00:00:00Z",
+        "bob has answered on #30 since you wrote",
+    );
+}
+
+#[test]
+fn a_gap_in_thread_replies_leaves_the_move_unknown() {
+    let goal = reviewing(json!({"items": [comment("ada", "2026-01-02T00:00:00Z")],
+        "reviews": [null]}));
+    unknown(&look(&goal, &["a"]), "because GitHub could not give all");
+}
+
+#[test]
 fn a_review_of_a_pull_request_that_is_no_remote_here_is_left_out() {
     let goal = reviewing(json!({"items": []}));
     write_reviewing(&goal, "https://github.invalid/stranger/r/pull/30");

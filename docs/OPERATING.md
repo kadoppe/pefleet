@@ -545,6 +545,10 @@ A no needs only the same gate and a daemon, because sending work back is right a
 - If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without. Only before a [gate for questions](GATES.md#gates-for-questions), such as `decisions` in the `full-` pipelines, they are parked: take a pipeline without that gate.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
 
+#### When a worker needs no PR
+
+A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
+
 #### Writing a card
 
 A person returning to a project should be able to decide from the card alone. Put the public facts in the worker's brief, even if your own notes explain the origin. A worker may never see those notes. If a question reveals a missing fact, answer it and include the clarification when rewriting the open card. Check the work and the scope of the decision again first.
@@ -849,7 +853,8 @@ After a merge in a stack, `follow/github` reports `you` if an open pull request 
 
 - Until you write a comment or submit a review there, the move is yours: the review is ready. A pending review counts only once you submit it.
 - After that, it is `others`, and the goal waits for the author.
-- When the author writes a comment or a review, also a reply in a thread, or the newest commit of the pull request is one of the author and was made after what you wrote, the move is yours again, and you are told that the author has answered. Reject the goal then to let its worker look at its review again in the light of the answer. When it comes back to the gate, what you wrote before no longer counts.
+- The move is yours again when the author comments or submits a review after your last message. A reply in a review thread counts for either of you, even if GitHub leaves it out of the timeline. If you reply again, the goal waits for the author again.
+- The newest commit also counts as an answer if the author made it after your last message. When you hear that the author has answered, reject the goal to let its worker look at its review again in the light of the answer. When it comes back to the gate, what you wrote before no longer counts.
 
 What others write or push changes nothing, also a commit of "Update branch", which GitHub makes in the name of whoever presses it, and a merged or closed pull request is yours, to end the review. GitHub does not say when a commit was pushed, so a commit that was made before you wrote and pushed after it does not count until the author writes something. Such a gate never opens by itself. As for `prs.json`, only a pull request of a repository that is a remote here is asked about, because the worker writes the file.
 

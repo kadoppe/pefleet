@@ -1,5 +1,7 @@
 # At a gate
 
+If `pefleet help` lists `--no-pr` for `pefleet card` and the gate is `finish-without-pr`, show the person the reason, result links and work they would waive, including manual verification. Leave both answers to them in `pefleet inbox`. Never substitute `approve` or `done`. See “Finishing without a pull request” in GATES.md.
+
 For a refusal or a possible withdrawal, follow [withdraw.md](withdraw.md) first. Finishing an evaluation requires consent even if its conclusion is to drop the idea.
 
 If `github/conflicts` or `follow/github` warns about a stale base or a larger diff after a merge, show the person the affected pull request and ask them to check its base and diff before merging. A warning gives no permission to push.
@@ -80,4 +82,6 @@ If the watcher `github/ask-again` is at the gate, it asks the person in `pefleet
 
 ## A review of a pull request of somebody else
 
-A goal that reviews a pull request of somebody else, as in the example `review-pr`, waits for the author once the person has written a comment or a review on that pull request, if the follower is `follow/github` and the goal has `reviewing.json` in its state. `next_move.next` is `others` then. Do not ask the person about it, and do not poll the pull request yourself. When `next_move.text` says that the author has answered, tell the person, and offer `pefleet reject ID "The author has answered. Look again in the light of the answer"`, because an answer can change what the review rests on. Approve only if they say the review is over.
+A goal that reviews a pull request of somebody else, as in the example `review-pr`, waits for the author once the person has written a comment or a review on that pull request, if the follower is `follow/github` and the goal has `reviewing.json` in its state. `next_move.next` is `others` then. Do not ask the person about it, and do not poll the pull request yourself.
+
+A thread reply from the author can bring the review back to the person. If the person replies again, the goal waits for the author again. When `next_move.text` says that the author has answered, tell the person, and offer `pefleet reject ID "The author has answered. Look again in the light of the answer"`, because an answer can change what the review rests on. Approve only if they say the review is over.

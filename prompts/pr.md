@@ -1,3 +1,5 @@
+If the ground rules offer `--no-pr` and the goal needs no pull request of its own, follow those instructions first. After submitting that proposal, declare completion and stop here.
+
 Open draft pull requests. If the ground rules name the pull request of this goal, open none: push its branch, and follow them.
 
 The branches are in `{{state}}/segments.json`. If there is no such file, there is one branch, `{{branch}}`, and its pull request goes to `{{target}}`. For each branch, in order:

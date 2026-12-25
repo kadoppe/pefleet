@@ -23,7 +23,7 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
+const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -31,6 +31,7 @@ const REPORT: usize = 500;
 struct Wish<'a> {
     goal: Option<&'a str>,
     park: Option<&'a str>,
+    no_pr: Option<&'a str>,
     commit: Option<&'a str>,
     from: Option<&'a str>,
     close: bool,
@@ -63,6 +64,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
         match word {
             "--goal" => wish.goal = Some(options.value_of(word)?),
             "--park" => wish.park = Some(options.value_of(word)?),
+            "--no-pr" => wish.no_pr = Some(options.value_of(word)?),
             "--commit" => wish.commit = Some(options.value_of(word)?),
             "--from" => wish.from = Some(options.value_of(word)?),
             "--close" => wish.close = options.flag(word)?,
@@ -88,6 +90,14 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
 
 pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let wish = wish(words)?;
+    if wish.no_pr.is_some()
+        && (words.len() != 7
+            || wish.goal.is_none()
+            || wish.commit.is_none()
+            || wish.words.len() != 1)
+    {
+        return told(USAGE);
+    }
     if wish.language {
         if words.len() > 1 {
             return told(USAGE);
@@ -178,6 +188,9 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         })?,
     };
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
+    if let Some(token) = wish.no_pr {
+        return propose_no_pr(engine, name, token, wish.commit, &text);
+    }
     let about = match wish.goal {
         Some(goal) => about_goal(engine, goal, wish.commit, wish.park)?,
         None => About::default(),
@@ -479,6 +492,49 @@ fn asked_goal<'a>(queue: &'a Queue, id: &str) -> Result<&'a Goal, Failure> {
             "nobody waits for an answer of the worker of {id}, so nothing was stored"
         )),
     }
+}
+
+/// Stage a proposal in the queue so a later edit of a card cannot change it.
+fn propose_no_pr(engine: &Engine, id: &str, token: &str, read: Option<&str>, text: &Text) -> Done {
+    let queue = engine.store.read()?;
+    let goal = queue.goal(id).ok_or("No such goal".to_string())?;
+    if !matches!(goal.status(), Status::Running { .. })
+        || goal.text("token") != Some(token)
+        || worker(engine).is_some_and(|w| w != id)
+    {
+        return told("This is not the current request.");
+    }
+    let plan = goal
+        .no_pr_plan(&engine.settings.kernel)
+        .ok_or("This step cannot finish without a PR.".to_string())?;
+    if !text.valid_for_no_pr() {
+        return told("Use a yes or no card with one HTTPS result link per line in more.");
+    }
+    if !engine.settings.card_check().is_empty()
+        && let Some(why) = unchecked(engine, text)?
+    {
+        return told(why);
+    }
+    let evidence = facts::no_pr_evidence(&engine.settings, goal, &plan)?;
+    let tip = commit(engine, goal, read)?;
+    if evidence["clean"] != true || evidence["commit"].as_str() != tip.as_deref() {
+        return told("Check the branch and commit all changes first.");
+    }
+    let revision = format!(
+        "{}{}{}",
+        crate::chain::random_digits()?,
+        crate::chain::random_digits()?,
+        crate::chain::random_digits()?
+    );
+    change(
+        engine,
+        &Event::ProposeNoPr {
+            goal: id.into(),
+            seen: goal.stamp(),
+            previous: goal.get("no_pr_request").clone(),
+            request: json!({"revision":revision,"plan":plan,"card":text,"context":goal.no_pr_context(),"evidence":evidence}),
+        },
+    )
 }
 
 /// Refuse a text in which the person's checker finds something. If nobody can tell, this says why.
