@@ -674,10 +674,14 @@ impl LandingFiles {
 
 /// An offer must never adopt an answer left by an earlier goal with this ID.
 pub fn stack_card_name() -> std::io::Result<String> {
+    Ok(format!("merge{}", offer_id()?))
+}
+
+pub fn offer_id() -> std::io::Result<String> {
     use std::io::Read;
     let mut bytes = [0u8; 16];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes[4..])?;
-    Ok(format!("merge{:024x}", u128::from_be_bytes(bytes)))
+    Ok(format!("{:024x}", u128::from_be_bytes(bytes)))
 }
 
 fn ci_storage(_: std::io::Error) -> End {

@@ -490,6 +490,8 @@ If a download fails because the connection broke, the worker can give the reason
 
 The worker must explain a network failure or a flaky test unrelated to the change that passed locally. It writes the answer in the goal state and declares completion. The check verifies the open pull request, local and remote commits and current first attempt again. Only one failed run on the same repository's branch qualifies. All failed jobs must match, with successful counterparts on the current base. Account limits, failures on the base and doubtful cases need you. The worker should never start the retry itself.
 
+Use a matching `origin` remote and list `github/pr` only once. The base must have a successful push run of the same workflow. Multiple matching runs, a retargeted pull request or an incomplete list of runs, jobs or annotations leave the decision to you. The extension reads up to 100 entries per list.
+
 Look for the request and reason in the CHECK log. The watcher follows the run while it can still watch the goal. Success needs no answer. A second failure brings you the first explanation and the new failure. If the result is unclear, inspect the run on GitHub before doing anything by hand. A push or a manual retry can race the final check.
 
 One queue allows one request per repository and full commit across all goals and workflows. It reserves that request before sending. Even an interrupted send uses it up. Keep `$PEFLEET_HOME/ci-retry` intact across restarts and goal removal. It stores job names, reasons and run details for up to 1024 commits. When full it asks you to handle further retries yourself. Other queues and manual runs do not share this limit.

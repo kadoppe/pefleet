@@ -172,7 +172,13 @@ fn evaluate(world: &World, watch: bool) -> Result<Answer, End> {
     let Some(known) = state::pull_requests(world)? else {
         return Ok(Answer::Fine);
     };
-    let live = observe(world, &known)?;
+    let live = observe(world, &known).map_err(|error| {
+        if watch {
+            retry::unavailable(world, error)
+        } else {
+            error
+        }
+    })?;
     if watch {
         retry::follow(world, &live)?;
     }

@@ -499,11 +499,15 @@ fn ci_data(s: &Scene) -> Value {
 }
 
 fn ci_checks(s: &Scene, conclusion: &str) {
+    ci_event(s, conclusion, "push");
+}
+
+fn ci_event(s: &Scene, conclusion: &str, event: &str) {
     let file = s.stage.stub.join("gh.json");
     let mut data: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     data[0]["checks"] = json!([{"__typename":"CheckRun","id":"C","name":"build","status":"COMPLETED","conclusion":conclusion,
       "startedAt":"2026-01-01T00:00:00Z","detailsUrl":null,
-      "checkSuite":{"workflowRun":{"id":"R","event":"push","workflow":{"name":"CI"}}}}]);
+      "checkSuite":{"workflowRun":{"id":"R","event":event,"workflow":{"name":"CI"}}}}]);
     fs::write(file, data.to_string()).unwrap();
 }
 
@@ -563,11 +567,69 @@ fn posts(s: &Scene) -> usize {
 
 #[test]
 fn ci_retry_waits_for_the_new_attempt_and_reports_both_failures() {
-    for outcome in ["success", "failure", "lost"] {
+    for outcome in [
+        "success",
+        "failure",
+        "lost",
+        "off",
+        "wrong workflow",
+        "offline",
+        "duplicate",
+        "retargeted",
+    ] {
         play_on_one_terminal(|s| {
-            s.set(RETRIES, GRANT);
+            if outcome != "off" {
+                s.set(
+                    RETRIES,
+                    if outcome == "wrong workflow" {
+                        "github.invalid/o/r/8"
+                    } else {
+                        GRANT
+                    },
+                );
+            }
             let mut data = ci_at_gate(s);
-            ci_offer(s);
+            if outcome == "duplicate" {
+                let mut steps = s.goal("a")["steps"].clone();
+                steps[1]["watch_checks"] = json!([{"run":"github/pr"},"github/pr"]);
+                s.edit("a", "steps", steps);
+            }
+            if matches!(outcome, "lost" | "retargeted") {
+                let mut pr = data["repos/o/r/pulls/1"].clone();
+                if outcome == "retargeted" {
+                    pr["base"]["ref"] = json!("other");
+                }
+                let run = &mut data["repos/o/r/actions/runs/41"];
+                run["event"] = json!("pull_request");
+                run["pull_requests"] = json!([pr]);
+                let run = run.clone();
+                data[format!(
+                    "repos/o/r/actions/runs?head_sha={}&per_page=100",
+                    s.tip("pefleet/a")
+                )]["workflow_runs"][0] = run;
+                ci_save(s, &data);
+                ci_event(s, "FAILURE", "pull_request");
+            }
+            if matches!(
+                outcome,
+                "off" | "wrong workflow" | "duplicate" | "retargeted"
+            ) {
+                s.run("tick");
+                assert!(
+                    s.last_request("a")
+                        .contains("ask for a human decision with the reason")
+                );
+                assert!(!s.goal_dir("a").join("ci-retry").exists());
+                assert_eq!(posts(s), 0);
+                return;
+            }
+            let answer = ci_offer(s);
+            if outcome == "failure" {
+                let text = fs::read_to_string(&answer)
+                    .unwrap()
+                    .replace("connection reset", &"connection reset ".repeat(12));
+                fs::write(answer, text).unwrap();
+            }
             if outcome == "lost" {
                 fs::write(s.stage.stub.join("ci-lost"), "").unwrap();
             }
@@ -581,7 +643,17 @@ fn ci_retry_waits_for_the_new_attempt_and_reports_both_failures() {
             }
             assert!(s.log().contains("download connection reset"), "{}", s.log());
             assert_eq!(results(s), ["done"]);
+            // Forget the errand history and disable new retries. The receipt must still count.
+            s.edit("a", "errands", json!([]));
+            s.set(RETRIES, "");
             let notices = s.notices();
+            if outcome == "offline" {
+                s.github_is_down();
+                s.run("tick");
+                assert_eq!(s.notices(), notices + 1, "{}", s.log());
+                assert_eq!(posts(s), 1);
+                return;
+            }
             s.run("tick");
             assert_eq!(s.notices(), notices, "{}", s.log());
             let run = &mut data["repos/o/r/actions/runs/41"];
@@ -605,9 +677,13 @@ fn ci_retry_waits_for_the_new_attempt_and_reports_both_failures() {
                 assert_eq!(s.notices(), notices + 1);
             } else {
                 assert_eq!(s.notices(), notices, "{}", s.log());
+                ci_checks(s, "FAILURE");
+                s.set(RETRIES, GRANT);
             }
             s.run("tick");
             assert_eq!(posts(s), 1);
+            assert!(s.goal("a")["errand"].is_null());
+            assert_eq!(s.notices(), notices + 1);
         });
     }
 }
@@ -615,13 +691,49 @@ fn ci_retry_waits_for_the_new_attempt_and_reports_both_failures() {
 #[test]
 fn ci_retry_rechecks_the_answer_and_live_evidence() {
     for fault in [
-        "base", "account", "attempt", "head", "job", "revoked", "missing", "newer", "ledger",
+        "base",
+        "account",
+        "attempt",
+        "head",
+        "job",
+        "revoked",
+        "missing",
+        "newer",
+        "ledger",
+        "reserved",
+        "placeholder",
+        "partial",
+        "no answer",
     ] {
         play_on_one_terminal(|s| {
             s.set(RETRIES, GRANT);
             let mut data = ci_at_gate(s);
             let answer = ci_offer(s);
             match fault {
+                "no answer" => fs::remove_file(answer).unwrap(),
+                "reserved" => {
+                    let offer: Value = serde_json::from_slice(
+                        &fs::read(s.goal_dir("a").join("ci-retry/offer.json")).unwrap(),
+                    )
+                    .unwrap();
+                    let prior = json!({"version":1,"records":[{"goal":"other","offer":"earlier",
+                        "target":offer["evidence"]["target"],"reason":"earlier failure","polls":0,"at":1,"outcome":"Reserved"}]});
+                    fs::write(
+                        s.stage.home().join("ci-retry/progress.json"),
+                        prior.to_string(),
+                    )
+                    .unwrap();
+                }
+                "placeholder" => {
+                    let text = fs::read_to_string(&answer)
+                        .unwrap()
+                        .replace("download connection reset", "REPLACE");
+                    fs::write(answer, text).unwrap();
+                }
+                "partial" => {
+                    data["repos/o/r/actions/runs/41/attempts/1/jobs?per_page=100"]["total_count"] =
+                        json!(101)
+                }
                 "base" => {
                     data["repos/o/r/actions/runs/40/attempts/1/jobs?per_page=100"]["jobs"][0]["conclusion"] =
                         json!("failure")

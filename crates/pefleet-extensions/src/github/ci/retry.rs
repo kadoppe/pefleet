@@ -32,6 +32,15 @@ fn plain(s: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
+// Watcher notes retain only 300 characters. Leave room for both failures.
+fn excerpt(text: &str, max: usize) -> String {
+    let mut chars = text.chars();
+    let mut out = chars.by_ref().take(max).collect::<String>();
+    if chars.next().is_some() {
+        out.push('…')
+    }
+    out
+}
 fn sha(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -288,6 +297,12 @@ impl Target {
     fn current(&self, w: &World) -> Result<Run, End> {
         let run: Run = self.repo.get(w, &format!("actions/runs/{}", self.run))?;
         if run.id != self.run
+            || (self.event == "pull_request"
+                && !matches!(run.pull_requests.as_slice(),[pr] if
+                pr["number"]==self.repo.number && pr["head"]["sha"]==self.head &&
+                pr["head"]["ref"]==self.branch && pr["head"]["repo"]["id"]==self.repo_id &&
+                pr["base"]["sha"]==self.base && pr["base"]["ref"]==self.base_branch &&
+                pr["base"]["repo"]["id"]==self.repo_id))
             || run.node_id != self.node
             || run.workflow_id != self.workflow
             || run.event != self.event
@@ -348,11 +363,6 @@ fn target(w: &World, live: &Live, branch: &str, repo: Repo, pull: &Pull) -> Resu
         || run.run_attempt != 1
         || run.conclusion.as_deref() != Some("failure")
         || !matches!(event.as_str(), "push" | "pull_request")
-        || (event == "pull_request"
-            && !run
-                .pull_requests
-                .iter()
-                .any(|pr| pr["number"] == repo.number && pr["head"]["sha"] == *live.oid))
         || runs
             .iter()
             .filter(|r| {
@@ -527,6 +537,19 @@ fn active(w: &World, state: &CiState, e: &Evidence, id: Option<&str>) -> bool {
         _ => None,
     };
     let Some(gate) = gate else { return false };
+    let Some((last, previous)) = gate["watch_checks"]
+        .as_array()
+        .and_then(|checks| checks.split_last())
+    else {
+        return false;
+    };
+    if last != "github/pr"
+        || previous
+            .iter()
+            .any(|c| c == "github/pr" || c["run"] == "github/pr")
+    {
+        return false;
+    }
     if goal["status"] != e.status
         || goal["id"] != e.goal
         || gate["name"] != e.step
@@ -540,10 +563,6 @@ fn active(w: &World, state: &CiState, e: &Evidence, id: Option<&str>) -> bool {
         || !gate["watch"]
             .as_array()
             .is_some_and(|a| a.contains(&json!("github/ci")))
-        || !gate["watch_checks"]
-            .as_array()
-            .and_then(|a| a.last())
-            .is_some_and(|c| c == "github/pr")
     {
         return false;
     }
@@ -563,6 +582,9 @@ fn active(w: &World, state: &CiState, e: &Evidence, id: Option<&str>) -> bool {
             .as_str()
             .is_some_and(|s| s.contains(&format!("answer-{id}.json")))
         && check["phase"] == "running"
+        && check["index"] == previous.len()
+        && check["stuck"] != true
+        && check["cancelled"] != true
         && check["name"] == "github/pr"
         && goal["token"].is_string()
         && check["token"] == goal["token"]
@@ -619,7 +641,7 @@ impl Offer {
             {
                 return Err(wrong());
             }
-            reasons.push(format!("{name}: {}", job.reason));
+            reasons.push(format!("{} ({name})", job.reason));
         }
         let reason = reasons.join(", ");
         if reason.len() > 1500 {
@@ -731,10 +753,10 @@ pub(super) fn offer(
             old.id
         } else {
             state.discard(&old.id)?;
-            state::stack_card_name().map_err(storage)?
+            state::offer_id().map_err(storage)?
         }
     } else {
-        state::stack_card_name().map_err(storage)?
+        state::offer_id().map_err(storage)?
     };
     let offer = Offer { id, evidence: e };
     let request = text.replacen(super::ASK, &offer.instructions(&state), 1);
@@ -761,6 +783,9 @@ pub(in crate::github) fn dispatch(w: &World) -> Result<Answer, End> {
         return Ok(Answer::Fine);
     }
     let Some(bytes) = state.answer(&offer.id)? else {
+        if active(w, &state, e, Some(&offer.id)) && local(&e.target.branch)? == e.target.head {
+            return Err(person("No CI answer or new commit. Check the failed jobs."));
+        }
         return Ok(Answer::Fine);
     };
     let reason = offer.reason(&bytes)?;
@@ -807,12 +832,18 @@ pub(in crate::github) fn dispatch(w: &World) -> Result<Answer, End> {
     file.save(&ledger).map_err(storage)?;
     let last = ledger.records.last_mut().ok_or_else(wrong)?;
     let t = &last.target;
+    let runs = t.repo.runs(w, &t.head)?;
+    let latest = exactly_one(runs.iter().filter(|r| {
+        r.workflow_id == t.workflow && r.event == t.event && r.head_branch == t.branch
+    }))?;
     let run = t.current(w)?;
     t.pull(w)?;
-    if run.run_attempt != 1
+    if latest != &run
+        || run.run_attempt != 1
         || run.status != "completed"
         || run.conclusion.as_deref() != Some("failure")
         || local(&t.branch)? != t.head
+        || local(&w.branch()?)? != e.tip
         || !active(w, &state, e, Some(&offer.id))
         || state.answer(&offer.id)?.as_ref() != Some(&bytes)
     {
@@ -840,6 +871,31 @@ pub(in crate::github) fn dispatch(w: &World) -> Result<Answer, End> {
     Ok(Answer::Says(message.into_bytes()))
 }
 
+/// A failed rollup read must not hide a retry indefinitely.
+pub(super) fn unavailable(w: &World, error: End) -> End {
+    let Ok(state) = CiState::of(w) else {
+        return error;
+    };
+    let pending = || -> Result<(), End> {
+        let Some((file, _)) = state.ledger(false)? else {
+            return Ok(());
+        };
+        let ledger = Ledger::load(&file, false)?;
+        if let Some(record) = ledger.records.iter().find(|r| {
+            r.outcome != Outcome::Passed
+                && w.goal().is_some_and(|g| g == r.goal.as_str())
+                && local(&r.target.branch).is_ok_and(|head| head == r.target.head)
+        }) {
+            return Err(person(format!(
+                "Cannot verify checks after retry of run {}. First failure: {}",
+                record.target.run, record.reason
+            )));
+        }
+        Ok(())
+    };
+    pending().err().unwrap_or(error)
+}
+
 pub(super) fn follow(w: &World, live: &[Live]) -> Result<(), End> {
     let Ok(state) = CiState::of(w) else {
         return Ok(());
@@ -860,8 +916,12 @@ pub(super) fn follow(w: &World, live: &[Live]) -> Result<(), End> {
         };
         let again = |why: &str| {
             person(format!(
-                "First failure: {}. Now: {why}. {} run {}",
-                record.reason, t.url, t.run
+                "First failure: {}. Now: {}. Run {} on {}\nFirst: {}\nNow: {why}",
+                excerpt(&record.reason, 110),
+                excerpt(why, 110),
+                t.run,
+                t.url,
+                record.reason
             ))
         };
         match record.outcome {
@@ -888,8 +948,8 @@ pub(super) fn follow(w: &World, live: &[Live]) -> Result<(), End> {
                     .map(|j| {
                         format!(
                             "{} ({}, {})",
-                            j.name,
-                            j.conclusion,
+                            excerpt(&j.name, 35),
+                            excerpt(&j.conclusion, 15),
                             j.failed_step().unwrap_or("cause unknown")
                         )
                     })
