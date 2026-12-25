@@ -5,6 +5,37 @@ use crate::event::{Facts, Origin};
 use crate::{Config, Goal};
 use serde_json::{Value, json};
 
+impl crate::cards::Text {
+    pub fn valid_for_no_pr(&self) -> bool {
+        let link = |url: &String| {
+            let Some(rest) = url.strip_prefix("https://") else {
+                return false;
+            };
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            !host.is_empty()
+                && host.split('.').all(|part| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                && !url.contains(char::is_whitespace)
+                && !url.contains(char::is_control)
+                && !url.contains(['\\', '<', '>', '"'])
+        };
+
+        self.more.iter().all(link)
+            && self.options.is_empty()
+            && self.yes.is_none()
+            && [
+                &self.title,
+                &self.about,
+                &self.decide,
+                &self.recommend,
+                &self.unsure,
+            ]
+            .into_iter()
+            .all(|s| !s.chars().any(|c| c.is_control() && c != '\n'))
+    }
+}
+
 impl Goal {
     /// The pipeline names the exact work the person can waive. A local addition
     /// to a shipped pipeline must not silently become optional.
@@ -58,9 +89,8 @@ impl Goal {
         self.no_pr_plan(config).as_ref() == Some(&request["plan"])
             && request["context"] == self.no_pr_context()
             && request["revision"].as_str().is_some_and(|s| !s.is_empty())
-            && request["card"]["about"]
-                .as_str()
-                .is_some_and(|s| !s.trim().is_empty())
+            && crate::cards::Text::read(&request["card"], true)
+                .is_ok_and(|text| text.valid_for_no_pr())
             && request["evidence"]["commit"]
                 .as_str()
                 .is_some_and(|s| !s.is_empty())

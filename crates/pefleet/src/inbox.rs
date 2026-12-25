@@ -465,7 +465,11 @@ fn of_queue(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            let mut card = request["card"].clone();
+            let mut card = Value::Object(request["card"].as_object().cloned().unwrap_or_default());
+            card["home"] = json!(gates.home);
+            card["name"] = json!(id);
+            card["goal"] = json!(id);
+            card["from"] = json!(format!("worker of {id}"));
             let branch = text(&request["context"]["branch"]);
             let back = goal.step(goal.step_idx()).map(|step| step.name());
             card["title"] = json!("Finish without a PR?");

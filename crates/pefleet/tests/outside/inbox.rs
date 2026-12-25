@@ -76,7 +76,7 @@ fn no_pr(s: &mut Scene, pipeline: &str, step: &str) {
 fn no_pr_empty_split_waits_for_one_yes() {
     play_on_one_terminal(|s| {
         no_pr(s, "full-pr", "split");
-        let (mut view, _inbox) = s.view("inbox");
+        let (mut view, _inbox) = s.view("inbox --here");
         view.wait_until_it_shows("Already covered elsewhere");
         view.wait_until_it_shows("verify");
         say_yes(&mut view, "Finish a without a PR");

@@ -419,6 +419,24 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ),
     ("approvals", Type::List(&[])),
     (
+        "no_pr_request",
+        Type::Keys(&[
+            ("revision", Type::Text),
+            ("card", Type::Object),
+            ("plan", Type::Object),
+            ("context", Type::Object),
+            ("evidence", Type::Object),
+        ]),
+    ),
+    (
+        "no_pr_decisions",
+        Type::List(&[
+            ("revision", Type::Text),
+            ("reason", Type::Text),
+            ("links", Type::Texts),
+        ]),
+    ),
+    (
         "warnings",
         Type::List(&[("step", Type::Text), ("check", Type::Text)]),
     ),

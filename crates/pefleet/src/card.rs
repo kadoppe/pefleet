@@ -23,7 +23,7 @@ use crate::options::{Done, Options, change, need_queue, read_text, told};
 use crate::screen::harmless;
 use crate::{daemon, stop};
 
-const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
+const USAGE: &str = "usage: card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE | card --goal ID --no-pr TOKEN --commit SHA FILE | card --goal ID --nothing-open | card NAME [--from TEXT] [--as-is] FILE | card NAME --to PROGRAM [--with GOAL] [--from TEXT] FILE | card --take NAME [--again] | card --take NAME --to PROGRAM | card --state NAME | card --take --goal ID [--again] | card --close NAME [--say TEXT] | card --close --goal ID [--say TEXT] | card --ask ID | card --ask --all | card --goal ID --answer FILE | card --language";
 /// The most characters of a report. It is for a glance.
 const REPORT: usize = 500;
 
@@ -507,32 +507,7 @@ fn propose_no_pr(engine: &Engine, id: &str, token: &str, read: Option<&str>, tex
     let plan = goal
         .no_pr_plan(&engine.settings.kernel)
         .ok_or("This step cannot finish without a PR.".to_string())?;
-    let link = |url: &String| {
-        let Some(rest) = url.strip_prefix("https://") else {
-            return false;
-        };
-        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        !host.is_empty()
-            && host.split('.').all(|part| {
-                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            })
-            && !url.contains(char::is_whitespace)
-            && !url.contains(['\\', '<', '>', '"'])
-    };
-    if !text.more.iter().all(link)
-        || !text.options.is_empty()
-        || text.yes.is_some()
-        || [
-            &text.title,
-            &text.about,
-            &text.decide,
-            &text.recommend,
-            &text.unsure,
-        ]
-        .into_iter()
-        .chain(text.more.iter())
-        .any(|s| s.chars().any(|c| c.is_control() && c != '\n'))
-    {
+    if !text.valid_for_no_pr() {
         return told("Use a yes or no card with one HTTPS result link per line in more.");
     }
     if !engine.settings.card_check().is_empty()
