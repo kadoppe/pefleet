@@ -1,3 +1,5 @@
+If the ground rules offer `--no-pr` and the goal needs no pull request of its own, follow those instructions first. After submitting that proposal, declare completion and stop here.
+
 Divide the finished work into branches that can be reviewed and released one after the other. Do not change what the code does.
 
 1. Estimate the size: add up the changed lines in `git diff --numstat {{base}}...{{branch}}`, without tests, generated files and documents. Use a single segment with the branch `{{branch}}` in these cases:

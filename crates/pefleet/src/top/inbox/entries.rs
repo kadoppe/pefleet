@@ -399,6 +399,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     let is_goal = entry.why() != "card";
     if card.is_object() && is_goal {
         let doubt = match text_of(value, "fit") {
+            _ if value["no_pr"].is_object() => {
+                "Local evidence will be checked again when you answer."
+            }
             "now" if value["unchecked"] == true => {
                 "git has not answered, so nobody knows whether the work has changed since."
             }
@@ -873,6 +876,9 @@ fn put_where(pages: &mut Pages, entry: &Entry, reading: Reading) {
     }
     pages.rows.push(Vec::new());
     let text = match reading {
+        _ if entry.value["no_pr"].is_object() => {
+            "Only a person in pefleet inbox can answer this proposal.".into()
+        }
         _ if entry.program().is_some() => {
             let program = entry.program().unwrap_or_default();
             let acts = format!("{program} acts on your answer. No agent reads it before.");

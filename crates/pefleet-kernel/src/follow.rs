@@ -129,6 +129,9 @@ impl Goal {
     /// the gate may push. Before such a step, the pull requests are not what the person is asked about. Nor are they at a
     /// gate that is only for questions.
     pub fn is_followed(&self) -> bool {
+        if self.at_no_pr() {
+            return false;
+        }
         if !matches!(self.status(), Status::Gate { .. }) || self.asks_conditions() {
             return false;
         }

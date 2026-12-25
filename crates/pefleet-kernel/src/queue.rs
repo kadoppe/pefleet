@@ -419,6 +419,24 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ),
     ("approvals", Type::List(&[])),
     (
+        "no_pr_request",
+        Type::Keys(&[
+            ("revision", Type::Text),
+            ("card", Type::Object),
+            ("plan", Type::Object),
+            ("context", Type::Object),
+            ("evidence", Type::Object),
+        ]),
+    ),
+    (
+        "no_pr_decisions",
+        Type::List(&[
+            ("revision", Type::Text),
+            ("reason", Type::Text),
+            ("links", Type::Texts),
+        ]),
+    ),
+    (
         "warnings",
         Type::List(&[("step", Type::Text), ("check", Type::Text)]),
     ),
@@ -973,7 +991,17 @@ impl Goal {
             })))
         })
     }
+    /// Keep the work index until the person answers. Dependencies use this index.
+    pub fn at_no_pr(&self) -> bool {
+        self.get("status") == "gate" && !self.get("no_pr_request").is_null()
+    }
+
     pub fn cur_step(&self) -> Option<Step<'_>> {
+        if self.at_no_pr() {
+            return Some(Step(Cow::Owned(
+                serde_json::json!({"name":"finish-without-pr","type":"gate","needs_review":false,"note":"Decide in inbox whether to finish without a PR."}),
+            )));
+        }
         self.step(self.step_idx())
     }
     /// The gate that comes right after the current step. An errand is no step, so none comes after it.

@@ -1070,7 +1070,10 @@ fn waiting(queue: &Queue, config: &Config, now: Time) -> (Vec<Event>, Vec<Elsewh
 /// The same for what keeps goals from starting until a person makes room
 fn shortage(queue: &Queue) -> Option<Event> {
     let shortage = queue.shortage()?;
-    let text = format!("{SHORT_OF_SPACE}{}", shortage.in_words());
+    let mut text = format!("{SHORT_OF_SPACE}{}", shortage.in_words());
+    if let Some(hint) = queue.worktree_hint() {
+        text += &format!(". {hint}");
+    }
     Some(Event::new("warning", None, shortage.since, text))
 }
 

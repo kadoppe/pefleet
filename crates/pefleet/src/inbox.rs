@@ -474,6 +474,49 @@ fn of_queue(
         });
         // Where it is as long as nothing was answered. That can be among those that wait for somebody else.
         let rank = entry["rank"].clone();
+        if goal.at_no_pr() {
+            let request = goal.get("no_pr_request");
+            let plan = &request["plan"];
+            let work = plan["work"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|pair| {
+                    let checks = pair[1]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|c| c.as_str().or_else(|| c["run"].as_str()).unwrap_or("?"))
+                        .collect::<Vec<_>>();
+                    format!("{} ({})", text(&pair[0]), checks.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut card = Value::Object(request["card"].as_object().cloned().unwrap_or_default());
+            card["home"] = json!(gates.home);
+            card["name"] = json!(id);
+            card["goal"] = json!(id);
+            card["from"] = json!(format!("worker of {id}"));
+            let branch = text(&request["context"]["branch"]);
+            let back = goal.step(goal.step_idx()).map(|step| step.name());
+            card["title"] = json!("Finish without a PR?");
+            card["decide"] = json!(format!(
+                "Yes ends {id} on {branch} without a PR. Skip remaining work: {work}, {}. No sends it back. Check remote results yourself.\n{}",
+                text(&plan["gate"]),
+                text(&card["decide"])
+            ));
+            entry["card"] = card;
+            entry["unchecked"] = false.into();
+            entry["no_pr"] = request.clone();
+            entry["files"] = request["revision"].clone();
+            entry["fit"] = Value::Null;
+            entry["can_have_card"] = false.into();
+            entry["commit"] = request["evidence"]["commit"].clone();
+            entry["keys"] = json!({"yes":true,"no":true});
+            entry["verdict"] = json!({"home":gates.home,"gate":goal.step_name(),"since":goal.get("gate_since"),"back_to":back});
+            entries.push(entry);
+            continue;
+        }
         if let Some(card) = card {
             add_answer(&mut entry, card, now);
         }

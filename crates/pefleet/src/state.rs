@@ -463,6 +463,9 @@ pub fn next_move(goal: &Goal, config: &Config) -> Value {
 /// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
 pub fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
     let id = goal.id();
+    if goal.at_no_pr() {
+        return vec![settings.command("inbox")];
+    }
     // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
     let needs = goal.for_person().filter(|needs| needs.errand.is_none());
     let words = match needs.map(|needs| needs.why) {

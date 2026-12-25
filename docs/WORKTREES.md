@@ -58,6 +58,10 @@ When a goal is done and its work is merged, the next round cleans up after it: i
 
 `list` says for each done goal why it is still there. `PEFLEET_TIDY=0` turns all this off in the rounds, and `pefleet tidy` does it once by hand.
 
+When [disk space is low](OPERATING.md#when-little-disk-space-is-left), `list` and `doctor` point out **candidates for review**. A worktree at its starting commit can be a candidate even while the rounds leave it alone. The checks look for work in the tree, a worker or another goal using it, and evidence in git that the target contains the work. They advise keeping a tree even for ignored files or unchanged files from setup, because `clean` can delete those. If a check gets no answer, keep the tree and look again later.
+
+The checks use local information. They cannot tell you whether a pull request is still open or whether the only copy of a result is on the worker's screen. Check both, save what you need and look again if anything has changed. Use only the IDs you have checked. Without IDs, `clean` tries **all** done worktrees, including those marked for keeping.
+
 To end a goal yourself, whether it is merged or not:
 
 ```bash

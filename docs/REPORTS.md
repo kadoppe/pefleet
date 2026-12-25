@@ -12,6 +12,8 @@ For a past shift try `pefleet recap --since "2026-12-13 08:00" --until "2026-12-
 
 ## Where the time goes
 
+For a [proposal to finish without a PR](GATES.md#finishing-without-a-pull-request), look in the goal's `no_pr_decisions` in `queue.json` or its saved `goal.json`. Each decision keeps the reason and links. The shared history adds only `no_pr.revision` and `no_pr.decision` to the move. After deletion of both goal records, that history cannot recover the details.
+
 `times` shows how long each goal has spent working and waiting. With an ID, it shows the steps of that goal:
 
 ```text

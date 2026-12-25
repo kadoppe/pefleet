@@ -376,7 +376,7 @@ With less than 5 GB free, no new goal starts, and you are notified once. Goals u
 
 - **Which disks count:** the one with `$PEFLEET_HOME`, and those with the worktrees of unfinished goals, also of goals that get theirs later. If one of them is short, no new goal starts. The directory for temporary files does not count if it is on another disk.
 - **What says so:** `list` shows `disk` under WAITING-ON and the reason under NOTE. NEEDS YOU in `top` and `doctor` have the reason too, and `wait` reports it once as a `warning`. `doctor` looks anew, and the others say what the last round has found.
-- **To make room,** remove the worktrees of finished goals that you do not need any more, with [`pefleet clean`](WORKTREES.md#cleaning-up). The notification says how many there are.
+- **To make room,** look at the done goals in `pefleet list`. The notification counts recorded worktrees. During a shortage, `list` and `doctor` say which ones to review and give a reason for keeping each of the others, even with `PEFLEET_TIDY=0`. They check this queue, so a worktree may be on another disk. For each [candidate](WORKTREES.md#cleaning-up), check the worker's screen and open pull requests before choosing individual IDs for `pefleet clean ID`.
 - **If you always have little space and do not mind,** set `PEFLEET_MIN_FREE_GB=0` in [`pefleet.conf`](REFERENCE.md#settings), then stop and start the daemon. Another number sets another limit.
 - If the space goes up and down around the limit, you hear of it again after an hour at the earliest, and only if too little is left then. The log has every change.
 - "Under way" means everything but `pending`. If the worker of such a goal is gone, the goal gets a new one, also now. A goal that is `pending` again, after `reset`, or after `continue` at its first step when its worker is gone, counts as new.
@@ -544,6 +544,10 @@ A no needs only the same gate and a daemon, because sending work back is right a
 - If the worker of a goal has written a card, the card says so. Whoever writes one can avoid that.
 - If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without. Only before a [gate for questions](GATES.md#gates-for-questions), such as `decisions` in the `full-` pipelines, they are parked: take a pipeline without that gate.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
+
+#### When a worker needs no PR
+
+A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
 
 #### Writing a card
 

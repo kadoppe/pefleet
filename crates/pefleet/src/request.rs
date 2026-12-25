@@ -611,6 +611,10 @@ impl Requests<'_> {
         if !goal.has_errand() {
             lines.push(format!("- If verification needs a person, finish all preparation you can within this step and ask once on a single park card. Never sign in for them or automate sign-in. Resume in the same window and session for each account. Do not sign out or undo their work. {MANUAL_STEPS}"));
             let rule = "- If you need a human decision or action, write a card before you stop. Explain the options, consequences and recommendation. Even if writing fails, report the reason with PEFLEET_NEED_HUMAN as above.";
+            if goal.no_pr_plan(&self.settings.kernel).is_some() {
+                let command = self.card_command(goal);
+                lines.push(format!("- If the result already exists elsewhere or a person closed the PRs and wants none, propose finishing without a PR before splitting, pushing or opening anything. An empty diff alone is no reason. Use the card form below with `{command} --goal {id} --no-pr {token} --commit SHA -` instead of the ordinary gate or park command. Give the reason in about, unfinished work in decide and one HTTPS result URL per line in more. If there are none, explain why in about. Use the goal branch tip for SHA. After success declare completion as usual. Only a person in inbox can end the goal this way. On refusal address the feedback first."));
+            }
             if let Some(gate) = goal.next_gate() {
                 lines.push(self.gate_rule(goal, &gate));
                 lines.push(format!("{rule} For this decision instead of the gate, use the same form with `--park {token}` after `--goal {id}`. An answer leaves the goal parked."));
