@@ -849,7 +849,8 @@ After a merge in a stack, `follow/github` reports `you` if an open pull request 
 
 - Until you write a comment or submit a review there, the move is yours: the review is ready. A pending review counts only once you submit it.
 - After that, it is `others`, and the goal waits for the author.
-- When the author writes a comment or a review, also a reply in a thread, or the newest commit of the pull request is one of the author and was made after what you wrote, the move is yours again, and you are told that the author has answered. Reject the goal then to let its worker look at its review again in the light of the answer. When it comes back to the gate, what you wrote before no longer counts.
+- The move is yours again when the author comments or submits a review after your last message. A reply in a review thread counts for either of you, even if GitHub leaves it out of the timeline. If you reply again, the goal waits for the author again.
+- The newest commit also counts as an answer if the author made it after your last message. When you hear that the author has answered, reject the goal to let its worker look at its review again in the light of the answer. When it comes back to the gate, what you wrote before no longer counts.
 
 What others write or push changes nothing, also a commit of "Update branch", which GitHub makes in the name of whoever presses it, and a merged or closed pull request is yours, to end the review. GitHub does not say when a commit was pushed, so a commit that was made before you wrote and pushed after it does not count until the author writes something. Such a gate never opens by itself. As for `prs.json`, only a pull request of a repository that is a remote here is asked about, because the worker writes the file.
 

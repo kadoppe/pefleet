@@ -10,10 +10,10 @@ use crate::github::gh::State;
 use crate::json::{Object, given};
 use crate::time;
 
-/// What is asked about each pull request. The newest 50 are enough, since only the last item of the person and what came
-/// after it count.
+/// GitHub can leave thread replies out of the timeline, but lists them as reviews.
 const FIELDS: &str = "fragment answered on PullRequest { number state author { login }
   commits(last: 1) { nodes { commit { committedDate author { user { login } } } } }
+  reviews(last: 50) { nodes { __typename state submittedAt author { login } } }
   timelineItems(last: 50, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes { __typename
     ... on IssueComment { createdAt author { login } }
     ... on PullRequestReview { state submittedAt author { login } } } } }";
@@ -41,6 +41,7 @@ struct Pull {
     #[serde(deserialize_with = "given")]
     author: Option<Object<Login>>,
     commits: Object<Commits>,
+    reviews: Object<Items>,
     timeline_items: Object<Items>,
 }
 
@@ -197,10 +198,11 @@ fn judged(since: i64, viewer: &str, pull: &Pull) -> Result<Move, String> {
 
     // Who has written when. A review that is not submitted is seen by nobody else.
     let mut items = Vec::new();
-    for item in &pull.timeline_items.nodes {
+    // A review in both lists counts just once when we take the latest time below.
+    for item in pull.timeline_items.nodes.iter().chain(&pull.reviews.nodes) {
         let item = item
             .as_ref()
-            .ok_or("because GitHub could not give all of its timeline")?;
+            .ok_or("because GitHub could not give all of its timeline or reviews")?;
         let (login, at) = match item {
             Item::IssueComment { created_at, author } => (author, created_at.as_str()),
             Item::PullRequestReview {
@@ -286,7 +288,7 @@ mod tests {
             None => json!([]),
         };
         let value = json!({"number": 7, "state": state, "author": {"login": "bob"},
-            "commits": {"nodes": commits}, "timelineItems": {"nodes": items}});
+            "commits": {"nodes": commits}, "timelineItems": {"nodes": items}, "reviews": {"nodes": []}});
         serde_json::from_value::<Object<Pull>>(value)
             .expect("a pull request")
             .0
@@ -403,7 +405,7 @@ mod tests {
             let commit =
                 json!([{"commit": {"committedDate": "2026-12-14T10:45:00Z", "author": by}}]);
             let value = json!({"number": 7, "state": "OPEN", "author": {"login": "bob"}, "commits": {"nodes": commit},
-                "timelineItems": {"nodes": [comment("ada", "2026-12-14T10:30:00Z")]}});
+                "timelineItems": {"nodes": [comment("ada", "2026-12-14T10:30:00Z")]}, "reviews": {"nodes": []}});
             let pushed = serde_json::from_value::<Object<Pull>>(value)
                 .expect("a pull request")
                 .0;
@@ -414,7 +416,7 @@ mod tests {
     #[test]
     fn an_answer_with_errors_counts_without_what_they_name() {
         let pull = json!({"number": 7, "state": "MERGED", "author": null, "commits": {"nodes": []},
-            "timelineItems": {"nodes": []}});
+            "timelineItems": {"nodes": []}, "reviews": {"nodes": []}});
         let urls = ["https://h/o/r/pull/7", "https://h/o/r/pull/8"];
         let answer = |errors: Value| {
             let answer = json!({"data": {"viewer": {"login": "ada"}, "p0": pull, "p1": pull}, "errors": errors});

@@ -22,7 +22,7 @@
 #               of two. Also author (default U_1), opinions, requested (IDs), and pushed: the later pages have another commit.
 #               The mutations reply, talk, react and again change it. Who asks is U_1, which is github:1
 #   answered    for the query `answered` of follow/github about a pull request that a goal reviews: {author (default bob),
-#               items (its timeline, in the form of the API), committedDate (of its newest commit, none by default),
+#               items (its timeline) and reviews (both in the form of the API), committedDate (of its newest commit, none by default),
 #               committer (the login of who made it, the author by default)}. An
 #               array as for moves. `viewer` is the login that asks, ada by default
 #   threads     the comments in threads of its reviews, for api repos/OWNER/REPOSITORY/pulls/N/comments, in the form of that
@@ -149,6 +149,9 @@ issues() {
 # The query of follow/github about the pull requests that goals review
 answered() {
   local host="$2" arg answer urls=()
+  case "$*" in *"reviews(last: 50) { nodes { __typename state submittedAt author { login }"*) ;;
+    *) echo "fake-gh: reviews are missing in the query" >&2; exit 2 ;;
+  esac
   case "$*" in *"itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]"*"viewer { login }"*|*"viewer { login }"*"itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]"*) ;;
     *) echo "fake-gh: something is missing in the query" >&2; exit 2 ;;
   esac
@@ -163,6 +166,7 @@ answered() {
         | {number: (.url | split("/") | last | tonumber), state, author: {login: ($a.author // "bob")},
            commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate,
              author: {user: {login: ($a.committer // $a.author // "bob")}}}}] else [] end)},
+           reviews: {nodes: ($a.reviews // [])},
            timelineItems: {nodes: ($a.items // [])}} end)}] | from_entries))}' "$prs" --args "${urls[@]}") || exit 2
   for arg in "${urls[@]}"; do next_of "$arg" answered; done
   echo "$answer"
