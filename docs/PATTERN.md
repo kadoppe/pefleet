@@ -1866,6 +1866,8 @@ the yes, which waits until the errand has ended. Without a daemon nobody can ans
 until somebody starts one. That can still happen if the daemon ends right after the answer, and the view says so. A no
 compares only the stop, since more work does not make it wrong.
 
+The separate local landing and test keys record the exact action a person confirmed. No words in a reply can invoke them. Local approval uses the same gate event and its approval record survives a restart. A test has no transactional result. Reserving it first can lose an invocation after a crash, but avoids sending a second one when the first may already have run. Its result never opens a gate.
+
 An answer is used once. Reading it marks it as read, so no second session pushes the same release again, and from
 then on the person cannot take it back. It is printed first and marked after that. If the program ends in between,
 the answer comes again, and the other way round it would be lost. The event of `wait` names the card and not the

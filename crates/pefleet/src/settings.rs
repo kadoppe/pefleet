@@ -56,6 +56,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_CARD_LANGUAGE", ""),
     ("PEFLEET_CARD_CHECK", ""),
+    ("PEFLEET_INBOX_TEST", ""),
     ("PEFLEET_REVIEW_TOOL", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_MIN_FREE_GB", "5"),
@@ -935,6 +936,11 @@ impl Settings {
     /// The extension that looks at the text of a card before it is stored. Empty if there is none
     pub fn card_check(&self) -> String {
         Values(&self.values).text("PEFLEET_CARD_CHECK")
+    }
+
+    /// Absolute path of the one diagnostic test allowed from inbox.
+    pub fn inbox_test(&self) -> String {
+        Values(&self.values).text("PEFLEET_INBOX_TEST")
     }
 
     /// The extension that opens the review tool of the person. Empty if there is none

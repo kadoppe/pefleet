@@ -55,6 +55,18 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 _ => "",
             };
             let question = match answer {
+                Say::Land => format!(
+                    "Land locally on {}? {} at {}. This goal only.",
+                    text_of(&held.value["land"], "program"),
+                    entry.name,
+                    entry.commit()
+                ),
+                Say::Retry => format!(
+                    "Retry once without landing? {} at {} with {}",
+                    entry.name,
+                    text_of(&held.value["retry"], "commit"),
+                    text_of(&held.value["retry"], "program")
+                ),
                 Say::Yes if entry.is_for_pefleet() => to_approve(&entry),
                 Say::Yes => format!("Answer yes to \"{title}\"?"),
                 Say::No => format!("Answer no to \"{title}\"?"),
@@ -345,6 +357,8 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
     if let Some(entry) = chosen.filter(|_| reader.can_answer && reader.reads) {
         help.extend((entry.value["selectable"] == true).then_some((1, ("f", "fixes"))));
         let has_yes = entry.offers("yes") && !reader.has_changed;
+        help.extend(entry.offers("land").then_some((1, ("L", "land locally"))));
+        help.extend(entry.offers("retry").then_some((1, ("T", "retry once"))));
         help.extend(has_yes.then_some((2, ("y", "yes"))));
         const YES_IS: [&str; 7] = ["", "as 1", "as 2", "as 3", "as 4", "as 5", "as 6"];
         let yes_is = entry.yes_is().and_then(|number| YES_IS.get(number));

@@ -79,6 +79,7 @@ impl Engine {
             return false;
         }
         self.write_sleep();
+        crate::actions::apply(self);
         verdicts::apply(self);
         self.each(Goal::errand_sending, "recovering the errand", |id| {
             self.recover(id, Goal::errand_sending)

@@ -38,6 +38,8 @@ If `pefleet help` lists it, use `pefleet approve ID --whole-issue` only at the f
 
 ## Written consent to land locally
 
+If `PEFLEET_INBOX_TEST` is among the settings in the documentation of their version, check inbox for a pending action or report first. Only the person uses `L` for reviewed local landing and `T` for the administrator's one diagnostic test. Never enter either key for them, change the setting or repeat an action with an uncertain result. The test grants no landing permission. Check the queue for actual completion after approval. Written replies still follow the rules below.
+
 Suppose the worker's card asks whether to land this change locally. Read the person's `answer` and `text` from a successful `pefleet card --take NAME` against `card.decide`. “Go ahead” or “Adelante” (Spanish for “Go ahead”) can settle that question. Judge the meaning in context. The worker's recommendation never grants permission.
 
 - “Can this land?” asks a question. Answer it. “No” rules out approval and by itself orders no rework. For “Yes, if …” verify the condition first and follow point 6 for requested changes. Ask only for what is missing. If “that one” could mean either of two goals, ask which one.

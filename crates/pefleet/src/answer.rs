@@ -49,6 +49,7 @@ const END: &str = "------ >8 ------";
 
 /// What the person has answered
 pub enum Say<'a> {
+    Action(crate::actions::Action),
     Yes,
     No,
     /// Back to the worker from a gate, with what has to change or with the answer to its questions
@@ -72,6 +73,14 @@ pub struct Places {
 /// Answer this entry, as it was on the screen. Returns the answer as the view has it, or why nothing has changed, for the
 /// person.
 pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
+    if let Say::Action(action) = say {
+        let (_, settings) = places
+            .queues
+            .iter()
+            .find(|(home, _)| entry["card"]["home"] == *home)
+            .ok_or("Unknown queue.")?;
+        return crate::actions::record(settings, &places.cards, entry, action);
+    }
     let reply = |say| {
         let (answer, fallback) = into_card(&places.cards, entry, say, via, |card| {
             needs_fallback(places, card)
@@ -645,7 +654,7 @@ fn into_card(
 
 fn make_answer(card: &Card, say: Say, via: &str) -> Result<Answer, String> {
     let (answer, option, text) = match say {
-        Say::Back => return Err("There is no answer to record.".into()),
+        Say::Back | Say::Action(_) => return Err("There is no answer to record.".into()),
         Say::Yes => (Kind::Yes, None, ""),
         Say::No => (Kind::No, None, ""),
         Say::Reject(_) | Say::Ask(_) => return Err("It is not at a gate.".into()),

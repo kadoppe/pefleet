@@ -377,6 +377,19 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     };
     pages.put(0, &title, Style::bold(INK));
     pages.put(0, &where_it_is(entry, now), MID);
+    if let Some(note) = value["action_note"].as_str() {
+        pages.warn(0, note);
+    }
+    if let Some(program) = value["retry"]["program"].as_str() {
+        pages.put(0, &format!("T retries {program} once. No landing."), MID);
+    }
+    if let Some(target) = value["land"]["program"].as_str() {
+        pages.put(
+            0,
+            &format!("L approves local landing on {target} after review."),
+            MID,
+        );
+    }
     let direct = number(value, "direct").unwrap_or_default();
     if direct > 0 || value["permission_timeout"] == true {
         let held = words(value, "held").join(", ");
