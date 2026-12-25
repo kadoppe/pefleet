@@ -80,4 +80,6 @@ If the watcher `github/ask-again` is at the gate, it asks the person in `pefleet
 
 ## A review of a pull request of somebody else
 
-A goal that reviews a pull request of somebody else, as in the example `review-pr`, waits for the author once the person has written a comment or a review on that pull request, if the follower is `follow/github` and the goal has `reviewing.json` in its state. `next_move.next` is `others` then. Do not ask the person about it, and do not poll the pull request yourself. When `next_move.text` says that the author has answered, tell the person, and offer `pefleet reject ID "The author has answered. Look again in the light of the answer"`, because an answer can change what the review rests on. Approve only if they say the review is over.
+A goal that reviews a pull request of somebody else, as in the example `review-pr`, waits for the author once the person has written a comment or a review on that pull request, if the follower is `follow/github` and the goal has `reviewing.json` in its state. `next_move.next` is `others` then. Do not ask the person about it, and do not poll the pull request yourself.
+
+A thread reply from the author can bring the review back to the person. If the person replies again, the goal waits for the author again. When `next_move.text` says that the author has answered, tell the person, and offer `pefleet reject ID "The author has answered. Look again in the light of the answer"`, because an answer can change what the review rests on. Approve only if they say the review is over.
