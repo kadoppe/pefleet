@@ -1147,7 +1147,11 @@ If a person answers a card between turns, the operator who wrote it should hear 
 
 ### Catching up in Codex
 
-If you write a reply after a wait ends, there may be **no offered batch** yet. Check `pefleet monitor status`. `Untaken card replies` counts readable replies for an operator in this queue, even between scans. It excludes cards for programs. A zero cannot rule out unreadable cards or work already taken. Check `pefleet inbox --here` and the original questions too.
+If you write a reply after a wait ends, there may be **no offered batch** yet. Check `pefleet monitor status`. `Untaken card replies` counts replies the operator has yet to read. **Unresolved operator replies** also includes replies already read on open questions and at the current stop. Both counts cover visible cards in this queue and exclude programs. A zero cannot rule out unreadable cards.
+
+For example, if you ask “Why?” and the operator stops after taking your reply, the batch can be collected and the untaken count zero. In the original conversation, check `pefleet inbox --here` for the operator's next move. Check what happened before trying anything again. Only a successful [take](#reading-an-answer) gives the operator your answer. A later correction takes precedence. If an action fails, leave the reply open until the operator reports the failure or asks for a new decision.
+
+Closing or replacing the card ends that handoff. A taken reply at a gate or park also leaves the count when the goal moves past that stop. An unread reply can still need attention after a move, but cannot authorize action at a different stop. A goal card ends when the goal finishes or leaves the queue. An action outside pefleet can succeed without leaving any of these records.
 
 **Rollout.** Use the queue's actual launcher for every command here. Check its executable override and default path, then compare its `--version`, `help` and `check` (STATE) with the listener's. A different copy on PATH can mislead you. Version 0.20.0 already has follow, watch, pending and ack. Missing commands call for an update first. A running daemon, inbox or listener can still use the previous version. With the owner, preserve pending work, stop old waits, update the selected copy and operate skill, reopen the inbox and restart an older daemon if needed. Keep one operator. Check the [notification route](#when-a-goal-waits-for-a-person) from the inbox environment too.
 

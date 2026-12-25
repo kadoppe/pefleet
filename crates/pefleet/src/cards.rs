@@ -62,6 +62,22 @@ pub fn counts(answer: &Answer, now: Time) -> bool {
     answer.taken_at.is_none_or(|at| now - at < TAKEN)
 }
 
+/// For an open card in this queue. A receipt, a read and the age of
+/// the answer say nothing about what the operator did. A taken reply
+/// belongs to its original stop, never to the next one. Keep an unread
+/// correction for judgment even if the goal moved in the meantime.
+pub fn unresolved(card: &Card, queue: Option<&Queue>) -> bool {
+    let Some(last) = card.answers.last() else {
+        return false;
+    };
+    if card.to.is_some() {
+        return false;
+    }
+    let Some(queue) = queue else { return true };
+    let goal = card.about().and_then(|id| queue.goal(id));
+    card.end(goal).is_none() && (last.taken_at.is_none() || card.fit(goal, None, None) != Fit::Over)
+}
+
 /// The name of the file of a card without its ending. Two projects can have the same names in them.
 pub fn key(card: &Card) -> String {
     let place = card.home.as_deref().or(card.dir.as_deref());

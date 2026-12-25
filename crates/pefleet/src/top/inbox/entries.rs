@@ -443,6 +443,25 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
     if value["answered"].is_object() {
         put_answer(&mut pages, entry, now, reading);
     }
+    if value["operator_reply"] == true
+        && let Some(reply) = card["answers"]
+            .as_array()
+            .and_then(|answers| answers.last())
+    {
+        // A gate verdict may occupy YOUR ANSWER while a separate text still waits.
+        if matches!(
+            text_of(&value["answered"], "state"),
+            "to_apply" | "applying"
+        ) {
+            pages.part("REPLY TO THE OPERATOR", &in_short(reply), INK);
+        }
+        let next = if reply["taken_at"].is_number() {
+            "Operator: check what happened before acting again. The reply was read but the card is still open."
+        } else {
+            "Operator: read the latest reply. It has not been taken yet."
+        };
+        pages.put(2, next, MID);
+    }
     pages.part("NEXT MOVE", &next_move(value, now), INK);
     if card.is_object() {
         pages.part("WHY NOW AND CURRENT STATE", text_of(card, "about"), INK);

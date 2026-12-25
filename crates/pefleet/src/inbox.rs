@@ -22,7 +22,7 @@ use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, OnErrand, Queue, Status, Time};
 use serde_json::{Value, json};
 
-use crate::cards::{Cards, counts, id};
+use crate::cards::{Cards, counts, id, unresolved};
 use crate::engine::now;
 use crate::facts::At;
 use crate::reviews::{self, How, Outlook, Review};
@@ -221,13 +221,15 @@ impl Watcher {
                 let cards: BTreeMap<&str, &Card> = cards.collect();
                 let mut entries = of_queue(settings, queue, &cards, &mut self.works, &gates, now);
                 let left = cards.into_values().filter(|card| {
-                    card.answers.last().is_some_and(|last| counts(last, now))
+                    (card.answers.last().is_some_and(|last| counts(last, now))
+                        || unresolved(card, Some(queue)))
                         && !entries
                             .iter()
                             .any(|entry| entry["card"]["name"] == *card.name)
                 });
                 let left = left.map(|card| {
                     let mut entry = alone(card, now);
+                    entry["operator_reply"] = unresolved(card, Some(queue)).into();
                     let goal = queue.goal(&card.name);
                     // Also if this is false, the key says that it is not the entry of the goal itself.
                     entry["moved_on"] = (card.fit(goal, None, None) == Fit::Over).into();
@@ -565,13 +567,19 @@ fn add_answer(entry: &mut Value, card: &Card, now: Time) {
         "back": is_waiting,
     });
     let Some(last) = last else { return };
+    entry["operator_reply"] = unresolved(card, None).into();
     let state = match last.taken_at {
         None => "waiting",
         Some(_) if is_open => "forgotten",
         Some(_) => "taken",
     };
     entry["answered"] = json!({"state": state, "given": given(last), "taken_at": last.taken_at});
-    if !is_open {
+    if !is_open
+        || (entry["operator_reply"] == true
+            && entry["rank"]
+                .as_u64()
+                .is_some_and(|rank| rank >= FOR_OTHERS.into()))
+    {
         entry["rank"] = ANSWERED.into();
         entry["since"] = last.at.into();
     }
@@ -866,6 +874,7 @@ pub fn given(answer: &Answer) -> Value {
 /// A card that was closed with a report
 fn over(card: &Card, at: Time) -> Value {
     let mut entry = alone(card, at);
+    entry["operator_reply"] = false.into();
     entry["rank"] = CLOSED.into();
     entry["since"] = at.into();
     entry["closed_at"] = at.into();

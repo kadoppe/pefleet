@@ -875,6 +875,26 @@ fn codex_recovers_a_reply_between_turns_without_a_daemon_at_the_gate() {
         ack(s, &reply);
         let status = s.run("monitor status");
         assert!(status.contains("Untaken card replies: 0"));
+        assert_eq!(s.step("search"), "2/3 look");
+        assert!(
+            status.contains("Unresolved operator replies: 1"),
+            "{status}"
+        );
+        assert!(
+            s.run("inbox --here")
+                .contains("Operator: check what happened")
+        );
+        s.refused("continue search");
+        assert!(
+            s.run("monitor status")
+                .contains("Unresolved operator replies: 1")
+        );
+        s.run("approve search");
+        assert!(
+            s.run("monitor status")
+                .contains("Unresolved operator replies: 0")
+        );
+        assert!(!s.run("inbox --here").contains("Operator:"));
         assert!(status.contains(&format!(
             "Last collected: {}",
             reply["batch"].as_str().unwrap()
@@ -882,6 +902,55 @@ fn codex_recovers_a_reply_between_turns_without_a_daemon_at_the_gate() {
         assert_eq!(s.status("search"), "gate");
         assert_eq!(s.notices_about("unread inbox reply"), 1);
         assert_eq!(s.notices_about("Why so?"), 0);
+    });
+}
+
+#[test]
+fn unresolved_replies_survive_collection_and_competing_readers() {
+    play_on_one_terminal(|s| {
+        no_daemon_needed(s);
+        s.run("monitor on");
+        s.set("CODEX_THREAD_ID", "owner");
+        crate::inbox::write_card(s, "Ship?");
+        s.run("card release card.json");
+        crate::inbox::answer_in_the_file(s);
+        let batch = poll(s);
+        assert_eq!(poll(s), batch);
+        ack(s, &batch);
+        assert!(s.run("inbox --here").contains("Operator: read"));
+        s.forget("CODEX_THREAD_ID");
+        let (mut a, _) = s.in_background_to("card --take release", "a");
+        let (mut b, _) = s.in_background_to("card --take release", "b");
+        assert_ne!(a.ends() == Some(0), b.ends() == Some(0));
+        let (file, mut card) = crate::inbox::the_card(s);
+        card["answers"][0]["taken_at"] = json!(now() - 90000);
+        write(&file, &card.to_string());
+        let status = s.run("monitor status");
+        assert!(status.contains("Unresolved operator replies: 1") && !status.contains("Why?"));
+        assert!(
+            s.run("inbox --here")
+                .contains("Operator: check what happened")
+        );
+        card["answers"].as_array_mut().unwrap().push(json!({
+            "answer":"text","text":"Wait instead","at":now()+1,"via":"inbox"
+        }));
+        write(&file, &card.to_string());
+        s.refused("card --close release");
+        let view = s.run("inbox --here");
+        assert!(
+            view.contains("Wait instead") && view.contains("Operator: read"),
+            "{view}"
+        );
+        assert!(s.run("card --take release").contains("Wait instead"));
+        s.run("card --close release --say 'Stopped'");
+        s.run("card program --to x/y card.json");
+        crate::inbox::answer_in_the_file(s);
+        s.run("card --take program --to x/y");
+        assert!(
+            s.run("monitor status")
+                .contains("Unresolved operator replies: 0")
+        );
+        assert!(!s.run("inbox --here").contains("Operator:"));
     });
 }
 

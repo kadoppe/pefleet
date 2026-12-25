@@ -1933,8 +1933,13 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         ));
     }
     let (_, delivery) = monitor::delivery::load(home)?;
+    let queue = engine.store.read();
     if let Some(at) = delivery.scan {
-        let fresh = pefleet_kernel::monitor::fresh(&engine.store.read()?, at, crate::engine::now());
+        let fresh = pefleet_kernel::monitor::fresh(
+            queue.as_ref().map_err(Clone::clone)?,
+            at,
+            crate::engine::now(),
+        );
         say(&format!(
             "Last follow scan: {} ({})",
             local_time(at),
@@ -1956,16 +1961,26 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         cards::Cards::of(engine.settings.given.as_ref()),
         cards::Place::of(&engine.settings),
     ) {
-        let count = cards
-            .all()
+        let mut open = cards.all();
+        open.retain(|card| place.has(card) && card.to.is_none());
+        let count = open
             .iter()
-            .filter(|card| place.has(card) && card.to.is_none() && card.waiting_answer().is_some())
+            .filter(|card| card.waiting_answer().is_some())
             .count();
         say(&format!(
             "Untaken card replies: {count} visible in this queue"
         ));
+        let queue = queue.as_ref().ok().filter(|q| q.check_usable().is_ok());
+        let unresolved = open
+            .iter()
+            .filter(|card| cards::unresolved(card, queue))
+            .count();
+        say(&format!(
+            "Unresolved operator replies: {unresolved} visible in this queue. Check pefleet inbox --here before acting."
+        ));
     } else {
         say("Untaken card replies: unknown");
+        say("Unresolved operator replies: unknown");
     }
     if let Some(offer) = delivery.pending {
         say(&format!(
