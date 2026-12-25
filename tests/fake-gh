@@ -151,7 +151,7 @@ answered() {
   answer=$(jq -c '[$ARGS.positional[] as $url | [.[] | select(.url == $url)][0]] as $prs
     | {data: ({viewer: {login: ([$prs[] | .viewer? // empty][0] // "ada")}} + ([$prs | to_entries[] | {key: "p\(.key)", value: (.value | if . == null then null else
         ((.answered | if type == "array" then .[0] else . end) // {}) as $a
-        | {number: (.url | split("/") | last | tonumber), state, author: {login: ($a.author // "bob")},
+        | {number: (.url | split("/") | last | tonumber), state, isDraft: (.isDraft // false), author: {login: ($a.author // "bob")},
            commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate,
              author: {user: {login: ($a.committer // $a.author // "bob")}}}}] else [] end)},
            reviews: {nodes: ($a.reviews // [])},

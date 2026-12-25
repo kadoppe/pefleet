@@ -104,6 +104,14 @@ struct Reviewed {
 }
 
 impl Reviewing {
+    pub fn history(&self) -> Option<Value> {
+        let path = self.0.with_file_name("comments.json");
+        if path.is_symlink() || self.0.is_symlink() || !path.is_file() || !self.0.is_file() {
+            return None;
+        }
+        let comments: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        Some(serde_json::json!({"url":self.url()?,"commit":comments["commit_id"]}))
+    }
     pub fn of(state: &Path) -> Self {
         Reviewing(state.join("reviewing.json"))
     }

@@ -45,8 +45,21 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         false => BTreeMap::new(),
     };
     let waits = queue.waits(&settings.kernel);
+    let conditions = crate::facts::waits(settings, queue, now);
     let rows = waits.all().map(|(goal, on)| {
         let mut row = row(settings, queue, goal, on, now);
+        if let Some((_, view)) = conditions
+            .iter()
+            .find(|(c, _)| c.goal.as_deref() == Some(goal.id()))
+        {
+            row[4] = if view.disposition == pefleet_kernel::cards::until::Move::Deferred {
+                "others"
+            } else {
+                "you"
+            }
+            .into();
+            row[NOTE] = format!("{} · {}", view.reason, row[NOTE]);
+        }
         let direct = waits.directly_blocked(goal.id());
         if (direct > 0 || goal.permission_timeout())
             && let Some(needs) = goal.for_person()

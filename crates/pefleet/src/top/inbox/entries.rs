@@ -74,6 +74,9 @@ impl Entry<'_> {
 
     /// One word for the list
     pub fn kind(&self) -> &str {
+        if self.value["condition"]["disposition"] == "propose_close" {
+            return "close?";
+        }
         match (self.rank, self.why()) {
             (FOR_OTHERS, _) => "others",
             (FOR_WORKER, _) => "worker",
@@ -104,7 +107,7 @@ impl Entry<'_> {
 
     /// Does it still wait for the person, and is neither answered nor with somebody else?
     pub fn needs_person(&self) -> bool {
-        self.rank < ANSWERED
+        self.rank < ANSWERED && self.value["condition"]["disposition"] != "propose_close"
     }
 
     /// Is it in the list because of its answer?
@@ -376,6 +379,9 @@ pub fn pages(entry: &Entry, width: usize, now: i64, reading: Reading) -> Vec<Row
         },
     };
     pages.put(0, &title, Style::bold(INK));
+    if let Some(reason) = value["condition"]["reason"].as_str() {
+        pages.put(0, reason, Style::bold(INK));
+    }
     pages.put(0, &where_it_is(entry, now), MID);
     let direct = number(value, "direct").unwrap_or_default();
     if direct > 0 || value["permission_timeout"] == true {
@@ -1039,7 +1045,7 @@ pub fn how_many(
 fn how_many_need(entries: &[Entry], problems: &[(String, bool)]) -> String {
     let of_rank = |rank| entries.iter().filter(|entry| entry.rank == rank).count();
     // What was answered does not need the person any more.
-    let all = entries.iter().filter(|entry| entry.rank <= 2).count();
+    let all = entries.iter().filter(|entry| entry.needs_person()).count();
     match (all, of_rank(0), of_rank(1)) {
         (0, ..) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
         (0, ..) => "nothing needs you".into(),

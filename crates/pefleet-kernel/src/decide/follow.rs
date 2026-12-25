@@ -25,7 +25,14 @@ impl Work<'_> {
         if !self.queue.follow_due(self.config, self.now) {
             return;
         }
+        let scan = (!self.config.follow_source.is_empty()).then(|| {
+            self.queue.top("follow")["scan"]
+                .as_u64()
+                .unwrap_or_default()
+                .wrapping_add(1)
+        });
         let goals = self.queue.followed().map(|goal| Asked {
+            scan,
             goal: goal.id().into(),
             since: goal.get("gate_since").clone(),
         });
@@ -37,6 +44,9 @@ impl Work<'_> {
             .cloned()
             .unwrap_or_default();
         record.insert("at".into(), self.now.into());
+        if let Some(scan) = scan {
+            record.insert("scan".into(), scan.into());
+        }
         self.queue.set_top("follow", Some(record.into()));
         self.effects.push(Effect::AskFollower { goals });
     }
@@ -44,6 +54,38 @@ impl Work<'_> {
     /// Take the whole answer of the follower. An entry counts only if its goal is still at the stop that it was asked
     /// about. The others are skipped.
     pub fn followed(&mut self, said: &Followed) {
+        if said
+            .asked
+            .iter()
+            .any(|a| a.scan.is_some() && self.queue.top("follow")["scan"].as_u64() != a.scan)
+        {
+            return;
+        }
+        // A partial answer must never leave a decision hidden by the previous poll.
+        for asked in said.asked {
+            if !said.goals.iter().any(|answer| answer.goal == asked.goal)
+                && let Some(goal) = self.queue.goal(&asked.goal)
+                && goal.is_followed()
+                && json::same(goal.get("gate_since"), &asked.since)
+                && matches!(
+                    goal.next_move(self.config).and_then(|m| m.next),
+                    Some(Next::Others | Next::Worker)
+                )
+            {
+                self.take_move(
+                    &Move {
+                        goal: asked.goal.clone(),
+                        next: None,
+                        text: "could not check the next move".into(),
+                        url: None,
+                        news: vec![],
+                        commit: None,
+                    },
+                    false,
+                    None,
+                );
+            }
+        }
         let (_, was_broken) = self.queue.follow_record();
         if let Some(why) = said.broken {
             let why = clean(why);
@@ -179,6 +221,9 @@ impl Work<'_> {
             "next": word, "text": text, "url": url, "commit": answer.commit, "since": since, "at": now,
             "told": told, "gate_since": goal.get("gate_since"),
         });
+        if !self.config.follow_source.is_empty() {
+            record["source"] = json!(self.config.follow_source);
+        }
         if let Some(held) = held {
             record["held"] = held.into();
         }

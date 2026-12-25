@@ -21,6 +21,7 @@ For all: DIR/home/goals/a
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -62,6 +63,7 @@ For all: DIR/home/goals/a
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -106,6 +108,7 @@ This step was rejected. Continue from your earlier work and address the followin
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -161,6 +164,7 @@ this
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -239,6 +243,7 @@ For all: DIR/home/goals/a
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -725,6 +730,7 @@ Fix it
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -757,6 +763,7 @@ Use plan B
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
@@ -788,6 +795,7 @@ Carry on from where you stopped.
 PEFLEET_HOME=DIR/home pefleet card --goal a --park 0a1b2c3d --commit SHA - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+until: only the person can end this
 decide: exactly what a yes does and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong

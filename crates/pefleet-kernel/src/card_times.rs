@@ -36,6 +36,14 @@ pub struct Kept {
 /// What happened counts in the period in which it did, with all of the time that it took, also from before.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct CardInsights {
+    #[serde(skip_serializing_if = "zero")]
+    pub condition_secs: i64,
+    #[serde(skip_serializing_if = "zero")]
+    pub person_secs: i64,
+    #[serde(skip_serializing_if = "zero")]
+    pub unknown_secs: i64,
+    #[serde(skip_serializing_if = "zero")]
+    pub proposal_secs: i64,
     pub written: usize,
     /// How many cards got their first answer
     pub answered: usize,
@@ -264,6 +272,25 @@ pub(crate) fn find(
     let cards = record.cards.iter();
     for kept in cards.filter(|kept| kept.card.asked_at < period.to) {
         let card = &kept.card;
+        if card.goal.is_none() && card.rest.contains_key("wait_history") {
+            let until = card
+                .answers
+                .first()
+                .map(|a| a.at)
+                .or(kept.closed_at)
+                .unwrap_or(period.to)
+                .min(period.to);
+            for (from, to, kind) in intervals(card, period.from.max(card.asked_at), until) {
+                use crate::cards::until::Move;
+                let total = match kind {
+                    Move::Person => &mut found.person_secs,
+                    Move::Deferred => &mut found.condition_secs,
+                    Move::Unknown => &mut found.unknown_secs,
+                    Move::ProposeClose => &mut found.proposal_secs,
+                };
+                *total += to - from;
+            }
+        }
         found.written += usize::from(is_in(card.asked_at));
         let at = halts.iter().rposition(|halt| halt.has(card, past));
         if let Some(at) = at {
@@ -335,4 +362,76 @@ fn spread(mut all: Vec<i64>) -> Option<Spread> {
         median_secs: low + (high - low) / 2,
         longest_secs: *all.last()?,
     })
+}
+
+fn zero(n: &i64) -> bool {
+    *n == 0
+}
+
+/// Intersect recorded decisions with the actual lifetime. An expired date
+/// means the person can decide. An expired remote sample means unknown.
+fn intervals(card: &Card, begin: Time, end: Time) -> Vec<(Time, Time, crate::cards::until::Move)> {
+    use crate::cards::until::Move;
+    let mut out = Vec::new();
+    let mut start = begin;
+    let mut mode = Move::Unknown;
+    let mut expiry = None;
+    let mut date = false;
+    let mut cut = |at: i64, mode: Move, expiry: Option<Time>, date: bool| {
+        let stop = at.min(end);
+        let split = expiry.unwrap_or(stop).clamp(start, stop.max(start));
+        if start < split {
+            out.push((start, split, mode))
+        }
+        if split < stop {
+            out.push((split, stop, if date { Move::Person } else { Move::Unknown }))
+        }
+        start = start.max(stop);
+    };
+    if let Some(rows) = card.rest.get("wait_history").and_then(|v| v.as_array()) {
+        for row in rows {
+            let Some(at) = row[0].as_i64() else { continue };
+            cut(at, mode, expiry, date);
+            mode = serde_json::from_value(row[1].clone()).unwrap_or(Move::Unknown);
+            expiry = row[2].as_i64();
+            date = row[3] == true;
+        }
+    }
+    cut(end, mode, expiry, date);
+    out
+}
+
+pub(super) fn park_turns(record: &Record, stay: &mut Stay, end: Time) {
+    use crate::cards::until::Move;
+    let stop = stay.to.unwrap_or(end).min(end);
+    for kept in &record.cards {
+        let card = &kept.card;
+        if card.goal.as_ref() != Some(&stay.goal)
+            || !card.stop.as_ref().is_some_and(|s| {
+                s.why == "park"
+                    && (s.since == Some(stay.from)
+                        || (s.request.is_some() && card.asked_at <= stay.from))
+            })
+        {
+            continue;
+        }
+        let until = card
+            .answers
+            .first()
+            .map(|a| a.at)
+            .or(kept.closed_at)
+            .unwrap_or(stop)
+            .min(stop);
+        let begin = stay.from.max(card.asked_at);
+        for (from, to, mode) in intervals(card, begin, until) {
+            if mode == Move::Deferred {
+                if stay.turns.is_empty() {
+                    stay.turns.push((stay.from, None))
+                }
+                stay.turns.push((from, Some(Next::Others)));
+                stay.turns.push((to, None));
+            }
+        }
+    }
+    stay.turns.sort_by_key(|(at, _)| *at);
 }

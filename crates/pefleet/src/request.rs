@@ -784,13 +784,18 @@ impl Requests<'_> {
             .map(|token| format!(" --park {token}"))
             .unwrap_or_default();
         let card = self.card_command(goal);
+        let until = if at_gate.is_empty() {
+            "until: only the person can end this\n"
+        } else {
+            ""
+        };
         format!(
             "It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.
 
 {card} --goal {id}{option}{commit} - <<'CARD'
 title: the question, on one line of at most 100 characters
 about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
-decide: exactly what a yes does{at_gate} and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
+{until}decide: exactly what a yes does{at_gate} and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong
 more: links and files, each on a line of its own. Without any, leave this out

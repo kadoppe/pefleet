@@ -39,6 +39,23 @@ const AT_ONCE: usize = 25;
 pub(crate) const MOST: usize = 100;
 
 pub fn look(world: &World) -> Result<Answer, End> {
+    if world
+        .args()
+        .first()
+        .is_some_and(|arg| arg == "review-history")
+    {
+        let input = json::read(&world.input()?).unwrap_or_default();
+        let result = input["state"]
+            .as_str()
+            .and_then(|s| state::Reviewing::of(Path::new(s)).history());
+        return Ok(Answer::Partly(
+            serde_json::json!(result).to_string().into_bytes(),
+            String::new(),
+        ));
+    }
+    if world.args().first().is_some_and(|arg| arg == "waits") {
+        return waits(world);
+    }
     if world.args().first().is_none_or(|first| first != "look") {
         let usage = "usage: github look, with the question as JSON on standard input";
         return Err(End::Broken(usage.into()));
@@ -51,6 +68,50 @@ pub fn look(world: &World) -> Result<Answer, End> {
     // As jq writes it
     let out = out.replace('\u{7f}', "\\u007f");
     Ok(Answer::Partly(out.into_bytes(), looked.notes))
+}
+
+/// Batch card conditions separately so they cannot trigger gate approvals.
+fn waits(world: &World) -> Result<Answer, End> {
+    #[derive(Deserialize)]
+    struct Batch {
+        version: u8,
+        repo: String,
+        urls: Vec<String>,
+    }
+    let batch: Batch =
+        serde_json::from_slice(&world.input()?).map_err(|e| End::Broken(e.to_string()))?;
+    if batch.version != 1 {
+        return Err(End::Broken("unknown waits version".into()));
+    }
+    let Some(repo) = Repo::of(&batch.repo)? else {
+        return Err(End::Broken("unknown repository".into()));
+    };
+    let urls: BTreeSet<_> = batch
+        .urls
+        .into_iter()
+        .filter(|url| pull_request(url).is_some_and(|place| repo.remotes.contains(&place)))
+        .collect();
+    let found: Vec<_> = urls
+        .iter()
+        .map(|url| {
+            Found::Review(reviews::Asked {
+                url: url.clone(),
+                since: 0,
+            })
+        })
+        .collect();
+    let mut notes = String::new();
+    let (_, seen) = ask_github(world, &found, &mut notes)?;
+    let facts: Vec<_> = urls
+        .iter()
+        .filter_map(|url| reviews::facts(url, &seen))
+        .collect();
+    Ok(Answer::Partly(
+        serde_json::json!({"version":1,"facts":facts})
+            .to_string()
+            .into_bytes(),
+        notes,
+    ))
 }
 
 /// What the follower has found out

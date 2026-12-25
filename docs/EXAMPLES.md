@@ -508,7 +508,7 @@ cp -R path/to/pefleet/examples/review-pr/. .pefleet/
 The agent has to be allowed to run `get`, `git diff`, `git show`, `git grep` and `git rev-parse`, and to write into `.pefleet/goals`. Then add a goal for each review. The address has to end with the number:
 
 ```bash
-pefleet add pr-123 "Review https://github.com/OWNER/REPOSITORY/pull/123" --pipeline review-pr
+pefleet add pr-123 "Review https://github.com/OWNER/REPOSITORY/pull/123" --pipeline review-pr --review-of https://github.com/OWNER/REPOSITORY/pull/123
 pefleet start
 ```
 

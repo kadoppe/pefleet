@@ -249,3 +249,7 @@ Do not take these as examples.
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
+
+### Conditions on cards
+
+Kernel `cards/until.rs` parses the condition, binds the target and classifies observed facts. Orchestrator `cards.rs` supplies snapshots, `facts.rs` checks work and `follow.rs` polls outside locks. The extension owns repository validation, PR queries and private review metadata. Commands consume the classification. The wait cursor remembers which transition was announced. Kernel `card_times.rs` intersects samples with the report period and supplies park intervals to insights.

@@ -242,11 +242,21 @@ pub fn object(
     }
     let work: Vec<&Work> = all.iter().map(|goal| &sessions.0[goal.id()]).collect();
     let waits = queue.waits(&config);
+    let conditions = crate::facts::waits(settings, queue, now);
     let goals: Vec<Value> = waits
         .all()
         .zip(&work)
         .map(|((goal, on), work)| {
             let mut value = about(settings, queue, goal, work, &config, now);
+            if let Some((_, view)) = conditions
+                .iter()
+                .find(|(c, _)| c.goal.as_deref() == Some(goal.id()))
+            {
+                value["condition"] = json!(view);
+                if view.disposition == pefleet_kernel::cards::until::Move::Deferred {
+                    value["waits_elsewhere"] = "others".into()
+                }
+            }
             value["waits_for"] = json!(on);
             value["holds_up"] = json!(waits.holds_up(goal.id()));
             value

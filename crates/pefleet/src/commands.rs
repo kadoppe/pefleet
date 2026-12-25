@@ -670,6 +670,11 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    for (card, view) in crate::cards::waiting(&engine.settings, &queue, now()) {
+        if card.goal.is_none() {
+            complain(&format!("card {}: {}", card.name, view.reason));
+        }
+    }
     // Programs read the table, so none of this goes with it.
     if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
         complain(&quick);

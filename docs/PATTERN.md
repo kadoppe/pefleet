@@ -2576,3 +2576,7 @@ gates. It does not do the following.
   queue them after validation and approval.
 - **Limits on automatic intake.** If goals were imported from an external task tracker, they would
   need a cap on unfinished goals or on usage. There is none.
+
+### Why a wait cannot answer a question
+
+A merge may end a question or make it time to act. Only the writer knows which. A wait therefore changes who should look now. Even an explicit obsolescence condition only proposes closure. The next check can undo a deferral. Store the observation separately from the question so refreshing it never substitutes a different question under an answer. Keep review results in their original queue so deleting a report leaves no separate archive.

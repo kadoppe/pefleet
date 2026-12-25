@@ -738,10 +738,11 @@ fn a_gate_that_waits_for_others_is_hidden_and_counted_also_with_a_card() {
         let first = "1 needs you · hidden: 1 waits for others\n";
         assert!(shown.starts_with(first), "{shown}");
 
-        // The answer stays, and the list says that it may be wrong.
+        // Expiry and a broken refresh both put the question back.
         let mut old = s.goal("a")["next_move"].clone();
         old["at"] = 5.into();
         s.edit("a", "next_move", old);
+        let first = "2 need you";
         let shown = inbox(s);
         assert!(shown.starts_with(first), "{shown}");
         let why = "who has the next move is as of ";
@@ -1261,5 +1262,77 @@ fn a_decision_before_the_first_goal_is_stored_even_with_no_inbox_open() {
             s.refused("card --take missing-row")
                 .contains("nobody has answered")
         );
+    });
+}
+
+fn until(s: &Scene, condition: &str) {
+    write_card(s, "Release it?");
+    let path = s.dir().join("card.json");
+    let mut card: Value = serde_json::from_str(&read(&path)).unwrap();
+    card["until"] = json!(condition);
+    write(&path, &card.to_string());
+}
+
+#[test]
+fn recheck_named_question_and_park_when_another_card_ends() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.edit("a", "status", json!("park"));
+        s.edit("a", "parked_at", json!(5));
+        s.edit("a", "park_reason", json!("waiting for format"));
+        write_card(s, "Format?");
+        s.run("card format card.json");
+        until(s, "card format answered");
+        s.run("card release card.json");
+        s.run("card --goal a card.json");
+        let shown = inbox(s);
+        assert!(shown.contains("2 wait for others"), "{shown}");
+        assert!(s.run("list").contains("waiting for card format"));
+        assert!(!s.run("wait --timeout-min 0").contains("waiting for format"));
+        s.run("card --close format");
+        assert!(inbox(s).contains("Release it?"));
+        let news = s.run("wait --json --timeout-min 0");
+        assert!(
+            news.contains("wait_changed") && news.contains("release"),
+            "{news}"
+        );
+        assert!(
+            !s.run("wait --json --timeout-min 0")
+                .contains("wait_changed")
+        );
+        assert_eq!(s.status("a"), "park");
+    });
+}
+
+#[test]
+fn recheck_date_and_report_condition_time() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        until(s, "at 2099-01-01");
+        s.run("card release card.json");
+        assert!(inbox(s).contains("1 waits for others"));
+        thread::sleep(Duration::from_millis(1050));
+        s.run("card --until 'at 2020-01-01' release");
+        assert!(inbox(s).contains("Release it?"));
+        let report: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+        assert!(
+            report["cards"]["condition_secs"].as_i64().unwrap() >= 1,
+            "{report}"
+        );
+    });
+}
+
+#[test]
+fn recheck_failed_gate_lookup_restores_the_decision() {
+    play_on_one_terminal(|s| {
+        at_gate(s);
+        s.set("PEFLEET_FOLLOW", "follow/x");
+        says(s, "others", "waiting", &[]);
+        s.run("tick");
+        assert!(!inbox(s).contains("No card."));
+        fs::remove_file(s.home().join("says")).unwrap();
+        s.run("tick");
+        let shown = inbox(s);
+        assert!(shown.contains("No card."), "{shown}");
     });
 }

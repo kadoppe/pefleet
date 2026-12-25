@@ -46,7 +46,7 @@ impl Engine {
         let (goals, broken) = match self.run_follower(&question, asked)? {
             Some(Ok(goals)) => (goals, None),
             Some(Err(why)) => (Vec::new(), Some(why)),
-            None => return Ok(queue),
+            None => (Vec::new(), None),
         };
         // Only whether the worker is gone makes a difference, and only for `worker`.
         let gone = goals
@@ -195,6 +195,115 @@ fn sound(name: &str, goals: Vec<Move>, asked: &[Asked]) -> Result<Vec<Move>, Str
     Ok(goals)
 }
 
+/// Poll remote conditions once per batch. A missing fact invalidates an older success.
+/// Compare the complete snapshot under the cards lock before saving any observation.
+impl Engine {
+    pub fn follow_cards(&self) {
+        use crate::cards::{Cards, Place};
+        use crate::engine::now;
+        let settings = &self.settings;
+        let (Ok(cards), Ok(place)) = (Cards::of(settings.given.as_ref()), Place::of(settings))
+        else {
+            return;
+        };
+        let all = cards.all();
+        let pending: Vec<_> = all
+            .iter()
+            .filter(|c| place.has(c) && c.until().is_some() && c.answers.is_empty())
+            .collect();
+        if pending.is_empty() || self.need_own_home().is_err() {
+            return;
+        }
+        let at = now();
+        let interval = settings.kernel.watch_secs;
+        let due = |card: &pefleet_kernel::cards::Card| {
+            card.rest.get("observation").is_none_or(|o| {
+                o["source"] != settings.follow
+                    || o["at"]
+                        .as_i64()
+                        .is_none_or(|t| !(0..interval).contains(&at.saturating_sub(t)))
+            })
+        };
+        let urls: std::collections::BTreeSet<_> = pending
+            .iter()
+            .filter(|c| due(c))
+            .filter_map(|c| c.remote_url())
+            .collect();
+        let mut facts = Vec::new();
+        if !urls.is_empty()
+            && !settings.follow.is_empty()
+            && let Ok(path) = program(settings)
+        {
+            let request = json!({"version":1,"repo":settings.cwd,"urls":urls});
+            if let Ok(reply) =
+                extension::ask_once(settings, &path, "waits", &request.to_string(), LIMIT)
+                && matches!(reply.end, End::Exited(0))
+                && let Ok(batch) = serde_json::from_slice::<Value>(&reply.out)
+                && batch["version"] == 1
+                && let Some(rows) = batch["facts"].as_array()
+            {
+                facts = rows.clone();
+            }
+        }
+        let Ok(queue) = self.read() else { return };
+        let Ok(lock) = cards.lock(|| true) else {
+            return;
+        };
+        let current = cards.all();
+        for old in pending {
+            let Some(same) = lock.same(old).filter(|c| c == old) else {
+                continue;
+            };
+            let mut card = same;
+            if let Some(url) = old.remote_url()
+                && due(old)
+            {
+                let mut matches = facts.iter().filter(|row| row["url"] == url);
+                let fact = matches.next().filter(|_| matches.next().is_none());
+                card.rest.insert(
+                    "observation".into(),
+                    json!({"source":settings.follow,"at":at,"fact":fact}),
+                );
+            }
+            let sampled = now();
+            if let Some(view) =
+                card.view(Some(&queue), &current, sampled, &settings.follow, interval)
+            {
+                card.sample(sampled, &view);
+                if card != *old
+                    && let Err(why) = lock.write(&card)
+                {
+                    self.log_own(&format!("WARN {why}"));
+                }
+            }
+        }
+    }
+}
+
+pub fn review_history(settings: &Settings, dir: &std::path::Path) -> Option<(String, String)> {
+    if settings.follow.is_empty() {
+        return None;
+    }
+    let path = program(settings).ok()?;
+    let reply = extension::ask_once(
+        settings,
+        &path,
+        "review-history",
+        &json!({"state":dir}).to_string(),
+        LIMIT,
+    )
+    .ok()?;
+    if !matches!(reply.end, End::Exited(0)) {
+        return None;
+    }
+    let fact: Value = serde_json::from_slice(&reply.out).ok()?;
+    let commit = fact["commit"].as_str()?;
+    if commit.len() != 40 || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((fact["url"].as_str()?.into(), commit.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +322,7 @@ mod tests {
     #[test]
     fn an_answer_that_is_not_complete_counts_as_none() {
         let asked = [Asked {
+            scan: None,
             goal: "a".into(),
             since: 1.into(),
         }];

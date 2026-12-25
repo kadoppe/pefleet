@@ -502,3 +502,46 @@ fn a_review_waits_for_the_author_after_the_person_has_asked_and_comes_back_with_
         );
     });
 }
+
+#[test]
+fn recheck_prior_review_on_add() {
+    play_on_one_terminal(|s| {
+        reviewing(s);
+        write(&file(s), &review(s).to_string());
+        write(&s.goal_dir("pr-1").join("review.md"), "ours\n");
+        s.finish("pr-1");
+        s.run("tick");
+        assert_eq!(s.status("pr-1"), "gate");
+        let said = s.run(&format!("add again 'Review {URL}' --pipeline review-pr"));
+        assert!(
+            said.contains("pr-1") && said.contains("review.md"),
+            "{said}"
+        );
+    });
+}
+
+#[test]
+fn recheck_merged_card_only_proposes_closure() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.git("remote add github https://github.invalid/ada/app.git");
+        s.set("PEFLEET_FOLLOW", "follow/github");
+        s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
+        s.set("PEFLEET_WATCH_SECS", "0");
+        newest(s, &"c".repeat(40));
+        let path = s.dir().join("card.json");
+        write(&path,&json!({"title":"Merge?","about":"PR","decide":"Merge?","recommend":"Yes","unsure":"CI","until":format!("obsolete-if pr {URL} merged")}).to_string());
+        s.run("card release card.json");
+        s.run("tick");
+        assert!(s.run("inbox").contains("Merge?"));
+        on_github(s, "state", json!("MERGED"));
+        s.run("tick");
+        let shown = s.run("inbox");
+        assert!(
+            shown.contains("propose closing") && shown.contains("merged"),
+            "{shown}"
+        );
+        assert!(s.run("list").contains("propose closing"));
+        s.run("card --close release");
+    });
+}

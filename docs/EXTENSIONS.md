@@ -502,3 +502,9 @@ Name it last, because an errand of the others leads to another commit. Like them
 - With `PEFLEET_GITHUB_ASK_AGAIN=1`, it asks them without asking you. The exception is somebody with a thread on the pull request that is not resolved and that nobody has answered: that is still a question for you. Whom it leaves to `github/comments` is not asked here either. The default is `0`, and a project cannot set it.
 
 The login needs the permission to ask for reviews. If GitHub refuses, the closed question in `inbox` says so, you are told once at a later look, and you have to ask there yourself. As with every watcher, nothing happens while the worker is busy or gone, [unless you have allowed a new one](#if-the-worker-is-gone). Your answer waits until then.
+
+### Optional follower queries
+
+The gate query `look` stays unchanged. The separate `waits` call reads JSON with `version` 1, `repo` and an array of distinct `urls`. Return version 1 and `facts`, one row per known URL with `url`, `state` (open, merged or closed), boolean `draft` and nullable boolean `answered`. Omit any row whose identity cannot be verified. The key is the full URL. The caller treats a failed call as missing evidence. No result can approve a gate.
+
+The local-only `review-history` call receives a JSON object with `state`, the candidate goal directory. Return the reviewed `url` and `commit`, or null. Never contact a service or return review text.

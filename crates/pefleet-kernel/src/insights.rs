@@ -165,6 +165,8 @@ pub struct NotStarted {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Person {
+    #[serde(skip_serializing_if = "zero_wait")]
+    pub parked_condition_secs: i64,
     /// All of the time at gates, also where somebody else had the next move
     pub gate_secs: i64,
     /// The part of that in which the follower said that others had the next move, and the one in which it said the worker
@@ -184,6 +186,9 @@ pub struct Person {
     pub elsewhere: Vec<ElsewhereWait>,
 }
 
+fn zero_wait(n: &i64) -> bool {
+    *n == 0
+}
 impl Person {
     /// The time at gates in which the person had the next move
     pub fn own_gate_secs(&self) -> i64 {
@@ -391,13 +396,38 @@ pub fn find(
         false => asked,
     };
     let Places {
-        stays,
+        mut stays,
         halts,
         holes,
-        now,
+        mut now,
     } = places(past, queue, config, period, as_of);
     // Without a history, nobody knows which cards were answered with a decision.
-    let cards = cards.filter(|_| known);
+    let independent = cards
+        .filter(|_| !known)
+        .map(|r| Record {
+            since: r.since,
+            cards: r
+                .cards
+                .iter()
+                .filter(|k| k.card.goal.is_none())
+                .cloned()
+                .collect(),
+        })
+        .filter(|r| {
+            r.cards
+                .iter()
+                .any(|k| k.card.rest.contains_key("wait_history"))
+        });
+    let cards = cards.filter(|_| known).or(independent.as_ref());
+    if let Some(record) = cards {
+        for stay in stays
+            .iter_mut()
+            .chain(&mut now)
+            .filter(|s| s.state == State::Parked)
+        {
+            card_times::park_turns(record, stay, as_of);
+        }
+    }
     let runs = limits(past, config, period);
     let mut found = Insights {
         from: period.from,
@@ -475,7 +505,7 @@ impl Stay {
         let to = self.to.map_or(period.to, |to| to.min(period.to));
         let from = self.from.max(period.from);
         let mut sums = [0; 3];
-        if self.state != State::Gate {
+        if !matches!(self.state, State::Gate | State::Parked) {
             sums[0] = (to - from).max(0);
             return sums;
         }
@@ -779,9 +809,14 @@ fn walk(
             }
             let said = stay.next_at(from);
             let whose = match stay.state {
-                State::Gate => Whose::of(said),
+                State::Gate | State::Parked => Whose::of(said),
                 _ => Whose::Person,
             };
+            if stay.state == State::Parked && whose == Whose::Others {
+                found.person.parked_secs += secs;
+                found.person.parked_condition_secs += secs;
+                continue;
+            }
             if matches!(stay.state, State::Gate | State::Parked) {
                 let (goal, step) = (stay.goal.as_str(), stay.step.as_str());
                 let (sum, _) = match (whose, said) {
@@ -820,8 +855,7 @@ fn walk(
         }
         let is = |states: &[State]| here.iter().any(|stay| states.contains(&stay.state));
         let waits_for_person = here.iter().any(|stay| match stay.state {
-            State::Parked => true,
-            State::Gate => Whose::of(stay.next_at(from)) == Whose::Person,
+            State::Parked | State::Gate => Whose::of(stay.next_at(from)) == Whose::Person,
             _ => false,
         });
         let alone = !is(&[State::Starting, State::Working, State::Errand])

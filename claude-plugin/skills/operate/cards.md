@@ -51,3 +51,7 @@ If `pefleet help` lists `card --planned`, check `pefleet inbox --here` and the c
 - If `PEFLEET_GITHUB_COMMENT_PEOPLE` is among the settings in the documentation of their version: cards from `github/comments` are about comments on pull requests, and the person decides them. Do not answer those comments on GitHub beside it, and do not carry out the answer yourself. Whoever is in that setting can give work to an agent, so only the person changes it and `PEFLEET_GITHUB_COMMENT_ROUNDS`.
 - A card that says that a program acts on the answer is not yours. The program reads it itself, and `--take` is refused. Do not close it either, unless the person wants that.
 - A session that does not look after the queue waits for the answer to its own question with `pefleet wait --card NAME`. Use the same background or foreground method as for the queue.
+
+### Waiting for a condition
+
+If `pefleet help` lists `card --until`, give a named question or park card an `until` line as described under “Writing a card” in OPERATING.md. When only the person can resolve it, write `until: only the person can end this`. Only use `obsolete-if` if the event would make the question pointless. A `wait_changed` event asks you to check the current inbox. Show the reason if the evidence is missing or the card may be obsolete. Never treat the event, a chat reply or a closure proposal as permission to answer, close, approve or continue.

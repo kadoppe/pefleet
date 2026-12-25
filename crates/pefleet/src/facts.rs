@@ -443,6 +443,24 @@ pub enum FoundCard {
     Fits,
 }
 
+/// A wait cannot hide a park after the work changed or became unreadable.
+pub fn waits(
+    settings: &Settings,
+    queue: &Queue,
+    now: pefleet_kernel::Time,
+) -> Vec<(Card, pefleet_kernel::cards::until::View)> {
+    crate::cards::waiting(settings, queue, now)
+        .into_iter()
+        .filter(|(c, _)| {
+            c.goal.as_deref().is_none_or(|id| {
+                queue.goal(id).is_some_and(|goal| {
+                    matches!(fit_of(settings, goal, Some(c.clone())), Ok(FoundCard::Fits))
+                })
+            })
+        })
+        .collect()
+}
+
 /// Asking for a park card would replace the statement needed by accept.
 pub fn keeps_questions(settings: &Settings, goal: &Goal) -> bool {
     matches!(goal.status(), GoalStatus::Park { .. }) && asks(settings, goal) != Asks::Unsaid
@@ -463,7 +481,11 @@ fn stored_card(settings: &Settings, goal: &Goal) -> Result<Option<Card>, String>
 }
 
 /// Fails if git gives no answer.
-fn fit_of(settings: &Settings, goal: &Goal, card: Option<Card>) -> Result<FoundCard, String> {
+pub(crate) fn fit_of(
+    settings: &Settings,
+    goal: &Goal,
+    card: Option<Card>,
+) -> Result<FoundCard, String> {
     let Some(card) = card else {
         return Ok(FoundCard::Missing);
     };

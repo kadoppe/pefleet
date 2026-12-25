@@ -44,6 +44,7 @@ struct Wish<'a> {
     to: Option<&'a str>,
     /// The goal with which a question ends
     with: Option<&'a str>,
+    until: Option<&'a str>,
     language: bool,
     /// Have the worker write it
     ask: bool,
@@ -61,6 +62,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     let mut options = Options::of(words, USAGE);
     while let Some(word) = options.pop() {
         match word {
+            "--until" => wish.until = Some(options.value_of(word)?),
             "--goal" => wish.goal = Some(options.value_of(word)?),
             "--park" => wish.park = Some(options.value_of(word)?),
             "--commit" => wish.commit = Some(options.value_of(word)?),
@@ -117,7 +119,7 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
             _ => told(USAGE),
         };
     }
-    let about_old = [wish.close, wish.take, wish.state];
+    let about_old = [wish.close, wish.take, wish.state, wish.until.is_some()];
     let about_old = about_old.iter().filter(|is_so| **is_so).count();
     let (is_old, is_new) = (about_old == 1, about_old == 0);
     let (name, file) = match (wish.goal, &wish.words[..]) {
@@ -157,6 +159,24 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         return told("--commit says what you have read of a goal, so it needs --goal and a text");
     }
     let place = Place::of(&engine.settings)?;
+    if let Some(value) = wish.until {
+        if words.len() != 3 + usize::from(wish.goal.is_some()) || wish.to.is_some() {
+            return told(USAGE);
+        }
+        let locked = lock(engine, &cards)?;
+        let mut card = place.find(&cards, name, wish.goal.is_some())?;
+        let queue = queue(engine);
+        if card.to.is_some()
+            || !card.answers.is_empty()
+            || place.is_over(&card, queue.as_ref())
+            || card.by.is_some() && engine.asker().is_some() && card.by != engine.asker()
+        {
+            return told("only edit your own current unanswered question");
+        }
+        set_until(engine, &mut card, Some(value), queue.as_ref(), &cards)?;
+        locked.write(&card)?;
+        return Ok(());
+    }
     if wish.state {
         return state(&cards, &place, name);
     }
@@ -171,12 +191,20 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
     // git is asked, which does not get the signals for pefleet.
     engine.settings.stop.get_or_insert_with(stop::listen);
-    let written = match from_lines(&written) {
+    let mut written = match from_lines(&written) {
         Some(read) => read?,
         None => serde_json::from_str::<Value>(&written).map_err(|error| {
             format!("the card is not JSON, and does not begin with a line such as \"title: ...\": {error}")
         })?,
     };
+    let until = written
+        .as_object_mut()
+        .and_then(|w| w.shift_remove("until"));
+    let until = until
+        .as_ref()
+        .map(|v| v.as_str().ok_or("until must be a single line"))
+        .transpose()
+        .map_err(String::from)?;
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
     let about = match wish.goal {
         Some(goal) => about_goal(engine, goal, wish.commit, wish.park)?,
@@ -240,6 +268,10 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         let goal = card.about().unwrap_or(name);
         return told(format!("{goal} has moved on in the meantime"));
     }
+    // Refuse invalid bindings before any previous question can be archived.
+    if let Some(value) = until {
+        card.bind(value, queue.as_ref(), &cards.all())?;
+    }
     let mut before = locked.same(&card);
     // An answer that nobody has read is refused below.
     let is_answered = before
@@ -292,8 +324,18 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         } else if before.stop == card.stop || is_at_stop_of(&before, queue.as_ref()) {
             // With a better text, a question does not look new. At another stop, it is another one.
             card.asked_at = before.asked_at;
+            if before.text == card.text
+                && before.until() == until
+                && let Some(id) = before.rest.get("wait_id")
+            {
+                card.rest.insert("wait_id".into(), id.clone());
+            }
+            if let Some(history) = before.rest.get("wait_history") {
+                card.rest.insert("wait_history".into(), history.clone());
+            }
         }
     }
+    set_until(engine, &mut card, until, queue.as_ref(), &cards)?;
     locked.tidy(&place, queue.as_ref(), now());
     locked.write(&card)?;
     if card.to.is_some() {
@@ -1006,4 +1048,53 @@ fn commit(engine: &Engine, goal: &Goal, read: Option<&str>) -> Result<Option<Str
 /// As short as git shows a commit, or longer
 fn is_short_for(short: &str, commit: &str) -> bool {
     short.len() >= 7 && commit.starts_with(&short.to_ascii_lowercase())
+}
+
+fn set_until(
+    engine: &Engine,
+    card: &mut Card,
+    value: Option<&str>,
+    queue: Option<&Queue>,
+    cards: &Cards,
+) -> Done {
+    let generation = format!(
+        "{}{}",
+        crate::chain::random_digits()?,
+        crate::chain::random_digits()?
+    );
+    card.rest
+        .entry("wait_id".to_string())
+        .or_insert(generation.into());
+    if let Some(value) = value {
+        let all = cards.all();
+        card.bind(value, queue, &all)?;
+        let at = now();
+        if let Some(view) = card.view(
+            queue,
+            &all,
+            at,
+            &engine.settings.follow,
+            engine.settings.kernel.watch_secs,
+        ) {
+            card.sample(at, &view);
+        }
+    } else {
+        if card.rest.contains_key("wait_history") {
+            use pefleet_kernel::cards::until::{Move, View};
+            card.sample(
+                now(),
+                &View {
+                    disposition: Move::Person,
+                    reason: String::new(),
+                    expires: None,
+                },
+            );
+        }
+        if card.to.is_none() && card.stop.as_ref().is_none_or(|s| s.why == "park") {
+            complain(
+                "Please say what ends this wait in until, or write 'until: only the person can end this'. The question stays visible.",
+            );
+        }
+    }
+    Ok(())
 }

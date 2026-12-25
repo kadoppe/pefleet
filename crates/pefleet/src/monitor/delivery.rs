@@ -22,6 +22,8 @@ pub struct Position {
     // Keep the revision even while the issue is away from the selection.
     #[serde(default)]
     pub planned: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conditions: BTreeMap<String, String>,
     pub version: Option<String>,
 }
 

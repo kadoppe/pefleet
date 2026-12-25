@@ -676,3 +676,9 @@ where repetition occurred without quoting text. The counters cannot attribute
 tokens to specific phrases. Cache warming in the second batch, different
 session contexts and unrecorded calls limit even a complete pair. One pair
 cannot establish a general saving.
+
+### Time spent waiting for conditions
+
+For park cards, `state` can include `condition` with disposition, reason and expiry. A deferred park shows `others` in `waits_elsewhere` and retains its status and `needs_person`. In insights, subtract `person.parked_condition_secs` from total parked seconds for the person's share. The condition time at gates, including drafts, already counts in `others_secs`. The longest personal waits, idle time and themes exclude deferred park time.
+
+Within `cards`, independent named waits with a history contribute `condition_secs`, `person_secs`, `unknown_secs` and `proposal_secs`. Zero counters can be absent. Intervals end at the first answer or closure and are clipped to the report period. Elapsed answer latency still includes deferred time. A park card contributes no separate named seconds. These observations are limited to the queue and retained records. Dates have exact boundaries. Other changes count when observed. Old waits have no reconstructed condition history.
