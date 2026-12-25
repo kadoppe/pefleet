@@ -1,5 +1,5 @@
 //! A slow git that can outlive neither its test nor its own deadline.
-use super::{Started, Temp, read, script, within, write};
+use super::{Started, Temp, read, script, within};
 use pefleet::drivers::program::quoted;
 use std::env;
 use std::fs::{self, File};
@@ -8,6 +8,21 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+/// Only the copy invoked for this one test may act on a control directory.
+pub fn control(name: &str) -> Option<PathBuf> {
+    let thread = std::thread::current();
+    let expected = ["--exact", thread.name()?];
+    if !env::args_os().skip(1).eq(expected) {
+        return None;
+    }
+    let dir = PathBuf::from(env::var_os(name)?);
+    let tmp = env::temp_dir().canonicalize().unwrap();
+    assert_eq!(dir.parent(), Some(tmp.as_path()));
+    assert!(dir.file_name()?.to_str()?.starts_with("pefleet-test."));
+    assert_eq!(dir.canonicalize().unwrap(), dir);
+    Some(dir)
+}
 
 /// A test which calls git in process needs a PATH of its own. Run only that
 /// test again. The wrapper is present only between new and end.
@@ -19,7 +34,7 @@ pub struct Silence {
 
 impl Silence {
     pub fn run_elsewhere() -> bool {
-        if env::var_os("PEFLEET_TEST_GIT_BIN").is_some() {
+        if control("PEFLEET_TEST_GIT_BIN").is_some() {
             return false;
         }
         let bin = Temp::new();
@@ -51,7 +66,7 @@ impl Silence {
     }
 
     pub fn new(repo: &Path) -> Self {
-        let bin = PathBuf::from(env::var_os("PEFLEET_TEST_GIT_BIN").unwrap());
+        let bin = control("PEFLEET_TEST_GIT_BIN").unwrap();
         let wrapper = bin.join("git");
         let real = super::git().find().unwrap();
         let dir = Temp::new();
@@ -111,10 +126,9 @@ pub struct SlowGit {
 
 impl SlowGit {
     pub fn new(dir: &Path) -> Self {
-        fs::create_dir_all(dir).unwrap();
-        let owner = File::create(dir.join("owner")).unwrap();
+        let owner = File::create_new(dir.join("owner")).unwrap();
         assert!(lock(&owner, libc::LOCK_EX));
-        File::create(dir.join("calls")).unwrap();
+        File::create_new(dir.join("calls")).unwrap();
         Self {
             dir: dir.into(),
             owner: Some(owner),
@@ -123,7 +137,7 @@ impl SlowGit {
 
     pub fn action(&self) -> String {
         format!(
-            "export SLOW_GIT={}\nexec {} --exact common::silence::wait_for_git",
+            "export PEFLEET_TEST_SLOW_GIT={}\nexec {} --exact common::silence::wait_for_git",
             quoted(&self.dir),
             quoted(&env::current_exe().unwrap())
         )
@@ -153,17 +167,23 @@ impl SlowGit {
 /// Invoked by exec in the place of git. The kernel releases both locks on process death.
 #[test]
 fn wait_for_git() {
-    let Some(dir) = env::var_os("SLOW_GIT").map(PathBuf::from) else {
+    let Some(dir) = control("PEFLEET_TEST_SLOW_GIT") else {
         return;
     };
     let owner = File::open(dir.join("owner")).unwrap();
     let calls = File::open(dir.join("calls")).unwrap();
     assert!(lock(&calls, libc::LOCK_SH));
-    write(&dir.join("started"), "yes");
+    // Several calls in one test can reach this point.
+    let mark = |name| {
+        if let Err(error) = File::create_new(dir.join(name)) {
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        }
+    };
+    mark("started");
     let begun = Instant::now();
     while !lock(&owner, libc::LOCK_EX) {
         if begun.elapsed() >= Duration::from_secs(20) {
-            write(&dir.join("expired"), "yes");
+            mark("expired");
             break;
         }
         std::thread::sleep(Duration::from_millis(20));

@@ -27,10 +27,10 @@ fn a_silent_git_ends_when_its_test_fails_or_is_killed() {
     use std::env;
     use std::process::{Command, Stdio};
 
-    if let Some(dir) = env::var_os("TEST_GIT_OWNER") {
+    if let Some(dir) = crate::common::silence::control("PEFLEET_TEST_GIT_OWNER") {
         let dir = Path::new(&dir);
         let _owner = SlowGit::new(dir);
-        write(&dir.join("ready"), "yes");
+        fs::File::create_new(dir.join("ready")).unwrap();
         assert!(within(Duration::from_secs(10), || dir
             .join("fail")
             .exists()));
@@ -41,7 +41,7 @@ fn a_silent_git_ends_when_its_test_fails_or_is_killed() {
         let mut owner = Started(
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", std::thread::current().name().unwrap()])
-                .env("TEST_GIT_OWNER", &*dir)
+                .env("PEFLEET_TEST_GIT_OWNER", &*dir)
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap(),
@@ -52,7 +52,7 @@ fn a_silent_git_ends_when_its_test_fails_or_is_killed() {
         let mut git = Started(
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", "common::silence::wait_for_git"])
-                .env("SLOW_GIT", &*dir)
+                .env("PEFLEET_TEST_SLOW_GIT", &*dir)
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap(),
@@ -84,7 +84,8 @@ fn leaving_the_inbox_ends_the_git_question() {
             "card --goal search --commit {} card.json",
             s.tip("pefleet/search").trim()
         ));
-        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
         s.before_git("refs/heads/pefleet/search", 1, &git.action());
         let shown = inbox(s);
         assert!(shown.contains("git has not answered"), "{shown}");
@@ -96,7 +97,8 @@ fn leaving_the_inbox_ends_the_git_question() {
 fn quitting_the_inbox_ends_the_git_question() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);
-        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
         s.before_git("refs/heads/pefleet/search", 1, &git.action());
         let (mut view, mut command) = s.view("inbox");
         view.wait_until_it_shows("1 needs you");
@@ -111,7 +113,8 @@ fn quitting_the_inbox_ends_the_git_question() {
 fn interrupting_the_inbox_ends_the_git_question() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);
-        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
         s.before_git("refs/heads/pefleet/search", 1, &git.action());
         let (mut view, mut command) = s.view("inbox");
         view.wait_until_it_shows("1 needs you");

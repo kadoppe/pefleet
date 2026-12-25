@@ -293,7 +293,8 @@ fn a_refused_approval_ends_the_git_question() {
         goal_at_gate(s);
         let tip = s.tip("pefleet/search").trim().to_string();
         let _daemon = waiting_daemon(s);
-        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
         s.before_git("refs/heads/pefleet/search", 2, &git.action());
         let (mut view, _inbox) = s.view("inbox");
         say_yes(&mut view, &format!("Approve it at {}?", &tip[..7]));

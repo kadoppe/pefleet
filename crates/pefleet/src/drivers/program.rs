@@ -384,15 +384,6 @@ impl Program {
         files: Option<(&Scratch, &Scratch)>,
         grace: Duration,
     ) -> End {
-        let calls = self.patience.as_ref().and_then(|p| p.calls.as_ref());
-        let _active = if let Some(calls) = calls {
-            let Some(sender) = calls.open.lock().expect("lock on calls").clone() else {
-                return End::Stopped;
-            };
-            Some(sender)
-        } else {
-            None
-        };
         let args: Vec<OsString> = args.iter().map(|arg| arg.as_ref().into()).collect();
         let nowhere = Path::new("/dev/null");
         let (out, err) = files.map_or((nowhere, nowhere), |(out, err)| (&*out.path, &*err.path));
@@ -409,7 +400,7 @@ impl Program {
             limit: probe.limit,
             grace,
             keep_children: true,
-            stop: calls.map(|calls| &calls.stop).or(probe.stop),
+            stop: probe.stop,
             input,
             apart: true,
             started: Some(&started),
@@ -707,6 +698,21 @@ impl<'a> Run<'a> {
         let Ok((out, mut err)) = self.files() else {
             return End::Exited(1);
         };
+        // Opening the files can take time. Check admission only now, just
+        // before spawning, and keep the sender until after the wait.
+        let calls = self
+            .program
+            .patience
+            .as_ref()
+            .and_then(|p| p.calls.as_ref());
+        let _active = if let Some(calls) = calls {
+            let Some(sender) = calls.open.lock().expect("lock on calls").clone() else {
+                return End::Stopped;
+            };
+            Some(sender)
+        } else {
+            None
+        };
         let mut child = match self.spawn(&out, &err) {
             Ok(child) => child,
             Err(error) => {
@@ -726,7 +732,7 @@ impl<'a> Run<'a> {
         if let Some(started) = self.started {
             started(group.leader.id());
         }
-        let (ended_early, stopped_by) = self.watch(&group);
+        let (ended_early, stopped_by) = self.watch(&group, calls.map(|calls| &calls.stop));
         if ended_early.is_some() || stopped_by.is_some() || !self.keep_children {
             group.signal(libc::SIGKILL);
         }
@@ -785,7 +791,7 @@ impl<'a> Run<'a> {
 
     /// Wait until the leader of the group has ended, and make it end when its time is over. Tells
     /// why the run was cut short, if it was, and the signal that stopped (not ended) the leader.
-    fn watch(&self, group: &Group) -> (Option<End>, Option<i32>) {
+    fn watch(&self, group: &Group, cancelled: Option<&AtomicBool>) -> (Option<End>, Option<i32>) {
         let started = Instant::now();
         let mut pause = Duration::from_millis(1);
         let mut asked: Option<(End, Instant)> = None;
@@ -799,7 +805,8 @@ impl<'a> Run<'a> {
             }
             match asked {
                 None => {
-                    let end = if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+                    let stopped = |flag: &AtomicBool| flag.load(Ordering::Relaxed);
+                    let end = if self.stop.is_some_and(stopped) || cancelled.is_some_and(stopped) {
                         Some(End::Stopped)
                     } else if !self.limit.is_zero() && started.elapsed() >= self.limit {
                         Some(End::TimedOut)
