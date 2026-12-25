@@ -449,13 +449,16 @@ fn a_review_waits_for_the_author_after_the_person_has_asked_and_comes_back_with_
         s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
         s.set("PEFLEET_WATCH_SECS", "0");
         // Later than the goal comes to its gate
-        let asked = json!({"__typename": "IssueComment", "createdAt": "2099-01-01T00:00:00Z", "author": {"login": "ada"}});
+        let asked = json!({"__typename": "PullRequestReview", "state": "CHANGES_REQUESTED",
+            "submittedAt": "2099-01-01T00:00:00Z", "author": {"login": "ada"}});
         let answered = json!({"__typename": "PullRequestReview", "state": "COMMENTED",
             "submittedAt": "2099-01-02T00:00:00Z", "author": {"login": "bob"}});
         on_github(
             s,
             "answered",
-            json!([{"items": []}, {"items": [asked]}, {"items": [asked, answered]}]),
+            // GitHub lists the review in both places, but the thread reply only in reviews.
+            json!([{"items": []}, {"items": [asked], "reviews": [asked]},
+                {"items": [asked], "reviews": [asked, answered]}]),
         );
         write(&file(s), &review(s).to_string());
         write(&s.goal_dir("pr-1").join("review.md"), "ours\n");

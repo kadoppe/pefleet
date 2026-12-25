@@ -322,6 +322,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_GITHUB_MERGE_REVIEWERS` | empty | Space-separated GitHub User node IDs of trusted human reviewers for [github/merge-stack](OPERATING.md#waiting-for-a-stack-to-be-ready). Empty permits nobody. A project cannot set it |
 | `PEFLEET_GITHUB_MERGE_BOTS`, `PEFLEET_GITHUB_MERGE_METHOD`, `PEFLEET_GITHUB_MERGE_UNCHECKED` | empty, empty, `0` | What has to be true before a pull request [is merged](OPERATING.md#merging-what-you-have-allowed) with `github/merge`. A project cannot set them |
 | `PEFLEET_GITHUB_ASK_AGAIN` | `0` | With `1`, the watcher `github/ask-again` [asks for another review](EXTENSIONS.md#asking-for-another-review) without asking you before. A project cannot set it |
+| `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS` | empty | Space-separated `host/owner/repo/workflow-id` entries that may [retry failed jobs once](EXTENSIONS.md#retrying-failed-jobs). Empty permits none. A project cannot set it |
 | `PEFLEET_GITHUB_COMMENT_PEOPLE`, `PEFLEET_GITHUB_COMMENT_ROUNDS` | empty, `10` | Whose [comments on pull requests](OPERATING.md#comments-on-your-pull-requests) `github/comments` listens to, and how often the worker of a goal proposes something. `github/ask-again` [leaves these people out](EXTENSIONS.md#asking-for-another-review) while their comments are open. A project cannot set them |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |

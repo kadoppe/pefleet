@@ -22,7 +22,7 @@
 #               of two. Also author (default U_1), opinions, requested (IDs), and pushed: the later pages have another commit.
 #               The mutations reply, talk, react and again change it. Who asks is U_1, which is github:1
 #   answered    for the query `answered` of follow/github about a pull request that a goal reviews: {author (default bob),
-#               items (its timeline, in the form of the API), committedDate (of its newest commit, none by default),
+#               items (its timeline) and reviews (both in the form of the API), committedDate (of its newest commit, none by default),
 #               committer (the login of who made it, the author by default)}. An
 #               array as for moves. `viewer` is the login that asks, ada by default
 #   threads     the comments in threads of its reviews, for api repos/OWNER/REPOSITORY/pulls/N/comments, in the form of that
@@ -55,6 +55,18 @@
 # plain arrays there, and the last two come in pages of two, as the list of issues does.
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+if [ -f "$STUB/ci.json" ] && [ "$1 $2" = "api --hostname" ]; then
+  case "$*" in
+    "api --hostname github.invalid --method POST repos/o/r/actions/runs/41/rerun-failed-jobs")
+      echo "$*" >> "$STUB/ci-posts"
+      [ ! -e "$STUB/ci-lost" ] || exit 1
+      echo '{}' ;;
+    "api --hostname github.invalid repos/o/r/"*)
+      jq -ec --arg path "$4" '.[$path]' "$STUB/ci.json" || exit 2 ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
 # Only the release receipt scenes have this repository. The second page holds the new comment.
 if [ -f "$STUB/receipt.json" ]; then
   set -e
@@ -137,6 +149,9 @@ issues() {
 # The query of follow/github about the pull requests that goals review
 answered() {
   local host="$2" arg answer urls=()
+  case "$*" in *"reviews(last: 50) { nodes { __typename state submittedAt author { login }"*) ;;
+    *) echo "fake-gh: reviews are missing in the query" >&2; exit 2 ;;
+  esac
   case "$*" in *"itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]"*"viewer { login }"*|*"viewer { login }"*"itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]"*) ;;
     *) echo "fake-gh: something is missing in the query" >&2; exit 2 ;;
   esac
@@ -151,6 +166,7 @@ answered() {
         | {number: (.url | split("/") | last | tonumber), state, author: {login: ($a.author // "bob")},
            commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate,
              author: {user: {login: ($a.committer // $a.author // "bob")}}}}] else [] end)},
+           reviews: {nodes: ($a.reviews // [])},
            timelineItems: {nodes: ($a.items // [])}} end)}] | from_entries))}' "$prs" --args "${urls[@]}") || exit 2
   for arg in "${urls[@]}"; do next_of "$arg" answered; done
   echo "$answer"
