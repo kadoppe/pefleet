@@ -1933,6 +1933,14 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         ));
     }
     let (_, delivery) = monitor::delivery::load(home)?;
+    // As in inbox, read cards first. An older queue could make a new
+    // reply at the next gate look like one whose stop is already over.
+    let open = cards::Cards::of(engine.settings.given.as_ref()).and_then(|cards| {
+        let place = cards::Place::of(&engine.settings)?;
+        let mut open = cards.all();
+        open.retain(|card| place.has(card) && card.to.is_none());
+        Ok(open)
+    });
     let queue = engine.store.read();
     if let Some(at) = delivery.scan {
         let fresh = pefleet_kernel::monitor::fresh(
@@ -1957,12 +1965,7 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     }
     // A reply between scans need not belong to an offer yet. A receipt
     // can also precede the operator taking a reply.
-    if let (Ok(cards), Ok(place)) = (
-        cards::Cards::of(engine.settings.given.as_ref()),
-        cards::Place::of(&engine.settings),
-    ) {
-        let mut open = cards.all();
-        open.retain(|card| place.has(card) && card.to.is_none());
+    if let Ok(open) = open {
         let count = open
             .iter()
             .filter(|card| card.waiting_answer().is_some())

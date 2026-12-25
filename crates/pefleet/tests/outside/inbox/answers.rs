@@ -524,6 +524,11 @@ fn until_a_round_applies_it_an_answer_can_be_taken_back_and_is_for_that_commit()
         say_yes(&mut view, &question);
         let screen = view.wait_until_it_shows("The next round applies it.");
         assert!(screen.contains("ANSWERED"), "{screen}");
+        let recovery = s.run("inbox --here");
+        assert!(
+            recovery.contains("Why?") && recovery.contains("Operator: read"),
+            "{recovery}"
+        );
         assert!(!screen.contains("Not here"), "{screen}");
         assert!(!screen.contains("y yes"), "{screen}");
         assert_eq!(verdicts(s).len(), 1);

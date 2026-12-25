@@ -230,6 +230,12 @@ impl Watcher {
                 let left = left.map(|card| {
                     let mut entry = alone(card, now);
                     entry["operator_reply"] = unresolved(card, Some(queue)).into();
+                    // An older reply kept for recovery must not reopen
+                    // an earlier stop for new decisions.
+                    if card.answers.last().is_some_and(|last| !counts(last, now)) {
+                        entry["rank"] = ANSWERED.into();
+                        entry["keys"] = Value::Null;
+                    }
                     let goal = queue.goal(&card.name);
                     // Also if this is false, the key says that it is not the entry of the goal itself.
                     entry["moved_on"] = (card.fit(goal, None, None) == Fit::Over).into();

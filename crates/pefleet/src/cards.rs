@@ -18,7 +18,7 @@ use pefleet_kernel::card_times::{Kept, Record};
 use pefleet_kernel::cards::{Answer, Card, End, Fit, Nothing, Text};
 use pefleet_kernel::json::Map;
 use pefleet_kernel::talks::{Said, Talk};
-use pefleet_kernel::{Goal, Queue, Time};
+use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::Value;
 
 use crate::flock::{self, flock};
@@ -75,7 +75,20 @@ pub fn unresolved(card: &Card, queue: Option<&Queue>) -> bool {
     }
     let Some(queue) = queue else { return true };
     let goal = card.about().and_then(|id| queue.goal(id));
-    card.end(goal).is_none() && (last.taken_at.is_none() || card.fit(goal, None, None) != Fit::Over)
+    if card.end(goal).is_some() {
+        return false;
+    }
+    if last.taken_at.is_none() || card.fit(goal, None, None) != Fit::Over {
+        return true;
+    }
+    // A continuation changes the token before delivery. A failed or
+    // interrupted send can park the goal again without a new start.
+    // Equal timestamps cannot establish which came first.
+    card.stop.as_ref().is_some_and(|stop| stop.why == "park")
+        && goal.is_some_and(|goal| {
+            matches!(goal.status(), Status::Launching | Status::Park { .. })
+                && goal.int("started_at") <= last.at
+        })
 }
 
 /// The name of the file of a card without its ending. Two projects can have the same names in them.
@@ -463,7 +476,8 @@ impl Locked<'_> {
         for card in self.cards.all() {
             let is_old = now - card.asked_at > KEPT;
             let answer = card.answers.last();
-            let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT);
+            let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT)
+                || (place.has(&card) && unresolved(&card, queue));
             if (place.is_over(&card, queue) && !is_needed && !place.is_asked(&card, queue))
                 || (is_old && place_is_gone(&card))
             {
