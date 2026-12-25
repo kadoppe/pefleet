@@ -25,3 +25,5 @@ Check `pefleet inbox` for the worker’s [card](cards.md) and any answer before 
 - `done` skips every check and all steps that are left. `pefleet reset` begins from the first step. Both only if the person wants that.
 
 "Dealing with a parked goal" in the documentation has the details.
+
+When a park has a condition, check the current disposition before asking the person. If it still waits for others, leave it parked. Read cards.md before changing a wait. A condition clearing leaves the decision with the person.

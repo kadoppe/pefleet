@@ -153,6 +153,7 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `card.rs` | Questions to the person through `$PEFLEET_PROGRAM card`: writing one, how it stands, taking the answer, closing it. What may be in a card is up to pefleet | `run` |
 | `github/gh.rs` | Asking GitHub. An answer that does not fit its type is "ask again later" | All above but `main` |
 | `github/request.rs` | What the errands of several watchers say in the same way | Nothing |
+| `github/ci.rs`, `github/ci/retry.rs`, `github/pr.rs` | The watcher offers a retry and follows its result. The final pull request check of the errand verifies the evidence and reserves the send through `state.rs`. The review watcher only reads CI | All above but `main` |
 | The others in `github/`, but for the two below | One file for each extension: its question, the types of the answer, and the decision | All above but `main` |
 | `follow.rs` | The follower `follow/github`: who has the next move in the pull requests of goals at a gate | All above but `main` |
 | `follow/reviews.rs` | The same for a pull request of somebody else that a goal reviews, named in `reviewing.json`: the person, the author, or the person again once the author has answered | All above but `main` |
@@ -249,3 +250,7 @@ Do not take these as examples.
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
+
+### Conditions on cards
+
+Kernel `cards/until.rs` parses the condition, binds the target and classifies observed facts. Orchestrator `cards.rs` supplies snapshots, `facts.rs` checks work and `follow.rs` polls outside locks. The extension owns repository validation, PR queries and private review metadata. Commands consume the classification. The wait cursor remembers which transition was announced. Kernel `card_times.rs` intersects samples with the report period and supplies park intervals to insights.

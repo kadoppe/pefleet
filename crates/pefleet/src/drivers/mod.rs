@@ -978,6 +978,18 @@ pub trait Workspace: Send + Sync {
     /// is no loss if nobody has changed it.
     fn removable(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String>;
 
+    /// A more conservative look for a person choosing worktrees. Even files that
+    /// removal would discard without complaint are a reason to keep one.
+    fn review_cleanup(
+        &self,
+        _repo: &Path,
+        _dir: &Path,
+        _left: &Marks,
+        _proof: &Proof,
+    ) -> Result<(), String> {
+        Err("cannot check this workspace".into())
+    }
+
     /// Remove the directory, but not what is committed. Fails if something would be lost, as above.
     fn remove(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String>;
 

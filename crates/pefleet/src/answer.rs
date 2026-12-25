@@ -87,6 +87,9 @@ pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value
         return reply(say);
     }
     let gate = || AtGate::of(places, entry);
+    if entry["no_pr"].is_object() {
+        return gate()?.no_pr(say);
+    }
     if entry["verdict"]["parked"] == true {
         return match say {
             Say::Yes => gate()?.accept(),
@@ -462,6 +465,45 @@ impl<'a> AtGate<'a> {
         self.settings.check_home()?;
         let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
         Ok(given_at_gate(&own))
+    }
+
+    fn no_pr(&self, say: Say) -> Result<Value, String> {
+        let feedback = match say {
+            Say::Yes => None,
+            Say::Reject(text) => Some(text),
+            _ => return Err("Answer yes or send the proposal back.".into()),
+        };
+        let engine = Engine::new(Settings::clone(self.settings));
+        engine.settings.check_home()?;
+        let queue = engine.store.read()?;
+        let request = &self.entry["no_pr"];
+        let goal = queue
+            .goal(self.at.goal)
+            .filter(|g| g.at_no_pr() && g.get("no_pr_request") == request)
+            .ok_or("This proposal is no longer current.")?;
+        let evidence = facts::no_pr_evidence(self.settings, goal, &request["plan"])?;
+        let event = Event::AnswerNoPr {
+            goal: self.at.goal.into(),
+            seen: goal.stamp(),
+            request: request.clone(),
+            since: self.entry["verdict"]["since"].clone(),
+            evidence,
+            feedback: feedback.map(String::from),
+        };
+        let settled = engine
+            .settle(&event, &mut |_| Ok(()))
+            .map_err(|e| halt_in_words(Halt::from(e)))?;
+        let updated = engine.follow(settled).map_err(halt_in_words)?;
+        let decision = updated
+            .goal(self.at.goal)
+            .and_then(|g| g.get("no_pr_decisions").as_array()?.last());
+        match decision.and_then(|d| d["decision"].as_str()) {
+            Some("approved") => Ok(self.given(Kind::Yes, "", "Finished without a PR.".into())),
+            Some("rejected") => {
+                Ok(self.given(Kind::No, feedback.unwrap_or_default(), "Sent back.".into()))
+            }
+            _ => Err("The work changed. The proposal expired and went back to the worker.".into()),
+        }
     }
 
     /// The goal, if it is still parked where the person has seen it

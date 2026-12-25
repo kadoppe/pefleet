@@ -117,6 +117,7 @@ impl Engine {
         let cut = self.settings.tidy && self.tidy(false, Some(self.settings.tick)) == Pass::Cut;
         // Before the watchers, which can use up the time of a round
         self.follow_gates();
+        self.follow_cards();
         self.watch_goals();
         // After the watchers, so that a repair gets the room before an errand that only reads
         self.send_to_read();
@@ -847,6 +848,11 @@ impl Engine {
     fn next(&self, queue: &Queue, outlook: &Outlook, staying: &Staying) -> Next {
         next(outlook, self.settings.wait_human, staying, || {
             self.watches_done(queue)
+                || crate::cards::waiting(&self.settings, queue, now())
+                    .iter()
+                    .any(|(card, _)| {
+                        card.remote_url().is_some() && !self.settings.follow.is_empty()
+                    })
         })
     }
 

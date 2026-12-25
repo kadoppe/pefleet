@@ -14,6 +14,7 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
+                             --review-of URL     show earlier local reviews of this pull request
                              --agent-kind KIND   the agent, such as codex. Only Herdr and Rex run another one
                              --ask-person        no gate opens without a person, whatever its conditions say
                              --theme NAME        what it is about. Goals of a theme in focus go first
@@ -112,12 +113,16 @@ Usage: pefleet <command> [arguments]
                            PEFLEET_REVIEW_TOOL names one. Without a terminal, it is printed once.
                            --here uses only the queue of this directory or PEFLEET_HOME and skips discovery
   card --planned URL FILE  record a private finding or ask about one continuation of a taken Planned issue
+  card --goal ID --no-pr TOKEN --commit SHA FILE
+                Ask in inbox to finish without a PR at a step that allows it.
   card --goal ID [--park TOKEN] [--commit SHA] [--from TEXT] [--as-is] FILE
                            write down what the person has to decide about a goal at a gate or a parked one, for
                            `inbox`. The worker can do so at the step before the gate. FILE has JSON or lines such as
                            "title: ...", or is - for the standard input. --commit is the one that you have read, and
                            is required if the goal has a branch. --from says where to answer. Before asking for a
                            human decision, the worker uses --park with the token of its current request
+  card --until VALUE <name> | --until VALUE --goal ID
+                           update the wait on an unanswered question or park card
   card --goal ID --nothing-open
                            for the worker at the step before a gate with only_if_asked: no person has to decide
                            anything, so the goal goes past that gate. Without this and without a card, it is parked

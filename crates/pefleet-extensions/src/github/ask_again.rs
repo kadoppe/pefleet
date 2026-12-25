@@ -1223,7 +1223,7 @@ impl<'w> Asking<'w> {
             return Ok(false);
         }
         if self.checks == Checks::NotLooked {
-            self.checks = match ci::run(&ci_world()) {
+            self.checks = match ci::read_only(&ci_world()) {
                 Ok(Answer::Fix(_)) => Checks::NotYet,
                 Ok(_) => Checks::Fine,
                 Err(End::Later(_) | End::Unanswered(_)) => Checks::NotYet,

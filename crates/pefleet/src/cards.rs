@@ -44,7 +44,16 @@ pub struct Cards {
 pub fn id(card: &Card) -> String {
     let mut card = serde_json::to_value(card).unwrap_or_default();
     if let Some(card) = card.as_object_mut() {
-        for key in ["answers", "report", "from", "by"] {
+        for key in [
+            "answers",
+            "report",
+            "from",
+            "by",
+            "observation",
+            "wait_scan",
+            "wait_park",
+            "wait_history",
+        ] {
             card.shift_remove(key);
         }
     }
@@ -642,4 +651,29 @@ impl Place {
             None => "in this directory",
         }
     }
+}
+
+/// One snapshot of recorded conditions. Do not mix questions from different homes.
+pub fn waiting(
+    settings: &Settings,
+    queue: &Queue,
+    now: Time,
+) -> Vec<(Card, pefleet_kernel::cards::until::View)> {
+    let (Ok(cards), Ok(place)) = (Cards::of(settings.given.as_ref()), Place::of(settings)) else {
+        return vec![];
+    };
+    let all = cards.all();
+    all.iter()
+        .filter(|c| place.has(c))
+        .filter_map(|c| {
+            let view = c.view(
+                Some(queue),
+                &all,
+                now,
+                &settings.follow,
+                settings.kernel.watch_secs,
+            )?;
+            Some((c.clone(), view))
+        })
+        .collect()
 }

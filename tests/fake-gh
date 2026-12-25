@@ -55,6 +55,18 @@
 # plain arrays there, and the last two come in pages of two, as the list of issues does.
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+if [ -f "$STUB/ci.json" ] && [ "$1 $2" = "api --hostname" ]; then
+  case "$*" in
+    "api --hostname github.invalid --method POST repos/o/r/actions/runs/41/rerun-failed-jobs")
+      echo "$*" >> "$STUB/ci-posts"
+      [ ! -e "$STUB/ci-lost" ] || exit 1
+      echo '{}' ;;
+    "api --hostname github.invalid repos/o/r/"*)
+      jq -ec --arg path "$4" '.[$path]' "$STUB/ci.json" || exit 2 ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
 # Only the release receipt scenes have this repository. The second page holds the new comment.
 if [ -f "$STUB/receipt.json" ]; then
   set -e
@@ -151,7 +163,7 @@ answered() {
   answer=$(jq -c '[$ARGS.positional[] as $url | [.[] | select(.url == $url)][0]] as $prs
     | {data: ({viewer: {login: ([$prs[] | .viewer? // empty][0] // "ada")}} + ([$prs | to_entries[] | {key: "p\(.key)", value: (.value | if . == null then null else
         ((.answered | if type == "array" then .[0] else . end) // {}) as $a
-        | {number: (.url | split("/") | last | tonumber), state, author: {login: ($a.author // "bob")},
+        | {number: (.url | split("/") | last | tonumber), state, isDraft: (.isDraft // false), author: {login: ($a.author // "bob")},
            commits: {nodes: (if $a.committedDate then [{commit: {committedDate: $a.committedDate,
              author: {user: {login: ($a.committer // $a.author // "bob")}}}}] else [] end)},
            reviews: {nodes: ($a.reviews // [])},

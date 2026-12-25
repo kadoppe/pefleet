@@ -1091,7 +1091,7 @@
     "do": []
   },
   {
-    "name": "a goal that was left out keeps what was known, and another is not asked about",
+    "name": "a missing observation brings a deferred goal back and an unrequested answer is ignored",
     "config": {
       "follows": true
     },
@@ -1167,7 +1167,25 @@
         }
       ]
     },
-    "do": []
+    "change": {
+      "a": {
+        "set": {
+          "next_move": {
+            "next": null,
+            "text": "could not check the next move",
+            "url": null,
+            "commit": null,
+            "since": 10000,
+            "at": 10000,
+            "told": [],
+            "gate_since": 9000
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "INFO a: next move: nothing to follow: could not check the next move"}
+    ]
   },
   {
     "name": "nothing to follow",

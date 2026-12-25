@@ -20,6 +20,20 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    ProposeNoPr {
+        goal: String,
+        seen: Stamp,
+        previous: Value,
+        request: Value,
+    },
+    AnswerNoPr {
+        goal: String,
+        seen: Stamp,
+        request: Value,
+        since: Value,
+        evidence: Value,
+        feedback: Option<String>,
+    },
     /// There may be room for a goal. Starts one at most.
     Start {},
     /// The machine has been asleep for so long since the caller last said so, or since it began. When exactly, it does
@@ -473,7 +487,9 @@ impl Event {
             }
             // With a stamp, this is a round that cleans up.
             Event::Clean { seen, .. } => seen.is_none(),
-            Event::Continue { .. }
+            Event::ProposeNoPr { .. }
+            | Event::AnswerNoPr { .. }
+            | Event::Continue { .. }
             | Event::BackToGate { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
@@ -593,6 +609,8 @@ pub enum Fact {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_pr: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker: Option<Worker>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -796,6 +814,7 @@ impl Event {
             | Event::CardLeft { .. }
             | Event::PutQuestion { .. }
             | Event::AskConditions { .. }
+            | Event::ProposeNoPr {..} | Event::AnswerNoPr {..}
             | Event::Approve { .. }
             | Event::Reject { .. }
             | Event::Continue { .. }

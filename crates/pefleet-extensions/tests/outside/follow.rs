@@ -1229,6 +1229,7 @@ fn reviewing(answered: Value) -> Goal {
     goal.git(&["branch", "theirs", "pefleet/a"]);
     goal.pull("theirs", 30, "OPEN");
     goal.change_pull(30, "url", json!(url(30)));
+    goal.change_pull(30, "isDraft", json!(false));
     goal.change_pull(30, "answered", answered);
     write_reviewing(&goal, &url(30));
     goal
@@ -1473,4 +1474,13 @@ fn stale_stack_uses_the_last_normal_diff_and_reports_each_merge() {
     second.has("#13 went from 10 to 110 changed lines");
     assert_eq!(first["news"], json!(["diff:13@11"]));
     assert_eq!(only(&second)["news"], json!(["diff:13@12"]));
+}
+
+#[test]
+fn recheck_draft_before_offering_a_review() {
+    let goal = reviewing(json!({"items":[]}));
+    goal.change_pull(30, "isDraft", json!(true));
+    assert_eq!(only(&look(&goal, &["a"]))["next"], "others");
+    goal.change_pull(30, "isDraft", json!(false));
+    assert_eq!(only(&look(&goal, &["a"]))["next"], "you");
 }

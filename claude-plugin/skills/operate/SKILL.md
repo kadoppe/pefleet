@@ -67,14 +67,14 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 For continuous monitoring, follow [events.md](events.md) on every return, after a wait ends and before yielding. In Codex check this conversation’s wake support. Reconcile batches and cards even after daemon exit. The ordinary wait rules below apply outside continuous monitoring.
 
-One owner. Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
+Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 
 - If listed in help, use `pefleet monitor on` only by request and `pefleet monitor off` when asked to stop. Check `pefleet monitor status` before takeover. For continuous monitoring or pending delivery read [events.md](events.md) first. Never compete with a listener or confirm unseen work.
 - Read command output and errors. Older versions may repeat them in `wait`.
 - **After compaction**, check `pefleet list`, reread `STATE/orchestrator.md` if present and [the files](#for-this-skill) for your work. Resume the chosen listener unless one still runs. Follow hints about a missing wait while you own the queue and the daemon runs.
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is a normal end with no later start.
-- On `planned_follow_up`, takeover or compaction, check [cards.md](cards.md) for Planned work.
+- On `wait_changed` or `planned_follow_up`, recheck [cards.md](cards.md).
 - `next`, `opened`, `warning`, `reply` and `left_out`: [events.md](events.md) says what to do about each.
 - If the checks of several goals fail at about the same time, or something is broken on the pull requests of a goal, read [repair.md](repair.md) before you send anything back.
 - `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes. If the worker was on an errand, `errand_failed` comes instead.

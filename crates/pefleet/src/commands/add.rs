@@ -50,6 +50,7 @@ pub(super) fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, F
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
     let (mut from, mut again, mut fits) = (None, Again::default(), None);
+    let mut review_of = "";
     let mut pull_request = None;
     let mut options = Options::of(options, ADD_USAGE);
     while let Some(option) = options.pop() {
@@ -64,6 +65,7 @@ pub(super) fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, F
             "--backend" => &mut backend,
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
+            "--review-of" => &mut review_of,
             "--theme" => &mut theme,
             "--agent-kind" => {
                 agent_kind = Some(options.value_of(option)?);
@@ -165,6 +167,20 @@ pub(super) fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, F
         goal.insert(key.into(), value);
     };
     set("id", json!(id));
+    set(
+        "wait_id",
+        json!(format!(
+            "{}{}",
+            crate::chain::random_digits()?,
+            crate::chain::random_digits()?
+        )),
+    );
+    if !review_of.is_empty() {
+        if !review_of.starts_with("https://") || review_of.chars().any(char::is_whitespace) {
+            return told("--review-of needs a single HTTPS URL");
+        }
+        set("review_of", json!(review_of));
+    }
     set("prompt", json!(prompt));
     set("cwd", json!(settings.goal_dir(cwd)?.to_string_lossy()));
     set("after", json!(after));
@@ -304,6 +320,7 @@ pub(super) fn run(engine: &Engine, words: &[&str]) -> Done {
         keep_fit(&engine.settings, &id, &fit, "add");
     }
     let first = first_in_repository(&engine.settings, &added.queue, &id);
+    previous_reviews(&engine.settings, &added.queue, &id);
     let followed = engine.follow(added);
     // The goal is in the queue now, whatever came after that. Programs read the other output.
     if let Some(remark) = remark {
@@ -376,4 +393,117 @@ fn first_in_repository(settings: &Settings, queue: &Queue, id: &str) -> Option<S
             here.display()
         )
     })
+}
+
+/// Match explicit review subjects and the exact older example. A URL in prose
+/// or a goal that has only fetched the branch is insufficient.
+fn previous_reviews(settings: &Settings, queue: &Queue, id: &str) {
+    use std::fs;
+    let Some(goal) = queue.goal(id) else { return };
+    let subject = |g: &Map| {
+        let field = |k: &str| g.get(k).and_then(Value::as_str);
+        field("review_of")
+            .or_else(|| field("pull_request"))
+            .or_else(|| field("prompt")?.strip_prefix("Review "))
+            .filter(|url| url.starts_with("https://") && url.bytes().all(|c| c.is_ascii_graphic()))
+            .map(|url| url.trim_end_matches('/').to_ascii_lowercase())
+    };
+    let Some(url) = subject(goal.json()) else {
+        return;
+    };
+    let goals = settings.home.join("goals");
+    if goals.is_symlink() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(goals) else {
+        return;
+    };
+    let mut results = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name == id || dir.is_symlink() || files::goal_state_path(settings, name).is_err() {
+            continue;
+        }
+        let saved;
+        let previous = if let Some(live) = queue.goal(name) {
+            live.json()
+        } else {
+            let path = dir.join("goal.json");
+            if path.is_symlink() || !path.is_file() {
+                continue;
+            }
+            let Some(record) = fs::read(path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Map>(&b).ok())
+            else {
+                continue;
+            };
+            saved = record;
+            &saved
+        };
+        if previous.get("id").and_then(Value::as_str) != Some(name)
+            || !matches!(
+                previous.get("status").and_then(Value::as_str),
+                Some("gate" | "done")
+            )
+        {
+            continue;
+        }
+        let Some(steps) = previous.get("steps").and_then(Value::as_array) else {
+            continue;
+        };
+        let Some(review) = steps.iter().position(|step| {
+            step["name"] == "review"
+                && items(&step["done_when"]["artifacts"])
+                    .iter()
+                    .any(|artifact| artifact == "{{state}}/review.md")
+        }) else {
+            continue;
+        };
+        if previous
+            .get("step")
+            .and_then(Value::as_u64)
+            .is_none_or(|step| step <= review as u64)
+        {
+            continue;
+        }
+        let report = dir.join("review.md");
+        if report.is_symlink()
+            || !report.is_file()
+            || !fs::read_to_string(&report).is_ok_and(|s| !s.trim().is_empty())
+        {
+            continue;
+        }
+        let declared = subject(previous);
+        if declared.as_ref().is_some_and(|u| u != &url) {
+            continue;
+        }
+        let commit = if let Some((bound, commit)) = crate::follow::review_history(settings, &dir) {
+            if !bound.eq_ignore_ascii_case(&url) {
+                continue;
+            }
+            format!(" at {commit}")
+        } else if declared.is_some() {
+            " (commit unverified)".into()
+        } else {
+            continue;
+        };
+        results.push((
+            previous
+                .get("done_at")
+                .or_else(|| previous.get("gate_since"))
+                .and_then(Value::as_i64),
+            format!(
+                "Earlier local review by {name}{commit}: {}",
+                report.display()
+            ),
+        ));
+    }
+    results.sort();
+    for (_, line) in results.into_iter().rev() {
+        complain(&line)
+    }
 }

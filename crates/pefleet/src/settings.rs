@@ -765,6 +765,7 @@ impl Settings {
                 min_free: read.count::<u64>("PEFLEET_MIN_FREE_GB")?.saturating_mul(GB),
                 goal_state: files::goal_state_pattern(&home),
                 follows: !read.text("PEFLEET_FOLLOW").is_empty(),
+                follow_source: read.text("PEFLEET_FOLLOW"),
                 follow_approves: read.on("PEFLEET_FOLLOW_APPROVES"),
                 needs_review: read.on("PEFLEET_NEEDS_REVIEW"),
             },

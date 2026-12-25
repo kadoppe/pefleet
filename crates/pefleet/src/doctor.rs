@@ -378,7 +378,10 @@ fn look_at_disk(engine: &Engine, queue: &Queue, report: &mut Report) {
         let why = format!(
             "only {free} are free on the disk of {path}. No new goal starts until {needed} are, and those under way go on"
         );
-        let repair = format!("make room there. {}", queue.how_to_make_room());
+        let mut repair = format!("make room there. {}", Queue::DISK_LIMIT_HINT);
+        for (id, note) in crate::tidy::disk_notes(&engine.settings, queue) {
+            repair += &format!("\n    {id}  {note}");
+        }
         report.add(Scope::Every, Obstacle { why, repair });
     }
 }

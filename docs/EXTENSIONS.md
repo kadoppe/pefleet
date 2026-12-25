@@ -482,6 +482,20 @@ The watchers and the checks `github/pr`, `github/answers` and `github/screenshot
 
 If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out`, `<goal>.github.ci.out` and `<goal>.github.ask-again.out`.
 
+### Retrying failed jobs
+
+If a download fails because the connection broke, the worker can give the reason and the failed jobs without changing the code. To let pefleet retry them, put the workflows you trust in your own `pefleet.conf` and restart the daemon. For example, `PEFLEET_GITHUB_CI_RETRY_WORKFLOWS="github.com/owner/repo/12345"` names one workflow by its numeric Actions ID. Separate entries with spaces. There is no wildcard. A project cannot set this. Leave it empty to disable new requests.
+
+**Review the workflow and its dependencies first, and again after edits.** GitHub can also run dependent jobs. These can use minutes or publish something. The login needs permission to rerun jobs. Use the shipped `github/ci` watcher with `github/pr` last in `watch_checks`, as in `quick-pr` and `full-pr`.
+
+The worker must explain a network failure or a flaky test unrelated to the change that passed locally. It writes the answer in the goal state and declares completion. The check verifies the open pull request, local and remote commits and current first attempt again. Only one failed run on the same repository's branch qualifies. All failed jobs must match, with successful counterparts on the current base. Account limits, failures on the base and doubtful cases need you. The worker should never start the retry itself.
+
+Use a matching `origin` remote and list `github/pr` only once. The base must have a successful push run of the same workflow. Multiple matching runs, a retargeted pull request or an incomplete list of runs, jobs or annotations leave the decision to you. The extension reads up to 100 entries per list.
+
+Look for the request and reason in the CHECK log. The watcher follows the run while it can still watch the goal. Success needs no answer. A second failure brings you the first explanation and the new failure. If the result is unclear, inspect the run on GitHub before doing anything by hand. A push or a manual retry can race the final check.
+
+One queue allows one request per repository and full commit across all goals and workflows. It reserves that request before sending. Even an interrupted send uses it up. Keep `$PEFLEET_HOME/ci-retry` intact across restarts and goal removal. It stores job names, reasons and run details for up to 1024 commits. When full it asks you to handle further retries yourself. Other queues and manual runs do not share this limit.
+
 ### Asking for another review
 
 After a push, a review can be left behind: alice has approved an older commit, or wanted changes that are there by now, and nothing on GitHub asks alice to look again. The watcher `github/ask-again` finds these people, and asks you in [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) with one question for each pull request. `y` asks them for another review, on GitHub and with your login. `n` asks nobody until there is another commit. This [can still change](STABILITY.md#not-yet).
@@ -502,3 +516,9 @@ Name it last, because an errand of the others leads to another commit. Like them
 - With `PEFLEET_GITHUB_ASK_AGAIN=1`, it asks them without asking you. The exception is somebody with a thread on the pull request that is not resolved and that nobody has answered: that is still a question for you. Whom it leaves to `github/comments` is not asked here either. The default is `0`, and a project cannot set it.
 
 The login needs the permission to ask for reviews. If GitHub refuses, the closed question in `inbox` says so, you are told once at a later look, and you have to ask there yourself. As with every watcher, nothing happens while the worker is busy or gone, [unless you have allowed a new one](#if-the-worker-is-gone). Your answer waits until then.
+
+### Optional follower queries
+
+The gate query `look` stays unchanged. The separate `waits` call reads JSON with `version` 1, `repo` and an array of distinct `urls`. Return version 1 and `facts`, one row per known URL with `url`, `state` (open, merged or closed), boolean `draft` and nullable boolean `answered`. Omit any row whose identity cannot be verified. The key is the full URL. The caller treats a failed call as missing evidence. No result can approve a gate.
+
+The local-only `review-history` call receives a JSON object with `state`, the candidate goal directory. Return the reviewed `url` and `commit`, or null. Never contact a service or return review text.

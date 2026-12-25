@@ -562,7 +562,11 @@ fn a_worker_of_codex_is_known_also_with_the_variable_of_claude_code() {
     command.env("CLAUDE_CODE_SESSION_ID", "orchestrator");
     command.env("CODEX_THREAD_ID", "019b-1");
     let said = outcome(&scene.0, command, "");
-    assert!(said.err.is_empty(), "{}", said.err);
+    assert!(
+        said.err.contains("only the person can end this"),
+        "{}",
+        said.err
+    );
     assert_eq!(scene.the_card()["worker"], "a");
 }
 
