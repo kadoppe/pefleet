@@ -13,16 +13,19 @@ use crate::json::{Object, given};
 use crate::state;
 use crate::world::{Setting, World};
 
-const IGNORE: &str = "PEFLEET_GITHUB_CI_IGNORE";
-pub const SETTINGS: &[Setting] = &[(IGNORE, "")];
+pub(super) mod retry;
+pub const IGNORE: &str = "PEFLEET_GITHUB_CI_IGNORE";
+pub const RETRY: &str = "PEFLEET_GITHUB_CI_RETRY_WORKFLOWS";
+pub const SETTINGS: &[Setting] = &[(IGNORE, ""), (RETRY, "")];
 
 /// pefleet cuts off the end of a longer request, perhaps in the middle of a link. This leaves room for the last line.
 const LONGEST: usize = 3770;
+const ASK: &str = "If there is nothing for you to fix, change nothing, and ask for a human decision with the reason.";
 
 const QUERY: &str = "query($url: URI!, $endCursor: String) { resource(url: $url) { ... on PullRequest {
   number state commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100, after: $endCursor) {
     nodes { __typename
-      ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { workflowRun { event workflow { name } } } }
+      ... on CheckRun { id name status conclusion startedAt detailsUrl checkSuite { workflowRun { id event workflow { name } } } }
       ... on StatusContext { context state targetUrl createdAt } }
     pageInfo { hasNextPage endCursor } } } } } } } } }";
 
@@ -72,6 +75,8 @@ struct Contexts {
 #[serde(tag = "__typename", rename_all_fields = "camelCase")]
 enum Check {
     CheckRun {
+        #[serde(default)]
+        id: Option<String>,
         name: String,
         status: String,
         #[serde(deserialize_with = "given")]
@@ -102,6 +107,8 @@ struct Suite {
 
 #[derive(Deserialize)]
 struct Run {
+    #[serde(default)]
+    id: Option<String>,
     event: String,
     workflow: Object<Workflow>,
 }
@@ -119,6 +126,8 @@ struct Live {
 }
 
 struct Latest {
+    success: Option<String>,
+    source: Option<(String, String, String)>,
     verdict: Verdict,
     name: String,
     /// Empty if there is none that an agent should see
@@ -135,10 +144,7 @@ enum Verdict {
     Unknown,
 }
 
-pub fn run(world: &World) -> Result<Answer, End> {
-    let Some(known) = state::pull_requests(world)? else {
-        return Ok(Answer::Fine);
-    };
+fn observe(world: &World, known: &[Object<state::PullRequest>]) -> Result<Vec<Live>, End> {
     // A wrong expression is told at once, and not only when there is a check.
     ignored(world, &[])?;
 
@@ -150,6 +156,25 @@ pub fn run(world: &World) -> Result<Answer, End> {
     let ignored = ignored(world, &names)?;
     for one in &mut live {
         one.checks.retain(|check| !ignored.contains(&check.name));
+    }
+    Ok(live)
+}
+
+pub fn run(world: &World) -> Result<Answer, End> {
+    evaluate(world, true)
+}
+
+pub fn read_only(world: &World) -> Result<Answer, End> {
+    evaluate(world, false)
+}
+
+fn evaluate(world: &World, watch: bool) -> Result<Answer, End> {
+    let Some(known) = state::pull_requests(world)? else {
+        return Ok(Answer::Fine);
+    };
+    let live = observe(world, &known)?;
+    if watch {
+        retry::follow(world, &live)?;
     }
 
     let first = |verdict| live.iter().find(|one| one.has(verdict));
@@ -168,7 +193,11 @@ pub fn run(world: &World) -> Result<Answer, End> {
     let segments = split.is_there().then(|| split.path());
     let is_single = matches!(&known[..], [one] if one.branch == goal);
     let above = (!is_single).then_some(&*goal);
-    Ok(Answer::Fix(request(&live, above, segments.as_deref())))
+    let mut text = request(&live, above, segments.as_deref());
+    if watch && !world.setting(RETRY).is_empty() {
+        retry::offer(world, &known, &live, &mut text)?;
+    }
+    Ok(Answer::Fix(text))
 }
 
 /// Ask GitHub about a pull request. `None` if it is over.
@@ -205,13 +234,27 @@ fn look(world: &World, url: &str) -> Result<Option<Live>, End> {
 fn latest(checks: &[Check]) -> Vec<Latest> {
     let mut latest = BTreeMap::new();
     for check in checks {
-        let one = latest.entry(check.identity()).or_insert(check);
+        let Some((one, tied)) = latest.get_mut(&check.identity()) else {
+            latest.insert(check.identity(), (check, false));
+            continue;
+        };
         // Of two that began at the same time, the later one in the list counts.
         if check.begun() >= one.begun() {
+            *tied = check.begun() == one.begun();
             *one = check;
         }
     }
-    latest.values().map(|check| check.summary()).collect()
+    latest
+        .values()
+        .map(|(check, tied)| {
+            let mut result = check.summary();
+            if *tied {
+                result.source = None;
+                result.success = None;
+            }
+            result
+        })
+        .collect()
 }
 
 impl Check {
@@ -267,6 +310,30 @@ impl Check {
         };
         let link = link.as_deref().filter(|link| is_plain(link));
         Latest {
+            success: match self {
+                Check::CheckRun {
+                    check_suite,
+                    conclusion: Some(c),
+                    status,
+                    ..
+                } if c == "SUCCESS" && status == "COMPLETED" => {
+                    check_suite.workflow_run.as_ref().and_then(|r| r.id.clone())
+                }
+                _ => None,
+            },
+            source: match self {
+                Check::CheckRun {
+                    id: Some(id),
+                    check_suite,
+                    name,
+                    conclusion: Some(c),
+                    ..
+                } if c == "FAILURE" && name == &in_one_line(name) => check_suite
+                    .workflow_run
+                    .as_ref()
+                    .and_then(|r| Some((r.id.clone()?, id.clone(), r.event.clone()))),
+                _ => None,
+            },
             verdict: self.verdict(),
             name: in_one_line(name),
             link: link.unwrap_or_default().into(),
@@ -345,7 +412,7 @@ fn request(live: &[Live], above: Option<&str>, segments: Option<&str>) -> String
         "See whether the same check fails on the base branch as well. If it does, do not fix it, but say so.".into(),
         fix,
         "Run the checks that the repository asks for before a commit. Then push the branches that have an open pull request, and nothing else.".into(),
-        "If there is nothing for you to fix, change nothing, and ask for a human decision with the reason.".into(),
+        ASK.into(),
     ];
     let mut text = format!(
         "ci:{}

@@ -459,3 +459,200 @@ exec '{}' \"$@\"",
         s.run("approve a");
     });
 }
+
+const RETRIES: &str = "PEFLEET_GITHUB_CI_RETRY_WORKFLOWS";
+const GRANT: &str = "github.invalid/o/r/7";
+
+fn ci_data(s: &Scene) -> Value {
+    let head = s.tip("pefleet/a");
+    let base = s.tip("main");
+    let repo = json!({"id":9,"full_name":"o/r"});
+    let run = json!({"id":41,"node_id":"R","workflow_id":7,"head_sha":head,"head_branch":"pefleet/a",
+        "repository":repo,"head_repository":repo,"event":"push","run_attempt":1,"status":"completed","conclusion":"failure"});
+    let mut green = run.clone();
+    green["id"] = json!(40);
+    green["head_sha"] = json!(base);
+    green["head_branch"] = json!("main");
+    green["conclusion"] = json!("success");
+    let job = json!({"id":51,"name":"build","run_id":41,"run_attempt":1,"head_sha":head,
+        "check_run_url":"https://github.invalid/api/v3/repos/o/r/check-runs/51",
+        "status":"completed","conclusion":"failure","started_at":"2026-01-01T00:00:00Z",
+        "steps":[{"name":"Download","conclusion":"failure"}]});
+    let mut second = job.clone();
+    second["run_attempt"] = json!(2);
+    second["steps"][0]["name"] = json!("Compile");
+    let mut passed = job.clone();
+    passed["run_id"] = json!(40);
+    passed["head_sha"] = json!(base);
+    passed["conclusion"] = json!("success");
+    json!({
+        "repos/o/r/pulls/1":{"number":1,"state":"open","head":{"sha":head,"ref":"pefleet/a","repo":repo},
+            "base":{"sha":base,"ref":"main","repo":repo}},
+        format!("repos/o/r/actions/runs?head_sha={head}&per_page=100"):{"total_count":1,"workflow_runs":[run]},
+        format!("repos/o/r/actions/runs?head_sha={base}&per_page=100"):{"total_count":1,"workflow_runs":[green]},
+        "repos/o/r/actions/runs/41":run,
+        "repos/o/r/actions/runs/41/attempts/1/jobs?per_page=100":{"total_count":1,"jobs":[job]},
+        "repos/o/r/actions/runs/40/attempts/1/jobs?per_page=100":{"total_count":1,"jobs":[passed]},
+        "repos/o/r/actions/runs/41/attempts/2/jobs?per_page=100":{"total_count":1,"jobs":[second]},
+        "repos/o/r/check-runs/51":{"node_id":"C","head_sha":head,"output":{"annotations_count":0}}
+    })
+}
+
+fn ci_checks(s: &Scene, conclusion: &str) {
+    let file = s.stage.stub.join("gh.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    data[0]["checks"] = json!([{"__typename":"CheckRun","id":"C","name":"build","status":"COMPLETED","conclusion":conclusion,
+      "startedAt":"2026-01-01T00:00:00Z","detailsUrl":null,
+      "checkSuite":{"workflowRun":{"id":"R","event":"push","workflow":{"name":"CI"}}}}]);
+    fs::write(file, data.to_string()).unwrap();
+}
+
+fn ci_at_gate(s: &mut Scene) -> Value {
+    s.repository();
+    s.git("remote add origin https://github.invalid/o/r.git");
+    s.set("PEFLEET_WATCH_SECS", "0");
+    s.set("PEFLEET_GH", root().join("tests/fake-gh").to_str().unwrap());
+    s.steps(&json!([
+        {"name":"pr","prompt":"P","push":true,"checks":["github/pr"]},
+        {"name":"review","type":"gate","watch":["github/ci"],"watch_checks":["github/pr"]}
+    ]));
+    s.run("add a A --steps-file steps.json");
+    s.behave("a", "commit:one.txt");
+    s.run("tick");
+    s.pull("pefleet/a", 1, "OPEN");
+    s.change_pull(1, "url", json!("https://github.invalid/o/r/pull/1"));
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate", "{}", s.log());
+    s.behave("a", "working");
+    let data = ci_data(s);
+    ci_save(s, &data);
+    ci_checks(s, "FAILURE");
+    data
+}
+
+fn ci_save(s: &Scene, data: &Value) {
+    fs::write(s.stage.stub.join("ci.json"), data.to_string()).unwrap();
+}
+
+fn ci_offer(s: &Scene) -> std::path::PathBuf {
+    s.run("tick");
+    let text = s.last_request("a");
+    let file = s.goal_dir("a").join("ci-retry/offer.json");
+    assert!(
+        text.contains("flaky_test") && file.exists(),
+        "{text}\n{}",
+        s.log()
+    );
+    let offer: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let id = offer["id"].as_str().unwrap();
+    let answer = s.goal_dir("a").join(format!("ci-retry/answer-{id}.json"));
+    assert!(text.contains(answer.to_str().unwrap()));
+    let value = json!({"version":1,"offer":id,"head":s.tip("pefleet/a"),"base":s.tip("main"),"run":41,"attempt":1,
+        "base_passed":true,"account_limit":false,"jobs":[{"id":51,"name":"build","cause":"network","reason":"download connection reset"}]});
+    fs::write(&answer, value.to_string()).unwrap();
+    s.finish("a");
+    answer
+}
+
+fn posts(s: &Scene) -> usize {
+    fs::read_to_string(s.stage.stub.join("ci-posts"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+#[test]
+fn ci_retry_waits_for_the_new_attempt_and_reports_both_failures() {
+    for outcome in ["success", "failure", "lost"] {
+        play_on_one_terminal(|s| {
+            s.set(RETRIES, GRANT);
+            let mut data = ci_at_gate(s);
+            ci_offer(s);
+            if outcome == "lost" {
+                fs::write(s.stage.stub.join("ci-lost"), "").unwrap();
+            }
+            s.run("tick");
+            assert_eq!(posts(s), 1, "{}", s.log());
+            if outcome == "lost" {
+                assert_eq!(results(s), ["failed"]);
+                s.run("tick");
+                assert_eq!(posts(s), 1);
+                return;
+            }
+            assert!(s.log().contains("download connection reset"), "{}", s.log());
+            assert_eq!(results(s), ["done"]);
+            let notices = s.notices();
+            s.run("tick");
+            assert_eq!(s.notices(), notices, "{}", s.log());
+            let run = &mut data["repos/o/r/actions/runs/41"];
+            run["run_attempt"] = json!(2);
+            run["status"] = json!("in_progress");
+            run["conclusion"] = Value::Null;
+            ci_save(s, &data);
+            s.run("tick");
+            assert_eq!(s.notices(), notices);
+            data["repos/o/r/actions/runs/41"]["status"] = json!("completed");
+            data["repos/o/r/actions/runs/41"]["conclusion"] = json!(outcome);
+            ci_save(s, &data);
+            ci_checks(s, &outcome.to_uppercase());
+            s.run("tick");
+            if outcome == "failure" {
+                let note = s.goal("a")["watching"]["github/ci"]["note"].to_string();
+                assert!(
+                    note.contains("download connection reset") && note.contains("Compile"),
+                    "{note}"
+                );
+                assert_eq!(s.notices(), notices + 1);
+            } else {
+                assert_eq!(s.notices(), notices, "{}", s.log());
+            }
+            s.run("tick");
+            assert_eq!(posts(s), 1);
+        });
+    }
+}
+
+#[test]
+fn ci_retry_rechecks_the_answer_and_live_evidence() {
+    for fault in [
+        "base", "account", "attempt", "head", "job", "revoked", "missing", "newer", "ledger",
+    ] {
+        play_on_one_terminal(|s| {
+            s.set(RETRIES, GRANT);
+            let mut data = ci_at_gate(s);
+            let answer = ci_offer(s);
+            match fault {
+                "base" => {
+                    data["repos/o/r/actions/runs/40/attempts/1/jobs?per_page=100"]["jobs"][0]["conclusion"] =
+                        json!("failure")
+                }
+                "account" => {
+                    data["repos/o/r/check-runs/51"]["output"]["annotations_count"] = json!(1);
+                    data["repos/o/r/check-runs/51/annotations?per_page=100"] =
+                        json!([{"message":"Account spending limit"}]);
+                }
+                "attempt" => data["repos/o/r/actions/runs/41"]["run_attempt"] = json!(2),
+                "head" => data["repos/o/r/pulls/1"]["head"]["sha"] = json!("a".repeat(40)),
+                "job" => {
+                    let text = fs::read_to_string(&answer)
+                        .unwrap()
+                        .replace("build", "other");
+                    fs::write(answer, text).unwrap();
+                }
+                "revoked" => s.set(RETRIES, ""),
+                "missing" => data["repos/o/r/actions/runs/41"] = Value::Null,
+                "newer" => {
+                    data[format!(
+                        "repos/o/r/actions/runs?head_sha={}&per_page=100",
+                        s.tip("pefleet/a")
+                    )]["workflow_runs"][0]["node_id"] = json!("other")
+                }
+                _ => fs::write(s.stage.home().join("ci-retry/progress.json"), "broken").unwrap(),
+            }
+            ci_save(s, &data);
+            s.run("tick");
+            assert_eq!(posts(s), 0, "{fault}");
+            assert_eq!(results(s), ["failed"], "{fault}: {}", s.log());
+        });
+    }
+}

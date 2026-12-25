@@ -3,5 +3,6 @@
 # pefleet-needs: gh
 #   PEFLEET_GITHUB_CI_IGNORE   extended regular expression for the names of checks that do not matter.
 #                              Empty: all matter. Waits for a check that never finishes unless it is ignored
+#   PEFLEET_GITHUB_CI_RETRY_WORKFLOWS   space-separated host/owner/repo/workflow-id entries allowed one retry
 # It is written in Rust: crates/pefleet-extensions/src/github/ci.rs
 exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/ci "$@"
