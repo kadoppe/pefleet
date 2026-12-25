@@ -1384,6 +1384,9 @@ fn a_state_that_git_does_not_ignore() {
 /// A goal can be in a repository on another disk.
 #[test]
 fn a_repository_that_does_not_answer() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let stage = scene();
     let other = stage.dir.join("other");
     repository(&other);
@@ -1406,7 +1409,6 @@ fn a_repository_that_does_not_answer() {
         };
         let text = doctor::examine(&engine, &probe).text();
         silence.end();
-        run_git(&other, &["config", "--unset", "include.path"]);
         let why = format!("- git did not answer within 1s in {}\n", other.display());
         assert!(text.contains(&why), "{text}");
         assert_eq!(some(&text), "", "{text}");
@@ -1415,6 +1417,9 @@ fn a_repository_that_does_not_answer() {
 
 #[test]
 fn the_repository_of_the_queue_does_not_answer() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let stage = Stage::outside();
     repository(&stage.dir);
     put(&stage, &json!([]));

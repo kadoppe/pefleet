@@ -816,6 +816,11 @@ cut off may have arrived, so it is not sent again.
 The questions to git in a round have a time limit for the same reason, and no answer is treated in the same
 way. Above all it does not mean that nothing is uncommitted.
 
+The inbox can show a list before git answers. While the view is open, a later look can use that
+answer. When the view ends, it stops the outstanding git questions for all its queues and waits for
+the programs to end. A check made for an approval belongs to that attempt and ends with it, even
+when the view stays open. Waiting for whole threads here could hold up closing the view on a file read.
+
 Creating and removing a worktree have a limit too, but a long one. It is there for what hangs, and not for what is slow:
 a limit that a large repository reaches would keep every goal from starting. It is no setting, because nobody would
 know that they need it before the first goal is parked. git is cut off in the middle of a change then, so a worktree has

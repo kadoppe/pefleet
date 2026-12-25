@@ -1583,6 +1583,9 @@ fn edit(stage: &Stage, id: &str, values: Value) {
 
 #[test]
 fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let stage = Stage::new();
     let (mut engine, verdict) = at_a_gate(&stage);
     let repo = stage.dir.join("repo");
@@ -1607,6 +1610,9 @@ fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good(
 
 #[test]
 fn a_merge_opens_no_gate_while_git_does_not_say_where_the_branch_is() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let stage = Stage::new();
     at_a_gate(&stage);
     let repo = stage.dir.join("repo");
@@ -2141,6 +2147,9 @@ fn adopt(stage: &Stage, words: &[String], limit: Duration) -> Result<(), Failure
 
 #[test]
 fn adopt_does_not_wait_for_git_for_ever() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let stage = Stage::new();
     write(&stage.queue(), "{\"version\": 1, \"goals\": []}");
     let (repo, words) = work_to_adopt(&stage);
@@ -2161,6 +2170,9 @@ fn adopt_does_not_wait_for_git_for_ever() {
 /// The other goal could have the same branch in the same repository.
 #[test]
 fn adopt_needs_to_know_whether_another_goal_has_the_branch() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let stage = Stage::new();
     let (_, words) = work_to_adopt(&stage);
     let other = stage.dir.join("other");

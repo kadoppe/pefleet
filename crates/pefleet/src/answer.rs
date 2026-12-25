@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::cards::{Cards, Locked, id};
 use crate::chain::Halt;
-use crate::drivers::program::Program;
+use crate::drivers::program::{Owner, Program};
 use crate::engine::{Engine, now};
 use crate::facts::{At, is_at, is_stopped_at};
 use crate::inbox::{given, given_at_gate};
@@ -530,7 +530,10 @@ impl<'a> AtGate<'a> {
     fn work(&self, goal: &Goal) -> Result<(String, String, Option<Reviews>), String> {
         let (to, answer) = mpsc::channel();
         let needs_review = goal.needs_review(&self.settings.kernel);
-        let (settings, goal) = (self.settings.clone(), goal.clone());
+        // A refusal can leave the view open. End this lookup with the attempt.
+        let questions = Owner::new();
+        let (mut settings, goal) = (self.settings.as_ref().clone(), goal.clone());
+        settings.git_calls = Some(questions.calls.clone());
         let look = move || {
             let tip = facts::hear_branch_tip(&settings, &goal);
             let _ = to.send(tip.map(|tip| {

@@ -19,6 +19,109 @@ use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbo
 
 pub const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
+/// The observer keeps both child handles. The test holding the owner lock
+/// cannot help with cleanup once it has been interrupted.
+#[test]
+fn a_silent_git_ends_when_its_test_fails_or_is_killed() {
+    use crate::common::{Started, Temp, silence::SlowGit, within};
+    use std::env;
+    use std::process::{Command, Stdio};
+
+    if let Some(dir) = env::var_os("TEST_GIT_OWNER") {
+        let dir = Path::new(&dir);
+        let _owner = SlowGit::new(dir);
+        write(&dir.join("ready"), "yes");
+        assert!(within(Duration::from_secs(10), || dir
+            .join("fail")
+            .exists()));
+        panic!("the test failed");
+    }
+    for interrupt in [false, true] {
+        let dir = Temp::new();
+        let mut owner = Started(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env("TEST_GIT_OWNER", &*dir)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(within(Duration::from_secs(5), || dir
+            .join("ready")
+            .exists()));
+        let mut git = Started(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", "common::silence::wait_for_git"])
+                .env("SLOW_GIT", &*dir)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(within(Duration::from_secs(5), || dir
+            .join("started")
+            .exists()));
+        assert!(git.try_wait().unwrap().is_none());
+        if interrupt {
+            owner.kill().unwrap();
+        } else {
+            write(&dir.join("fail"), "yes");
+        }
+        assert!(!owner.wait().unwrap().success());
+        assert!(
+            within(Duration::from_secs(2), || git.try_wait().unwrap().is_some()),
+            "git outlived its test"
+        );
+        assert_eq!(git.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
+fn leaving_the_inbox_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        write_card(s, TITLE);
+        s.run(&format!(
+            "card --goal search --commit {} card.json",
+            s.tip("pefleet/search").trim()
+        ));
+        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        s.before_git("refs/heads/pefleet/search", 1, &git.action());
+        let shown = inbox(s);
+        assert!(shown.contains("git has not answered"), "{shown}");
+        git.end();
+    });
+}
+
+#[test]
+fn quitting_the_inbox_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        s.before_git("refs/heads/pefleet/search", 1, &git.action());
+        let (mut view, mut command) = s.view("inbox");
+        view.wait_until_it_shows("1 needs you");
+        assert!(git.active());
+        view.keys.write_all(b"q").unwrap();
+        assert_eq!(command.ends(), Some(0));
+        git.end();
+    });
+}
+
+#[test]
+fn interrupting_the_inbox_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let mut git = crate::common::silence::SlowGit::new(&s.dir().join("slow"));
+        s.before_git("refs/heads/pefleet/search", 1, &git.action());
+        let (mut view, mut command) = s.view("inbox");
+        view.wait_until_it_shows("1 needs you");
+        assert!(git.active());
+        command.signal(libc::SIGTERM);
+        assert_eq!(command.ends(), Some(143));
+        git.end();
+    });
+}
+
 pub fn write_card(s: &Scene, title: &str) {
     let card = json!({
         "title": title,

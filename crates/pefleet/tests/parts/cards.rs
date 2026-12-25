@@ -270,7 +270,24 @@ fn a_card_of_a_queue_that_is_not_known_here_is_shown_with_a_doubt() {
 }
 
 #[test]
+fn silence_does_not_leave_a_pipe_in_the_repository() {
+    if Silence::run_elsewhere() {
+        return;
+    }
+    let scene = Scene::new();
+    let web = scene.dir("web");
+    let config = read(&web.join(".git/config"));
+    let silence = Silence::new(&web);
+    let after = read(&web.join(".git/config"));
+    drop(silence);
+    assert_eq!(after, config);
+}
+
+#[test]
 fn the_list_does_not_wait_for_git() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let scene = Scene::new();
     let web = scene.dir("web");
     run_git(&web, &["branch", "work"]);

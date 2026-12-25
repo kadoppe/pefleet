@@ -903,6 +903,9 @@ PATH=\"${{PATH#*:}}\" exec git \"$@\"",
 /// Every round asks this first.
 #[test]
 fn git_that_does_not_answer_does_not_say_whose_the_queue_is() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let mut start = scene();
     let repo = start.dir.join("repo");
     queue(&repo.join(".pefleet"));
