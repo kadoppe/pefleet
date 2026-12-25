@@ -469,6 +469,9 @@ impl<'a> AtGate<'a> {
         reviewed: Option<&Reviewed>,
     ) -> Result<Value, String> {
         self.settings.check_home()?;
+        if crate::actions::pending(self.settings, self.at) {
+            return Err("An action is pending. Write a correction on the card first.".into());
+        }
         let own = verdicts::put(&self.settings.verdicts, self.at, answer, reviewed)?;
         Ok(given_at_gate(&own))
     }

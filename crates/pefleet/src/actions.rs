@@ -32,7 +32,7 @@ pub(crate) enum Action {
     Retry,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Offer {
     action: Action,
@@ -57,11 +57,7 @@ impl Offer {
         }
     }
     fn name(&self) -> String {
-        fingerprint(
-            json!([self.card.home, self.goal, self.step, self.since])
-                .to_string()
-                .as_bytes(),
-        )
+        name(self.at())
     }
     fn via(&self) -> String {
         format!("verdict:inbox-{}", self.name())
@@ -79,6 +75,22 @@ impl Offer {
 
 fn dir(s: &Settings) -> PathBuf {
     s.home.join("inbox-actions")
+}
+
+fn name(at: At) -> String {
+    fingerprint(json!([at.goal, at.gate, at.since]).to_string().as_bytes())
+}
+
+pub(crate) fn pending(s: &Settings, at: At) -> bool {
+    dir(s).join(format!("{}.json", name(at))).exists()
+}
+
+// All ordinary inbox writers also hold the cards lock.
+fn competing(s: &Settings, o: &Offer) -> bool {
+    verdicts::Files::of(&s.verdicts).waiting(o.at()).is_some()
+        || verdicts::pending(&s.verdicts)
+            .iter()
+            .any(|(id, stop)| id == &o.goal && stop.gate == o.step && stop.since == o.since)
 }
 
 fn runner(s: &Settings, goal: &Goal) -> Option<(String, String)> {
@@ -106,7 +118,7 @@ fn local(s: &Settings, g: &Goal) -> Option<(String, String)> {
     let land = steps.last()?;
     let standard: Value =
         serde_json::from_str(include_str!("../../../pipelines/quick-trunk.json")).ok()?;
-    if steps.len() != g.step_idx() + 2 || land != &standard[3] || g.text("target")?.is_empty() {
+    if land != &standard[3] || g.text("target")?.is_empty() {
         return None;
     }
     let mut contents = Vec::new();
@@ -142,45 +154,33 @@ fn offer(
         || card.to.is_some()
         || card.report.is_some()
         || card.fit(Some(g), Some(tip), Some(files)) != Fit::Now
-        || g.has_errand()
-        || g.paused_since().is_some()
-        || g.question_wished().is_some()
-        || g.permission_timeout()
-        || g.running_check().is_some()
+        || !g.allows_inbox_action(action == Action::Land)
     {
         return None;
     }
     let gate = matches!(g.status(), Status::Gate { .. });
     let current = items(g.get("steps")).get(g.step_idx())?;
-    if gate
-        && (current["only_if_asked"] == true
-            || !items(&current["watch"]).is_empty()
-            || !items(&current["approve_if"]).is_empty())
-    {
-        return None;
-    }
     let history = reviews::of_stop(s, at);
     if history.iter().any(|r| r.is_open) || !reviews::with_comments(&history).is_empty() {
         return None;
     }
-    let (program, contents) = match action {
-        Action::Land if gate => {
-            let last = history.last()?;
-            if !last.ended(How::Nothing)
-                || last.record.subject.to != tip
-                || last.record.subject.part.is_some()
-                || last.record.tool != reviews::tool_name(s)
-            {
-                return None;
-            }
-            local(s, g)?
+    if action == Action::Land || g.needs_review(&s.kernel) {
+        let last = history.last()?;
+        if !last.ended(How::Nothing)
+            || last.record.subject.to != tip
+            || last.record.subject.part.is_some()
+            || last.record.tool != reviews::tool_name(s)
+        {
+            return None;
         }
+    }
+    let (program, contents) = match action {
+        Action::Land if gate => local(s, g)?,
         Action::Retry
             if gate
                 || (matches!(g.status(), Status::Park { .. })
                     && step == "suite"
-                    && current["prompt_file"] == "suite.md"
-                    && current["push"] != true) =>
+                    && current["prompt_file"] == "suite.md") =>
         {
             runner(s, g)?
         }
@@ -193,7 +193,11 @@ fn offer(
         step,
         since,
         commit: tip.into(),
-        scope: fingerprint(json!([g.json(), files]).to_string().as_bytes()),
+        scope: fingerprint(
+            json!([g.json(), files, g.needs_review(&s.kernel)])
+                .to_string()
+                .as_bytes(),
+        ),
         card: card.clone(),
         reviews: json!(records),
         program,
@@ -206,17 +210,26 @@ pub(crate) fn show(s: &Settings, g: &Goal, card: &Card, tip: &str, files: &str, 
     if entry["answered"].is_object() {
         return;
     }
+    if let Some(since) = Stop::of(g).and_then(|stop| stop.since)
+        && pending(
+            s,
+            At {
+                goal: g.id(),
+                gate: &g.step_name(),
+                since,
+            },
+        )
+    {
+        entry["action_note"] =
+            "Action pending. Use a to write a correction before execution.".into();
+        for key in ["yes", "no", "ask"] {
+            entry["keys"][key] = false.into();
+        }
+        return;
+    }
     for (key, action) in [("land", Action::Land), ("retry", Action::Retry)] {
         if let Some(o) = offer(s, g, card, tip, files, action) {
             let path = o.pending(s);
-            if path.exists() {
-                entry["action_note"] =
-                    "Action pending. Write a correction with a to cancel it.".into();
-                for key in ["yes", "no", "ask", "land", "retry"] {
-                    entry["keys"][key] = false.into();
-                }
-                return;
-            }
             if !(action == Action::Retry && path.with_extension("spent").exists())
                 && !o.result(s).exists()
             {
@@ -254,7 +267,7 @@ pub(crate) fn record(
     if crate::daemon::running(&s.home).is_none() {
         return Err("Start the daemon before recording an action.".into());
     }
-    if cards.look(&o.card)?.as_ref() != Some(&o.card) {
+    if cards.look(&o.card)?.as_ref() != Some(&o.card) || competing(s, &o) {
         return Err(changed.into());
     }
     s.check_home()?;
@@ -297,6 +310,14 @@ pub(crate) fn reports(s: &Settings, since: i64) -> Vec<(i64, Card)> {
         .collect()
 }
 
+pub(crate) fn waiting(s: &Settings) -> bool {
+    fs::read_dir(dir(s))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|f| f.path().extension().is_some_and(|ext| ext == "json"))
+}
+
 pub(crate) fn apply(engine: &Engine) {
     let s = &engine.settings;
     let Ok(entries) = fs::read_dir(dir(s)) else {
@@ -307,7 +328,10 @@ pub(crate) fn apply(engine: &Engine) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "json") || engine.is_over() {
+        if path.extension().is_none_or(|ext| ext != "json")
+            || engine.is_over()
+            || !entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
             continue;
         }
         let Ok(file) = fs::File::open(&path) else {
@@ -316,10 +340,7 @@ pub(crate) fn apply(engine: &Engine) {
         if crate::flock::flock(&file, libc::LOCK_EX | libc::LOCK_NB).is_err() {
             continue;
         }
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
-        let Ok(o) = serde_json::from_slice::<Offer>(&bytes) else {
+        let Ok(o) = serde_json::from_reader::<_, Offer>(&file) else {
             continue;
         };
         if o.pending(s) != path
@@ -334,6 +355,9 @@ pub(crate) fn apply(engine: &Engine) {
             let Some(message) = apply_one(engine, &cards, &o) else {
                 continue;
             };
+            if engine.is_over() {
+                return;
+            }
             let mut card = o.card;
             card.report = Some(format!("{} at {}. {message}", o.goal, o.commit));
             card.name = format!(
@@ -360,6 +384,9 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
     let s = &engine.settings;
     let path = o.pending(s);
     let refused = || Some("Action refused. Check the stop, card, commit, review and scope.".into());
+    if o.action == Action::Retry && path.with_extension("spent").exists() {
+        return Some("Test already reserved. Result unknown. Check before proceeding.".into());
+    }
     let q = engine.read().ok()?;
     let Some(g) = q.goal(&o.goal) else {
         return refused();
@@ -372,14 +399,7 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
     {
         return Some(approved.into());
     }
-    if !unchanged(s, o, g)
-        || facts::head(s, g) != o.commit
-        || facts::changes(s, g) != Some(0)
-        || facts::hear_branch_tip(s, g).ok().as_ref() != Some(&o.commit)
-        || verdicts::pending(&s.verdicts)
-            .iter()
-            .any(|(id, _)| id == &o.goal)
-    {
+    if !g.allows_inbox_action(o.action == Action::Land) || !facts::is_stopped_at(g, o.at()) {
         return refused();
     }
     let known = if o.action == Action::Land || g.needs_review(&s.kernel) {
@@ -396,18 +416,42 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
     } else {
         None
     };
+    let scratch = if o.action == Action::Retry {
+        let scratch = crate::scratch::Scratch::new("inbox-test").ok()?;
+        // Never resolve the configured pathname a second time at exec.
+        let copy = scratch.path().join("test");
+        let Some((source, contents)) = runner(s, g) else {
+            return refused();
+        };
+        if contents != o.contents
+            || fs::copy(source, &copy).is_err()
+            || fingerprint(&fs::read(copy).ok()?) != o.contents
+        {
+            return refused();
+        }
+        Some(scratch)
+    } else {
+        None
+    };
     let review_lock = reviews::lock_reviews(s, &o.goal).ok()?;
-    let lock = engine.lock().ok()?;
+    if facts::changes(s, g) != Some(0)
+        || facts::head(s, g) != o.commit
+        || facts::hear_branch_tip(s, g).ok().as_ref() != Some(&o.commit)
+        || !unchanged(s, o, g)
+    {
+        return refused();
+    }
+    let lock = engine.lock_now().ok()?;
     let held = cards.lock(|| true).ok()?;
     let current = lock.read().ok()?;
-    if !path.exists() || o.result(s).exists() {
+    if engine.is_over() || !path.exists() || o.result(s).exists() {
         return None;
     }
     if current.check_usable().is_err()
         || current.goal(&o.goal) != Some(g)
         || cards.look(&o.card).ok().flatten().as_ref() != Some(&o.card)
         || !unchanged_reviews(s, o)
-        || engine.is_over()
+        || competing(s, o)
     {
         return refused();
     }
@@ -453,9 +497,18 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
                 );
             };
             drop((held, lock, review_lock));
-            let program = Program::new(s.inbox_test());
+            let program = Program::new(scratch.as_ref()?.path().join("test"));
             let args = [o.commit.clone().into()];
             let log = path.with_extension("log");
+            if OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&log)
+                .is_err()
+            {
+                return Some("Test not started. Could not reserve its log.".into());
+            }
             let mut run = Run::new(&program, &args, &log);
             let work = facts::dir(s, g);
             run.dir = Some(&work);

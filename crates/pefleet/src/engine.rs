@@ -254,6 +254,20 @@ impl Engine {
     pub fn lock(&self) -> Result<Locked<'_>, String> {
         #[expect(clippy::disallowed_methods, reason = "all others get the lock here")]
         let lock = self.store.lock()?;
+        self.checked_home(lock)
+    }
+
+    /// Reprobe the external evidence next round if a writer has the queue.
+    pub(crate) fn lock_now(&self) -> Result<Locked<'_>, String> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the engine checks the home under the lock"
+        )]
+        let lock = self.store.lock_within(0, Duration::ZERO)?;
+        self.checked_home(lock)
+    }
+
+    fn checked_home<'a>(&self, lock: Locked<'a>) -> Result<Locked<'a>, String> {
         if self.has_lost_its_home() {
             let home = self.settings.home.display();
             return Err(format!(

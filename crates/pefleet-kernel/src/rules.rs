@@ -554,6 +554,38 @@ impl Goal {
         (matters && since > 0).then_some(since)
     }
 
+    /// A diagnostic may run at a parked work step, but can never advance it.
+    pub fn allows_inbox_action(&self, opens_gate: bool) -> bool {
+        let Some(step) = self.cur_step() else {
+            return false;
+        };
+        if self.has_errand()
+            || self.paused_since().is_some()
+            || self.question_wished().is_some()
+            || self.permission_timeout()
+            || self.running_check().is_some()
+        {
+            return false;
+        }
+        match self.status() {
+            Status::Park { .. } => !opens_gate && step.is_work() && !step.flag("push"),
+            Status::Gate { .. } => {
+                let next = self.step_idx() + 1;
+                !step.is_only_if_asked()
+                    && items(step.get("watch")).is_empty()
+                    && items(step.get("approve_if")).is_empty()
+                    && (!opens_gate
+                        || (self.step_count() == next + 1
+                            && self
+                                .step(next)
+                                .is_some_and(|work| work.is_work() && !work.flag("push"))
+                            && self.undelivered("instructions", next).is_empty()
+                            && self.undelivered("feedback", next).is_empty()))
+            }
+            _ => false,
+        }
+    }
+
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
         self.undelivered("feedback", self.step_idx())

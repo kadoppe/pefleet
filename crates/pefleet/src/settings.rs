@@ -821,6 +821,7 @@ impl Settings {
             }
         }
         Sandbox::need_own_queue(&self.home, &self.queue)?;
+        sandbox.need("inbox actions", &self.home.join("inbox-actions"))?;
         self.sandbox = Some(sandbox);
         Ok(())
     }
