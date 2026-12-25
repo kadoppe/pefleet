@@ -476,8 +476,12 @@ impl Locked<'_> {
         for card in self.cards.all() {
             let is_old = now - card.asked_at > KEPT;
             let answer = card.answers.last();
-            let is_needed = answer.is_some_and(|last| counts(last, now) && now - last.at <= KEPT)
-                || (place.has(&card) && unresolved(&card, queue));
+            // Keep a failed handoff after a take. Unread replies at a
+            // previous stop still expire after the usual retention period.
+            let is_needed = answer.is_some_and(|last| {
+                (counts(last, now) && now - last.at <= KEPT)
+                    || (last.taken_at.is_some() && place.has(&card) && unresolved(&card, queue))
+            });
             if (place.is_over(&card, queue) && !is_needed && !place.is_asked(&card, queue))
                 || (is_old && place_is_gone(&card))
             {
