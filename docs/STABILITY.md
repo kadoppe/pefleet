@@ -130,6 +130,7 @@ One point for each command, with a line for each key or event, in alphabetical o
   - the event `reply`
   - the event `unpaused`
   - the event `updated`
+  - the event `wait_changed`
   - the key `quick_decision`
 
 ## Never

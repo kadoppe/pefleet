@@ -288,6 +288,23 @@ fn verdicts(s: &Scene) -> Vec<String> {
 }
 
 #[test]
+fn a_refused_approval_ends_the_git_question() {
+    play_on_one_terminal(|s| {
+        goal_at_gate(s);
+        let tip = s.tip("pefleet/search").trim().to_string();
+        let _daemon = waiting_daemon(s);
+        let dir = crate::common::Temp::new();
+        let mut git = crate::common::silence::SlowGit::new(&dir);
+        s.before_git("refs/heads/pefleet/search", 2, &git.action());
+        let (mut view, _inbox) = s.view("inbox");
+        say_yes(&mut view, &format!("Approve it at {}?", &tip[..7]));
+        view.wait_until_it_shows("git does not answer, so nothing was approved");
+        git.end();
+        assert!(verdicts(s).is_empty());
+    });
+}
+
+#[test]
 fn a_yes_opens_the_gate_and_a_no_sends_the_work_back_with_the_text() {
     play_on_one_terminal(|s| {
         goal_at_gate(s);

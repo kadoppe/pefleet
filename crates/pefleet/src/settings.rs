@@ -24,7 +24,7 @@ use crate::drivers::disk::FileSystems;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
-use crate::drivers::program::{Program, before_fork, quoted};
+use crate::drivers::program::{Calls, Program, before_fork, quoted};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::unknown::UnknownAgent;
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
@@ -593,6 +593,8 @@ pub struct Settings {
     pub extension_limit: Duration,
     /// How long git may take for an answer that a round waits for. Only tests want another one.
     pub git_limit: Duration,
+    /// Only for questions asked in the background on behalf of a view.
+    pub(crate) git_calls: Option<std::sync::Arc<Calls>>,
     /// How long it may take to create a worktree, and to remove one. Only tests want another one.
     pub worktree_limit: Duration,
     pub tick: Duration,
@@ -763,6 +765,7 @@ impl Settings {
                 min_free: read.count::<u64>("PEFLEET_MIN_FREE_GB")?.saturating_mul(GB),
                 goal_state: files::goal_state_pattern(&home),
                 follows: !read.text("PEFLEET_FOLLOW").is_empty(),
+                follow_source: read.text("PEFLEET_FOLLOW"),
                 follow_approves: read.on("PEFLEET_FOLLOW_APPROVES"),
                 needs_review: read.on("PEFLEET_NEEDS_REVIEW"),
             },
@@ -771,6 +774,7 @@ impl Settings {
             setup_limit: Duration::from_secs(read.count("PEFLEET_SETUP_TIMEOUT_SECS")?),
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             git_limit: git::LIMIT,
+            git_calls: None,
             worktree_limit: worktree::LIMIT,
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
@@ -1126,7 +1130,9 @@ impl Settings {
 
     /// For questions that a round waits for
     pub fn git_for_questions(&self) -> Program {
-        self.git().within(self.git_limit, &self.home)
+        self.git()
+            .within(self.git_limit, &self.home)
+            .during(self.git_calls.clone())
     }
 
     pub fn ps(&self) -> Program {

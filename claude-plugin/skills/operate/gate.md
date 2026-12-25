@@ -1,5 +1,7 @@
 # At a gate
 
+If `pefleet help` lists `--no-pr` for `pefleet card` and the gate is `finish-without-pr`, show the person the reason, result links and work they would waive, including manual verification. Leave both answers to them in `pefleet inbox`. Never substitute `approve` or `done`. See “Finishing without a pull request” in GATES.md.
+
 For a refusal or a possible withdrawal, follow [withdraw.md](withdraw.md) first. Finishing an evaluation requires consent even if its conclusion is to drop the idea.
 
 If `github/conflicts` or `follow/github` warns about a stale base or a larger diff after a merge, show the person the affected pull request and ask them to check its base and diff before merging. A warning gives no permission to push.

@@ -8,6 +8,7 @@ mod follow;
 mod goals;
 mod launch;
 mod limit;
+mod no_pr;
 mod person;
 mod reading;
 mod round;
@@ -44,6 +45,26 @@ pub fn decide(
     };
     work.check_queue(event)?;
     match event {
+        Event::ProposeNoPr {
+            goal,
+            seen,
+            previous,
+            request,
+        } => {
+            work.unmoved(goal, seen)?;
+            work.propose_no_pr(goal, previous, request)?;
+        }
+        Event::AnswerNoPr {
+            goal,
+            seen,
+            request,
+            since,
+            evidence,
+            feedback,
+        } => {
+            work.unmoved(goal, seen)?;
+            work.answer_no_pr(goal, request, since, evidence, feedback.as_deref())?;
+        }
         Event::Start {} => work.start(),
         Event::Slept { secs } => work.slept(*secs),
         Event::Disk { rooms } => work.look_at_disks(rooms),
@@ -377,7 +398,8 @@ pub fn decide(
     work.queue.end_counts();
     work.queue.end_limits();
     work.queue.forget_failed_starts();
-    let sent_back = matches!(event, Event::Reject { .. });
+    let sent_back = matches!(event, Event::Reject { .. })
+        || matches!(event,Event::AnswerNoPr{goal,..} if work.goal(goal).get("status")!="done");
     work.queue.refresh_coverage(queue, event);
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
@@ -403,6 +425,15 @@ impl Work<'_> {
     /// helps next to a goal that is damaged.
     fn check_queue(&self, event: &Event) -> Done {
         match event {
+            Event::Approve { goal, .. }
+            | Event::Reject { goal, .. }
+            | Event::AskCard { goal, .. }
+            | Event::AskWorker { goal, .. }
+            | Event::Change { goal, .. }
+                if self.queue.goal(goal).is_some_and(Goal::at_no_pr) =>
+            {
+                return Err(Refusal::no("Answer this proposal in inbox."));
+            }
             Event::Finish { .. } | Event::Reset { .. } | Event::Remove { .. } => return Ok(()),
             // These look at the problems of the whole queue themselves.
             Event::Add { .. } | Event::Adopt { .. } => return Ok(()),
@@ -530,6 +561,7 @@ impl Work<'_> {
             return Err(Refusal::no("the token is in use"));
         }
         self.update(id, |g| {
+            g.del(&["no_pr_request"]);
             g.set("token", token);
             g.del(&["check_moves", "dialog_since"]);
         });
@@ -566,6 +598,7 @@ impl Work<'_> {
             return;
         }
         self.update(id, |g| {
+            g.del(&["no_pr_request"]);
             g.set("status", "park");
             g.set("park_reason", reason);
             g.set("parked_at", now);

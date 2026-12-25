@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::git::Repo;
-use crate::drivers::program::quoted;
+use crate::drivers::program::{Owner, quoted};
 use crate::drivers::{self, NoAnswer, Obstacle, Presence};
 use crate::engine::{Engine, Failure, complain, local_time, now, say};
 use crate::options::{
@@ -427,6 +427,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             others,
         )
     };
+    // A watcher may still be on its first look when even the printed view ends.
+    let questions = Owner::new();
     let (mut eyes, mut queues_here) = (Vec::new(), Vec::new());
     for mut settings in own.into_iter().chain(others) {
         // So that a signal also ends what is asked about another queue
@@ -449,6 +451,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 continue;
             }
         };
+        settings.git_calls = Some(questions.calls.clone());
         let settings = Arc::new(settings);
         queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
@@ -563,6 +566,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         ));
     }
     let text = top::inbox::text(eyes)?;
+    drop(questions);
     if let Some(sandbox) = sandbox {
         say(&format!(
             "SANDBOX {}: queues outside of it are not shown",
@@ -670,6 +674,11 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    for (card, view) in crate::cards::waiting(&engine.settings, &queue, now()) {
+        if card.goal.is_none() {
+            complain(&format!("card {}: {}", card.name, view.reason));
+        }
+    }
     // Programs read the table, so none of this goes with it.
     if let Some(quick) = list::quick(&engine.settings, &queue, now()) {
         complain(&quick);

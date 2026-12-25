@@ -81,6 +81,16 @@ The goal stays at its gate. The worker gets an [errand](EXTENSIONS.md#watching-g
 - A worker without [the permission for `pefleet card`](OPERATING.md#writing-a-card) can stop at a dialog, because it hands in its answer with `pefleet card --goal ID --answer FILE`. An answer has at most 4,000 characters, and so has a question. Write no secrets into them: the question is also in the queue and in the log.
 - Not for a parked goal: there, `continue` with a text reaches the worker. And a worker cannot ask.
 
+## Finishing without a pull request
+
+Suppose another repository has all the changes, or you closed the drafts because the work was done another way. At `split`, `pr` or `verify` in `full-pr`, or `pr` in `quick-pr`, the worker can explain why and give links. An empty branch alone changes nothing. A goal to repair a specific PR with `--pr` cannot use this option.
+
+The goal waits at `finish-without-pr` at the same position. In `pefleet inbox`, read the reason, check the links yourself and look at the remaining work. **Yes ends the goal and waives that work**, including any remaining manual verification and ordinary PR review. It releases goals waiting for completion. It grants no permission to merge, push or close anything. No sends your feedback to the same step. The worker needs fresh approval to propose this again.
+
+Only inbox can answer. Automatic approvals, `approve`, `reject` and external verdicts cannot decide this question. Changes to the local evidence, including the goal branch, split branch tips, worktree or listed files, invalidate the proposal. If git cannot answer, try again when it can. Remote status is not checked.
+
+The offer requires the [pipeline's opt-in](PIPELINES.md), a clean worktree, and a final gate without required review, automatic approval or a resource hold. Existing queued steps keep their settings. Use an updated daemon and commands together. Older versions do not understand this stop.
+
 ## Gates for questions
 
 A design can leave something open that only you can decide. A gate with `only_if_asked` stops the goal for that, and only for that:

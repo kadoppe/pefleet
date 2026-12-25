@@ -1,3 +1,5 @@
+If the ground rules offer `--no-pr` and the goal needs no pull request of its own, follow those instructions first. After submitting that proposal, declare completion and stop here.
+
 Try out the finished work. Tests that run automatically do not count here.
 
 1. Work on the last branch in `{{state}}/segments.json`, or on `{{branch}}` if there is no such file. It contains everything.

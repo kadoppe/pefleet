@@ -112,12 +112,12 @@
     },
     "do": [
       {
-        "log": "WARN little disk space is left: only 0 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. `pefleet clean` removes the worktrees of 2 done goals. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+        "log": "WARN little disk space is left: only 0 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. 2 done goals have worktrees recorded. See `pefleet list` for cleanup candidates and reasons to keep worktrees. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
       },
       {
         "notify": {
           "title": "pefleet: little disk space is left",
-          "body": "only 0 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. `pefleet clean` removes the worktrees of 2 done goals. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+          "body": "only 0 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. 2 done goals have worktrees recorded. See `pefleet list` for cleanup candidates and reasons to keep worktrees. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
         }
       }
     ]

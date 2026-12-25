@@ -235,8 +235,17 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
 /// do not fit the queue, and a branch that was deleted as it should be looks as if it was lost. So all that is said about
 /// a goal that has changed since or has left the queue is just that. It is not left out, because the daemon ends if
 /// nothing is left in the queue that it has read, and there may be new goals by now.
-fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Verdict)> {
-    let mut verdicts = judge(settings, queue, now, false);
+fn judge_if_unchanged(
+    settings: &Settings,
+    queue: &Queue,
+    now: Time,
+    entries_only: bool,
+) -> Vec<(String, Verdict)> {
+    let goals = queue
+        .goals()
+        .iter()
+        .filter(|g| !entries_only || g.text("worktree").is_none());
+    let mut verdicts = judge(settings, queue, now, false, goals);
     if verdicts.is_empty() {
         return verdicts;
     }
@@ -262,8 +271,13 @@ fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(Str
 
 /// Look at all done goals that cleaning up is for, in the order of the queue. This changes nothing. `at_once` does not
 /// wait before it tries again what did not work.
-fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(String, Verdict)> {
-    let goals = queue.goals().iter();
+fn judge<'a>(
+    settings: &Settings,
+    queue: &Queue,
+    now: Time,
+    at_once: bool,
+    goals: impl Iterator<Item = &'a Goal>,
+) -> Vec<(String, Verdict)> {
     let goals = goals.map(|goal| (goal, queue.tidy_next(goal)));
     let goals: Vec<(&Goal, Next)> = goals.filter(|(_, next)| *next != Next::Nothing).collect();
     let open = |next: &Next| matches!(next, Next::Worktree | Next::Entry | Next::Needed(_));
@@ -432,7 +446,7 @@ fn is_base(settings: &Settings, branch: &str) -> bool {
 /// Why each of the goals stays that cleaning up is for, and whether something has gone wrong. This is right after a
 /// pass, so what could go on now did not work.
 pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, String, bool)> {
-    let verdicts = judge_if_unchanged(settings, queue, now).into_iter();
+    let verdicts = judge_if_unchanged(settings, queue, now, false).into_iter();
     let why = |(id, verdict): (String, Verdict)| {
         let kept = queue.goal(&id).and_then(Goal::kept);
         let (text, failed) = match verdict {
@@ -449,7 +463,7 @@ pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Strin
 
 /// What `list` says about the goals that cleaning up is for
 pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, String> {
-    let verdicts = judge_if_unchanged(settings, queue, now).into_iter();
+    let verdicts = judge_if_unchanged(settings, queue, now, queue.shortage().is_some()).into_iter();
     let note = |(id, verdict): (String, Verdict)| {
         let next = "cleaned up in the next round";
         let kept = queue.goal(&id).and_then(Goal::kept);
@@ -464,10 +478,134 @@ pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, 
     verdicts.map(note).collect()
 }
 
+/// A person may want to remove an empty branch's worktree. Unlike automatic
+/// tidying, keep checking the worker and files even in that case.
+fn review_tree(asking: &Asking, goal: &Goal, proof: &Proof) -> Result<(), String> {
+    let settings = asking.settings;
+    let repo = goal.text("repo").ok_or("unknown repository")?;
+    let dir = goal.text("worktree").ok_or("unknown worktree")?;
+    if !goal.get("cleaning").is_null() {
+        return Err("cleanup already in progress".into());
+    }
+    if goal.text("base_ref").is_none_or(str::is_empty) || goal.text("pull_request").is_some() {
+        return Err("pefleet did not create the branch".into());
+    }
+    if let Some((why, _)) = busy(asking, goal)
+        .or_else(|| used(asking, goal))
+        .or_else(|| needed_inside(asking, goal))
+    {
+        return Err(why);
+    }
+    if goal.text("workspace").is_none() && !matches!(asking.presence(goal), Presence::Gone) {
+        return Err("cannot rule out a worker with no recorded place".into());
+    }
+    settings.worktrees().review_cleanup(
+        Path::new(repo),
+        Path::new(dir),
+        &setup::left_behind(goal),
+        proof,
+    )
+}
+
+/// A suggestion for human review never becomes a verdict that a round can act on.
+fn advice(asking: &Asking, goal: &Goal, found: Result<Landed, String>) -> Result<String, String> {
+    let proof = match found {
+        Ok(Landed::In(proof)) => proof,
+        Ok(Landed::NotYet { into }) => {
+            return Err(format!("not in {into}, work may be unpublished"));
+        }
+        Ok(Landed::Said { into }) => {
+            return Err(format!(
+                "reported merged into {into}, but git cannot confirm it"
+            ));
+        }
+        Ok(Landed::NoBranch) => return Err("its branch is gone".into()),
+        Ok(Landed::Unknown(why)) => return Err(why),
+        Err(_) => return Err("cannot verify the branch and target".into()),
+    };
+    let start = goal
+        .text("base_commit")
+        .filter(|s| !s.is_empty())
+        .ok_or("unknown starting commit")?;
+    let evidence = if start == proof.commit {
+        "at its starting commit".to_string()
+    } else if proof.has_commits {
+        format!("in {}", proof.into)
+    } else {
+        return Err("cannot confirm its commit history".into());
+    };
+    review_tree(asking, goal, &proof).map_err(|why| format!("{evidence}, {why}"))?;
+    let clean = asking.settings.command(&format!(
+        "clean {}",
+        pefleet_kernel::text::quoted(goal.id())
+    ));
+    Ok(format!(
+        "candidate for review ({evidence}, clean worktree). Check open PRs and screen results before {clean} (closes the worker)"
+    ))
+}
+
+/// Only for a disk warning. The queue may change while git or the terminal answers.
+pub fn disk_notes(settings: &Settings, queue: &Queue) -> Vec<(String, String)> {
+    let goals: Vec<_> = queue
+        .done_worktrees()
+        .map(|goal| (goal, queue.tidy_next(goal)))
+        .collect();
+    if goals.is_empty() {
+        return Vec::new();
+    }
+    if queue.check_usable().is_err()
+        || !matches!(pefleet_kernel::problems::problems(&queue.to_json()), Ok(problems) if problems.is_empty())
+    {
+        return goals
+            .into_iter()
+            .map(|(goal, _)| (goal.id().to_string(), "keep: invalid queue".into()))
+            .collect();
+    }
+    let open: Vec<_> = goals
+        .iter()
+        .filter(|(_, next)| *next == Next::Worktree)
+        .map(|(goal, _)| *goal)
+        .collect();
+    let mut answers = ask(settings, &open);
+    let asking = Asking::new(settings, queue);
+    let mut notes = Vec::new();
+    for (goal, next) in goals {
+        let assessment = match next {
+            Next::Worktree => advice(
+                &asking,
+                goal,
+                answers
+                    .remove(goal.id())
+                    .unwrap_or_else(|| Err("no answer".into())),
+            ),
+            Next::Later(why) => Err(why),
+            Next::Adopted => Err("work taken over from a person".into()),
+            _ => Err("cannot verify the worktree".into()),
+        };
+        notes.push((goal.id().to_string(), assessment));
+    }
+    let changed = match settings.store().read() {
+        Ok(later) if later.goals() == queue.goals() => None,
+        Ok(_) => Some("queue changed during inspection"),
+        Err(_) => Some("cannot reread the queue"),
+    };
+    notes
+        .into_iter()
+        .map(|(id, assessment)| {
+            let note = match (changed, assessment) {
+                (Some(why), _) => format!("keep: {why}"),
+                (None, Err(why)) => format!("keep: {why}"),
+                (None, Ok(text)) => text,
+            };
+            (id, pefleet_kernel::text::visible(&note))
+        })
+        .collect()
+}
+
 /// What the daemon has to know at the end of a round
 pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
     let mut staying = Staying::default();
-    for (id, verdict) in judge_if_unchanged(settings, queue, now()) {
+    for (id, verdict) in judge_if_unchanged(settings, queue, now(), false) {
         let (why, wait) = match verdict {
             Verdict::Stays { why, wait } => (why, wait),
             // Merged since the pass, for example. The next round does it.
@@ -561,7 +699,8 @@ impl Engine {
                 return Pass::Complete;
             };
             let mut moved = false;
-            for (id, verdict) in judge(&self.settings, &queue, now(), at_once) {
+            for (id, verdict) in judge(&self.settings, &queue, now(), at_once, queue.goals().iter())
+            {
                 if tried.contains(&id) || matches!(verdict, Verdict::Stays { .. }) {
                     continue;
                 }

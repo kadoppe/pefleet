@@ -10,6 +10,11 @@ use crate::status::{Status, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Zero means poll every round. Allow for the time taken by a single call.
+pub fn fresh(at: Time, now: Time, interval: Time) -> bool {
+    at > 0 && (0..interval.saturating_mul(2).max(30)).contains(&now.saturating_sub(at))
+}
+
 /// Who has the next move
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,6 +92,8 @@ pub struct Move {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Asked {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<u64>,
     pub goal: String,
     pub since: Value,
 }
@@ -122,6 +129,9 @@ impl Goal {
     /// the gate may push. Before such a step, the pull requests are not what the person is asked about. Nor are they at a
     /// gate that is only for questions.
     pub fn is_followed(&self) -> bool {
+        if self.at_no_pr() {
+            return false;
+        }
         if !matches!(self.status(), Status::Gate { .. }) || self.asks_conditions() {
             return false;
         }
@@ -152,6 +162,9 @@ impl Goal {
             return None;
         }
         let record = self.next_move_record()?;
+        if !config.follow_source.is_empty() && get(record, "source") != &config.follow_source {
+            return None;
+        }
         let text = |key| get(record, key).as_str().map(String::from);
         Some(NextMove {
             next: text("next").as_deref().and_then(Next::of),
@@ -192,13 +205,26 @@ impl Goal {
     /// not helped, or a later step wants somebody to look again. An errand goes before these.
     pub fn waits_elsewhere(&self, config: &Config, now: Time) -> Option<Turn> {
         let turn = self.turn(config)?;
+        if !self.has_repair()
+            && self
+                .next_move(config)
+                .is_some_and(|m| !fresh(m.at, now, config.watch_secs))
+        {
+            return None;
+        }
         if turn == Turn::Worker && !self.has_repair() && !self.may_get_errand(config, now) {
             return None;
         }
         let watching = self.get("watching").as_object();
         let mut found = watching.into_iter().flat_map(|found| found.values());
         let has_note = found.any(|about| !get(about, "note").is_null());
-        let needs_person = !self.has_repair() && (has_note || self.look_again().is_some());
+        let needs_person = !self.has_repair()
+            && (has_note
+                || self.look_again().is_some()
+                || self.card_failure().is_some()
+                || self.question_failure().is_some()
+                || self.has_stuck_check()
+                || self.at_dialog().is_some());
         (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
     }
 

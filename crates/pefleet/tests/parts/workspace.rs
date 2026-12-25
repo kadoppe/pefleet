@@ -1362,6 +1362,9 @@ fn removing_keeps_files_that_a_setting_hides() {
 
 #[test]
 fn removing_does_not_begin_if_git_does_not_answer() {
+    if Silence::run_elsewhere() {
+        return;
+    }
     let mut f = fixture();
     f.prepare(&f.spec("a")).0.unwrap();
     let wt = f.root.join("a");

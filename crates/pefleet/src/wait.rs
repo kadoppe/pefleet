@@ -145,6 +145,7 @@ fn scan(
     if is_first {
         let (mut events, elsewhere) = as_at_first(&queue, &engine.settings.kernel, now());
         events.extend(answers(&mut position));
+        position.conditions(engine, &queue, &mut events, true);
         if !events.is_empty() {
             if follow {
                 return Ok(subscription::offer(
@@ -207,6 +208,7 @@ fn scan(
             .map(|event| with_answer(engine, event))
             .collect();
         events.extend(answers(&mut position));
+        position.conditions(engine, &engine.store.read()?, &mut events, false);
         let daemon = daemon::running(home).is_some();
         if daemon {
             position.gone_since = None;
@@ -224,7 +226,13 @@ fn scan(
         }
         if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
             let config = &engine.settings.kernel;
-            let text = nothing_new(&engine.store.read()?, config, daemon, now());
+            let queue = engine.store.read()?;
+            let deferred: Vec<String> = crate::facts::waits(&engine.settings, &queue, now())
+                .into_iter()
+                .filter(|(_, v)| v.disposition == pefleet_kernel::cards::until::Move::Deferred)
+                .filter_map(|(c, _)| c.goal)
+                .collect();
+            let text = nothing_new(&queue, config, daemon, now(), &deferred);
             let timeout = Event::new("timeout", None, now(), text);
             if follow {
                 subscription::checkpoint(engine, &position, &mut delivery)?;
@@ -251,7 +259,14 @@ fn scan(
             name_notes(engine, json);
             return Ok(());
         }
-        if follow && scanned.is_none_or(|at| !(at..at.saturating_add(15)).contains(&now())) {
+        let changed = position.conditions != committed.conditions;
+        if !follow && changed {
+            delivery::save(engine, &position, &delivery)?;
+            committed = position.clone();
+        }
+        if follow
+            && (changed || scanned.is_none_or(|at| !(at..at.saturating_add(15)).contains(&now())))
+        {
             subscription::checkpoint(engine, &position, &mut delivery)?;
             committed = position.clone();
             scanned = delivery.scan;
@@ -353,14 +368,58 @@ pub fn wait_for_cards(
             (question, goal) => open.extend(question.into_iter().chain(goal)),
         }
     }
+    let mut last = std::collections::BTreeMap::new();
     loop {
         let mut events = Vec::new();
         for card in &open {
-            match cards.same(card) {
+            match cards.look(card)? {
                 Some(card) if card.waiting_answer().is_some() => {
                     events.extend(answered(engine, &card));
                 }
-                Some(_) => {}
+                Some(c) => {
+                    let queue = engine.store.read().ok();
+                    let fits = c.goal.as_deref().is_none_or(|id| {
+                        queue.as_ref().and_then(|q| q.goal(id)).is_some_and(|g| {
+                            matches!(
+                                crate::facts::fit_of(&engine.settings, g, Some(c.clone())),
+                                Ok(crate::facts::FoundCard::Fits)
+                            )
+                        })
+                    });
+                    if fits
+                        && let Some(view) = c.view(
+                            queue.as_ref(),
+                            &cards.all(),
+                            now(),
+                            &engine.settings.follow,
+                            engine.settings.kernel.watch_secs,
+                        )
+                    {
+                        let revision = (cards::id(&c), view.disposition);
+                        if last
+                            .insert(cards::key(&c), revision.clone())
+                            .is_some_and(|old| old != revision)
+                            && view.disposition != pefleet_kernel::cards::until::Move::Deferred
+                        {
+                            events.push(Event::new(
+                                "wait_changed",
+                                c.goal.as_deref(),
+                                now(),
+                                format!("{}: {}", c.name, view.reason),
+                            ));
+                        }
+                    } else if last
+                        .remove(&cards::key(&c))
+                        .is_some_and(|(_, m)| m == pefleet_kernel::cards::until::Move::Deferred)
+                    {
+                        events.push(Event::new(
+                            "wait_changed",
+                            c.goal.as_deref(),
+                            now(),
+                            format!("check {} again", c.name),
+                        ));
+                    }
+                }
                 None => {
                     let text = format!("the card {} is not open any more", card.name);
                     events.push(Event::new("closed", card.goal.as_deref(), now(), text));
@@ -396,6 +455,80 @@ fn answered(engine: &Engine, card: &Card) -> Option<Event> {
 }
 
 impl Position {
+    fn conditions(&mut self, engine: &Engine, queue: &Queue, events: &mut Vec<Event>, first: bool) {
+        use pefleet_kernel::cards::until::Move;
+        let at = now();
+        let before = std::mem::take(&mut self.conditions);
+        for (card, view) in crate::facts::waits(&engine.settings, queue, at) {
+            let key = cards::key(&card);
+            let revision = format!("{}:{:?}", cards::id(&card), view.disposition);
+            let changed = before.get(&key) != Some(&revision);
+            self.conditions.insert(key, revision);
+            let goal = card.goal.as_deref();
+            if view.disposition == Move::Deferred {
+                if goal.is_some() {
+                    events.retain(|e| !(e.event == "park" && e.goal.as_deref() == goal));
+                }
+            } else if changed
+                && !events
+                    .iter()
+                    .any(|e| goal.is_some() && e.goal.as_deref() == goal && e.event == "park")
+            {
+                events.push(Event::new(
+                    "wait_changed",
+                    goal,
+                    at,
+                    format!("{}: {}", card.name, view.reason),
+                ));
+            }
+        }
+        if let Ok(place) = Place::of(&engine.settings) {
+            for goal in queue.goals().iter().filter(|g| {
+                matches!(g.status(), Status::Park { .. })
+                    && g.for_person().is_some_and(|p| p.is_now())
+            }) {
+                let key = cards::key(&place.card(goal.id(), true, 0));
+                if before.get(&key).is_some_and(|v| v.ends_with(":Deferred"))
+                    && !self.conditions.contains_key(&key)
+                    && !events.iter().any(|e| {
+                        e.goal.as_deref() == Some(goal.id())
+                            && matches!(e.event, "park" | "answer" | "answered")
+                    })
+                {
+                    events.push(Event::new(
+                        "wait_changed",
+                        Some(goal.id()),
+                        at,
+                        "check the park again",
+                    ));
+                }
+            }
+        }
+        let config = &engine.settings.kernel;
+        for goal in queue.followed() {
+            let key = format!("gate:{}:{}", goal.id(), goal.get("gate_since"));
+            let deferred = goal.waits_elsewhere(config, at).is_some();
+            self.conditions.insert(key.clone(), deferred.to_string());
+            let same = |e: &Event| {
+                e.goal.as_deref() == Some(goal.id()) && matches!(e.event, "gate" | "next")
+            };
+            if deferred {
+                events.retain(|e| !same(e));
+            } else if !first
+                && before.get(&key).is_some_and(|v| v == "true")
+                && !events.iter().any(same)
+                && goal.for_person().is_some_and(|p| p.is_now())
+            {
+                events.push(Event::new(
+                    "wait_changed",
+                    Some(goal.id()),
+                    at,
+                    "check the gate again",
+                ));
+            }
+        }
+    }
+
     fn at_the_end(log: &Path) -> Result<Position, String> {
         let mut position = Position::default();
         position.lines(log)?;
@@ -937,7 +1070,10 @@ fn waiting(queue: &Queue, config: &Config, now: Time) -> (Vec<Event>, Vec<Elsewh
 /// The same for what keeps goals from starting until a person makes room
 fn shortage(queue: &Queue) -> Option<Event> {
     let shortage = queue.shortage()?;
-    let text = format!("{SHORT_OF_SPACE}{}", shortage.in_words());
+    let mut text = format!("{SHORT_OF_SPACE}{}", shortage.in_words());
+    if let Some(hint) = queue.worktree_hint() {
+        text += &format!(". {hint}");
+    }
     Some(Event::new("warning", None, shortage.since, text))
 }
 
@@ -953,22 +1089,35 @@ fn usage_limit(queue: &Queue, now: Time) -> Option<Event> {
 }
 
 /// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
-fn nothing_new(queue: &Queue, config: &Config, daemon: bool, now: Time) -> String {
+fn nothing_new(
+    queue: &Queue,
+    config: &Config,
+    daemon: bool,
+    now: Time,
+    deferred: &[String],
+) -> String {
     let daemon = if daemon { "the" } else { "no" };
     let (waiting, elsewhere) = waiting(queue, config, now);
-    let waiting = waiting.iter().map(|event| {
-        let goal = event.goal.as_deref().unwrap_or_default();
-        let since = fmt_secs((now - event.at).max(0));
-        let quick = if event.quick { ", quick decision" } else { "" };
-        format!("{goal} ({} for {since}{quick})", event.event)
-    });
+    let waiting = waiting
+        .iter()
+        .filter(|e| e.event != "park" || !e.goal.as_ref().is_some_and(|id| deferred.contains(id)))
+        .map(|event| {
+            let goal = event.goal.as_deref().unwrap_or_default();
+            let since = fmt_secs((now - event.at).max(0));
+            let quick = if event.quick { ", quick decision" } else { "" };
+            format!("{goal} ({} for {since}{quick})", event.event)
+        });
     let waiting: Vec<String> = waiting.collect();
     let waiting = if waiting.is_empty() {
         "no goal".into()
     } else {
         waiting.join(", ")
     };
-    let mut others = String::new();
+    let mut others = if deferred.is_empty() {
+        String::new()
+    } else {
+        format!("; waiting for conditions: {}", deferred.join(", "))
+    };
     for (worker, said) in [(false, "others"), (true, "their worker")] {
         let goals = elsewhere.iter().filter(|goal| goal.worker == worker);
         let goals = goals.map(|goal| {
@@ -1185,7 +1334,7 @@ DONE b
             since: 9100,
         };
         assert_eq!(elsewhere, [tags]);
-        let text = nothing_new(&at_gates(), &config, true, 10000);
+        let text = nothing_new(&at_gates(), &config, true, 10000, &[]);
         assert!(
             text.ends_with(
                 "waiting for a person: yours (gate for 16m40s), noted (gate for 16m40s); waiting for others: tags (for 15m00s)"

@@ -88,12 +88,12 @@ fixing   gate    2/2 review  ?      its worker  waiting for review for 3h12m; wo
 merged   gate    2/2 review  ?      its worker  #21 is merged, for 2h00m: https://h.invalid/o/r/pull/21; working on an errand from github/ci: CI failed
 asked    gate    2/2 review  -      ?           waiting for review for 3h12m: review the pull request
 nothing  gate    2/2 review  -      you         waiting for review for 3h12m
-old      gate    2/2 review  -      others      checks run on #20, for 4h01m: https://h.invalid/o/r/pull/20 (as of 4h01m ago)
+old      gate    2/2 review  -      you         checks run on #20, for 4h01m: https://h.invalid/o/r/pull/20 (as of 4h01m ago)
 pushes   gate    2/3 review  -      you         waiting for review for 3h12m
 quick    gate    2/2 review  -      ?           waiting for a quick decision for 3h12m
 not-now  gate    2/2 review  -      others      #23 waits for bob, for 2h05m
 ! 1 goal waits for a quick decision: quick
-! 5 goals wait for you, 3 for others, 1 for the merge, 2 for their worker. The follower is broken: follow/x has no answer (exit code 1): oops
+! 6 goals wait for you, 2 for others, 1 for the merge, 2 for their worker. The follower is broken: follow/x has no answer (exit code 1): oops
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
