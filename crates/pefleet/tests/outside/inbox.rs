@@ -17,6 +17,134 @@ use crate::common::{read, root, script, write};
 use crate::follow::{at_gate, at_gate_watched_by, says};
 use crate::scene::{Daemon, Scene, play_on_one_terminal, play_outside_of_a_sandbox, under_test};
 
+fn no_pr(s: &mut Scene, pipeline: &str, step: &str) {
+    s.repository();
+    let steps: Vec<Value> =
+        serde_json::from_str(&read(&root().join(format!("pipelines/{pipeline}.json")))).unwrap();
+    let start = steps.iter().position(|v| v["name"] == step).unwrap();
+    s.steps(&json!(&steps[start..]));
+    s.run("add a A --steps-file steps.json");
+    s.behave(
+        "a",
+        if step == "pr" {
+            "commit:closed.txt"
+        } else {
+            "done"
+        },
+    );
+    s.run("tick");
+    let tip = s.tip("pefleet/a");
+    write(
+        &s.dir().join("question"),
+        "title: Finished elsewhere?\nabout: Already covered elsewhere.\ndecide: End here?\nrecommend: Yes.\nunsure: Check the result.\nmore: https://example.org/pull/7\nhttps://example.org/pull/8\n",
+    );
+    let command = format!(
+        "card --goal a --no-pr {} --commit {} question",
+        s.token("a").trim(),
+        tip.trim()
+    );
+    assert!(s.last_request("a").contains("--no-pr"));
+    s.refused(&command.replace(s.token("a").trim(), "old-token"));
+    if step == "pr" {
+        write(
+            &s.goal_dir("a").join("prs.json"),
+            r#"[{"url":"https://example.org/pull/7","state":"CLOSED"}]"#,
+        );
+    }
+    let original = s.goal("a")["steps"].clone();
+    let mut custom = original.clone();
+    custom[0]["checks"] = json!(["review/ran"]);
+    s.edit("a", "steps", custom);
+    s.refused(&command);
+    s.edit("a", "steps", original);
+    if step == "pr" {
+        let queue = s.home().join("queue.json");
+        let before = read(&queue);
+        s.edit("a", "pull_request", json!("https://example.org/pull/7"));
+        assert!(s.refused(&command).contains("cannot finish without a PR"));
+        write(&queue, &before);
+    }
+    s.run(&command);
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate");
+    s.refused("approve a");
+    s.refused(&command);
+    assert!(!s.log().contains("asks for a fix"));
+}
+
+#[test]
+fn no_pr_empty_split_waits_for_one_yes() {
+    play_on_one_terminal(|s| {
+        no_pr(s, "full-pr", "split");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("Already covered elsewhere");
+        view.wait_until_it_shows("verify");
+        say_yes(&mut view, "Finish a without a PR");
+        s.wait_until("approved", || s.status("a") == "done");
+        let decision = &s.goal("a")["no_pr_decisions"][0];
+        assert_eq!(decision["reason"], "Already covered elsewhere.");
+        assert_eq!(
+            decision["links"],
+            json!(["https://example.org/pull/7", "https://example.org/pull/8"])
+        );
+        let history = read(&s.home().join("history.jsonl"));
+        assert!(
+            history.contains("no_pr")
+                && !history.contains("example.org")
+                && !history.contains("Already covered")
+        );
+    });
+}
+
+#[test]
+fn no_pr_rejection_goes_back_to_the_proposing_step() {
+    play_on_one_terminal(|s| {
+        no_pr(s, "quick-pr", "pr");
+        let original = read(&s.goal_dir("a").join("prs.json"));
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        send(&mut view, "n");
+        view.wait_until_it_shows("Send a back to pr");
+        send_later(&mut view, "Check again");
+        send_later(&mut view, "\r");
+        s.wait_until("rejected", || s.status("a") == "waiting");
+        assert!(s.goal("a")["no_pr_request"].is_null());
+        s.behave("a", "done");
+        s.run("tick");
+        assert!(s.last_request("a").contains("Check again"));
+        assert_eq!(s.step("a"), "1/2 pr");
+        assert_eq!(original, read(&s.goal_dir("a").join("prs.json")));
+        assert_eq!(s.goal("a")["no_pr_decisions"][0]["decision"], "rejected");
+        s.run(&format!(
+            "card --goal a --no-pr {} --commit {} question",
+            s.token("a").trim(),
+            s.tip("pefleet/a").trim()
+        ));
+        s.run("tick");
+        let (mut new_view, _next) = s.view("inbox");
+        say_yes(&mut new_view, "Finish a without a PR");
+        s.wait_until("finished after a fresh proposal", || {
+            s.status("a") == "done"
+        });
+        let history = &s.goal("a")["no_pr_decisions"];
+        assert_eq!(history[1]["decision"], "approved");
+        assert_ne!(history[0]["revision"], history[1]["revision"]);
+    });
+}
+
+#[test]
+fn no_pr_changed_evidence_invalidates_a_yes() {
+    play_on_one_terminal(|s| {
+        no_pr(s, "full-pr", "verify");
+        let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("y yes");
+        write(&s.goal_dir("a").join("prs.json"), "[]");
+        say_yes(&mut view, "Finish a without a PR");
+        s.wait_until("expired", || s.status("a") == "waiting");
+        assert_eq!(s.goal("a")["no_pr_decisions"][0]["decision"], "expired");
+    });
+}
+
 pub const TITLE: &str = "Ｌｅｔ search include ｔａｇｓ？";
 
 pub fn write_card(s: &Scene, title: &str) {

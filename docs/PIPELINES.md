@@ -38,6 +38,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
 | `quick_decision` | For a gate: `true` says that the person needs only a minute there. See [Quick decisions](#quick-decisions) |
+| `no_pr` | Allows a worker to [ask to finish without a PR](GATES.md#finishing-without-a-pull-request). `work` lists pairs of step name and exact checks, starting here. `gate` names the final gate. `files` lists evidence filenames in the goal directory. See `pipelines/full-pr.json`. Adding a step or changing those checks disables the offer until the list matches again. |
 | `only_if_asked` | For a gate right after a work step: `true` lets the goal stop there only if its worker asks you something. See [Gates for questions](GATES.md#gates-for-questions). Not together with `approve_if` |
 | `needs_review` | For a gate: `true` says that only a finished review of the change opens it, and `false` that it needs none, whatever `PEFLEET_NEEDS_REVIEW` says. See [Gates that need a review](GATES.md#gates-that-need-a-review). `true` does not go together with `quick_decision`, `only_if_asked` or `approve_if` |
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |

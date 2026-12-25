@@ -313,6 +313,9 @@ impl Work<'_> {
                 Screen::Done if !look.agent_running()? => {
                     let unmet = look.unmet()?.join("\n");
                     if unmet.is_empty() {
+                        if !look.goal.get("no_pr_request").is_null() {
+                            return self.stop_for_no_pr(id, look.facts, token);
+                        }
                         return self.begin_checks(id, look);
                     }
                     // Nothing can be typed at a dialog, so the worker hears of it after that.

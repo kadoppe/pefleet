@@ -242,6 +242,9 @@ pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Ti
 /// `history.jsonl`. Such a file outlasts many versions, so a key or an event keeps its meaning.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Move {
+    /// No card text or result links in the shared history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_pr: Option<serde_json::Value>,
     pub at: Time,
     /// What has happened:
     ///
@@ -342,7 +345,8 @@ impl Move {
                 .map_or_else(|| goal.step_name(), |to| to.step.clone()),
             index,
             of: goal.step_count(),
-            gate: goal.step(index).is_some_and(|step| step.is_gate()),
+            gate: goal.at_no_pr() || goal.step(index).is_some_and(|step| step.is_gate()),
+            no_pr: None,
             quick_decision: at_gate && goal.needs_quick_decision(),
             resources: match on_errand {
                 // It takes none if it only reads, so it has only what its gate keeps.
@@ -424,7 +428,22 @@ pub fn moves(
         if marked || has_moved(was, goal) {
             let to = Place::of(goal);
             let name = name_of(was, goal, to.as_ref(), event);
-            moves.push(Move::new(name, was, goal, to, config, now));
+            let mut line = Move::new(name, was, goal, to, config, now);
+            if goal.at_no_pr() && name == "arrive" {
+                line.no_pr = Some(
+                    serde_json::json!({"revision":goal.get("no_pr_request")["revision"],"decision":"pending"}),
+                );
+            } else if matches!(event,Event::AnswerNoPr{goal:id,..} if id==goal.id())
+                && let Some(record) = goal
+                    .get("no_pr_decisions")
+                    .as_array()
+                    .and_then(|all| all.last())
+            {
+                line.no_pr = Some(
+                    serde_json::json!({"revision":record["revision"],"decision":record["decision"]}),
+                );
+            }
+            moves.push(line);
         } else if let Some(check) = asked_for_fix(was, goal, event) {
             moves.push(Move {
                 check: Some(check),
@@ -504,7 +523,7 @@ fn name_of(was: Option<&Goal>, goal: &Goal, to: Option<&Place>, event: &Event) -
     let (id, by_person) = match event {
         Event::Approve { goal, .. } => (goal.as_str(), "approve"),
         Event::ConditionsAnswered { goal, .. } => (goal.as_str(), "approve"),
-        Event::Reject { goal, .. } => (goal.as_str(), "reject"),
+        Event::AnswerNoPr { goal, .. } | Event::Reject { goal, .. } => (goal.as_str(), "reject"),
         Event::Continue { goal, .. } => (goal.as_str(), "continue"),
         Event::Accept { goal, .. } => (goal.as_str(), "accept"),
         _ => ("", ""),

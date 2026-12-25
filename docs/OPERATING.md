@@ -545,6 +545,10 @@ A no needs only the same gate and a daemon, because sending work back is right a
 - If you shut workers in, keep `~/.local/state/pefleet` and `.pefleet` out of their reach. They can write no cards then, and their goals go on without. Only before a [gate for questions](GATES.md#gates-for-questions), such as `decisions` in the `full-` pipelines, they are parked: take a pipeline without that gate.
 - If you want a lock for pushes and releases, it has to be where the worker has no login, such as a ruleset or an environment with a required reviewer on GitHub.
 
+#### When a worker needs no PR
+
+A worker offered `--no-pr` can use `pefleet card --goal ID --no-pr TOKEN --commit SHA FILE` with the current request token and goal branch tip. Use the ordinary card fields. Put the reason in `about`, unfinished work in `decide` and one HTTPS result link per line in `more`. Explain in `about` if there are none. Omit secrets. Use `-` for standard input. After the command succeeds, declare completion. This asks [one question in inbox](GATES.md#finishing-without-a-pull-request). The proposal stays in the queue and cannot be answered by taking a card.
+
 #### Writing a card
 
 A person returning to a project should be able to decide from the card alone. Put the public facts in the worker's brief, even if your own notes explain the origin. A worker may never see those notes. If a question reveals a missing fact, answer it and include the clarification when rewriting the open card. Check the work and the scope of the decision again first.

@@ -1,5 +1,16 @@
 [
   {
+    "name": "ordinary approval cannot settle a proposal to finish without a PR",
+    "now": 10000,
+    "queue": {"goals": [
+      {"id": "a", "prompt": "work", "status": "gate", "step": 1, "gate_since": 1000,
+       "steps": [{"name": "one", "prompt": "work"}, {"name": "look", "type": "gate"}],
+       "no_pr_request": {"revision": "old"}}
+    ]},
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "refuse": {"kind": "no", "text": "Answer this proposal in inbox."}
+  },
+  {
     "name": "approved: the goal waits for its turn",
     "now": 10000,
     "queue": {

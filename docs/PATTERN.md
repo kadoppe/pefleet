@@ -1455,6 +1455,12 @@ worker the feedback and the remaining steps. The other was to start the agent wi
 settings under which the dialog does not appear. Then the same worker went through all the steps,
 and the approval at the gate was the only thing a person had to do.
 
+## Finishing work that needs no PR
+
+An empty branch could mean that the work is elsewhere or that the worker has done nothing. The worker can propose an explanation at an eligible step. Making the PR checks pass on that evidence would let it decide for itself. Instead the goal stops before the checks, at the same index so dependencies on later steps still wait. Only a person in inbox can waive the listed work. Rejection restores the same work step.
+
+The proposal and decision live in the queue. A fresh revision distinguishes two proposals even at the same commit in the same second. Recording the answer and the move together lets a second reader see that the question is over. The reason and links stay out of the shared history, as other free text does.
+
 ## Where to put gates
 
 Park is an unplanned stop. A **gate** is a planned one: an entry in the list of steps that says
