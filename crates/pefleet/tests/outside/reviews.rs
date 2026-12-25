@@ -517,6 +517,9 @@ fn recheck_prior_review_on_add() {
             said.contains("pr-1") && said.contains("review.md"),
             "{said}"
         );
+        s.edit("pr-1", "step", json!(0));
+        let said = s.run(&format!("add later 'Review {URL}' --pipeline review-pr"));
+        assert!(!said.contains("Earlier local review"), "{said}");
     });
 }
 

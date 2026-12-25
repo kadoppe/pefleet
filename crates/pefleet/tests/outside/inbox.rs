@@ -1289,6 +1289,16 @@ fn recheck_named_question_and_park_when_another_card_ends() {
         assert!(shown.contains("2 wait for others"), "{shown}");
         assert!(s.run("list").contains("waiting for card format"));
         assert!(!s.run("wait --timeout-min 0").contains("waiting for format"));
+        // The work can change while deferred. No log event announces that
+        // the card no longer describes this stop.
+        s.edit("a", "parked_at", json!(6));
+        let changed = s.run("wait --json --timeout-min 0");
+        assert!(
+            changed.contains("wait_changed") && changed.contains("check the park"),
+            "{changed}"
+        );
+        s.run("card --goal a card.json");
+        s.run("wait --json --timeout-min 0");
         s.run("card --close format");
         assert!(inbox(s).contains("Release it?"));
         let news = s.run("wait --json --timeout-min 0");
@@ -1311,10 +1321,30 @@ fn recheck_date_and_report_condition_time() {
         until(s, "at 2099-01-01");
         s.run("card release card.json");
         assert!(inbox(s).contains("1 waits for others"));
+        s.behave("a", "working");
+        s.run("tick");
+        let token = s.goal("a")["token"].as_str().unwrap().to_owned();
+        s.run(&format!("card --goal a --park {token} card.json"));
+        // Ask before the second in which the worker actually parks.
+        thread::sleep(Duration::from_millis(1050));
+        s.replies(
+            "a",
+            &format!("PEFLEET_NEED_HUMAN: {token} choose"),
+            "idle 99",
+        );
+        s.run("tick");
+        assert!(inbox(s).contains("2 wait for others"));
         thread::sleep(Duration::from_millis(1050));
         s.run("card --until 'at 2020-01-01' release");
         assert!(inbox(s).contains("Release it?"));
         let report: Value = serde_json::from_str(&s.run("insights --json")).unwrap();
+        assert!(
+            report["person"]["parked_condition_secs"]
+                .as_i64()
+                .unwrap_or(0)
+                >= 1,
+            "{report}"
+        );
         assert!(
             report["cards"]["condition_secs"].as_i64().unwrap() >= 1,
             "{report}"

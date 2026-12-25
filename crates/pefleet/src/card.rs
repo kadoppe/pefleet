@@ -277,7 +277,13 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let is_answered = before
         .as_ref()
         .is_some_and(|before| before.waiting_answer().is_some());
-    if is_checked && before != seen && !is_answered {
+    let writing = |mut card: Card| {
+        for key in ["wait_history", "observation", "wait_scan", "wait_park"] {
+            card.rest.shift_remove(key);
+        }
+        card
+    };
+    if is_checked && !is_answered && before.clone().map(writing) != seen.map(writing) {
         // Another session was faster. This text would undo what it has done.
         return told(format!(
             "the card {name} has changed while its new text was checked, so nothing was stored. See what is open with `pefleet inbox`, and then try again if this is still needed"
@@ -1076,7 +1082,7 @@ fn set_until(
             &engine.settings.follow,
             engine.settings.kernel.watch_secs,
         ) {
-            card.sample(at, &view);
+            card.sample(at, &view, queue);
         }
     } else {
         if card.rest.contains_key("wait_history") {
@@ -1088,6 +1094,7 @@ fn set_until(
                     reason: String::new(),
                     expires: None,
                 },
+                queue,
             );
         }
         if card.to.is_none() && card.stop.as_ref().is_none_or(|s| s.why == "park") {

@@ -444,7 +444,7 @@ fn previous_reviews(settings: &Settings, queue: &Queue, id: &str) {
             saved = record;
             &saved
         };
-        if get(&Value::Object(previous.clone()), "id") != name
+        if previous.get("id").and_then(Value::as_str) != Some(name)
             || !matches!(
                 previous.get("status").and_then(Value::as_str),
                 Some("gate" | "done")
@@ -455,12 +455,19 @@ fn previous_reviews(settings: &Settings, queue: &Queue, id: &str) {
         let Some(steps) = previous.get("steps").and_then(Value::as_array) else {
             continue;
         };
-        if !steps.iter().any(|step| {
+        let Some(review) = steps.iter().position(|step| {
             step["name"] == "review"
                 && items(&step["done_when"]["artifacts"])
                     .iter()
                     .any(|artifact| artifact == "{{state}}/review.md")
-        }) {
+        }) else {
+            continue;
+        };
+        if previous
+            .get("step")
+            .and_then(Value::as_u64)
+            .is_none_or(|step| step <= review as u64)
+        {
             continue;
         }
         let report = dir.join("review.md");
@@ -471,11 +478,10 @@ fn previous_reviews(settings: &Settings, queue: &Queue, id: &str) {
             continue;
         }
         let declared = subject(previous);
-        let detail = crate::follow::review_history(settings, &dir);
         if declared.as_ref().is_some_and(|u| u != &url) {
             continue;
         }
-        let commit = if let Some((bound, commit)) = detail {
+        let commit = if let Some((bound, commit)) = crate::follow::review_history(settings, &dir) {
             if !bound.eq_ignore_ascii_case(&url) {
                 continue;
             }

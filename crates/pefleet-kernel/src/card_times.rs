@@ -158,6 +158,9 @@ impl Halt {
             && self.gate == (stop.why == "gate")
             && (!self.gate || stop.gate.as_ref() == Some(&self.step))
             && match stop.after {
+                _ if stop.request.is_some() && card.rest.contains_key("wait_park") => {
+                    card.rest["wait_park"].as_i64() == Some(self.from)
+                }
                 Some(after) => {
                     let mut lines = past.moves.iter();
                     after <= self.from
@@ -315,7 +318,16 @@ pub(crate) fn find(
             End::Not if asked >= period.to => {}
             End::Not => {
                 let halt = at.map(|at| &halts[at]);
-                let elsewhere = halt.is_some_and(|halt| halt.waits_elsewhere(period.to));
+                let elsewhere = halt.is_some_and(|halt| halt.waits_elsewhere(period.to))
+                    || intervals(card, asked, period.to)
+                        .last()
+                        .is_some_and(|(_, _, kind)| {
+                            matches!(
+                                kind,
+                                crate::cards::until::Move::Deferred
+                                    | crate::cards::until::Move::ProposeClose
+                            )
+                        });
                 found.unanswered_elsewhere += usize::from(elsewhere);
                 found.waiting.push(CardWait {
                     name: card.name.clone(),
@@ -401,17 +413,19 @@ fn intervals(card: &Card, begin: Time, end: Time) -> Vec<(Time, Time, crate::car
     out
 }
 
-pub(super) fn park_turns(record: &Record, stay: &mut Stay, end: Time) {
+pub(super) fn park_turns(record: &Record, stay: &mut Stay, end: Time, past: &Past) {
     use crate::cards::until::Move;
     let stop = stay.to.unwrap_or(end).min(end);
+    let Some(halt) = halts(std::slice::from_ref(stay)).pop() else {
+        return;
+    };
     for kept in &record.cards {
         let card = &kept.card;
-        if card.goal.as_ref() != Some(&stay.goal)
-            || !card.stop.as_ref().is_some_and(|s| {
-                s.why == "park"
-                    && (s.since == Some(stay.from)
-                        || (s.request.is_some() && card.asked_at <= stay.from))
-            })
+        if !halt.has(card, past)
+            || !card
+                .stop
+                .as_ref()
+                .is_some_and(|s| s.why == "park" && s.since.is_none_or(|at| at == stay.from))
         {
             continue;
         }

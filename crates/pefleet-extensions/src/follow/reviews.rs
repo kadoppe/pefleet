@@ -130,6 +130,9 @@ pub fn pulls_in(answer: &Value, urls: &[&str]) -> Option<Vec<Described>> {
             return None;
         }
         let pull = serde_json::from_value::<Object<Pull>>(data.get(&alias)?.clone()).ok()?;
+        if url.rsplit('/').next()?.parse::<u64>().ok()? != pull.0.number {
+            return None;
+        }
         Some(Described {
             url: url.to_string(),
             viewer: viewer.into(),
@@ -281,9 +284,6 @@ fn activity(since: i64, viewer: &str, pull: &Pull, author: &str) -> Result<Move,
 pub(super) fn facts(url: &str, described: &[Described]) -> Option<Value> {
     let one = described.iter().find(|one| one.url == url)?;
     let pull = &one.pull;
-    if url.rsplit('/').next()?.parse::<u64>().ok()? != pull.number {
-        return None;
-    }
     let state = match pull.state {
         State::Open => "open",
         State::Merged => "merged",
@@ -459,7 +459,9 @@ mod tests {
             "timelineItems": {"nodes": []}, "reviews": {"nodes": []}});
         let urls = ["https://h/o/r/pull/7", "https://h/o/r/pull/8"];
         let answer = |errors: Value| {
-            let answer = json!({"data": {"viewer": {"login": "ada"}, "p0": pull, "p1": pull}, "errors": errors});
+            let mut other = pull.clone();
+            other["number"] = json!(8);
+            let answer = json!({"data": {"viewer": {"login": "ada"}, "p0": pull, "p1": other}, "errors": errors});
             let pulls = pulls_in(&answer, &urls).expect("an answer");
             pulls.into_iter().map(|one| one.url).collect::<Vec<_>>()
         };

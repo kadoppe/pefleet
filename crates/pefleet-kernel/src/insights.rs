@@ -180,7 +180,7 @@ pub struct Person {
     /// next move was not somebody else's
     pub alone_secs: i64,
     /// Where goals waited for the person, the longest first. This adds up to `parked_secs` and the part of `gate_secs`
-    /// that is not in `others_secs` or `worker_secs`.
+    /// that is not in `others_secs` or `worker_secs`, less `parked_condition_secs`.
     pub waits: Vec<PersonWait>,
     /// Where goals at gates waited for somebody else, the longest first. This adds up to `others_secs` and `worker_secs`.
     pub elsewhere: Vec<ElsewhereWait>,
@@ -425,7 +425,7 @@ pub fn find(
             .chain(&mut now)
             .filter(|s| s.state == State::Parked)
         {
-            card_times::park_turns(record, stay, as_of);
+            card_times::park_turns(record, stay, as_of, past);
         }
     }
     let runs = limits(past, config, period);
@@ -499,8 +499,7 @@ impl Stay {
         self.to.is_none_or(|to| to > time)
     }
 
-    /// How much of the period it took, for the person, for others and for the worker. Only a gate has time of the two
-    /// others.
+    /// How much of the period it took for the person, for others and for the worker.
     fn split(&self, period: Period) -> [i64; 3] {
         let to = self.to.map_or(period.to, |to| to.min(period.to));
         let from = self.from.max(period.from);
@@ -637,6 +636,16 @@ fn places(past: &Past, queue: &Queue, config: &Config, period: Period, as_of: Ti
             // follower has said it, the queue knows.
             let since = goal.next_move(config).map_or(as_of, |known| known.since);
             here.turn(since.min(as_of), said);
+            if !config.follow_source.is_empty()
+                && let Some(known) = goal.next_move(config)
+            {
+                let expires = known
+                    .at
+                    .saturating_add(config.watch_secs.saturating_mul(2).max(30));
+                if expires <= as_of {
+                    here.turn(expires, None);
+                }
+            }
         }
         stays.extend(here);
     }

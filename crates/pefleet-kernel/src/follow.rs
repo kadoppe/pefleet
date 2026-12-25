@@ -215,7 +215,13 @@ impl Goal {
         let watching = self.get("watching").as_object();
         let mut found = watching.into_iter().flat_map(|found| found.values());
         let has_note = found.any(|about| !get(about, "note").is_null());
-        let needs_person = !self.has_repair() && (has_note || self.look_again().is_some());
+        let needs_person = !self.has_repair()
+            && (has_note
+                || self.look_again().is_some()
+                || self.card_failure().is_some()
+                || self.question_failure().is_some()
+                || self.has_stuck_check()
+                || self.at_dialog().is_some());
         (matches!(turn, Turn::Others | Turn::Worker) && !needs_person).then_some(turn)
     }
 

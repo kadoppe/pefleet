@@ -224,7 +224,33 @@ impl Engine {
                         .is_none_or(|t| !(0..interval).contains(&at.saturating_sub(t)))
             })
         };
-        let urls: std::collections::BTreeSet<_> = pending
+        // Reserve before asking. A later attempt supersedes this one even if
+        // its answer is a failure. Leave the last observation to age normally.
+        let mut reserved = Vec::new();
+        {
+            let Ok(lock) = cards.lock(|| true) else {
+                return;
+            };
+            for old in pending {
+                let Some(mut card) = lock.same(old).filter(|c| {
+                    crate::cards::id(c) == crate::cards::id(old) && c.answers.is_empty()
+                }) else {
+                    continue;
+                };
+                if card.remote_url().is_some() && due(&card) {
+                    let Ok(scan) = crate::chain::random_digits() else {
+                        continue;
+                    };
+                    card.rest.insert("wait_scan".into(), scan.into());
+                    if let Err(why) = lock.write(&card) {
+                        self.log_own(&format!("WARN {why}"));
+                        continue;
+                    }
+                }
+                reserved.push(card);
+            }
+        }
+        let urls: std::collections::BTreeSet<_> = reserved
             .iter()
             .filter(|c| due(c))
             .filter_map(|c| c.remote_url())
@@ -250,7 +276,7 @@ impl Engine {
             return;
         };
         let current = cards.all();
-        for old in pending {
+        for old in &reserved {
             let Some(same) = lock.same(old).filter(|c| c == old) else {
                 continue;
             };
@@ -259,7 +285,10 @@ impl Engine {
                 && due(old)
             {
                 let mut matches = facts.iter().filter(|row| row["url"] == url);
-                let fact = matches.next().filter(|_| matches.next().is_none());
+                let fact = matches.next().filter(|_| matches.next().is_none()).map(|row|json!({
+                    "url":url,"state":row["state"].as_str(),"draft":row["draft"].as_bool(),"answered":row["answered"].as_bool()
+                }));
+                card.rest.shift_remove("wait_scan");
                 card.rest.insert(
                     "observation".into(),
                     json!({"source":settings.follow,"at":at,"fact":fact}),
@@ -269,7 +298,7 @@ impl Engine {
             if let Some(view) =
                 card.view(Some(&queue), &current, sampled, &settings.follow, interval)
             {
-                card.sample(sampled, &view);
+                card.sample(sampled, &view, Some(&queue));
                 if card != *old
                     && let Err(why) = lock.write(&card)
                 {

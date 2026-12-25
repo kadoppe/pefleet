@@ -259,7 +259,14 @@ fn scan(
             name_notes(engine, json);
             return Ok(());
         }
-        if follow && scanned.is_none_or(|at| !(at..at.saturating_add(15)).contains(&now())) {
+        let changed = position.conditions != committed.conditions;
+        if !follow && changed {
+            delivery::save(engine, &position, &delivery)?;
+            committed = position.clone();
+        }
+        if follow
+            && (changed || scanned.is_none_or(|at| !(at..at.saturating_add(15)).contains(&now())))
+        {
             subscription::checkpoint(engine, &position, &mut delivery)?;
             committed = position.clone();
             scanned = delivery.scan;
@@ -365,14 +372,23 @@ pub fn wait_for_cards(
     loop {
         let mut events = Vec::new();
         for card in &open {
-            match cards.same(card) {
+            match cards.look(card)? {
                 Some(card) if card.waiting_answer().is_some() => {
                     events.extend(answered(engine, &card));
                 }
                 Some(c) => {
-                    if c.until().is_some()
+                    let queue = engine.store.read().ok();
+                    let fits = c.goal.as_deref().is_none_or(|id| {
+                        queue.as_ref().and_then(|q| q.goal(id)).is_some_and(|g| {
+                            matches!(
+                                crate::facts::fit_of(&engine.settings, g, Some(c.clone())),
+                                Ok(crate::facts::FoundCard::Fits)
+                            )
+                        })
+                    });
+                    if fits
                         && let Some(view) = c.view(
-                            engine.store.read().ok().as_ref(),
+                            queue.as_ref(),
                             &cards.all(),
                             now(),
                             &engine.settings.follow,
@@ -392,6 +408,16 @@ pub fn wait_for_cards(
                                 format!("{}: {}", c.name, view.reason),
                             ));
                         }
+                    } else if last
+                        .remove(&cards::key(&c))
+                        .is_some_and(|(_, m)| m == pefleet_kernel::cards::until::Move::Deferred)
+                    {
+                        events.push(Event::new(
+                            "wait_changed",
+                            c.goal.as_deref(),
+                            now(),
+                            format!("check {} again", c.name),
+                        ));
                     }
                 }
                 None => {
@@ -456,8 +482,30 @@ impl Position {
                 ));
             }
         }
+        if let Ok(place) = Place::of(&engine.settings) {
+            for goal in queue.goals().iter().filter(|g| {
+                matches!(g.status(), Status::Park { .. })
+                    && g.for_person().is_some_and(|p| p.is_now())
+            }) {
+                let key = cards::key(&place.card(goal.id(), true, 0));
+                if before.get(&key).is_some_and(|v| v.ends_with(":Deferred"))
+                    && !self.conditions.contains_key(&key)
+                    && !events.iter().any(|e| {
+                        e.goal.as_deref() == Some(goal.id())
+                            && matches!(e.event, "park" | "answer" | "answered")
+                    })
+                {
+                    events.push(Event::new(
+                        "wait_changed",
+                        Some(goal.id()),
+                        at,
+                        "check the park again",
+                    ));
+                }
+            }
+        }
         let config = &engine.settings.kernel;
-        for goal in queue.followed().filter(|_| config.follows) {
+        for goal in queue.followed() {
             let key = format!("gate:{}:{}", goal.id(), goal.get("gate_since"));
             let deferred = goal.waits_elsewhere(config, at).is_some();
             self.conditions.insert(key.clone(), deferred.to_string());

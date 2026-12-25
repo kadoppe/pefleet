@@ -170,6 +170,7 @@ impl Card {
         self.rest.insert("wait_target".into(), target.into());
         self.rest.insert("until".into(), value.into());
         self.rest.shift_remove("observation");
+        self.rest.shift_remove("wait_scan");
         Ok(())
     }
 
@@ -192,12 +193,22 @@ impl Card {
         if !self.answers.is_empty() {
             return None;
         }
+        if let (Some(id), Some(queue)) = (&self.with, q)
+            && queue.check_usable().is_ok()
+            && self.fit(queue.goal(id), None, None) == Fit::Over
+        {
+            return None;
+        }
         if let Some(id) = &self.goal {
             let goal = q?.goal(id)?;
             if !matches!(goal.status(), Status::Park { ready_at: None, .. })
                 || goal.has_errand()
+                || goal.at_dialog().is_some()
                 || goal.has_stuck_check()
                 || goal.card_failure().is_some()
+                || goal.question_failure().is_some()
+                || goal.watchers_with_word().next().is_some()
+                || goal.look_again().is_some()
                 || self.fit(Some(goal), None, None) != Fit::Now
                 || self.stop.as_ref()?.why != "park"
             {
@@ -252,6 +263,11 @@ impl Card {
                         && c != self =>
                 {
                     if c.answers.is_empty() {
+                        // Stored links may have changed independently since binding.
+                        let mut check = self.clone();
+                        if check.bind(value, q, cards).is_err() {
+                            return Some(unknown());
+                        }
                         Deferred
                     } else {
                         Person
@@ -305,6 +321,9 @@ impl Card {
             }
             None => return Some(unknown()),
         };
+        if matches!(parse(value), Some(Until::Goal(_) | Until::Question(_))) {
+            expires = Some(now.saturating_add(interval.saturating_mul(2).max(30)));
+        }
         let reason = match disposition {
             Deferred => format!("waiting for {value}"),
             Person => format!("your decision ({value})"),
@@ -323,7 +342,17 @@ impl Card {
     }
 
     /// Store only changes and contiguous validity, never card or tracker text.
-    pub fn sample(&mut self, at: Time, view: &View) {
+    pub fn sample(&mut self, at: Time, view: &View, queue: Option<&Queue>) {
+        // A worker may have asked before its park. Only a sample at the
+        // matching stop can tell history when that park began.
+        if self.stop.as_ref().is_some_and(|s| s.request.is_some())
+            && let Some(goal) = self.goal.as_deref().and_then(|id| queue?.goal(id))
+            && matches!(goal.status(), Status::Park { .. })
+            && self.fit(Some(goal), None, None) == Fit::Now
+            && let Some(arrived) = goal.time("parked_at")
+        {
+            self.rest.insert("wait_park".into(), arrived.into());
+        }
         let date = self.until().is_some_and(|v| v.starts_with("at "));
         let Some(lines) = self
             .rest

@@ -50,6 +50,8 @@ pub fn id(card: &Card) -> String {
             "from",
             "by",
             "observation",
+            "wait_scan",
+            "wait_park",
             "wait_history",
         ] {
             card.shift_remove(key);
