@@ -141,7 +141,7 @@ fn disk_review_distinguishes_files_and_commits_without_cleaning() {
 
 #[test]
 fn disk_review_needs_answers_even_when_the_goal_has_no_commits() {
-    play_on_one_terminal(|s| {
+    crate::scene::play(|s| {
         investigations(s, &["report"]);
         s.set("PEFLEET_TIDY", "1");
         s.run("tick");
@@ -170,5 +170,32 @@ fn disk_review_needs_answers_even_when_the_goal_has_no_commits() {
                 .contains("it has no commits: clean it yourself")
         );
         assert!(s.worktree("report").exists());
+    });
+}
+
+#[test]
+fn disk_review_keeps_a_tree_when_git_cannot_locate_submodules() {
+    play_on_one_terminal(|s| {
+        investigations(s, &["report"]);
+        s.run("tick");
+        s.before_git("--git-path modules", 1, "exit 1");
+        let list = s.run("list");
+        assert!(list.contains("cannot check submodules"), "{list}");
+        assert!(!list.contains("candidate for review"));
+    });
+}
+
+#[test]
+fn disk_review_keeps_a_tree_while_git_changes_the_index() {
+    play_on_one_terminal(|s| {
+        investigations(s, &["report"]);
+        s.run("tick");
+        let lock = s.git("-C ../repo.worktrees/report rev-parse --git-path index.lock");
+        let lock = s.worktree("report").join(lock.trim());
+        crate::common::write(&lock, "in use");
+        let list = s.run("list");
+        assert!(list.contains("index is locked"), "{list}");
+        assert!(!list.contains("candidate for review"));
+        assert_eq!(crate::common::read(&lock), "in use");
     });
 }

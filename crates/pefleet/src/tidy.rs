@@ -487,7 +487,7 @@ fn review_tree(asking: &Asking, goal: &Goal, proof: &Proof) -> Result<(), String
     if !goal.get("cleaning").is_null() {
         return Err("cleanup already in progress".into());
     }
-    if goal.text("base_ref").is_none() {
+    if goal.text("base_ref").is_none_or(str::is_empty) || goal.text("pull_request").is_some() {
         return Err("pefleet did not create the branch".into());
     }
     if let Some((why, _)) = busy(asking, goal)
@@ -535,7 +535,10 @@ fn advice(asking: &Asking, goal: &Goal, found: Result<Landed, String>) -> Result
         return Err("cannot confirm its commit history".into());
     };
     review_tree(asking, goal, &proof).map_err(|why| format!("{evidence}, {why}"))?;
-    let clean = asking.settings.command(&format!("clean {}", goal.id()));
+    let clean = asking.settings.command(&format!(
+        "clean {}",
+        pefleet_kernel::text::quoted(goal.id())
+    ));
     Ok(format!(
         "candidate for review ({evidence}, clean worktree). Check open PRs and screen results before {clean} (closes the worker)"
     ))
@@ -549,6 +552,14 @@ pub fn disk_notes(settings: &Settings, queue: &Queue) -> Vec<(String, String)> {
         .collect();
     if goals.is_empty() {
         return Vec::new();
+    }
+    if queue.check_usable().is_err()
+        || !matches!(pefleet_kernel::problems::problems(&queue.to_json()), Ok(problems) if problems.is_empty())
+    {
+        return goals
+            .into_iter()
+            .map(|(goal, _)| (goal.id().to_string(), "keep: invalid queue".into()))
+            .collect();
     }
     let open: Vec<_> = goals
         .iter()
@@ -574,7 +585,6 @@ pub fn disk_notes(settings: &Settings, queue: &Queue) -> Vec<(String, String)> {
         notes.push((goal.id().to_string(), assessment));
     }
     let changed = match settings.store().read() {
-        Ok(later) if later.check_usable().is_err() => Some("invalid queue"),
         Ok(later) if later.goals() == queue.goals() => None,
         Ok(_) => Some("queue changed during inspection"),
         Err(_) => Some("cannot reread the queue"),

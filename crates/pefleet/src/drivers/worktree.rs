@@ -978,8 +978,12 @@ impl Worktrees {
                 "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
             ));
         }
-        if worktree.has_submodules() {
-            return Err("git does not remove a worktree with initialised submodules".into());
+        match worktree.has_submodules() {
+            Some(true) => {
+                return Err("git does not remove a worktree with initialised submodules".into());
+            }
+            None if check == Check::Review => return Err("cannot check submodules".into()),
+            _ => {}
         }
         let status = ["status", "--porcelain", "--ignore-submodules=none"];
         match git.merged(&worktree.args(&[&SHOW_ALL[..], &status].concat())) {
@@ -1293,6 +1297,14 @@ impl Workspace for Worktrees {
         {
             return Err(unknown.into());
         }
+        let lock = tree
+            .index_lock()
+            .ok()
+            .flatten()
+            .ok_or("cannot check the index lock")?;
+        if !is_gone(&lock) {
+            return Err("the index is locked or its lock is inaccessible".into());
+        }
         asking.loses_nothing(repo, dir, left, Check::Review)?;
         if !tree
             .ignored()
@@ -1304,6 +1316,7 @@ impl Workspace for Worktrees {
         if tree.current_branch().as_ref() != Some(&proof.branch)
             || tree.commit("HEAD").as_ref() != Some(&proof.commit)
             || main.commit(&proof.target).as_ref() != Some(&proof.target_commit)
+            || !is_gone(&lock)
             || asking.git.was_silent()
         {
             return Err("cannot confirm the same branch, checkout and target".into());

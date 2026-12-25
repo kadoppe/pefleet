@@ -476,9 +476,13 @@ impl Repo<'_> {
     }
 
     /// Has somebody initialised submodules in this worktree?
-    pub fn has_submodules(&self) -> bool {
-        let modules = self.ask(&["rev-parse", "--git-path", "modules"]);
-        modules.is_some_and(|path| self.dir.join(path).is_dir())
+    pub fn has_submodules(&self) -> Option<bool> {
+        let modules = self.ask(&["rev-parse", "--git-path", "modules"])?;
+        match self.dir.join(modules).metadata() {
+            Ok(found) => Some(found.is_dir()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
     }
 
     /// Uncommitted changes and untracked files, one per line of `git status --porcelain`.

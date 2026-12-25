@@ -38,14 +38,15 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         row
     };
     let head = with_theme(HEAD.map(String::from), "THEME");
+    let shown = &facts::to_show(settings, queue);
     let mut over = match settings.tidy {
-        true => tidy::notes(settings, queue, now),
+        true => tidy::notes(settings, shown, now),
         false => BTreeMap::new(),
     };
     if queue.shortage().is_some() {
         over.extend(tidy::disk_notes(settings, queue));
     }
-    let queue = &facts::to_show(settings, queue);
+    let queue = shown;
     let waits = queue.waits(&settings.kernel);
     let rows = waits.all().map(|(goal, on)| {
         let mut row = row(settings, queue, goal, on, now);
