@@ -19,6 +19,13 @@ use super::{
     Proof, StartsFrom, Tell, Work, Workspace, WorkspaceSpec, last_words, merges, version_in,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Removal,
+    Unfinished,
+    Review,
+}
+
 #[derive(Clone)]
 pub struct Worktrees {
     pub git: Program,
@@ -759,7 +766,7 @@ impl Worktrees {
             format!("{lock}If nobody works there, commit or delete these files, then use {remove}")
         } else if let Err(why) = match holder.locked {
             // Nobody has to hear of the lock twice, but of all that it would hide.
-            true => asking.loses_nothing(top, dir, &Marks::new(), true),
+            true => asking.loses_nothing(top, dir, &Marks::new(), Check::Unfinished),
             false => asking.removable(top, dir, &Marks::new()),
         } {
             // This works whatever is in there, and nothing is lost.
@@ -914,8 +921,9 @@ impl Worktrees {
         repo: &Path,
         dir: &Path,
         left: &Marks,
-        unfinished: bool,
+        check: Check,
     ) -> Result<(), String> {
+        let unfinished = check == Check::Unfinished;
         let git = &self.for_questions();
         let asked = Repo { git, dir: repo };
         let listed = asked.worktrees();
@@ -977,12 +985,21 @@ impl Worktrees {
         match git.merged(&worktree.args(&[&SHOW_ALL[..], &status].concat())) {
             (true, changes) if changes.is_empty() => Ok(()),
             (true, _) => {
+                if check == Check::Review {
+                    if !left.is_empty()
+                        && matches!(leftovers::only(&worktree, left), Ok(Some(files)) if !files.is_empty())
+                    {
+                        return Err("files left by setup would be deleted".into());
+                    }
+                    return Err("uncommitted or untracked files, or incomplete status".into());
+                }
                 let only_left = !left.is_empty() && leftovers::only(&worktree, left)?.is_some();
                 match only_left {
                     true => Ok(()),
                     false => Err(format!("uncommitted or untracked files in {shown}")),
                 }
             }
+            (false, _) if check == Check::Review => Err("cannot check worktree status".into()),
             (false, out) => Err(last_line(&out)),
         }
     }
@@ -1227,11 +1244,16 @@ impl Workspace for Worktrees {
         let unfinished = match patient.unfinished(repo, dir) {
             Ok(unfinished) => unfinished,
             Err(why) => {
-                let lost = self.loses_nothing(repo, dir, left, false);
+                let lost = self.loses_nothing(repo, dir, left, Check::Removal);
                 return Err(lost.err().unwrap_or(why));
             }
         };
-        let safe = self.loses_nothing(repo, dir, left, unfinished.is_some());
+        let check = if unfinished.is_some() {
+            Check::Unfinished
+        } else {
+            Check::Removal
+        };
+        let safe = self.loses_nothing(repo, dir, left, check);
         safe.map_err(|why| match &unfinished {
             None => why,
             Some(story) => {
@@ -1242,6 +1264,51 @@ impl Workspace for Worktrees {
                 )
             }
         })
+    }
+
+    fn review_cleanup(
+        &self,
+        repo: &Path,
+        dir: &Path,
+        left: &Marks,
+        proof: &Proof,
+    ) -> Result<(), String> {
+        let mut asking = self.patient(self.limit);
+        asking
+            .git
+            .env
+            .push(("GIT_OPTIONAL_LOCKS".into(), Some("0".into())));
+        let tree = asking.repo(dir);
+        let main = asking.repo(repo);
+        // Removal can finish an interrupted cleanup or accept a directory that
+        // has already gone. Neither is evidence of a clean linked checkout.
+        let unknown = "cannot verify the linked worktree";
+        let root = dir
+            .canonicalize()
+            .map_err(|_| "worktree missing or inaccessible")?;
+        if tree.toplevel().and_then(|path| path.canonicalize().ok()) != Some(root)
+            || tree.common() != Some(main.common().ok_or(unknown)?)
+            || asking.record_of(repo, dir).map_err(|_| unknown)?.is_none()
+            || asking.unfinished(repo, dir).map_err(|_| unknown)?.is_some()
+        {
+            return Err(unknown.into());
+        }
+        asking.loses_nothing(repo, dir, left, Check::Review)?;
+        if !tree
+            .ignored()
+            .map_err(|_| "cannot check ignored files")?
+            .is_empty()
+        {
+            return Err("ignored files would be deleted".into());
+        }
+        if tree.current_branch().as_ref() != Some(&proof.branch)
+            || tree.commit("HEAD").as_ref() != Some(&proof.commit)
+            || main.commit(&proof.target).as_ref() != Some(&proof.target_commit)
+            || asking.git.was_silent()
+        {
+            return Err("cannot confirm the same branch, checkout and target".into());
+        }
+        Ok(())
     }
 
     fn remove(&self, repo: &Path, dir: &Path, left: &Marks) -> Result<(), String> {

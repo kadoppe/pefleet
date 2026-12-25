@@ -211,7 +211,7 @@ cannot start claims no resource either, or one under way could wait for it.
 - The disks of the queue and of the worktrees count. A separate one for temporary files is often small
   on purpose, and a limit for worktrees would block it for ever.
 - How much the old worktrees take is not said, because adding that up can take minutes. The message only
-  counts them.
+  counts recorded worktrees. Checking what would go with each one can take time too, so only `list` and `doctor` do that during a shortage. They check anew because the files and workers can change after the warning.
 
 **A queue that cannot be read** stops all goals too, for example after a person has edited it and left
 out a comma. A round then does nothing but look again, and the person hears of it once. Most programs
