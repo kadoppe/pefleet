@@ -61,13 +61,16 @@ pub fn run(world: &World) -> Result<Answer, End> {
         }
     }
     let files = String::from_utf8_lossy(&files);
-    let files: Vec<&str> = files.lines().take(10).collect();
     Ok(Answer::Fix(format!(
         "These files change what people see, but no pull request of this goal has a screenshot in its description:
 {}
 Take screenshots of the running application and upload them into the description.",
-        files.join("\n")
+        files_to_show(&files)
     )))
+}
+
+fn files_to_show(files: &str) -> String {
+    files.lines().take(10).collect::<Vec<_>>().join("\n")
 }
 
 /// Where the branch has left the branch that it is meant for, as its pull requests show it, so that what a merge of that
@@ -102,4 +105,12 @@ fn fork(world: &World, start: &str, branch: &OsStr) -> Result<String, End> {
         }
     }
     Ok(from)
+}
+
+#[test]
+fn github_screenshots_names_at_most_ten_files() {
+    let first_ten = "ui/z\nui/a\nui/b\nui/c\nui/d\nui/e\nui/f\nui/g\nui/h\nui/i";
+    let files = format!("{first_ten}\nui/j\nui/k\n");
+    assert_eq!(files_to_show(&files), first_ten);
+    assert_eq!(files_to_show("ui/z\nui/a\n"), "ui/z\nui/a");
 }
