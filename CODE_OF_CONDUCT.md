@@ -8,7 +8,9 @@ Do not insult, threaten, harass or discriminate against anyone. Do not publish s
 
 ## Reporting abuse
 
-Use the menu on the comment, issue or pull request and choose **Report content**. Choose **Report to repository admins** if available and you want the maintainer to review it. If that option is missing or the concern involves the maintainer, [report abuse to GitHub Support](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam). You can also report a user from their profile. GitHub reviews reports to Support under its own rules.
+To ask the maintainer to review a comment, issue or pull request, open its menu and choose **Report content** and then **Report to repository admins**, if available.
+
+If either option is missing or the concern involves the maintainer, [report abuse to GitHub Support](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam). On the person's profile, choose **Block or Report** and then **Report abuse**. GitHub reviews these reports under its own rules.
 
 Include a link and a short account of what happened. Leave out unrelated personal details. Do not open a public issue about the incident.
 
