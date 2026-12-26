@@ -74,6 +74,7 @@ This is what keeps it free of input and output:
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory. It is not the command `preview`, which is in `sent.rs` |
 | `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. Also what `rm` ends for a goal that a person has taken out of the queue. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
+| `actions.rs` | Explicit inbox actions. Matches the stop, card, review and executable evidence again, hands local approval to the kernel and reserves a diagnostic test before running it. The inbox reads its receipts |
 | `verdicts.rs` | Verdicts on gates from other programs, and the files for those that the person gives in `inbox` |
 | `tracker.rs` | Asking the program of a tracker about issues. Whose text counts, and what was taken, is in `issues.rs` of the kernel. The command `issues.rs` shows it |
 | `policy.rs` | The policy for new goals in `policy.md`, and the file in which the reasons why goals fit it are kept. Whether a goal needs a reason is up to the commands, in `options.rs`, because nothing in the queue depends on it |

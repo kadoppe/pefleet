@@ -500,6 +500,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 }
             }
             let say = match say {
+                Say::Land => answer::Say::Action(crate::actions::Action::Land),
+                Say::Retry => answer::Say::Action(crate::actions::Action::Retry),
                 Say::Yes => answer::Say::Yes,
                 Say::No => answer::Say::No,
                 Say::Reject(text) => answer::Say::Reject(text),

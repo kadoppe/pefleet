@@ -3,6 +3,7 @@
 // Not in the tests, where a panic is the right end. `expect` is fine, because it says what was expected.
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
+mod actions;
 mod adopt;
 mod allow;
 mod answer;
