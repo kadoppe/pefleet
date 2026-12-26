@@ -276,10 +276,10 @@ cd /path/to/repository && claude -p "/pefleet:give-feedback unattended" \
 
 Ask the operator to prepare a release decision after the goals you name, or after those in the queue now. The operator records that list once. A later goal can change what would ship, but it cannot extend the wait. The local daemon and a worker with access to the checkout, queue evidence, notes and cards do the work. You can close the chat. After a stop, restart [the daemon](#the-daemon) in the same queue.
 
-Follow the [operator recipe](../claude-plugin/skills/operate/release.md) for the brief and two steps. Keep the request ID, selected goals, target branch and previous release commit in a private directory outside the worktrees. With the recipe's files, for goals `a` and `b` targeting local `main`, run this in the queue:
+Follow the [operator recipe](../claude-plugin/skills/operate/release.md) for the brief and two steps. Keep the request ID, selected goals, target branch and previous release commit in a private directory outside the worktrees. Set `request_dir` to its absolute path. With the recipe's files, for goals `a` and `b` targeting local `main`, run this in the queue:
 
 ```sh
-pefleet add proposal --prompt-file brief --base main --after a,b --steps-file steps.json --ask-person
+pefleet add proposal --prompt-file "${request_dir:?}/brief" --base main --after a,b --steps-file "${request_dir:?}/steps.json" --ask-person
 ```
 
 Use a fresh ID for a new request. If interrupted, look up the original goal and its saved notes before retrying. Keep the same ID. [Cleanup](WORKTREES.md#cleaning-up) can remove a worktree before you finish adding the goal. Check the archived result and landing evidence before leaving that ID out of `--after`. Keep it in the brief. If a goal was removed or the proof is missing, stop and identify the gap. While waiting, check `pefleet state` for a blocked prerequisite.

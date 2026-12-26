@@ -5,7 +5,7 @@ use crate::common::{read, root, write};
 use crate::scene::{Scene, play_on_one_terminal};
 use serde_json::{Value, json};
 
-fn recipe(s: &Scene) {
+fn recipe(s: &Scene) -> String {
     let path = root().join("claude-plugin/skills/operate/release.md");
     let text = read(&path);
     let block = |language| {
@@ -18,15 +18,18 @@ fn recipe(s: &Scene) {
     };
     let steps: Value = serde_json::from_str(block("json")).unwrap();
     assert_eq!(steps.as_array().unwrap().len(), 2);
-    s.steps(&steps);
+    let request = s.dir().with_file_name("request");
+    write(&request.join("steps.json"), block("json"));
     write(
-        &s.dir().join("brief"),
+        &request.join("brief"),
         &format!("a,b on main from {}\n{}", s.tip("main"), block("text")),
     );
+    block("sh")
+        .strip_prefix("pefleet ")
+        .unwrap()
+        .replace('"', "'") // Scene understands single quotes.
+        .replace("${request_dir:?}", request.to_str().unwrap())
 }
-
-const ADD: &str =
-    "add proposal --prompt-file brief --base main --after a,b --steps-file steps.json --ask-person";
 
 #[test]
 fn a_finished_dependency_can_still_be_absent_from_the_target() {
@@ -40,11 +43,8 @@ fn a_finished_dependency_can_still_be_absent_from_the_target() {
         assert_ne!(s.tip("main"), s.tip("pefleet/a"));
         assert_ne!(s.git("merge-base main pefleet/a"), s.tip("pefleet/a"));
         s.run("add b B");
-        s.run("rm b");
-        s.refused("add proposal P --after a,b --base main");
-        recipe(s);
-        s.run("add b B");
-        s.run(ADD);
+        let add = recipe(s);
+        s.run(&add);
         s.run("done b");
         s.behave("proposal", "human");
         s.run("tick");
@@ -68,7 +68,7 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         let base = s.tip("main");
         at_the_gate(s, "a");
         s.run("add b B --pipeline quick-trunk --after a");
-        recipe(s);
+        let add = recipe(s);
         // A finishes during setup. B still pins it while the operator adds the follow-up.
         s.behave("b", "commit:b.txt");
         s.run("approve a");
@@ -77,7 +77,7 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         s.run("tick");
         let a = s.tip("main");
         assert_eq!(s.status("a"), "done");
-        s.run(ADD);
+        s.run(&add);
         s.refused("rm a");
         super::through_suite(s, "b");
         let mut daemon = s.daemon();
@@ -85,7 +85,7 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         s.run("stop");
         daemon.ends();
         assert_eq!(s.status("proposal"), "pending");
-        s.refused(ADD);
+        s.refused(&add);
         s.run("add later Later");
         s.behave("later", "human");
         s.behave("proposal", "working");
@@ -125,7 +125,7 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         s.run(&format!("card --goal proposal --commit {b} card.json"));
         s.finish("proposal");
         s.run("tick");
-        s.refused(ADD);
+        s.refused(&add);
         s.run("tick");
         assert_eq!(s.step("proposal"), "2/2 release-decision");
         assert_eq!(s.run("inbox").matches("Keep this proposal?").count(), 1);
@@ -133,7 +133,7 @@ fn one_decision_survives_restart_and_cleanup_without_waiting_for_later_work() {
         s.run("tidy");
         assert!(s.has_left("proposal"));
         assert_eq!(read(&notes), report);
-        s.refused(ADD);
+        s.refused(&add);
         assert_eq!(s.tip("main"), candidate);
     });
 }
@@ -144,7 +144,9 @@ fn cleanup_between_selection_and_add_keeps_the_proof_but_loses_the_edge() {
         s.set("PEFLEET_TICK_SECS", "60");
         s.repository();
         at_the_gate(s, "a");
-        recipe(s);
+        s.run("add b B");
+        s.behave("b", "human");
+        let add = recipe(s);
         let result = s.tip("pefleet/a");
         s.run("approve a");
         s.run("tick");
@@ -154,9 +156,8 @@ fn cleanup_between_selection_and_add_keeps_the_proof_but_loses_the_edge() {
         assert!(!s.has_branch("pefleet/a"));
         assert_eq!(read(&s.goal_dir("a").join("tested")), result);
         s.git(&format!("merge-base --is-ancestor {result} main"));
-        s.run("add b B");
-        s.refused(ADD);
-        s.run(&ADD.replace("--after a,b", "--after b"));
+        s.refused(&add);
+        s.run(&add.replace("--after a,b", "--after b"));
         assert!(
             s.goal("proposal")["prompt"]
                 .as_str()
@@ -164,5 +165,8 @@ fn cleanup_between_selection_and_add_keeps_the_proof_but_loses_the_edge() {
                 .contains("a,b on main")
         );
         assert_eq!(s.status("proposal"), "pending");
+        s.run("rm proposal");
+        s.run("rm b");
+        s.refused("add another P --after b --base main");
     });
 }
