@@ -111,7 +111,7 @@ class Watch:
                 self.proof = None
             return dict(report, wake=wake, reason=reason)
 
-        async def observe():
+        async def local():
             sample = json.loads(await self.command("status", "--json", self.state))
             monitoring = sample["monitoring"]
             pending = sample["pending"]
@@ -128,14 +128,32 @@ class Watch:
             report.update(access="readable", listener=sample["listener"],
                           monitoring=monitoring, collected=receipt,
                           pending=0 if pending is None else pending["count"])
-            if monitoring == "off":
+            return sample
+
+        async def observe():
+            sample = await local()
+            if sample["monitoring"] != "off":
+                # A client may finish an RPC well after cancellation. Never
+                # wait for that cleanup or let a late result authorize wake.
+                rpc = asyncio.create_task(self.status())
+                try:
+                    await asyncio.shield(rpc)
+                finally:
+                    if not rpc.done():
+                        rpc.cancel()
+                    rpc.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+                if proof:
+                    # A person may have opted out or collected another batch
+                    # while the host was answering.
+                    sample = await local()
+            if sample["monitoring"] == "off":
                 report["next"] = "Leave monitoring off."
                 return result("off", "Monitoring is off")
             if self.epoch and sample["epoch"] != self.epoch:
                 return result("stale", "Monitoring changed")
-            await self.status()
-            if not self.confirmed or pending or self.phase not in ("completed", "listening"):
+            if not self.confirmed or sample["pending"] or self.phase not in ("completed", "listening"):
                 return result("unverified", "No completed delivery for the current work")
+            receipt = sample["collected"]
             if not (proof and proof is self.proof and proof == (self.child, self.confirmed)
                     and self.epoch and self.task and not self.task.done()
                     and not self.renewing and self.child.returncode is None
@@ -148,13 +166,16 @@ class Watch:
         if self.host.attached is not self.attachment or self.phase == "closed":
             return result("stale" if self.confirmed else "unavailable", "Watch detached or closed")
         try:
-            return await asyncio.wait_for(observe(), timeout)
+            return await asyncio.wait_for(observe(), min(timeout, 10))
         except asyncio.TimeoutError:
             return result("timeout", "Readiness check timed out")
-        except Exception:
+        except Exception as error:
+            if self.phase == "closed" and self.confirmed:
+                return result("stale", "Watch closed during check")
             if report["access"] == "unknown":
                 report["access"] = "unavailable"
-            return result("unavailable", "Check the original thread, launcher and queue access")
+            reason = str(error) if isinstance(error, Unavailable) else "Check the original thread, launcher and queue access"
+            return result("unavailable", reason)
 
     async def arm(self):
         async with self.host.dispatch:

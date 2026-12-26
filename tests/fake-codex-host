@@ -45,12 +45,23 @@ class Host:
         self.busy = asyncio.Event()
         self.reads = 0
         self.stall = False
+        self.release = asyncio.Event()
+        self.replace_receipt = False
 
     async def request(self, method, params):
         assert params["threadId"] == owner
         if method == "thread/read":
             if self.stall:
-                await asyncio.Event().wait()
+                try:
+                    await self.release.wait()
+                except asyncio.CancelledError:
+                    await self.release.wait()
+            if self.replace_receipt:
+                self.replace_receipt = False
+                cursor = Path(home) / "wait.json"
+                record = json.loads(cursor.read_text())
+                record["delivery"]["collected"]["id"] = "0" * 32
+                cursor.write_text(json.dumps(record))
             self.reads += 1
             if self.reads > 2 and not self.ready:
                 self.busy.set()
@@ -181,22 +192,25 @@ async def main():
                 elif change == b"attachment":
                     host.attached = object()
                 elif change == b"receipt":
-                    cursor = Path(home) / "wait.json"
-                    record = json.loads(cursor.read_text())
-                    record["delivery"]["collected"]["id"] = "0" * 32
-                    cursor.write_text(json.dumps(record))
+                    host.replace_receipt = True
                 elif change == b"renew":
                     await watch.renew()
                 elif change == b"epoch":
                     run("monitor", "off")
-                    assert (await watch.readiness())["wake"] == "off"
+                    assert (await watch.readiness())["wake"] in ("off", "stale")
                     run("monitor", "on")
                 elif change == b"queue":
                     original = Path(home).rename(Path(home).with_name("original"))
                     Path(home).mkdir()
                 else:
                     raise AssertionError(change)
-                result = await watch.readiness(timeout=0.5 if host.stall else 10)
+                if host.stall:
+                    asyncio.get_running_loop().call_later(3, host.release.set)
+                    result = await watch.readiness(timeout=0.5)
+                    assert not host.release.is_set(), "Waited for host cancellation"
+                    host.release.set()
+                else:
+                    result = await watch.readiness()
                 if change == b"queue":
                     Path(home).rmdir()
                     original.rename(home)

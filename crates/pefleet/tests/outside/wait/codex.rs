@@ -82,7 +82,7 @@ fn readiness_requires_a_current_idle_turn_and_matching_receipt() {
                 "timeout" => "timeout",
                 _ => "stale",
             };
-            assert_eq!(host.hear("readiness"), expected);
+            assert_eq!(host.hear("readiness"), expected, "{change}");
             host.hear("stopped");
         }
     });
