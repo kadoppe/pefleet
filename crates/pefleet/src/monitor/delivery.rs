@@ -1,5 +1,9 @@
 //! The committed wait cursor and the single offer that can replace it.
 use crate::engine::{Engine, now};
+use crate::{
+    daemon::{self, Instance},
+    files, history,
+};
 use pefleet_kernel::Time;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,6 +11,145 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const FILE: &str = "wait.json";
+
+const BASE: &str = "delivery-v1";
+const CONDITIONS: &str = "next-conditions";
+
+pub(crate) fn reader() -> Value {
+    json!({"schema":1, "pid":std::process::id(), "version":env!("CARGO_PKG_VERSION"),
+        "features":[BASE, CONDITIONS]})
+}
+
+struct Support {
+    version: String,
+    base: bool,
+    conditions: bool,
+}
+
+fn support(home: &Path, pid: i32, announced: i64) -> Option<Support> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = files::kept(home, pid).join(files::MONITOR_READER);
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let version = history::legacy_version(home, pid, announced)?;
+            let conditions = match version.as_str() {
+                "0.20.0" | "0.21.0" | "0.22.0" => false,
+                "0.23.0" => true,
+                _ => return None,
+            };
+            Some(Support {
+                version,
+                base: true,
+                conditions,
+            })
+        }
+        Ok(file) if file.metadata().ok()?.is_file() => {
+            #[derive(Deserialize)]
+            struct Description {
+                schema: u32,
+                pid: i32,
+                version: String,
+                features: Vec<String>,
+            }
+            let mut bytes = Vec::new();
+            file.take(4097).read_to_end(&mut bytes).ok()?;
+            if bytes.len() > 4096 {
+                return None;
+            }
+            let d: Description = serde_json::from_slice(&bytes).ok()?;
+            if d.schema != 1
+                || d.pid != pid
+                || d.version.is_empty()
+                || !d
+                    .version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+            {
+                return None;
+            }
+            let has = |name| d.features.iter().any(|f| f == name);
+            Some(Support {
+                version: d.version,
+                base: has(BASE),
+                conditions: has(CONDITIONS),
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) struct Reader {
+    instance: Instance,
+    support: Option<Support>,
+}
+
+impl Reader {
+    pub(crate) fn observe(home: &Path) -> Self {
+        let instance = daemon::instance(home);
+        let support = match instance {
+            Instance::Running { pid, announced, .. } => support(home, pid, announced),
+            _ => None,
+        };
+        Self { instance, support }
+    }
+
+    fn missing(&self, conditions: bool) -> Option<&'static str> {
+        match &self.support {
+            _ if self.instance == Instance::Stopped => None,
+            Some(s) if !s.base => Some(BASE),
+            Some(s) if s.conditions => None,
+            _ => conditions.then_some(CONDITIONS),
+        }
+    }
+
+    pub(crate) fn status(&self, engine: &Engine, pending: Option<&Offer>) -> String {
+        let client = format!(
+            "Monitor client: {} {}",
+            engine.settings.executable.display(),
+            env!("CARGO_PKG_VERSION")
+        );
+        let pid = match self.instance {
+            Instance::Stopped => return client,
+            Instance::Running { pid, .. } => pid.to_string(),
+            Instance::Uncertain => "unknown".into(),
+        };
+        let version = self.support.as_ref().map_or("unknown", |s| &s.version);
+        let mut line = format!("{client}. Daemon reader: PID {pid}, version {version}");
+        if let Some(feature) = self.missing(true) {
+            if pending.is_some_and(|p| self.missing(!p.next.conditions.is_empty()).is_some()) {
+                line.push_str(". Pending batch may be unreadable by this daemon");
+            }
+            line += &format!(
+                ". Cannot verify {feature}. Preserve wait.json and pending events. Check the queue launcher, --version and check (STATE). Coordinate an update and restart with the owner, then reconnect one listener"
+            );
+        } else {
+            line += &format!(" ({BASE}, {CONDITIONS})");
+        }
+        line
+    }
+
+    /// Check again under the queue lock after preparing the offer outside it.
+    pub(super) fn verify(&self, home: &Path) -> Result<(), String> {
+        if daemon::instance(home) != self.instance {
+            return Err(
+                "Daemon changed. Check monitor status and retry with the queue launcher".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn check(&self, engine: &Engine, offer: &Offer) -> Result<(), String> {
+        if self.missing(!offer.next.conditions.is_empty()).is_some() {
+            return Err(format!("Batch not saved. {}", self.status(engine, None)));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Position {
@@ -97,16 +240,33 @@ pub fn load(home: &Path) -> Result<(Option<Position>, Delivery), String> {
 }
 
 pub fn save(engine: &Engine, position: &Position, delivery: &Delivery) -> Result<(), String> {
+    save_checked(engine, position, delivery, None)
+}
+
+pub(crate) fn save_checked(
+    engine: &Engine,
+    position: &Position,
+    delivery: &Delivery,
+    reader: Option<&Reader>,
+) -> Result<(), String> {
+    if let Some(offer) = &delivery.pending {
+        reader
+            .ok_or("Missing daemon reader check")?
+            .check(engine, offer)?;
+    }
     let mut record = json!(position);
     if delivery.scan.is_some() || delivery.collected.is_some() || delivery.pending.is_some() {
         record["delivery"] = json!(delivery);
         record["delivery"]["version"] = json!(1);
     }
-    super::replace(engine, FILE, &record)
+    super::replace(engine, FILE, &record, reader)
 }
 
-pub fn ack(engine: &Engine, id: &str) -> Result<&'static str, String> {
+pub fn ack(engine: &Engine, id: &str, binding: Option<&str>) -> Result<&'static str, String> {
     let _lock = engine.lock()?;
+    if binding.is_some() && super::epoch(&engine.settings.home)?.as_deref() != binding {
+        return Err("Monitoring binding changed".into());
+    }
     let (_, mut d) = load(&engine.settings.home)?;
     if d.collected.as_ref().is_some_and(|r| r.id == id) {
         return Ok("Already collected");

@@ -1,0 +1,176 @@
+"""An existing chat and its operator. No Codex executable or network access."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+program, home, mode = sys.argv[1:]
+owner = os.environ["CODEX_THREAD_ID"]
+other = owner[:-1] + "2"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] /
+                       "claude-plugin/skills/operate/scripts"))
+
+
+def run(*args):
+    return subprocess.check_output([program, *args], text=True)
+
+
+try:
+    from codex_wake import Watch, Unavailable
+except ModuleNotFoundError as error:
+    if error.name != "codex_wake":
+        raise
+    # The old host has no event source between turns.
+    print("idle")
+    for _ in range(100):
+        if "Untaken card replies: 1" in run("monitor", "status"):
+            print("unread without a turn")
+            sys.exit(1)
+        time.sleep(.05)
+    raise
+
+
+class Host:
+    def __init__(self):
+        self.dispatch = asyncio.Lock()
+        self.attached = object()
+        self.thread = owner
+        self.ready = False
+        self.turn = None
+        self.started = asyncio.Queue()
+        self.starts = 0
+        self.busy = asyncio.Event()
+        self.reads = 0
+
+    async def request(self, method, params):
+        assert params["threadId"] == owner
+        if method == "thread/read":
+            self.reads += 1
+            if self.reads > 2 and not self.ready:
+                self.busy.set()
+            assert params["includeTurns"] is False
+            state = "active" if self.turn or not self.ready else "idle"
+            return {"thread": {"id": self.thread, "cwd": os.getcwd(), "status": {"type": state}}}
+        assert method == "turn/start" and self.dispatch.locked()
+        assert self.ready and self.turn is None
+        text = params["input"][0]["text"]
+        assert "Why?" not in text and "Which step?" not in text
+        self.starts += 1
+        if mode == "ambiguous":
+            self.attempt = text.split()[-1]
+            raise ConnectionError("lost response")
+        self.turn = str(self.starts)
+        self.started.put_nowait((self.turn, text.split()[-1]))
+        return {"turn": {"id": self.turn}}
+
+
+async def refused(call):
+    try:
+        await call
+    except Unavailable:
+        return
+    raise AssertionError("unexpected success")
+
+
+async def main():
+    host = Host()
+    watch = Watch(host, program, home, owner, dict(os.environ))
+    host.thread = other
+    await refused(watch.arm())
+    host.thread = owner
+    await refused(Watch(host, program, os.getcwd(), owner, dict(os.environ)).arm())
+    await watch.arm()
+    await refused(watch.arm())
+    if mode == "busy":
+        await host.busy.wait()
+    assert not host.starts
+    print("idle")
+    host.ready = True
+    if mode == "ambiguous":
+        await watch.task
+        assert host.starts == 1 and watch.error and not watch.confirmed
+        print("uncertain", host.attempt)
+        return
+    reader = asyncio.StreamReader()
+    await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    try:
+        while True:
+            # Only the host's turn/start can wake the operator.
+            notice_task = asyncio.create_task(host.started.get())
+            await asyncio.wait([notice_task, watch.task], return_when=asyncio.FIRST_COMPLETED)
+            if watch.task.done():
+                notice_task.cancel()
+                break
+            turn, batch = notice_task.result()
+            async with host.dispatch:
+                assert watch.turn == turn
+            print("wake", batch)
+            command = b"answer" if mode == "auto" else (await reader.readline()).strip()
+            if command in (b"disconnect", b"off"):
+                if command == b"disconnect":
+                    host.attached = None
+                await refused(watch.collect(owner, turn, batch))
+                break
+            await refused(watch.collect(other, turn, batch))
+            await refused(watch.collect(owner, "stale", batch))
+            notice = await watch.collect(owner, turn, batch)
+            assert notice["batch"] == batch
+            assert any(event["event"] == "answer" for event in notice["events"])
+            await refused(watch.collect(owner, turn, batch))
+            await refused(watch.finish(other, turn, batch))
+            goal, = json.loads(run("state"))["goals"]
+            if (goal["goal"], goal["status"], goal["step"]) != ("search", "gate", "look"):
+                print("moved")
+                break
+            answer = json.loads(run("card", "--take", "--goal", "search"))
+            assert answer["own"]
+            if answer["fit"] != "now":
+                assert command == b"changed" and answer["fit"] == "changed", answer
+                print("deferred")
+                break
+            # Only the original chat's durable outcome establishes a replay.
+            chat = Path(home) / "stand-in-chat.json"
+            revision = [owner, batch, answer["name"], answer["at"], answer["text"]]
+            previous = json.loads(chat.read_text()) if chat.exists() else {}
+            if answer["taken_at"] is not None:
+                if previous.get("revision") != revision or not previous.get("response"):
+                    print("deferred")
+                    break
+            else:
+                assert command == b"answer"
+                step = goal["step"]
+                number = [s["name"] for s in goal["steps"]].index(step) + 1
+                response = {"Why?": f"{goal['goal']} waits at {step}",
+                            "Which step?": f"{step} is step {number}"}
+                chat.write_text(json.dumps({"revision": revision, "response": response[answer["text"]]}))
+                print("chat", owner, response[answer["text"]])
+                command = b"finish" if mode == "auto" else (await reader.readline()).strip()
+                if command == b"disconnect":
+                    host.attached = None
+                    await refused(watch.finish(owner, turn, batch))
+                    break
+                assert command == b"finish"
+            await watch.finish(owner, turn, batch)
+            await refused(watch.finish(owner, turn, batch))
+            host.turn = None
+            watch.completed(owner, turn, "completed")
+            assert watch.confirmed == (owner, turn, batch)
+            print("confirmed", batch)
+            if answer["taken_at"] is not None:
+                break
+            if mode == "auto" and host.starts == 1:
+                while watch.phase == "completed":
+                    await asyncio.sleep(0)
+                await watch.renew()
+                await refused(watch.renew())
+                print("renewed")
+    finally:
+        await watch.close()
+    print("stopped", watch.error)
+
+
+asyncio.run(asyncio.wait_for(main(), 45))

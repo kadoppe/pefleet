@@ -581,7 +581,7 @@ impl Engine {
         }
     }
 
-    /// Add to the history. Nothing depends on it, so a failure changes nothing, and the log says so once.
+    /// Add to the history. A failure leaves the queue unchanged and is logged once.
     pub fn remember(&self, lines: &[Value]) {
         if let Err(why) = history::append(&self.settings.home, lines)
             && !self.history_fails.swap(true, Ordering::Relaxed)

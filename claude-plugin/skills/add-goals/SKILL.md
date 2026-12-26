@@ -146,6 +146,8 @@ Look in `STATE/pipelines` first. What the person has put there was made for this
 - **How does it begin?** With a design, if there are several good ways or a mistake is hard to take back. Otherwise with the implementation.
 - **Where does it end?** In a pull request or on the local branch. Take what this repository does.
 
+If `pefleet help` lists `preview`, use `pefleet preview --pipeline NAME --step STEP` when adapting a pipeline. Check who runs the full set of checks and who records the tested commit before landing. A step named `suite` can have a different request. Keep checks that the project requires earlier. See “Steps, pipelines and landing” for replacement prompts.
+
 A pipeline need not have a gate where you expect one. If a person has to read the design before any code is written, see that there is a gate after it within the same pipeline, or write steps of your own. **Take a pipeline that ends after the design only if the design is to be split into several goals,** each with an issue of its own. If `pefleet help` lists `--nothing-open`, the pipelines that begin with `full-` stop before the code only if the worker has a question, and nobody sees the design otherwise. **Without a pipeline or steps there is no gate at all.** That is only for work that nobody has to look at first.
 
 If the person wants a goal to wait and merge approved PRs in order and their version documents `github/merge-stack`, offer a personal pipeline with that watcher at the final review gate after `github/pr`. See “Waiting for a stack to be ready” in OPERATING.md. Leave the reviewer list and the separate inbox permission to the person. Do not add it by default.

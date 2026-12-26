@@ -406,7 +406,7 @@ impl Requests<'_> {
 
     /// The text of a prompt file or a rule
     fn file_part(&self, goal: &Goal, layer: Layer, path: PathBuf) -> Result<Part, String> {
-        let text = self.fill_in(goal, &path)? + "\n";
+        let text = self.fill_in(goal, layer, &path)? + "\n";
         Ok(Part {
             layer,
             file: Some(path),
@@ -457,12 +457,62 @@ impl Requests<'_> {
         repo.target_from(goal.text("base").unwrap_or(&self.settings.base))
     }
 
+    /// Select the testing item in the shipped implementation request. Only a later
+    /// shipped request tells us what its worker will be asked to do.
+    fn testing_item(&self, goal: &Goal) -> &'static str {
+        let shipped = self.settings.dir.join("prompts");
+        let later = (goal.step_idx() + 1..)
+            .map_while(|i| goal.step(i))
+            .filter(Step::is_work)
+            .find_map(|step| {
+                let name = step.get("prompt_file").as_str()?;
+                let path = files::find(self.settings, "prompts", name)?;
+                if path == shipped.join("suite.md") {
+                    Some("<!-- suite --> ")
+                } else if path == shipped.join("land.md") {
+                    Some("<!-- land --> ")
+                } else {
+                    None
+                }
+            });
+        later.unwrap_or("<!-- full --> ")
+    }
+
+    /// These alternatives belong only to the shipped files. A different queue
+    /// may share the home, so never direct its worker to the default queue.
+    fn shipped_step(&self, goal: &Goal, path: &Path, text: String) -> String {
+        let selected = if path == self.settings.dir.join("prompts/impl.md") {
+            self.testing_item(goal)
+        } else if path == self.settings.dir.join("prompts/land.md") {
+            if self.settings.queue == self.settings.home.join("queue.json") {
+                "<!-- local --> "
+            } else {
+                "<!-- separate --> "
+            }
+        } else {
+            return text;
+        };
+        text.lines()
+            .filter_map(|line| {
+                if line.starts_with("<!-- ") {
+                    line.strip_prefix(selected)
+                } else {
+                    Some(line)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Replace the placeholders in a prompt file or a rule. Text in the queue is never changed. The kernel does the same
     /// for the note of a gate, in `Goal::fill_in`, so a new one belongs there too.
-    fn fill_in(&self, goal: &Goal, path: &Path) -> Result<String, String> {
+    fn fill_in(&self, goal: &Goal, layer: Layer, path: &Path) -> Result<String, String> {
         let shown = path.display();
         let bytes = fs::read(path).map_err(|_| format!("cannot read {shown}"))?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if layer == Layer::Step {
+            text = self.shipped_step(goal, path, text);
+        }
         // A command with a gap in it, such as "git diff ..HEAD", would mislead the worker.
         let value = |name: &str, value: Option<String>| match value {
             None if text.contains(&format!("{{{{{name}}}}}")) => Err(format!(
@@ -796,11 +846,11 @@ impl Requests<'_> {
             ""
         };
         format!(
-            "It is for somebody who has forgotten all of this. Lead with one plain decision about the affected work. Use the brief and what you checked. Never invent a reason or incident. For a blocker, say whether the remedy would have prevented it. Keep simple cases to a short line per field. Keep exact limits and targets. Put commands and references last. On revision, include what the person needed to ask about. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.{guidance}
+            "It is for somebody who has forgotten all of this. Lead with the decision, what yes changes in the reader's current app or command and what stays unresolved. Name unsupported environments up front. Say when support is unknown. Use the actual request or observed events. Say who did what to which item and what happened. Never invent dialogue, imply an invented history or repeat a rejected illustration. Omit examples when the facts suffice. Only if an illustration materially clarifies a choice, make it specific and label it hypothetical. For replies, distinguish who saves the answer, who collects it, who acts and who gets a warning. A batch receipt alone proves neither reading nor action. Write prose in the reader's language. Copy every product name, pefleet command, subcommand, feature name and UI label exactly as displayed, including case. Keep `inbox`, `pefleet monitor status`, `Planned intake` and `Last collected` as written. After every edit check names against the source and verify IDs, targets and approval limits. Never invent a reason or incident. For a blocker, say what was allowed and whether the remedy would have prevented it. Keep simple cases to a short line per field. Put command details and references last. On revision, include what the person needed to ask about. First run `{card} --language`. Then run this command, with your texts after the colons. They can have several lines, but no braces, no secrets and no line that begins with one of these words and a colon.{guidance}
 
 {card} --goal {id}{option}{commit} - <<'CARD'
 title: the question, on one line of at most 100 characters
-about: who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
+about: immediate effect and remaining gap, who asked and why now. Say what works, what is done or what stopped. Distinguish requests, observations, outside inspiration and hypothetical examples. Say when evidence is missing
 {until}decide: exactly what a yes does{at_gate} and what needs a later decision. Compare the benefit and cost of each choice on the same terms, including declining or waiting
 recommend: what you would do and the fact that matters most
 unsure: what you did not check, the main uncertainty and what could go wrong

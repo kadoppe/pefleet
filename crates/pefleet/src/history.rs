@@ -1,5 +1,5 @@
-//! `history.jsonl`: a line whenever a goal moves, a check asks for a fix, or a daemon starts or ends. It is only for
-//! looking back, also at goals that are gone from the queue. No decision depends on it, and the queue is right if the
+//! `history.jsonl`: a line whenever a goal moves, a check asks for a fix, or a daemon starts or ends. It is for
+//! looking back, also at goals that are gone from the queue. No goal decision depends on it, and the queue is right if the
 //! two differ.
 //!
 //! Lines are only ever added. Programs that do not know the file leave it alone, and a person may shorten it or
@@ -35,6 +35,49 @@ pub fn stop(at: Time, pid: u32) -> Value {
 
 pub fn path(home: &Path) -> PathBuf {
     home.join("history.jsonl")
+}
+
+/// Older daemons have no reader description. Corroborate the announcement
+/// of a known lock holder only. Missing or ambiguous history proves nothing.
+pub(crate) fn legacy_version(home: &Path, pid: i32, announced: i64) -> Option<String> {
+    const LIMIT: u64 = 256 * 1024;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path(home))
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let start = meta.len().saturating_sub(LIMIT);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 != meta.len() - start || bytes.last() != Some(&b'\n') {
+        return None;
+    }
+    let mut lines = bytes.split(|b| *b == b'\n');
+    if start != 0 {
+        lines.next();
+    }
+    for line in lines.rev().skip(1) {
+        let record: Value = serde_json::from_slice(line).ok()?;
+        match record["event"].as_str()? {
+            "stop" => return None,
+            "run" => {
+                let at = record["at"].as_i64()?;
+                if record["pid"] != pid || !(announced..=announced.saturating_add(1)).contains(&at)
+                {
+                    return None;
+                }
+                return Some(record["version"].as_str()?.to_owned());
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Add lines with one write, so that those of two processes do not mix. This does not create the home, because somebody

@@ -88,7 +88,9 @@ fn pefleet_becomes_the_agent() {
     typed.unwrap();
     let pid = child.id().to_string();
     assert_eq!(child.wait().unwrap().code(), Some(7), "that of the agent");
-    let briefing = include_str!("../texts/briefing.txt").trim_end();
+    let text = include_str!("../texts/briefing.txt")
+        .replace("PROGRAM", &pefleet::drivers::program::quoted(&executable()));
+    let briefing = text.trim_end();
     // The arguments for workers are not among them.
     let expected = [
         &pid,
@@ -116,7 +118,10 @@ fn another_place_and_another_name() {
     let started = read(&stage.stub.join("claude-started"));
     assert!(started.contains("\n--name\nmy own\n"), "{started}");
     let home = stage.home().display().to_string();
-    let help = format!("`PEFLEET_HOME={home} pefleet help` lists");
+    let help = format!(
+        "`PEFLEET_HOME={home} {} help` lists",
+        pefleet::drivers::program::quoted(&executable())
+    );
     assert!(started.contains(&help), "{started}");
 }
 
@@ -239,7 +244,9 @@ fn queue_delegation_on_start_and_resume() {
     ] {
         let scene = Scene::new();
         scene.runs(&json!([]));
-        let briefing = include_str!("../texts/briefing.txt").trim_end();
+        let text = include_str!("../texts/briefing.txt")
+            .replace("PROGRAM", &pefleet::drivers::program::quoted(&executable()));
+        let briefing = text.trim_end();
         scene.run(&[question]);
         assert_eq!(scene.started().unwrap()[6..], [briefing, question]);
 

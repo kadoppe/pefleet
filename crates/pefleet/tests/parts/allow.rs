@@ -1158,7 +1158,7 @@ fn patterns_do_not_count_in_another_repository() {
     let mut settings = Start::new(&[("PEFLEET_HOME", &home)]);
     settings.given.dir = s.repo();
     let settings = settings.load().settings;
-    let kept = pefleet::files::keep(&settings).unwrap();
+    let kept = pefleet::files::keep(&settings, &serde_json::Value::Null).unwrap();
     assert!(kept.join("project").join(&first).join(INCLUDE).is_file());
     assert_eq!(
         settings.worktrees().include.unwrap().repo,

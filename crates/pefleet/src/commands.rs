@@ -1868,12 +1868,24 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
-        ["ack", id] => {
+        ["binding", expected] => {
             engine.need_own_home().map_err(failure)?;
-            say(monitor::delivery::ack(engine, id)?);
+            if home.canonicalize().map_err(|e| e.to_string())? != std::path::Path::new(expected) {
+                return told("Wrong monitoring directory");
+            }
+            say(&monitor::binding(engine)?.to_string());
             return Ok(());
         }
-        _ => return told("usage: monitor on|off|status|watch|pending ID|ack ID"),
+        ["ack", id] | ["ack", id, "--if-on", _] => {
+            engine.need_own_home().map_err(failure)?;
+            say(monitor::delivery::ack(engine, id, words.get(3).copied())?);
+            return Ok(());
+        }
+        _ => {
+            return told(
+                "usage: monitor on|off|status|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
+            );
+        }
     };
     let phase = match state {
         State::Off => "off".to_string(),
@@ -1903,10 +1915,11 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     } else {
         say(&format!(
             "Daemon: stopped. Checks need a running daemon. Start it with: {}",
-            engine.settings.command("start")
+            engine.settings.queue_command("start")
         ));
     }
     let (_, delivery) = monitor::delivery::load(home)?;
+    say(&monitor::delivery::Reader::observe(home).status(engine, delivery.pending.as_ref()));
     // As in inbox, read cards first. An older queue could make a new
     // reply at the next gate look like one whose stop is already over.
     let open = cards::Cards::of(engine.settings.given.as_ref()).and_then(|cards| {
