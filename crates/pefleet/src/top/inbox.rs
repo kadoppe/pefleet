@@ -39,6 +39,8 @@ const PIECE: u64 = 50;
 /// What the person has answered
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Say<'a> {
+    Land,
+    Retry,
     Yes,
     No,
     /// No at a gate, and what has to change

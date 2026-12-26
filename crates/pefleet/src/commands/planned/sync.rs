@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 
+pub(in crate::commands) mod done;
+
 const GRANT: &str = "project-sync.json";
 const STATE: &str = "project-sync-state.json";
 const MARKER: &str = "project-sync-started";

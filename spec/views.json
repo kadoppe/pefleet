@@ -1,5 +1,15 @@
 [
   {
+    "name": "only a quiet manual gate before a final work step can offer a local approval",
+    "now": 100,
+    "queue": {"goals": [
+      {"id":"a","prompt":"A","status":"gate","step":1,"steps":[{"name":"work","prompt":"W"},{"name":"look","type":"gate"},{"name":"finish","prompt":"F"}]},
+      {"id":"b","prompt":"B","status":"gate","step":1,"steps":[{"name":"work","prompt":"W"},{"name":"look","type":"gate"},{"name":"finish","prompt":"F"}],"instructions":[{"step":"finish","text":"another change","at":10}]},
+      {"id":"c","prompt":"C","status":"gate","step":1,"steps":[{"name":"work","prompt":"W"},{"name":"look","type":"gate","watch":["w/x"]}]}
+    ]},
+    "inbox_actions":{"a":[true,true],"b":[true,false],"c":[false,false]}
+  },
+  {
     "name": "a step may push, or leave the branch, only if it says so. The worktree can stay on the other branch after that",
     "now": 10000,
     "queue": {

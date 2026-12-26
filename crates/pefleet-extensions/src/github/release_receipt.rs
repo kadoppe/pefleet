@@ -31,7 +31,7 @@ const POST: &str = r#"mutation post($id:ID!, $body:String!) {
    commentEdge { node { id issue { id } author { ... on User { id } } body } }
  }
 }"#;
-const CLOSE: &str = r#"mutation close($id:ID!) {
+pub(super) const CLOSE: &str = r#"mutation close($id:ID!) {
  closeIssue(input:{issueId:$id, stateReason:COMPLETED}) { issue { id state stateReason } }
 }"#;
 
@@ -57,7 +57,7 @@ fn nonempty(value: &Value) -> Option<&str> {
 fn number(value: &Value) -> Option<u64> {
     value.as_u64().filter(|n| *n > 0)
 }
-fn sha(text: &str) -> bool {
+pub(super) fn sha(text: &str) -> bool {
     text.len() == 40
         && text
             .bytes()
@@ -153,6 +153,11 @@ struct Preview {
     completion: String,
     can_close: bool,
     body: String,
+}
+
+pub(super) fn evidence(url: &str, tag: &str, data: &Value) -> Option<Value> {
+    let preview = Target::parse(url, tag)?.verify(data)?;
+    Some(json!(preview))
 }
 
 struct Entry<'a> {

@@ -513,6 +513,13 @@ After yes, no and an option, pefleet asks once more. Only `n` at a gate opens th
 
 ##### Yes and no at a gate
 
+Two additional keys can appear on an unanswered goal card that names the current commit. Start the daemon first. Press the key and then Enter to confirm. The next round checks the same stop, card, clean worktree, commit, files, steps and reviews again. These actions exclude gates with watchers, conditions or worker questions. Use `a` to write a correction before the daemon takes the action. A correction cannot recall a test already reserved or an approval already written. Look in CLOSED WITH A REPORT for the result.
+
+- `L` approves **only local landing of this goal**. Finish a review of the whole change against the usual base, with no open review or unresolved comments. The next step must be the shipped final `land` with its normal checks. Approval starts the usual process. Check the goal for the actual landing result.
+- `T` runs **one diagnostic test** at a manual gate or a parked `suite` step. It leaves the goal there and grants no approval. A required review still applies. A missing result after a restart means you must check what happened. pefleet will not launch the test a second time for this stop.
+
+For `T`, an administrator can set `PEFLEET_INBOX_TEST` to the absolute path of a trusted, self-contained executable outside the repository and worktree. Leave it empty to disable it. Restart the daemon after setup. The daemon runs a private copy in the goal's clean worktree with the full commit as its sole argument and a 60-second limit. Use a short, read-only test that checks that commit and does no repair, push, release or landing. The program runs with your permissions. Keep it under your control. The daemon continues observing workers during the test. A manual `tick` waits for it. The queue keeps decisions, reports and test output under `inbox-actions/`. Protect these like the queue itself.
+
 `y` approves the goal, and `n` with a text sends it back to the work step before the gate, as [`approve` and `reject`](GATES.md#approving-and-rejecting) do. This works with or without a card. Without one, the question says that nobody has looked at it for you. `?` asks the worker a question. On an ordinary review card, `a` leaves a text for the agent looking after the queue. Neither key opens the gate. If the gate [needs a review](GATES.md#gates-that-need-a-review), `y` opens that until you have finished it.
 
 At an eligible final gate, ISSUE SCOPE shows the linked issue and the command for [confirming all of it](ISSUES.md#what-counts-as-finished). Use that command instead of `y` only after verifying the entire issue. Even when the card describes the whole issue, `y` approves the goal alone.

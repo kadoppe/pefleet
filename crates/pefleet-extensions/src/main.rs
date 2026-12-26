@@ -163,6 +163,13 @@ const EXTENSIONS: &[Extension] = &[
         run: pr::run,
     },
     Extension {
+        name: "github/project-close",
+        needs: &["gh", "git"],
+        changes: Some("closes one reviewed issue"),
+        settings: tracker::SETTINGS,
+        run: github::project_close::run,
+    },
+    Extension {
         name: "github/project-status",
         needs: &["gh"],
         changes: Some("updates one existing Project status"),

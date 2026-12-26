@@ -427,3 +427,134 @@ fn project_sync_partial_parent_and_independent_child() {
         wait(s, "bvbBVDvd");
     });
 }
+
+const PREVIEW: &str = "issues --project-done --landed-only";
+const CLOSE: &str = "issues --project-done --landed-only --approve-close github:i";
+
+fn reviewed(s: &mut Scene) {
+    setup(s, false, false);
+    s.set("GH_TOKEN", "stand-in");
+    s.steps(&json!([{"name":"work","prompt":"x"},{"name":"look","type":"gate"}]));
+    add(s, "fix", "--steps-file steps.json");
+    s.behave("fix", "commit:fix");
+    s.run("tick");
+    s.run("tick");
+    s.run("approve fix --whole-issue");
+    s.run("tick");
+    says(s, "option", "d");
+    says(s, "trunk", s.tip("pefleet/fix").trim());
+}
+
+fn authorize(s: &Scene, command: &str) {
+    let preview = s.run(command);
+    let row: Value = serde_json::from_str(preview.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(row["status"], "ready", "{preview}");
+    says(s, "project-close.json", &row.to_string());
+    fs::set_permissions(
+        s.home().join("project-close.json"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+}
+
+#[test]
+fn project_done_previews_gaps_and_reports_incomplete_reads() {
+    play_on_one_terminal(|s| {
+        setup(s, false, false);
+        says(s, "option", "d");
+        says(s, "mode", "child");
+        let preview = s.run(PREVIEW);
+        assert!(
+            preview.contains("no linked goal") && preview.contains("issues/2"),
+            "{preview}"
+        );
+        assert!(!s.run("inbox --here").contains("project-done"));
+        s.run("issues --project-done --notify");
+        assert!(s.run("inbox --here").contains("project-done"));
+        says(s, "mode", "truncated");
+        assert!(s.refused(PREVIEW).contains("incomplete"));
+        assert!(!read(&s.home().join("calls")).contains("mutation"));
+    });
+}
+
+#[test]
+fn project_done_requires_fresh_scope_landing_and_separate_authority() {
+    play_on_one_terminal(|s| {
+        reviewed(s);
+        assert!(s.run("issues --project-done").contains("release required"));
+        assert!(
+            s.run("issues --project-done --release v1.0.0")
+                .contains("unverified release")
+        );
+        s.refused(CLOSE);
+        authorize(s, PREVIEW);
+        says(s, "mode", "replace");
+        assert!(s.refused(CLOSE).contains("final check failed"));
+        assert!(s.home().join("replaced").exists());
+        for mode in [
+            "late-edit",
+            "child",
+            "edited",
+            "reopened",
+            "duplicate",
+            "foreign",
+            "revoked",
+        ] {
+            says(s, "mode", mode);
+            s.refused(CLOSE);
+        }
+        says(s, "mode", "");
+        says(s, "option", "b");
+        s.refused(CLOSE);
+        says(s, "option", "d");
+        says(s, "trunk", &"1".repeat(40));
+        s.refused(CLOSE);
+        says(s, "trunk", s.tip("pefleet/fix").trim());
+        add(s, "more", "--again");
+        s.refused(CLOSE);
+        assert!(!read(&s.home().join("calls")).contains("mutation"));
+    });
+}
+
+#[test]
+fn project_done_reconciles_a_lost_close_and_respects_reopening() {
+    play_on_one_terminal(|s| {
+        reviewed(s);
+        authorize(s, PREVIEW);
+        says(s, "mode", "lost");
+        assert!(s.refused(CLOSE).contains("close uncertain"));
+        let inbox = s.run("inbox --here");
+        assert!(
+            inbox.contains("github:i") && inbox.contains("close uncertain"),
+            "{inbox}"
+        );
+        assert!(s.run(CLOSE).contains("already closed"));
+        says(s, "mode", "reopened");
+        s.refused(CLOSE);
+        assert!(s.run(PREVIEW).contains("reopened"));
+        assert_eq!(read(&s.home().join("calls")).matches("mutation").count(), 1);
+    });
+    play_on_one_terminal(|s| {
+        reviewed(s);
+        s.git("merge -q pefleet/fix");
+        let notes = format!(
+            "- Fixed. <!-- pefleet-receipt-v1 issue=1 commits={} state=complete -->",
+            s.tip("main").trim()
+        );
+        write(
+            &s.dir().join("CHANGELOG.md"),
+            &format!("## 1.0.0\n\n{notes}\n"),
+        );
+        s.git("add CHANGELOG.md");
+        s.git("commit -qm Release");
+        says(s, "trunk", s.tip("main").trim());
+        says(s, "notes", &notes);
+        says(s, "mode", "fields");
+        let preview = "issues --project-done --release v1.0.0";
+        authorize(s, preview);
+        s.refused(CLOSE);
+        let command = format!("{preview} --approve-close github:i");
+        assert!(s.run(&command).contains("\"status\":\"closed\""));
+        assert_eq!(read(&s.home().join("calls")).matches("mutation").count(), 1);
+    });
+}

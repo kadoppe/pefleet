@@ -1,0 +1,9 @@
+#!/bin/sh
+# Helper: inspect Done issues and close one with a separate approval.
+# It is written in Rust: crates/pefleet-extensions/src/github/project_close.rs
+# pefleet-needs: gh git
+# pefleet-changes: closes one reviewed issue
+#   PEFLEET_GITHUB_ISSUES     owner/repository
+#   PEFLEET_GITHUB_ACCEPTED   unused for closure (default: accepted)
+#   PEFLEET_GITHUB_CONFIG     GH_CONFIG_DIR of the configured account
+exec "${PEFLEET_DIR:-$(dirname "$0")/../..}/extensions/start" github/project-close "$@"

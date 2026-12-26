@@ -6,7 +6,7 @@ const BINDING: &str = "
  field: node(id:$field){ ... on ProjectV2SingleSelectField {
    id name project {id} options {id name}
  }}";
-const ENTRY: &str = "
+pub(crate) const ENTRY: &str = "
  id isArchived project {id}
  fieldValues(first:100,after:$fields){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue {
     field {... on ProjectV2SingleSelectField {id}} optionId
@@ -20,7 +20,7 @@ fn word(v: &Value) -> Result<&str, End> {
         .ok_or_else(unexpected)
 }
 
-fn bound(
+pub(crate) fn bound(
     t: &Tracker,
     b: &Value,
     extra: &str,
@@ -50,6 +50,22 @@ fn bound(
 
 /// A missing field means unset only if the connection is complete.
 fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>, End> {
+    let identity = if all {
+        format!("content{{__typename ... on Issue {{ {CONTENT} state }} }}")
+    } else {
+        String::new()
+    };
+    with_content(t, b, entry, &identity)
+}
+
+/// Request the same content on each page so a change cannot hide between pages.
+pub(crate) fn with_content(
+    t: &Tracker,
+    b: &Value,
+    entry: &Value,
+    identity: &str,
+) -> Result<Option<Value>, End> {
+    let all = !identity.is_empty();
     let id = word(&entry["id"])?;
     if entry["project"]["id"] != b["project"] {
         return Err(unexpected());
@@ -74,11 +90,6 @@ fn row(t: &Tracker, b: &Value, entry: &Value, all: bool) -> Result<Option<Value>
         if !info.has_next_page {
             break;
         }
-        let identity = if all {
-            format!("content{{__typename ... on Issue {{ {CONTENT} state }} }}")
-        } else {
-            String::new()
-        };
         let query = format!(
             "query($id:ID!,$fields:String!){{ more:node(id:$id){{ ... on ProjectV2Item {{ {ENTRY} {identity} }} }} }}"
         );

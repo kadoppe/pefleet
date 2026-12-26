@@ -198,7 +198,9 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "retro" => insights::retro::run(engine, rest),
         "insights" => show_insights(engine, rest),
         "issues" => {
-            if rest.contains(&"--project-sync") {
+            if rest.contains(&"--project-done") {
+                planned::sync::done::run(engine, rest)
+            } else if rest.contains(&"--project-sync") {
                 planned::sync::preview(engine, rest)
             } else if rest.contains(&"--planned") {
                 planned::preview(engine, rest)
@@ -500,6 +502,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 }
             }
             let say = match say {
+                Say::Land => answer::Say::Action(crate::actions::Action::Land),
+                Say::Retry => answer::Say::Action(crate::actions::Action::Retry),
                 Say::Yes => answer::Say::Yes,
                 Say::No => answer::Say::No,
                 Say::Reject(text) => answer::Say::Reject(text),

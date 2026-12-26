@@ -177,6 +177,8 @@ The test also checks that each event about a goal has a case for each state, in 
 
 ## `views.json`
 
+`inbox_actions` gives the queue prerequisites by goal as two booleans, first for a diagnostic and then for opening the gate. The caller also verifies the card, pipeline, executable and live review evidence.
+
 This file is about what a queue means without an event, for the parts that no event shows. Each case has `name`, `config`, `now` and `queue` as above,
 and at least one of these:
 
