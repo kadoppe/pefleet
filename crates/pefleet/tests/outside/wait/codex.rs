@@ -108,7 +108,6 @@ fn idle_inbox_reply_reaches_the_same_chat_once_and_rearms() {
         view.wait_until_it_shows("To the agent, about");
         send_later(&mut view, "Why?");
         send_later(&mut view, "\r");
-        view.wait_until_it_shows("Not read yet.");
         let first = host.hear("wake");
         assert_eq!(host.hear("chat"), format!("{OWNER} search waits at look"));
         assert_eq!(host.hear("confirmed"), first);
@@ -152,7 +151,17 @@ fn reply_in_gap_waits_for_idle_and_checks_correction_and_changed_work() {
         s.git("-C ../repo.worktrees/search commit -qam changed");
         host.say("changed");
         host.hear("deferred");
+        host.hear("stopped");
         assert_eq!(s.step("search"), "2/3 look");
+        // A person sends the work back while the old offer is still pending.
+        let mut again = Host::start(s, "manual");
+        again.hear("idle");
+        let stale = again.hear("wake");
+        s.run("reject search 'Again'");
+        again.say("answer");
+        again.hear("moved");
+        again.hear("stopped");
+        assert_eq!(poll(s)["batch"], stale);
     });
 }
 
@@ -161,9 +170,14 @@ fn lost_attachment_and_opt_out_leave_the_offer_for_the_owner() {
     play_on_one_terminal(|s| {
         gate(s);
         crate::inbox::answer_in_the_file(s);
+        let failed = Host::start(s, "ambiguous");
+        failed.hear("idle");
+        let offered = failed.hear("uncertain");
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
         let mut host = Host::start(s, "manual");
         host.hear("idle");
         let batch = host.hear("wake");
+        assert_eq!(batch, offered);
         host.say("disconnect");
         host.hear("stopped");
         let mut second = Host::start(s, "manual");
@@ -186,10 +200,9 @@ fn lost_attachment_and_opt_out_leave_the_offer_for_the_owner() {
             s.run("monitor status")
                 .contains("Unresolved operator replies: 1")
         );
-        let mut replay = Host::start(s, "manual");
+        let replay = Host::start(s, "auto");
         replay.hear("idle");
         assert_eq!(replay.hear("wake"), batch);
-        replay.say("replay");
         assert_eq!(replay.hear("confirmed"), batch);
         replay.hear("stopped");
     });
@@ -203,7 +216,15 @@ fn receipt_cannot_cross_an_off_on_cycle() {
         crate::inbox::answer_in_the_file(s);
         let offer = poll(s);
         let id = offer["batch"].as_str().unwrap();
-        let binding = || serde_json::from_str::<Value>(&s.run("monitor binding")).unwrap();
+        s.refused("monitor binding /");
+        assert!(!s.home().join("monitor-binding.json").exists());
+        let binding = || {
+            serde_json::from_str::<Value>(&s.run(&format!(
+                "monitor binding '{}'",
+                s.home().canonicalize().unwrap().display()
+            )))
+            .unwrap()
+        };
         let epoch = binding()["epoch"].as_str().unwrap().to_owned();
         let ack = format!("monitor ack {id} --if-on {epoch}");
         s.run("monitor off");

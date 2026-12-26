@@ -1226,7 +1226,6 @@ The optional [Python helper](../claude-plugin/skills/operate/scripts/codex_wake.
 from codex_wake import Watch
 
 watch = Watch(host, absolute_launcher, state_directory, host.thread, operator_env)
-await watch.arm()  # after bounded follow exits, before yielding the original turn
 
 async def collect(event, batch):
     return await watch.collect(event.threadId, event.turnId, batch)
@@ -1237,6 +1236,9 @@ async def finish(event, batch):
 
 def turn_completed(event):
     watch.completed(event.threadId, event.turn.id, event.turn.status)
+
+# Register these callbacks with the client, then after bounded follow exits:
+await watch.arm()
 ```
 
 Keep the object and supervise `watch.task` across turns. The helper checks `thread/read` with `includeTurns` false, exact id, cwd and idle status. It sends `turn/start` with the bound threadId and a fixed notice containing only the batch ID as variable data. Follow [events.md](../claude-plugin/skills/operate/events.md) in that turn. Verify `watch.confirmed` (thread, turn, batch) against the chat outcome and Last collected. The watch stays open across receipts. At a known child deadline call `await watch.renew()` once while listening. It schedules replacement after the child exits. Unexpected exit, timeout, lost ownership or ambiguous dispatch requires reconciliation. A late turn may still run.

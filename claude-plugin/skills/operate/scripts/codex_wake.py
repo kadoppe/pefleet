@@ -4,6 +4,7 @@ The client supplies authenticated tool context, a single input lock, and an
 attachment object replaced on disconnect or handover. See OPERATING.md.
 """
 import asyncio
+from contextlib import suppress
 import json
 from pathlib import Path
 import re
@@ -21,6 +22,12 @@ def require(ok, reason):
 def identity(path):
     info = path.stat()
     return info.st_dev, info.st_ino
+
+
+def end_child(process):
+    if process.returncode is None:
+        with suppress(ProcessLookupError):
+            process.kill()
 
 
 class Watch:
@@ -64,14 +71,14 @@ class Watch:
             data, _ = await asyncio.wait_for(process.communicate(), 10)
         finally:
             if process.returncode is None:
-                process.kill()
+                end_child(process)
                 await process.wait()
         self.check()
         require(process.returncode == 0, "Check monitor " + args[0] + " and queue access")
         return data.decode()
 
     async def binding(self):
-        info = json.loads(await self.command("binding"))
+        info = json.loads(await self.command("binding", self.state))
         require(Path(info["state"]).resolve(strict=True) == self.state, "Wrong queue")
         epoch = info["epoch"]
         require(re.fullmatch("[0-9a-f]{32}", epoch) and
@@ -97,6 +104,11 @@ class Watch:
             self.epoch = await self.binding()
             self.env["PEFLEET_HOME"] = str(self.state)
             self.child = await self.spawn("watch")
+            try:
+                self.check()
+            except BaseException:
+                await self.stop()
+                raise
             self.phase = "listening"
             self.task = asyncio.create_task(self.listen())
 
@@ -105,8 +117,7 @@ class Watch:
         require(self.phase == "listening" and not self.renewing, "Busy watch")
         self.check()
         self.renewing = True
-        if self.child.returncode is None:
-            self.child.terminate()
+        end_child(self.child)
 
     async def listen(self):
         try:
@@ -117,7 +128,7 @@ class Watch:
                     await self.binding()
                     continue
                 if not line or self.renewing:
-                    await self.child.wait()
+                    await asyncio.wait_for(self.child.wait(), 10)
                     await self.binding()
                     require(self.renewing, "Watch ended. Check listener ownership")
                     self.child = await self.spawn("watch")
@@ -208,11 +219,11 @@ class Watch:
     async def stop(self):
         self.phase = "closed"
         if self.child:
-            if self.child.returncode is None:
-                self.child.kill()
+            end_child(self.child)
             await self.child.wait()
 
     async def close(self):
+        self.phase = "closed"
         if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)

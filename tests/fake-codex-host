@@ -59,6 +59,9 @@ class Host:
         text = params["input"][0]["text"]
         assert "Why?" not in text and "Which step?" not in text
         self.starts += 1
+        if mode == "ambiguous":
+            self.attempt = text.split()[-1]
+            raise ConnectionError("lost response")
         self.turn = str(self.starts)
         self.started.put_nowait((self.turn, text.split()[-1]))
         return {"turn": {"id": self.turn}}
@@ -86,6 +89,11 @@ async def main():
     assert not host.starts
     print("idle")
     host.ready = True
+    if mode == "ambiguous":
+        await watch.task
+        assert host.starts == 1 and watch.error and not watch.confirmed
+        print("uncertain", host.attempt)
+        return
     reader = asyncio.StreamReader()
     await asyncio.get_running_loop().connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
@@ -114,19 +122,31 @@ async def main():
             assert any(event["event"] == "answer" for event in notice["events"])
             await refused(watch.collect(owner, turn, batch))
             await refused(watch.finish(other, turn, batch))
+            goal, = json.loads(run("state"))["goals"]
+            if (goal["goal"], goal["status"], goal["step"]) != ("search", "gate", "look"):
+                print("moved")
+                break
             answer = json.loads(run("card", "--take", "--goal", "search"))
             assert answer["own"]
-            if command == b"changed":
-                assert answer["fit"] == "changed", answer
+            if answer["fit"] != "now":
+                assert command == b"changed" and answer["fit"] == "changed", answer
                 print("deferred")
                 break
-            assert answer["fit"] == "now", answer
-            if command == b"replay":
-                assert answer["taken_at"] is not None
+            # Only the original chat's durable outcome establishes a replay.
+            chat = Path(home) / "stand-in-chat.json"
+            revision = [owner, batch, answer["name"], answer["at"], answer["text"]]
+            previous = json.loads(chat.read_text()) if chat.exists() else {}
+            if answer["taken_at"] is not None:
+                if previous.get("revision") != revision or not previous.get("response"):
+                    print("deferred")
+                    break
             else:
-                assert command == b"answer" and answer["taken_at"] is None
-                assert "look" in run("list")
-                response = {"Why?": "search waits at look", "Which step?": "look is step 2"}
+                assert command == b"answer"
+                step = goal["step"]
+                number = [s["name"] for s in goal["steps"]].index(step) + 1
+                response = {"Why?": f"{goal['goal']} waits at {step}",
+                            "Which step?": f"{step} is step {number}"}
+                chat.write_text(json.dumps({"revision": revision, "response": response[answer["text"]]}))
                 print("chat", owner, response[answer["text"]])
                 command = b"finish" if mode == "auto" else (await reader.readline()).strip()
                 if command == b"disconnect":
@@ -140,17 +160,17 @@ async def main():
             watch.completed(owner, turn, "completed")
             assert watch.confirmed == (owner, turn, batch)
             print("confirmed", batch)
+            if answer["taken_at"] is not None:
+                break
             if mode == "auto" and host.starts == 1:
                 while watch.phase == "completed":
                     await asyncio.sleep(0)
                 await watch.renew()
                 await refused(watch.renew())
                 print("renewed")
-            if command == b"replay":
-                break
     finally:
         await watch.close()
-    print("stopped")
+    print("stopped", watch.error)
 
 
 asyncio.run(asyncio.wait_for(main(), 45))

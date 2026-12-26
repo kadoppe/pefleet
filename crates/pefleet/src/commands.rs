@@ -1868,8 +1868,11 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
-        ["binding"] => {
+        ["binding", expected] => {
             engine.need_own_home().map_err(failure)?;
+            if home.canonicalize().map_err(|e| e.to_string())? != std::path::Path::new(expected) {
+                return told("Wrong monitoring directory");
+            }
             say(&monitor::binding(engine)?.to_string());
             return Ok(());
         }
@@ -1880,7 +1883,7 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
         }
         _ => {
             return told(
-                "usage: monitor on|off|status|watch|binding|pending ID|ack ID [--if-on EPOCH]",
+                "usage: monitor on|off|status|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
             );
         }
     };

@@ -161,6 +161,10 @@ fn epoch(home: &Path) -> Result<Option<String>, String> {
     if read(home)? == State::Off {
         return Err("Monitoring is off".into());
     }
+    saved_epoch(home)
+}
+
+fn saved_epoch(home: &Path) -> Result<Option<String>, String> {
     load(home, BINDING)?
         .map(|value| {
             value
@@ -199,15 +203,14 @@ pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
         (true, state) => state,
     };
     if after != before {
-        // Invalidate before changing state. A crash can require a new
-        // attachment, but cannot revive one across an off/on cycle.
-        if engine.has_lost_its_home() {
-            return Err("The queue directory changed".into());
-        }
-        if let Err(error) = fs::remove_file(engine.settings.home.join(BINDING))
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(format!("Cannot invalidate monitoring binding: {error}"));
+        // Off already excludes guarded receipts. Discard the previous
+        // epoch before re-enabling so even a damaged file cannot block off.
+        if enabled && saved_epoch(&engine.settings.home)?.is_some() {
+            if engine.has_lost_its_home() {
+                return Err("The queue directory changed".into());
+            }
+            fs::remove_file(engine.settings.home.join(BINDING))
+                .map_err(|error| format!("Cannot invalidate monitoring binding: {error}"))?;
         }
         save(engine, after)?;
     }
