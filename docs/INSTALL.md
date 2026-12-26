@@ -72,6 +72,39 @@ On Ubuntu and Debian, `~/.local/bin` gets into the `PATH` when you log in, if it
 
 `pefleet --version` prints the version. [CHANGELOG.md](../CHANGELOG.md) says what is new, and how to change over from `pefleet.sh`, the bash script that pefleet was before.
 
+### Pin a release with mise
+
+If you use [mise's HTTP backend](https://mise.jdx.dev/dev-tools/backends/http.html), you can use the same archives. Put this in `mise.toml`, choosing a [release](https://github.com/kadoppe/pefleet/releases) with an archive for your system. Leave the `v` off the version.
+
+```toml
+[tools."http:pefleet"]
+version = "0.22.0"
+strip_components = 1
+bin_path = "."
+
+[tools."http:pefleet".platforms]
+macos-arm64 = { url = "https://github.com/kadoppe/pefleet/releases/download/v{{ version }}/pefleet-{{ version }}-aarch64-apple-darwin.tar.gz" }
+linux-arm64 = { url = "https://github.com/kadoppe/pefleet/releases/download/v{{ version }}/pefleet-{{ version }}-aarch64-unknown-linux-musl.tar.gz" }
+linux-x64 = { url = "https://github.com/kadoppe/pefleet/releases/download/v{{ version }}/pefleet-{{ version }}-x86_64-unknown-linux-musl.tar.gz" }
+```
+
+Run `mise install http:pefleet` and then `mise which pefleet`. The latter should point into that version's directory. Removing just the outer directory of the archive leaves `prompts/`, `pipelines/` and `extensions/` beside `pefleet`. To update, change the version and install again. Keep the old directory until you have [restarted the daemon](#updating).
+
+The layout was checked on Apple silicon with mise 2026.12.16 and a local archive made by the [release script](../packaging/pack.sh) with stand-ins for both programs. The download from GitHub and extraction on Linux have not been tested with mise.
+
+### Other ways to install
+
+**Cargo.** Use the [source build above](#install). After following links, pefleet looks beside itself for the three directories. Only if none is there does it look up the tree for the nearest directory with all three. That is how a build finds them in the checkout.
+
+- [`cargo install`](https://doc.rust-lang.org/cargo/commands/cargo-install.html) installs binaries. Even from Git or a local path, installing the `pefleet` crate leaves behind the directories and the separate `pefleet-extensions` program. Installing both programs still leaves out the files.
+- [`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) normally looks up a crate on crates.io and finds its binaries in a release. Selecting `pefleet` from our archive loses the rest of the tree, including `extensions/pefleet-extensions`.
+
+Neither route is supported. The [crate](../crates/pefleet/Cargo.toml) disables publication and depends on the kernel by path alone. Defer both until there is a way to install and update the whole tree together. A crates.io release would also need a decision to publish and version the crates, including the kernel.
+
+**Signed downloads for macOS.** The release workflow does not sign with Developer ID or request notarization. This needs a maintainer decision about Apple Developer Program membership, its cost and how to protect the signing key and notary credentials in CI. To proceed, [sign both Mac programs](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) with Developer ID Application, hardened runtime and secure timestamps. [Submit a ZIP](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) with those signed files using `notarytool`, wait for acceptance, then pack those same files and calculate checksums. Check a browser download on a clean Mac before offering it.
+
+**Homebrew core.** Keep using the tap. pefleet [remains a beta](STABILITY.md#which-number-goes-up). [Core requires a stable release](https://docs.brew.sh/Acceptable-Formulae) and the [tap formula](../packaging/Formula/pefleet.rb) installs platform-specific binaries. If the maintainer designates a stable release, check [Homebrew's acceptance policy](https://docs.brew.sh/Package-Acceptance-Policy), including public interest and the higher thresholds for self-submission. A core formula would need to build from immutable, checksummed source, install both programs and their files, detect updates with `livecheck` and pass Homebrew's tests on supported platforms.
+
 ### Updating
 
 With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one. With the archive on Linux, run its commands again.

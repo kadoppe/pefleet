@@ -258,6 +258,34 @@ fn packed(script: &str, version: &str, target: &str, dir: &Path) -> PathBuf {
     output(words).trim_end().into()
 }
 
+#[test]
+fn the_mise_example_downloads_the_archives_of_a_release() {
+    let guide = common::read(&repository().join("docs/INSTALL.md"));
+    let (_, example) = guide
+        .split_once("[tools.\"http:pefleet\".platforms]")
+        .unwrap();
+    let (example, _) = example.split_once("```").unwrap();
+    let targets = targets();
+    for (platform, target) in [
+        ("macos-arm64", "aarch64-apple-darwin"),
+        ("linux-arm64", "aarch64-unknown-linux-musl"),
+        ("linux-x64", "x86_64-unknown-linux-musl"),
+    ] {
+        assert!(targets.iter().any(|t| t == target), "{target}");
+        let url = format!(
+            "https://github.com/kadoppe/pefleet/releases/download/v1.2.3/pefleet-1.2.3-{target}.tar.gz"
+        );
+        let line = example
+            .lines()
+            .find(|line| line.starts_with(platform))
+            .unwrap();
+        assert!(
+            line.replace("{{ version }}", "1.2.3").contains(&url),
+            "{line}"
+        );
+    }
+}
+
 /// `extensions/start` finds the program behind the extensions only there, and a daemon keeps only these directories.
 #[test]
 fn an_archive_has_both_executables_in_their_places() {
