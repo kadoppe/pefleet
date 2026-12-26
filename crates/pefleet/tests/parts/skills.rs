@@ -770,6 +770,42 @@ fn feedback_reads_one_decision_at_a_time() {
 }
 
 #[test]
+fn the_japanese_card_edit_keeps_names_and_distinguishes_reading_from_acting() {
+    let operate = root().join("claude-plugin/skills/operate");
+    assert!(read(&operate.join("SKILL.md")).contains("(../operate/cards.md)"));
+    let cards = read(&operate.join("cards.md"));
+    assert!(cards.contains("including replacements and edits after a checker finding"));
+
+    let docs = read(&root().join("docs/OPERATING.md"));
+    let (_, example) = docs.split_once("**Hypothetical Japanese edit.**").unwrap();
+    let (_, example) = example.split_once("**Before**").unwrap();
+    let (before, rest) = example.split_once("**After**").unwrap();
+    let after = rest.split_once("\n\n").unwrap().0;
+    for name in [
+        "Codex CLI",
+        "inbox",
+        "Planned intake",
+        "pefleet monitor status",
+        "Last collected",
+    ] {
+        assert!(before.contains(name) && after.contains(name), "{name}");
+    }
+    for detail in [
+        "idle Codex CLI session will wake",
+        "operator asked in inbox",
+        "You saved your reply",
+        "operator reads your reply",
+        "checks the latest report",
+        "pefleet warns you",
+        "check regularly yourself",
+        "last acknowledged batch ID and time",
+        "none confirmed",
+    ] {
+        assert!(after.contains(detail), "{detail}");
+    }
+}
+
+#[test]
 fn card_context_survives_the_brief_and_revisions() {
     let skills = root().join("claude-plugin/skills");
     let brief = read(&skills.join("add-goals/SKILL.md"));

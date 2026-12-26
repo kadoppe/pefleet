@@ -1915,10 +1915,11 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
     } else {
         say(&format!(
             "Daemon: stopped. Checks need a running daemon. Start it with: {}",
-            engine.settings.command("start")
+            engine.settings.queue_command("start")
         ));
     }
     let (_, delivery) = monitor::delivery::load(home)?;
+    say(&monitor::delivery::Reader::observe(home).status(engine, delivery.pending.as_ref()));
     // As in inbox, read cards first. An older queue could make a new
     // reply at the next gate look like one whose stop is already over.
     let open = cards::Cards::of(engine.settings.given.as_ref()).and_then(|cards| {

@@ -219,7 +219,7 @@ fn scan(
             let since = *position.gone_since.insert(since.unwrap_or(now));
             if events.is_empty() && !position.told_gone && now - since >= patience {
                 position.told_gone = true;
-                let start = engine.settings.command("start");
+                let start = engine.settings.queue_command("start");
                 let text = format!("no daemon is running (start it with: {start})");
                 events.push(Event::new("no_daemon", None, now, text));
             }
@@ -316,7 +316,10 @@ fn updated(engine: &Engine, before: Option<&str>) -> Option<Event> {
          If this session uses its skills, they may be older, because they are updated separately. Then ask the person whether to update them. After a yes, {how}. Then call the skill again, because its text in this conversation is the old one"
     );
     if daemon::running(&settings.home).is_some() {
-        let (stop, start) = (settings.command("stop"), settings.command("start"));
+        let (stop, start) = (
+            settings.queue_command("stop"),
+            settings.queue_command("start"),
+        );
         text += &format!(
             ". If the daemon that runs was started before the update, it goes on with the old version until: {stop}, then {start}"
         );

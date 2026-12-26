@@ -23,6 +23,8 @@ The person decides. Check gates and parked goals first. For repeated review over
 
 ## For this skill
 
+Use the same trusted queue launcher for waits, receipts, inbox and cards.
+
 On return, if `pefleet help` lists it, use `pefleet recap --since TIME [--until TIME]`.
 
 **If `STATE/orchestrator.md` exists, read it now, and again after your context was compacted.** Read all of it, in parts if your tool cuts it off. It records decisions and local traps.

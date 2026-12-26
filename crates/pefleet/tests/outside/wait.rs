@@ -1071,3 +1071,198 @@ fn update_review_reaches_even_an_old_skill_once() {
         assert!(!s.run(wait).contains(&name));
     });
 }
+
+#[test]
+fn reader_checks_the_offer_before_writing_and_keeps_the_gate_across_restart() {
+    play_on_one_terminal(|s| {
+        s.set("CODEX_THREAD_ID", "operator");
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        crate::inbox::goal_at_gate(s);
+        let selected = s.dir().join("queue launcher");
+        std::os::unix::fs::symlink(crate::scene::under_test(), &selected).unwrap();
+        crate::common::script(&s.stage.stub.join("pefleet"), "#!/bin/sh\nexit 44");
+        let path = format!(
+            "{}:{}",
+            s.stage.stub.display(),
+            s.stage.path().to_string_lossy()
+        );
+        s.set("PATH", &path);
+        s.call_by(&selected);
+        crate::inbox::write_card(s, "Ready?");
+        s.run("card release card.json");
+        s.run("monitor on");
+        let daemon = s.daemon();
+        s.wait_until("started", || daemons_started(s) == 1);
+        let cursor = s.home().join("wait.json");
+        let path = s
+            .home()
+            .join(format!("shipped/{}/monitor-reader.json", daemon.pid()));
+        let marker =
+            json!({"schema":1,"pid":daemon.pid(),"version":"different","features":["delivery-v1"]});
+        write(&path, &marker.to_string());
+        let refusal = s.refused(POLL);
+        assert!(
+            refusal.contains("next-conditions") && refusal.contains("restart"),
+            "{refusal}"
+        );
+        assert!(!cursor.exists());
+        assert!(s.refused("monitor watch").contains("next-conditions"));
+        write(&path, "{}");
+        assert!(s.refused(POLL).contains("unknown"));
+        let mut compatible = marker;
+        compatible["features"] = json!(["delivery-v1", "next-conditions"]);
+        write(&path, &compatible.to_string());
+        let gate = poll(s);
+        assert_eq!(gate["events"][0]["event"], "gate");
+        let bytes = read(&cursor);
+        let record: Value = serde_json::from_str(&bytes).unwrap();
+        assert!(
+            !record["delivery"]["pending"]["next"]["conditions"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+        compatible["pid"] = json!(daemon.pid() + 1);
+        write(&path, &compatible.to_string());
+        assert!(
+            s.run("monitor status")
+                .contains("Pending batch may be unreadable")
+        );
+        let id = gate["batch"].as_str().unwrap();
+        assert!(s.run(&format!("monitor pending {id}")).contains(id));
+        drop(daemon);
+        crate::inbox::answer_in_the_file(s);
+        let _next = s.daemon();
+        s.wait_until("restart", || daemons_started(s) == 2);
+        let status = s.run("monitor status");
+        assert!(
+            status.contains("next-conditions") && status.contains(selected.to_str().unwrap()),
+            "{status}"
+        );
+        assert_eq!(poll(s), gate);
+        assert_eq!(read(&cursor), bytes);
+        ack(s, &gate);
+        ack(s, &gate);
+        let reply = poll(s);
+        assert_eq!(reply["events"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["events"][0]["event"], "answer");
+        assert!(s.run("inbox --here").contains("Why?"));
+        let taken: Value = serde_json::from_str(&s.run("card --take release")).unwrap();
+        assert_eq!(taken["text"], "Why?");
+        assert!(taken["taken_at"].is_null());
+        assert_eq!(poll(s), reply);
+        let replay: Value = serde_json::from_str(&s.run("card --take release")).unwrap();
+        assert!(replay["taken_at"].is_number());
+        ack(s, &reply);
+        assert!(
+            s.run("monitor status")
+                .contains(reply["batch"].as_str().unwrap())
+        );
+        assert!(poll(s)["batch"].is_null());
+    });
+}
+
+// CI selects update:: when a release is available.
+mod update {
+    use super::*;
+
+    #[test]
+    fn reader_with_a_released_daemon() {
+        let Some(before) = crate::scene::named("PEFLEET_BEFORE") else {
+            eprintln!("not tested without PEFLEET_BEFORE");
+            return;
+        };
+        play_on_one_terminal(|s| {
+            s.call_by(before.as_ref());
+            let version = s.run("--version");
+            if !matches!(version.trim(), "pefleet 0.22.0" | "pefleet 0.23.0") {
+                eprintln!("not testing the 0.22 to 0.23 transition with {version}");
+                return;
+            }
+            s.set("PEFLEET_WAIT_HUMAN", "1");
+            crate::inbox::goal_at_gate(s);
+            s.run("monitor on");
+            let daemon = s.daemon();
+            s.wait_until("started", || daemons_started(s) == 1);
+            s.update();
+            if version.contains("0.22.0") {
+                assert!(s.refused(POLL).contains("0.22.0"));
+                s.call_by(before.as_ref());
+                assert!(s.run("monitor status").contains("no offered batch"));
+                let gate = poll(s);
+                let bytes = read(&s.home().join("wait.json"));
+                drop(daemon);
+                s.update();
+                let _new = s.daemon();
+                s.wait_until("updated", || daemons_started(s) == 2);
+                assert_eq!(poll(s), gate);
+                assert_eq!(read(&s.home().join("wait.json")), bytes);
+                ack(s, &gate);
+                return;
+            }
+            assert!(
+                s.run("monitor status")
+                    .contains("version 0.23.0 (delivery-v1, next-conditions)")
+            );
+            let gate = poll(s);
+            assert_eq!(gate["events"][0]["event"], "gate");
+            s.call_by(before.as_ref());
+            assert_eq!(poll(s), gate);
+            ack(s, &gate);
+        });
+    }
+}
+
+#[test]
+fn reader_rechecks_the_daemon_between_batches_of_one_watch() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("monitor on");
+        let first = s.daemon();
+        s.wait_until("park", || s.status("a") == "park");
+        let base_only = |pid, version| {
+            let file = s.home().join(format!("shipped/{pid}/monitor-reader.json"));
+            let reader = json!({"schema":1,"pid":pid,"version":version,"features":["delivery-v1"]});
+            write(&file, &reader.to_string());
+        };
+        base_only(first.pid(), "0.21.0");
+        let (mut watch, output) = s.in_background_to("monitor watch", "notice");
+        s.wait_until("ordinary offer", || read(&output).ends_with('\n'));
+        let notice = read(&output);
+        let id = notice.trim().strip_prefix("pefleet batch ").unwrap();
+        assert!(s.run(&format!("monitor pending {id}")).contains("park"));
+        drop(first);
+        let second = s.daemon();
+        s.wait_until("replacement", || daemons_started(s) == 2);
+        base_only(second.pid(), "0.22.0");
+        add_gated(s, "b");
+        s.wait_until("gate", || s.status("b") == "gate");
+        s.run(&format!("monitor ack {id}"));
+        s.wait_until("checked gate", || {
+            !watch.is_running() || read(&output) != notice
+        });
+        assert_eq!(read(&output), notice);
+        assert_eq!(watch.ends(), Some(1));
+        let why = read(&s.stage.stub.join("notice.complained"));
+        assert!(
+            why.contains("next-conditions") && why.contains("0.22.0"),
+            "{why}"
+        );
+        let cursor = s.home().join("wait.json");
+        let bytes = read(&cursor);
+        assert!(s.refused(POLL).contains("next-conditions"));
+        assert_eq!(read(&cursor), bytes);
+        drop(second);
+        let gate = poll(s);
+        assert!(
+            gate["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event"] == "gate" && e["goal"] == "b")
+        );
+        ack(s, &gate);
+    });
+}
