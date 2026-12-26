@@ -451,7 +451,8 @@ pub fn find(
         suggestions: Vec::new(),
     };
     if let (Some(record), Some(card_report)) = (cards, found.cards.as_mut()) {
-        card_report.action = card_times::action::report(record, &halts, past, &now, period, as_of);
+        card_report.action =
+            card_times::action::report(record, &halts, past, &now, period, as_of, queue);
     }
     let mut steps = Steps::default();
     walk(past, &stays, config, period, &mut found, &mut steps);

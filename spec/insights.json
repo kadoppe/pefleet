@@ -1,5 +1,52 @@
 [
   {
+    "name":"a first-step continuation through pending needs the mark of that reset",
+    "steps":[{"name":"work"}],
+    "lines":[
+      [10,"a","park","work","parked"],
+      [11,"a","reset","work",null,{"answer_v1":{"route":"operator","saved_at":10,"taken_at":11,"kind":"park","step":"work","since":10}}],
+      [13,"a","launch","work","starting",{"pending_since":11}],
+      [14,"a","start","work","working"],
+      [15,"b","park","work","parked"],
+      [16,"b","reset","work",null,{"answer_v1":{"route":"operator","saved_at":15,"taken_at":16,"kind":"park","step":"work","since":15}}],
+      [17,"b","launch","work","starting"],
+      [18,"b","start","work","working"]
+    ],
+    "looks":[
+      {"from":10,"to":12,"expect":{"cards":{"action":{"outstanding":{"start":{"count":1}}}}}},
+      {"from":10,"to":20,"expect":{"cards":{"action":{"applied_to_start":{"count":1,"unknown":1,"spread":{"median_secs":3}}}}}}
+    ]
+  },
+  {
+    "name": "a reply survives an errand, launch retry and the same-second delivery, but conflicting replays and broken histories are unknown",
+    "steps": [{"name":"review","type":"gate"},{"name":"land"}],
+    "lines": [
+      [1,"a","arrive","review","gate"],
+      [2,"a","errand","review","errand"],
+      [3,"a","return","review","gate"],
+      [4,"a","approve","land","starting",{"answer_v1":{"route":"operator","saved_at":2,"taken_at":3,"step":"review","kind":"gate","since":1}}],
+      [5,"a","wait","land","waiting"],
+      [6,"a","launch","land","starting"],
+      [6,"a","start","land","working"],
+      [10,"b","arrive","review","gate"],
+      [11,"b","approve","land","waiting",{"answer_v1":{"route":"inbox","saved_at":10,"step":"review","kind":"gate","since":10}}],
+      [12,"b","start","land","working",{"since":9}],
+      [15,"c","arrive","review","gate"],
+      [16,"c","approve","land","working",{"answer_v1":{"route":"inbox","saved_at":15,"step":"review","kind":"gate","since":15}}],
+      [17,"c","approve","land","working",{"was":"review/gate","since":15,"answer_v1":{"route":"inbox","saved_at":15,"step":"review","kind":"gate","since":15}}],
+      [19,"d","arrive","review","gate"],
+      [20,"d","approve","land","working"],
+      [21,"e","arrive","review","gate"],
+      [22,"e","approve","land","working",{"answer_v1":{"route":"operator","saved_at":21,"taken_at":"bad","step":"review","kind":"gate","since":21}}]
+    ],
+    "cards":[{"name":"d","gate":"review","since":19,"asked":19,"answers":[[19,19]]}],
+    "looks":[
+      {"from":1,"to":8,"expect":{"cards":{"action":{"taken_to_applied":{"count":1,"spread":{"median_secs":1}},"saved_to_start":{"count":1,"spread":{"median_secs":4}}}}}},
+      {"from":9,"to":18,"expect":{"cards":{"action":{"applied":{"inbox":1},"applied_to_start":{"count":0,"unknown":1},"partial":true}}}},
+      {"from":18,"to":24,"expect":{"cards":{"action":{"unlinked":1,"saved_to_start":{"count":1},"taken_to_applied":{"unknown":1},"applied_to_start":{"spread":{"median_secs":0}}}}}}
+    ]
+  },
+  {
     "name": "a restart does not end the wait for delivery, a new gate does",
     "steps": [{"name":"review","type":"gate"},{"name":"land"}],
     "lines": [

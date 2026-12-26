@@ -185,7 +185,7 @@ In `insights --json`, each period's `cards.action` has these fields.
 | `outstanding` | Count and oldest_secs at the cutoff for `take`, `disposition` (operator judgment, possibly just a question), `apply` (direct decision queued) and `start` (worker delivery), plus `unknown` for uncertain stages |
 | `superseded`, `without_start`, `unlinked`, `partial` | Corrections replacing replies, decisions needing no worker step, unknown outcomes and a flag for incomplete evidence |
 
-Use the existing `cards.taken` and `cards.to_take` for collection across all cards. Standalone questions and program cards have no goal decision timing. Older commands, missing history or a stop that changed can leave the outcome unknown. An approval alone cannot recover the time of an earlier reply. Withdrawn or lost pending files cannot be counted retrospectively. Only timing and stop information accompany the decision in history. No reply text or answer reference is copied there.
+Use the existing `cards.taken` and `cards.to_take` for collection across all cards. Standalone questions and program cards have no goal decision timing. Older commands, missing history or a stop that changed can leave the outcome unknown. An approval alone cannot recover the time of an earlier reply. Withdrawn or lost pending files cannot be counted retrospectively. The original card time to answer still uses the gate exit for direct verdicts. Use the new intervals to identify the portion after saving. Only timing and stop information accompany the decision in history. When a continuation goes back to pending, the next launch records the reset time that links it to that continuation. No reply text or answer reference is copied there.
 
 ### Comparing two periods
 

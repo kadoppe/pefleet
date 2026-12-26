@@ -36,7 +36,7 @@ pub(crate) enum Action {
 #[serde(deny_unknown_fields)]
 struct Offer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    saved_at: Option<i64>,
+    saved_at: Option<Value>,
     action: Action,
     goal: String,
     step: String,
@@ -246,7 +246,7 @@ pub(crate) fn show(s: &Settings, g: &Goal, card: &Card, tip: &str, files: &str, 
 fn unchanged(s: &Settings, o: &Offer, g: &Goal) -> bool {
     offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action)
         .map(|mut current| {
-            current.saved_at = o.saved_at;
+            current.saved_at.clone_from(&o.saved_at);
             current
         })
         .as_ref()
@@ -288,7 +288,7 @@ pub(crate) fn record(
     {
         return Err("This action was already recorded.".into());
     }
-    o.saved_at = (action == Action::Land).then(now);
+    o.saved_at = (action == Action::Land).then(|| json!(now()));
     save(&path, &json!(o)).map_err(|e| e.to_string())?;
     Ok(json!({"said":"Recorded for the next round. Write a correction before it runs to cancel."}))
 }
@@ -485,7 +485,8 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
                 whole_issue: None,
                 without_review: false,
             };
-            let result = engine.settle_inbox_in(&lock, &event, o.saved_at);
+            let result =
+                engine.settle_inbox_in(&lock, &event, o.saved_at.as_ref().and_then(Value::as_i64));
             drop((held, lock, review_lock));
             match result {
                 Ok(settled) => {
@@ -548,11 +549,16 @@ pub(crate) fn waiting_time(
     if !path.is_file() {
         return None;
     }
-    let o: Offer = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    let Some(o) = fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Offer>(&b).ok())
+    else {
+        return Some(None);
+    };
     if o.action != Action::Land || o.pending(s) != path || o.result(s).exists() {
         return None;
     }
-    Some(o.saved_at.filter(|_| {
+    Some(o.saved_at.as_ref().and_then(Value::as_i64).filter(|_| {
         record
             .cards
             .iter()

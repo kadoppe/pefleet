@@ -92,8 +92,17 @@ struct Source {
     kind: String,
     step: String,
     since: Time,
+    #[serde(default, deserialize_with = "time")]
     saved_at: Option<Time>,
+    #[serde(default, deserialize_with = "time")]
     taken_at: Option<Time>,
+}
+
+// A bad clock field does not erase evidence for the other intervals.
+fn time<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Time>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_i64()
+        .filter(|t| *t >= 0))
 }
 
 fn follows(previous: &Move, next: &Move) -> bool {
@@ -147,17 +156,40 @@ enum Start {
     Unknown,
 }
 
-fn start(lines: &[&Move], now: &[Stay], end: Time) -> Start {
+fn start(lines: &[&Move], now: &[Stay], end: Time, queue: &crate::Queue) -> Start {
     let mut current = lines[0];
     match current.state {
         Some(State::Working) => return Start::At(current.at),
         Some(State::Gate) => return Start::None,
         None if current.event == "done" => return Start::None,
+        // Continuing without a worker at the first step returns to pending.
+        // That state has no stay, so require the same explicit queue mark.
+        None if current.event == "reset" && current.index == 0 => {
+            if lines.len() == 1 {
+                return if queue.goal(&current.goal).is_some_and(|g| {
+                    matches!(g.status(), crate::Status::Pending)
+                        && g.time("marked_by_human_at") == Some(current.at)
+                        && g.step_name() == current.step
+                }) {
+                    Start::Waiting
+                } else {
+                    Start::Unknown
+                };
+            }
+        }
         Some(State::Starting | State::Waiting) => {}
         _ => return Start::Unknown,
     }
     for next in &lines[1..] {
-        if !follows(current, next) {
+        if current.event == "reset" {
+            if next.event != "launch"
+                || next.was.is_some()
+                || next.at < current.at
+                || next.pending_since.as_ref().and_then(|v| v.as_i64()) != Some(current.at)
+            {
+                return Start::Unknown;
+            }
+        } else if !follows(current, next) {
             return Start::Unknown;
         }
         if next.at >= end {
@@ -186,7 +218,14 @@ fn start(lines: &[&Move], now: &[Stay], end: Time) -> Start {
 }
 
 impl Report {
-    fn decision(&mut self, source: &Source, lines: &[&Move], now: &[Stay], period: Period) {
+    fn decision(
+        &mut self,
+        source: &Source,
+        lines: &[&Move],
+        now: &[Stay],
+        period: Period,
+        queue: &crate::Queue,
+    ) {
         let applied = lines[0].at;
         let saved = source
             .saved_at
@@ -197,12 +236,14 @@ impl Report {
                 Route::Inbox => self.applied.inbox += 1,
                 Route::Operator => {
                     self.applied.operator += 1;
-                    let take = source.taken_at.filter(|t| saved.is_none_or(|s| *t >= s));
+                    let take = source
+                        .taken_at
+                        .filter(|t| *t >= source.since && saved.is_none_or(|s| *t >= s));
                     self.taken_to_applied.add(take, applied);
                 }
             }
         }
-        match start(lines, now, period.to) {
+        match start(lines, now, period.to, queue) {
             Start::At(t) if t >= period.from => {
                 self.applied_to_start.add(Some(applied), t);
                 self.saved_to_start.add(saved, t);
@@ -228,11 +269,12 @@ pub(crate) fn report(
     now: &[Stay],
     period: Period,
     as_of: Time,
+    queue: &crate::Queue,
 ) -> Report {
     let mut r = Report::default();
     let inside = |t| (period.from..period.to).contains(&t);
     let mut goals: HashMap<&str, Vec<&Move>> = HashMap::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeMap::new();
     for line in &past.moves {
         if line.event == "fix" {
             continue;
@@ -247,13 +289,16 @@ pub(crate) fn report(
             line.since,
             line.state,
         );
-        if seen.insert(key) {
+        // Only identical moves are replay. Keep conflicting observations
+        // so neither can claim the same stop below.
+        if seen.insert(key, line) != Some(line) {
             goals.entry(&line.goal).or_default().push(line)
         }
     }
     let mut linked = HashSet::new();
     let mut direct = HashSet::new();
     for (goal, lines) in goals {
+        let mut decisions = HashMap::new();
         for (i, line) in lines.iter().enumerate() {
             let Some(value) = &line.answer_v1 else {
                 continue;
@@ -270,6 +315,25 @@ pub(crate) fn report(
                 }
                 continue;
             }
+            // One stop can only be left once. Never choose between two
+            // different results, even if their timestamps agree.
+            let key = (source.kind.clone(), source.step.clone(), source.since);
+            decisions
+                .entry(key)
+                .and_modify(|(entry, visible): &mut (Option<(usize, Source)>, bool)| {
+                    *entry = None;
+                    *visible |= inside(line.at)
+                })
+                .or_insert((Some((i, source)), inside(line.at)));
+        }
+        for (entry, visible) in decisions.into_values() {
+            let Some((i, source)) = entry else {
+                if visible {
+                    r.unlinked += 1
+                }
+                continue;
+            };
+            let line = lines[i];
             if source.route == Route::Inbox
                 && let Some(at) = source
                     .saved_at
@@ -285,11 +349,13 @@ pub(crate) fn report(
                 continue;
             }
             if source.route == Route::Operator
-                && let Some(at) = source.saved_at
+                && let Some(at) = source
+                    .saved_at
+                    .filter(|t| *t >= source.since && *t <= line.at)
             {
                 linked.insert((goal, source.since, at));
             }
-            r.decision(&source, &lines[i..], now, period);
+            r.decision(&source, &lines[i..], now, period, queue);
         }
     }
     for p in &record.pending {
@@ -297,7 +363,7 @@ pub(crate) fn report(
             Some(at) if at >= p.since => {
                 if direct.insert((&p.goal, p.since, at)) {
                     r.saved.inbox += usize::from(inside(at));
-                    if at < period.to && period.to == as_of {
+                    if at < period.to {
                         r.outstanding.apply.add(at, period.to)
                     }
                 }
@@ -316,7 +382,16 @@ pub(crate) fn report(
         else {
             continue;
         };
-        let halt = halts.iter().rev().find(|h| h.has(card, past));
+        let mut matching = halts.iter().filter(|h| {
+            h.has(card, past)
+                && card
+                    .stop
+                    .as_ref()
+                    .and_then(|s| s.since)
+                    .is_none_or(|since| h.from == since)
+        });
+        let halt = matching.next().filter(|_| matching.next().is_none());
+        let evidence = super::clarification::Evidence::read(card);
         let since = card
             .stop
             .as_ref()
@@ -328,7 +403,17 @@ pub(crate) fn report(
             .enumerate()
             .filter(|(_, a)| a.at < period.to)
         {
-            if !replies.insert((goal, since, a.at)) {
+            let since = a
+                .rest
+                .get("taken_stop")
+                .and_then(|stop| stop["since"].as_i64())
+                .or(since);
+            if !replies.insert((
+                goal,
+                since,
+                evidence.as_ref().map(|e| e.revision.clone()),
+                a.at,
+            )) {
                 continue;
             }
             r.saved.operator += usize::from(inside(a.at));
@@ -339,16 +424,23 @@ pub(crate) fn report(
                 r.superseded += usize::from(inside(next.at));
                 continue;
             }
-            if let Some(end) = kept.closed_at.filter(|t| *t < period.to) {
-                r.unlinked += usize::from(inside(end));
+            // Closure can be hours later than the exit. Count the first known end once.
+            if let Some(end) = kept
+                .closed_at
+                .into_iter()
+                .chain(halt.and_then(|h| h.to))
+                .min()
+                .filter(|t| *t < period.to)
+            {
+                r.unlinked += usize::from(inside(end) || (end < a.at && inside(a.at)));
                 continue;
             }
             let Some(h) = halt else {
                 r.outstanding.unknown += 1;
                 continue;
             };
-            if let Some(end) = h.to.filter(|t| *t < period.to) {
-                r.unlinked += usize::from(inside(end) || inside(a.at));
+            if since.is_some_and(|t| t != h.from) || a.at < h.from {
+                r.outstanding.unknown += 1;
                 continue;
             }
             match a.taken_at.filter(|t| *t < period.to) {
@@ -371,6 +463,10 @@ pub(crate) fn report(
         interval.finish();
         r.partial |= interval.unknown > 0;
     }
-    r.partial |= r.unlinked + r.outstanding.unknown > 0 || !past.holes.is_empty();
+    r.partial |= r.unlinked + r.outstanding.unknown > 0
+        || past
+            .holes
+            .iter()
+            .any(|h| h.from < period.to && h.to > period.from);
     r
 }

@@ -25,6 +25,7 @@ use crate::chain::{Chain, Halt, contain};
 use crate::drivers::git::is_full;
 use crate::engine::{Engine, local_time, now};
 use crate::facts::{self, At};
+use crate::files::{TAKING, claimed_by};
 use crate::reviews;
 use crate::store::{self, is_alive};
 
@@ -82,18 +83,9 @@ fn names_in(dir: &Path) -> impl Iterator<Item = String> {
     entries.filter_map(|entry| entry.file_name().into_string().ok())
 }
 
-const TAKING: &str = ".taking.";
-
 /// The name of a file while a process has it
 fn claim(dir: &Path, pid: u32, name: &str) -> PathBuf {
     dir.join(format!("{TAKING}{pid}.{name}"))
-}
-
-/// Which process has this file, and its name before that. `None` if it is no claim.
-fn claimed_by(file: &str) -> Option<(u32, &str)> {
-    let (pid, name) = file.strip_prefix(TAKING)?.split_once('.')?;
-    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
-    (name.ends_with(".json") && !name.starts_with('.')).then_some((pid, name))
 }
 
 /// Put back what a process had when it ended. This one applies one verdict after the other, so at this moment a claim
@@ -278,7 +270,7 @@ fn read(file: &Path, name: &str) -> Result<Event, Refusal> {
     read_timed(file, name).map(|(event, _)| event)
 }
 
-fn read_timed(file: &Path, name: &str) -> Result<(Event, Option<Time>), Refusal> {
+fn read_timed(file: &Path, name: &str) -> Result<(Event, Option<Option<Time>>), Refusal> {
     let bytes = fs::read(file).unwrap_or_default();
     let documents = Deserializer::from_slice(store::without_mark(&bytes)).into_iter::<Value>();
     let documents: Vec<Value> = documents.collect::<Result<_, _>>().unwrap_or_default();
@@ -418,7 +410,7 @@ pub struct Reviewed<'a> {
 /// The file with the answer for this stop. There is one for each, so nobody can say yes and no to the same one. An ID has no
 /// dot or slash in it.
 fn file_of(at: At) -> String {
-    format!("inbox-{}-{}.json", at.goal, at.since)
+    crate::files::inbox_verdict(at.goal, at.since)
 }
 
 /// What an answer from `inbox` does
@@ -638,7 +630,8 @@ pub fn take_back(dir: &Path, at: At, given_at: Time) -> Result<(), String> {
     })
 }
 
-fn saved_at(verdict: &Map, name: &str, event: &Event) -> Option<Time> {
+/// None for a decision from elsewhere. An older inbox verdict has no save time.
+fn saved_at(verdict: &Map, name: &str, event: &Event) -> Option<Option<Time>> {
     let (Event::Approve {
         goal,
         by,
@@ -664,7 +657,7 @@ fn saved_at(verdict: &Map, name: &str, event: &Event) -> Option<Time> {
     {
         return None;
     }
-    verdict.get("inbox_saved_at")?.as_i64()
+    Some(verdict.get("inbox_saved_at").and_then(Value::as_i64))
 }
 
 pub(crate) fn waiting_time(dir: &Path) -> impl Fn(At<'_>) -> Option<Option<Time>> + '_ {
@@ -695,9 +688,7 @@ pub(crate) fn waiting_time(dir: &Path) -> impl Fn(At<'_>) -> Option<Option<Time>
                 stop: Some(stop),
                 by,
                 ..
-            } if by.source == INBOX && stop.gate == at.gate && stop.since == at.since => {
-                Some(saved)
-            }
+            } if by.source == INBOX && stop.gate == at.gate && stop.since == at.since => saved,
             _ => None,
         }
     }

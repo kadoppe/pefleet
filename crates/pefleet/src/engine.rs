@@ -134,12 +134,13 @@ pub struct Settled {
 #[derive(Clone, Copy)]
 pub(crate) enum AnswerSource<'a> {
     Operator(&'a str),
-    Inbox(Time),
+    Inbox(Option<Time>),
 }
 
 struct Taken {
     cards: crate::cards::Cards,
     card: pefleet_kernel::cards::Card,
+    goal: pefleet_kernel::Goal,
 }
 
 impl Taken {
@@ -155,13 +156,19 @@ impl Taken {
         let tip = crate::facts::hear_branch_tip(settings, goal)?;
         let files = crate::facts::artifacts(settings, goal);
         if crate::cards::answer_ref(&card, settings).as_deref() != Some(reference)
+            || card.name != id
+            || !place.has(&card)
             || card.goal.as_deref() != Some(id)
             || card.fit(Some(goal), Some(&tip), Some(&files)) != pefleet_kernel::cards::Fit::Now
             || matches!(event,Event::Approve{commit,..}|Event::Reject{commit,..} if *commit!=tip)
         {
             return Err(stale().into());
         }
-        Ok(Self { cards, card })
+        Ok(Self {
+            cards,
+            card,
+            goal: goal.clone(),
+        })
     }
 }
 
@@ -426,7 +433,7 @@ impl Engine {
         event: &Event,
         saved: Option<Time>,
     ) -> Result<Settled, Refused> {
-        self.settle_checked_in(lock, event, &mut |_, _| Ok(()), None, saved)
+        self.settle_checked_in(lock, event, &mut |_, _| Ok(()), None, Some(saved))
     }
 
     fn settle_checked_in(
@@ -435,7 +442,7 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue, &Queue) -> Result<(), Failure>,
         taken: Option<&Taken>,
-        saved: Option<Time>,
+        saved: Option<Option<Time>>,
     ) -> Result<Settled, Refused> {
         // The time comes first. So no sleep is in it that the queue does not know of.
         let now = now();
@@ -455,13 +462,26 @@ impl Engine {
                 .as_deref()
                 .and_then(|id| before.goal(id))
                 .and_then(pefleet_kernel::cards::Stop::of);
-            if lock.same(card).as_ref() != Some(card)
+            if before.goal(taken.goal.id()) != Some(&taken.goal)
+                || lock.same(card).as_ref() != Some(card)
                 || stop.is_none()
                 || card.answers.last().and_then(|a| a.rest.get("taken_stop")) != Some(&json!(stop))
             {
                 return Err("The answer or stop changed. Recheck before acting."
                     .to_string()
                     .into());
+            }
+            if let Some(stop) = stop
+                && stop.gate.is_some()
+                && let Some(since) = stop.since
+                && crate::files::has_verdict(&self.settings.verdicts, &card.name, since)
+                    .unwrap_or(true)
+            {
+                return Err(
+                    "A gate answer may already be waiting. Check inbox before acting."
+                        .to_string()
+                        .into(),
+                );
             }
             Some(lock)
         } else {
@@ -479,7 +499,7 @@ impl Engine {
             let config = &self.settings.kernel;
             let mut moves = moves(&before, &queue, event, config, now);
             let answer = taken.and_then(|t| t.card.answers.last());
-            if let Some(at) = saved.or_else(|| answer.map(|a| a.at))
+            if let Some(at) = saved.or_else(|| answer.map(|a| Some(a.at)))
                 && let Event::Approve { goal, .. }
                 | Event::Reject { goal, .. }
                 | Event::Continue { goal, .. }

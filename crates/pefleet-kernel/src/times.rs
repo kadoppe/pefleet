@@ -245,6 +245,9 @@ pub struct Move {
     /// Optional timing only. A malformed observation must not discard the move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_v1: Option<serde_json::Value>,
+    /// A fresh first-step launch can follow a continuation through pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_since: Option<serde_json::Value>,
     /// No card text or result links in the shared history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_pr: Option<serde_json::Value>,
@@ -350,6 +353,10 @@ impl Move {
             of: goal.step_count(),
             gate: goal.at_no_pr() || goal.step(index).is_some_and(|step| step.is_gate()),
             answer_v1: None,
+            pending_since: was
+                .filter(|g| event == "launch" && matches!(g.status(), Status::Pending))
+                .and_then(|g| g.time("marked_by_human_at"))
+                .map(Into::into),
             no_pr: None,
             quick_decision: at_gate && goal.needs_quick_decision(),
             resources: match on_errand {

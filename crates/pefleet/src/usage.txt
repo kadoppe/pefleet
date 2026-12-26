@@ -80,7 +80,7 @@ Usage: pefleet <command> [arguments]
                            --without-review goes on without it, and the log says so. With --whole-issue confirm at the final
                            gate that the reviewed work covers the entire linked issue
                            For approve, reject, continue and accept, put --from-answer REF before the ID
-                           to link the decision to the current goal reply from card --take
+                           to link the decision to a taken goal reply using its answer_ref
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
   opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]

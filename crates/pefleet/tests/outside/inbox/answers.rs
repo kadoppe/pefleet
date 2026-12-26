@@ -805,18 +805,34 @@ fn answer_timing_for_a_daemon_verdict_needs_no_take() {
         let mut daemon = waiting_daemon(s);
         stop_between_card_writes(s, &mut daemon);
         let (mut view, _inbox) = s.view("inbox");
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Send it back");
+        send_later(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        let taken: Value = serde_json::from_str(&s.run("card --take --goal search")).unwrap();
+        view.wait_until_it_shows(" ago. Read ");
         say_yes(
             &mut view,
             &format!("Approve search at {}? Next: again.", &tip[..7]),
         );
         view.wait_until_it_shows("The next round applies it.");
-        s.ahead(30);
+        s.ahead(90);
         let pending = timings(s);
+        let prior: Value = serde_json::from_str(&s.run("insights --until 1m --json")).unwrap();
+        let key = taken["answer_ref"].as_str().unwrap();
+        let refused = s.try_run(&format!("reject --from-answer {key} search changes"));
         daemon.signal(libc::SIGCONT);
+        assert_ne!(refused, Some(0));
+        assert_eq!(
+            prior["cards"]["action"]["outstanding"]["apply"]["count"], 1,
+            "{prior}"
+        );
         s.wait_until("the verdict moves the goal", || {
             s.step("search") == "3/3 again"
         });
-        s.ahead(40);
+        s.ahead(100);
         assert_eq!(
             pending["action"]["outstanding"]["apply"]["count"], 1,
             "{pending}"
@@ -829,7 +845,7 @@ fn answer_timing_for_a_daemon_verdict_needs_no_take() {
             a["saved_to_applied"]["spread"]["median_secs"]
                 .as_i64()
                 .unwrap()
-                >= 30
+                >= 90
         );
     });
 }
