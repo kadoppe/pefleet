@@ -90,6 +90,8 @@ struct Stamp {
     file: (u64, u64),
     size: u64,
     changed: (i64, i64),
+    // Permission changes can invalidate a successful read without a write.
+    metadata_changed: (i64, i64),
 }
 
 impl Stamp {
@@ -99,6 +101,7 @@ impl Stamp {
             file: (about.dev(), about.ino()),
             size: about.size(),
             changed: (about.mtime(), about.mtime_nsec()),
+            metadata_changed: (about.ctime(), about.ctime_nsec()),
         })
     }
 }

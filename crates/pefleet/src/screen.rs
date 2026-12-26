@@ -1077,7 +1077,7 @@ fn give_back_on_panic() {
 }
 
 /// With `stop`, a signal ends this also when the terminal takes nothing.
-fn send(output: RawFd, text: &str, stop: Option<&AtomicBool>) -> io::Result<()> {
+pub(crate) fn send(output: RawFd, text: &str, stop: Option<&AtomicBool>) -> io::Result<()> {
     let mut rest = text.as_bytes();
     while !rest.is_empty() {
         if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {

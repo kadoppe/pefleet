@@ -11,6 +11,57 @@ use crate::scene::{play_on_one_terminal, under_test};
 use serde_json::Value;
 
 #[test]
+fn ending_a_stream_ends_its_git_question() {
+    use crate::inbox::{TITLE, write_card};
+    for signal in [false, true] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            s.steps(&serde_json::json!([{"name":"verify","prompt_file":"verify.md"}]));
+            s.run("add search A --steps-file steps.json");
+            s.behave("search", "working");
+            s.run("tick");
+            let goal = s.goal("search");
+            let token = goal["token"].as_str().unwrap();
+            write_card(s, TITLE);
+            s.run(&format!(
+                "card --goal search --park {token} --commit {} card.json",
+                s.tip("pefleet/search").trim()
+            ));
+            s.replies(
+                "search",
+                &format!("PEFLEET_NEED_HUMAN: {token} check"),
+                "idle 99",
+            );
+            s.run("tick");
+            s.run("card --until 'at 2099-01-01' --goal search");
+            let dir = crate::common::Temp::new();
+            let mut git = crate::common::silence::SlowGit::new(&dir);
+            s.before_git("refs/heads/pefleet/search", 1, &git.action());
+            let mut cmd = s.pefleet("state --stream");
+            if signal {
+                cmd.arg("--all");
+            }
+            let mut child = Started(cmd.stdout(Stdio::piped()).spawn().unwrap());
+            s.wait_until("git started", || git.active());
+            if signal {
+                assert_eq!(
+                    // SAFETY: this is our own child, not yet reaped.
+                    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) },
+                    0
+                );
+            } else {
+                drop(child.stdout.take());
+            }
+            assert_eq!(
+                child.wait().unwrap().code(),
+                Some(if signal { 143 } else { 0 })
+            );
+            git.end();
+        });
+    }
+}
+
+#[test]
 fn removed_views_cannot_launch_programs() {
     play_on_one_terminal(|s| {
         s.run("add first A");
@@ -89,6 +140,15 @@ fn a_single_stream_survives_read_errors_and_holds_its_settings() {
         assert_eq!(first["goals"][0]["goal"], "first");
         fs::write(conf, "PEFLEET_MAX_PARALLEL=6\n").unwrap();
         let path = s.home().join("queue.json");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = path.metadata().unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        // Privileged users can read even without permission bits.
+        if fs::File::open(&path).is_err() {
+            assert!((0..5).any(|_| next()["queue"]["problem"].is_string()));
+        }
+        fs::set_permissions(&path, mode).unwrap();
+        assert!((0..5).any(|_| next()["queue"] == first["queue"]));
         let saved = s.home().join("saved");
         fs::rename(&path, &saved).unwrap();
         assert!((0..5).any(|_| next()["queue"]["problem"].is_string()));

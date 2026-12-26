@@ -462,7 +462,7 @@ impl Scene {
         said
     }
 
-    fn pefleet(&self, line: &str) -> Command {
+    pub(super) fn pefleet(&self, line: &str) -> Command {
         let mut command = self.command(self.program.clone());
         command.args(words(line));
         command

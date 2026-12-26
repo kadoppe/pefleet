@@ -1,10 +1,14 @@
 //! One complete public state object at a time. A slow queue cannot hold up the others.
-use std::io::{self, Write};
+use std::io;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Done, Engine, Settings, need_queue, other_queues, queues, state, told};
+use super::{
+    Done, Engine, Failure, Owner, Settings, need_queue, other_queues, queues, screen, state, stop,
+    told,
+};
 use serde_json::{Value, json};
 
 struct Feed {
@@ -81,25 +85,39 @@ fn closed() -> bool {
 }
 
 pub(super) fn run(engine: &Engine, ask: &state::Ask, all: bool) -> Done {
-    let mut feeds = Vec::new();
+    let mut sources = Vec::new();
     match need_queue(engine) {
-        Ok(()) => feeds.push(Feed::start(engine.settings.clone(), true, ask)?),
+        Ok(()) => sources.push((engine.settings.clone(), true)),
         Err(error) if !all => return Err(error),
         Err(_) => {}
     }
     if all {
         for settings in other_queues(engine) {
-            feeds.push(Feed::start(settings, false, ask)?);
+            sources.push((settings, false));
         }
     }
-    if feeds.is_empty() {
+    if sources.is_empty() {
         return told("no queue is known");
     }
-    let mut out = io::stdout().lock();
-    let mut send = |record: &Value| match writeln!(out, "{record}").and_then(|_| out.flush()) {
+    // A reader may still be asking git about a deferred card on exit.
+    let questions = Owner::new();
+    let stop = stop::listen_all();
+    let mut feeds = Vec::new();
+    for (mut settings, own) in sources {
+        settings.git_calls = Some(questions.calls.clone());
+        settings.stop = Some(stop);
+        feeds.push(stop::without_signals(|| Feed::start(settings, own, ask))?);
+    }
+    // Unbuffered, interruptible even if the consumer stops reading.
+    let send = |record: &Value| match screen::send(
+        libc::STDOUT_FILENO,
+        &format!("{record}\n"),
+        Some(stop),
+    ) {
         Ok(()) => Ok(true),
+        Err(_) if stop.load(Ordering::Relaxed) => Err(Failure::Exit(stop::exit_code())),
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
-        Err(error) => Err(format!("cannot write state: {error}")),
+        Err(error) => told(format!("cannot write state: {error}")),
     };
     if all {
         let queues: Vec<_> = feeds.iter().map(|feed| &feed.identity).collect();
@@ -108,6 +126,9 @@ pub(super) fn run(engine: &Engine, ask: &state::Ask, all: bool) -> Done {
         }
     }
     while !closed() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Failure::Exit(stop::exit_code()));
+        }
         for feed in &mut feeds {
             if let Some(object) = feed.next()?
                 && !send(&object)?
