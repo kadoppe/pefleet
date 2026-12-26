@@ -1132,7 +1132,7 @@ fn inbox_home_changes_when_accept_loads_the_settings_again() {
     });
 }
 
-fn action_gate(s: &mut Scene) {
+fn local_gate(s: &mut Scene) {
     at_gate(s, &gate_with_review());
     let mut steps = s.goal("a")["steps"].clone();
     let shipped: Value =
@@ -1141,8 +1141,79 @@ fn action_gate(s: &mut Scene) {
     s.edit("a", "steps", steps);
     write_card(s, "Land locally?");
     s.run(&format!("card --goal a --commit {} card.json", tip(s)));
+}
+
+fn action_gate(s: &mut Scene) {
+    local_gate(s);
     finish(s, &tip(s), "0\n");
     s.run("review a --wait");
+}
+
+fn compose_y(view: &mut Pty) {
+    view.wait_until_it_shows("Land locally?");
+    press(view, "a");
+    view.wait_until_it_shows("To the agent");
+    press(view, "y");
+}
+
+fn preview_y(view: &mut Pty, s: &Scene) {
+    compose_y(view);
+    press(view, "\r");
+    let screen = view.wait_until_it_shows("Land locally on main");
+    assert!(screen.contains("Goal a, gate look"));
+    assert!(screen.contains(&tip(s)));
+    assert!(screen.contains("send y as text"));
+    assert!(screen.contains("No push or publication"));
+    assert!(!s.home().join("inbox-actions").exists());
+}
+
+#[test]
+fn inbox_action_typed_y_can_still_be_sent_or_edited() {
+    for extra in ["", "es", " ", "review", "dirty"] {
+        play_on_one_terminal(|s| {
+            action_gate(s);
+            let _daemon = waiting_daemon(s);
+            let (mut view, _inbox) = s.view("inbox");
+            let mut expected = "y".to_string();
+            if extra == "dirty" {
+                compose_y(&mut view);
+                write(&s.worktree("a").join("work.txt"), "changed");
+                press(&mut view, "\r");
+                view.wait_until_it_shows("Needs a clean worktree");
+            } else {
+                preview_y(&mut view, s);
+            }
+            if extra == "review" {
+                s.run("review a --wait");
+                view.wait_until_it_shows("The stop or evidence changed");
+            } else if matches!(extra, "es" | " ") {
+                press(&mut view, "\x1b");
+                view.wait_until_it_shows("Enter to choose");
+                press(&mut view, extra);
+                expected.push_str(extra.trim());
+            }
+            press(&mut view, "\r");
+            view.wait_until_it_shows("Not read yet.");
+            let taken: Value = serde_json::from_str(&s.run("card --take --goal a")).unwrap();
+            assert_eq!(taken["text"], expected);
+            assert_eq!(s.status("a"), "gate");
+            assert!(!s.home().join("inbox-actions").exists());
+        });
+    }
+}
+
+#[test]
+fn inbox_action_typed_y_explains_missing_review() {
+    play_on_one_terminal(|s| {
+        local_gate(s);
+        let _daemon = waiting_daemon(s);
+        let (mut view, _inbox) = s.view("inbox");
+        compose_y(&mut view);
+        view.wait_until_it_shows("Review the whole change");
+        press(&mut view, "\r");
+        view.wait_until_it_shows("Not read yet.");
+        assert!(s.run("card --take --goal a").contains("\"y\""));
+    });
 }
 
 fn choose_action(s: &mut Scene, key: &str, question: &str) {
@@ -1150,9 +1221,14 @@ fn choose_action(s: &mut Scene, key: &str, question: &str) {
     let _daemon = waiting_daemon(s);
     let (mut view, _inbox) = s.view("inbox");
     view.wait_until_it_shows("Land locally?");
-    press(&mut view, key);
-    view.wait_until_it_shows(question);
-    press(&mut view, "\r");
+    if key == "typed" {
+        preview_y(&mut view, s);
+        press(&mut view, "L");
+    } else {
+        press(&mut view, key);
+        view.wait_until_it_shows(question);
+        press(&mut view, "\r");
+    }
     view.wait_until_it_shows("Recorded for the next round");
 }
 
@@ -1214,37 +1290,39 @@ fn inbox_action_retries_once_even_if_a_round_lost_its_result() {
 
 #[test]
 fn inbox_action_applies_the_reviewed_gate_once_across_restart() {
-    play_on_one_terminal(|s| {
-        action_gate(s);
-        choose_action(s, "L", "Land locally on main");
-        let dir = s.home().join("inbox-actions");
-        let pending = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-        let original = read(&pending);
-        s.behave("a", "working");
-        s.forget("PEFLEET_TICK_SECS");
-        {
-            let _daemon = s.daemon();
-            s.wait_until("approval reported", || {
-                pending.with_extension("land.result").exists() && !pending.exists()
-            });
-        }
-        fs::rename(
-            pending.with_extension("land.result"),
-            pending.with_extension("lost"),
-        )
-        .unwrap();
-        write(&pending, &original);
-        s.run("tick");
-        let goal = s.goal("a");
-        assert_eq!(goal["approvals"].as_array().unwrap().len(), 1);
-        assert_eq!(goal["approvals"][0]["reviewed"]["commit"], tip(s));
-        assert!(s.run("inbox").contains("Local landing approved"));
-    });
+    for key in ["typed", "L"] {
+        play_on_one_terminal(|s| {
+            action_gate(s);
+            choose_action(s, key, "Land locally on main");
+            let dir = s.home().join("inbox-actions");
+            let pending = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+            let original = read(&pending);
+            s.behave("a", "working");
+            s.forget("PEFLEET_TICK_SECS");
+            {
+                let _daemon = s.daemon();
+                s.wait_until("approval reported", || {
+                    pending.with_extension("land.result").exists() && !pending.exists()
+                });
+            }
+            fs::rename(
+                pending.with_extension("land.result"),
+                pending.with_extension("lost"),
+            )
+            .unwrap();
+            write(&pending, &original);
+            s.run("tick");
+            let goal = s.goal("a");
+            assert_eq!(goal["approvals"].as_array().unwrap().len(), 1);
+            assert_eq!(goal["approvals"][0]["reviewed"]["commit"], tip(s));
+            assert!(s.run("inbox").contains("Local landing approved"));
+        });
+    }
 }
 
 #[test]
 fn inbox_action_refuses_a_correction_or_changed_scope() {
-    for changed in ["answer", "scope", "commit", "review", "test"] {
+    for changed in ["answer", "scope", "commit", "review", "stop", "test"] {
         play_on_one_terminal(|s| {
             action_gate(s);
             let test = s.stage.stub.join("test");
@@ -1253,7 +1331,7 @@ fn inbox_action_refuses_a_correction_or_changed_scope() {
                 s.set("PEFLEET_INBOX_TEST", test.to_str().unwrap());
                 choose_action(s, "T", "Retry once");
             } else {
-                choose_action(s, "L", "Land locally on main");
+                choose_action(s, "typed", "Land locally on main");
             }
             if changed == "answer" {
                 let (mut view, _inbox) = s.view("inbox");
@@ -1263,6 +1341,12 @@ fn inbox_action_refuses_a_correction_or_changed_scope() {
                 press(&mut view, "Wait");
                 press(&mut view, "\r");
                 view.wait_until_it_shows("Not read yet.");
+            } else if changed == "stop" {
+                s.edit(
+                    "a",
+                    "gate_since",
+                    json!(s.goal("a")["gate_since"].as_i64().unwrap() + 1),
+                );
             } else if changed == "commit" {
                 s.git("-C ../repo.worktrees/a commit -q --allow-empty -m later");
             } else if changed == "review" {
@@ -1276,6 +1360,11 @@ fn inbox_action_refuses_a_correction_or_changed_scope() {
             }
             s.run("tick");
             assert_eq!(s.status("a"), "gate");
+            assert!(
+                s.goal("a")["approvals"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            );
             assert!(s.run("inbox").contains("Action refused"));
             assert!(!s.stage.stub.join("unapproved").exists());
             if changed == "answer" {

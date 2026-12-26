@@ -428,8 +428,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         };
         let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
         let via = format!("inbox {terminal} (pid {})", std::process::id());
-        let give = |entry: &Value, say: inbox_view::Say| {
-            use inbox_view::Say;
+        let check_entry = |entry: &Value| -> Result<(), String> {
             check()?;
             // Answers to ordinary questions go straight to the shared card store.
             if let Some((home, _)) = selected {
@@ -439,6 +438,11 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                     }
                 }
             }
+            Ok(())
+        };
+        let give = |entry: &Value, say: inbox_view::Say| {
+            use inbox_view::Say;
+            check_entry(entry)?;
             let say = match say {
                 Say::Land => answer::Say::Action(crate::actions::Action::Land),
                 Say::Retry => answer::Say::Action(crate::actions::Action::Retry),
@@ -485,7 +489,12 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             check()?;
             answer::selection::submit(&places, shown, &via)
         };
+        let preview_land = |entry: &Value| {
+            check_entry(entry)?;
+            answer::preview_land(&places, entry)
+        };
         let answering = (!is_of_agent).then_some(inbox_view::Answering {
+            preview_land: &preview_land,
             choices: &choices,
             submit: &submit,
             give: &give,

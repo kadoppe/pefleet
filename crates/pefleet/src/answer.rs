@@ -70,15 +70,24 @@ pub struct Places {
     pub queues: Vec<(String, Arc<Settings>)>,
 }
 
+fn action_settings<'a>(places: &'a Places, entry: &Value) -> Result<&'a Settings, String> {
+    places
+        .queues
+        .iter()
+        .find(|(home, _)| entry["card"]["home"] == *home)
+        .map(|(_, settings)| settings.as_ref())
+        .ok_or_else(|| "Unknown queue.".into())
+}
+
+pub fn preview_land(places: &Places, entry: &Value) -> Result<(), String> {
+    crate::actions::preview_land(action_settings(places, entry)?, &places.cards, entry)
+}
+
 /// Answer this entry, as it was on the screen. Returns the answer as the view has it, or why nothing has changed, for the
 /// person.
 pub fn give(places: &Places, entry: &Value, say: Say, via: &str) -> Result<Value, String> {
     if let Say::Action(action) = say {
-        let (_, settings) = places
-            .queues
-            .iter()
-            .find(|(home, _)| entry["card"]["home"] == *home)
-            .ok_or("Unknown queue.")?;
+        let settings = action_settings(places, entry)?;
         return crate::actions::record(settings, &places.cards, entry, action);
     }
     let reply = |say| {

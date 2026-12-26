@@ -12,7 +12,7 @@ use super::entries::{
     CLOSED, Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, entries, how_many, pages, problems,
     queue_names,
 };
-use super::reader::{Mode, Reader, Writes};
+use super::reader::{Held, Mode, Reader, Writes};
 use crate::screen::{Grid, Style, columns};
 
 /// From this width on, the text is beside the list, and not below it.
@@ -28,9 +28,26 @@ const LINES: usize = 6;
 /// The lines above the keys, for what the person is asked or writes there
 #[derive(Default)]
 struct Prompt {
+    incomplete: bool,
     rows: Vec<(usize, String, Style)>,
     /// Its column, and its line among the rows
     cursor: Option<(usize, usize)>,
+}
+
+fn landing(held: &Held) -> String {
+    let offer = &held.value["land"];
+    let queue = held
+        .entry()
+        .queue
+        .map(|q| format!(" in {q}"))
+        .unwrap_or_default();
+    format!(
+        "Land locally on {}? Goal {}, gate {}{queue}. Reviewed commit {}.\nThis goal only. Normal checks apply. No push or publication.",
+        text_of(offer, "program"),
+        text_of(offer, "goal"),
+        text_of(offer, "step"),
+        text_of(offer, "commit")
+    )
 }
 
 fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
@@ -47,6 +64,24 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 say(note, Style::bold(INK), 2);
             }
         }
+        Mode::Landing(held, _) | Mode::Ask(held, Say::Land) => {
+            let mut question = landing(held);
+            if matches!(reader.mode, Mode::Landing(..)) {
+                question.push_str(
+                    "\nL to approve locally, Enter to send y as text to the agent, Esc to edit.",
+                );
+            }
+            if flow(&question, width - 2).len() > height / 2 {
+                prompt.incomplete = true;
+                say(
+                    "Enlarge the terminal to confirm or press Esc.",
+                    Style::bold(INK),
+                    height / 2,
+                );
+            } else {
+                say(&question, Style::bold(INK), height / 2);
+            }
+        }
         Mode::Ask(held, answer) => {
             let entry = held.entry();
             let title = entry.title();
@@ -55,12 +90,7 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                 _ => "",
             };
             let question = match answer {
-                Say::Land => format!(
-                    "Land locally on {}? {} at {}. This goal only.",
-                    text_of(&held.value["land"], "program"),
-                    entry.name,
-                    entry.commit()
-                ),
+                Say::Land => unreachable!("landing uses its own prompt"),
                 Say::Retry => format!(
                     "Retry once without landing? {} at {} with {}",
                     entry.name,
@@ -110,12 +140,30 @@ fn prompt(reader: &Reader, (width, height): (usize, usize)) -> Prompt {
                     format!("To {to}, about \"{}\"", entry.title())
                 }
             };
+            let typed_y = held.writes == Writes::Answer && field.text() == "y";
             let title = match note {
                 Some(note) => format!("! {note}"),
+                None if typed_y && held.can_offer_land() => {
+                    "Enter to choose local approval or a text reply.".into()
+                }
+                None if typed_y && held.value["land_unavailable"].is_string() => {
+                    format!(
+                        "Enter sends text. {}",
+                        text_of(&held.value, "land_unavailable")
+                    )
+                }
                 None if field.is_full() => "! 4000 characters at most".into(),
                 None => title,
             };
-            say(&cut(&title, width - 2), Style::bold(INK), 1);
+            if typed_y && (held.can_offer_land() || held.value["land_unavailable"].is_string()) {
+                say(
+                    &title,
+                    Style::bold(INK),
+                    (height / 2).saturating_sub(1).max(1),
+                );
+            } else {
+                say(&cut(&title, width - 2), Style::bold(INK), 1);
+            }
             let (rows, (x, y)) = field.rows(width - 4);
             let most = LINES.min((height / 2).saturating_sub(1)).max(1);
             let first = y.saturating_sub(most / 2);
@@ -317,7 +365,7 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
             }
         }
     }
-    reader.reads = text.is_some();
+    reader.reads = text.is_some() && !prompt.incomplete;
     for ((x, text, style), y) in prompt.rows.iter().zip(body.y + body.height..) {
         if *x > 1 {
             grid.put(1, y, "│", GREEN);
@@ -328,6 +376,12 @@ fn picture(all: &Entries, problems: &[(String, bool)], look: &Look, reader: &mut
         grid.cursor = Some((x, body.y + body.height + line));
     }
     let help = match &reader.mode {
+        _ if prompt.incomplete => vec![(0, ("esc", "back"))],
+        Mode::Landing(..) => vec![
+            (0, ("L", "approve")),
+            (0, ("enter", "text")),
+            (0, ("esc", "edit")),
+        ],
         Mode::Look => help(all, reader, both, lines.is_some()),
         Mode::Ask(..) => vec![(0, ("enter", "send")), (0, ("esc", "cancel"))],
         Mode::Pick(..) => vec![(0, ("0-9", "open")), (0, ("esc", "cancel"))],

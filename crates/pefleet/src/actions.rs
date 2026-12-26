@@ -139,9 +139,10 @@ fn offer(
     tip: &str,
     files: &str,
     action: Action,
-) -> Option<Offer> {
+) -> Result<Offer, &'static str> {
+    let stop = "Needs a manual gate ready for local landing.";
     let step = g.step_name();
-    let since = Stop::of(g)?.since?;
+    let since = Stop::of(g).and_then(|s| s.since).ok_or(stop)?;
     let at = At {
         goal: g.id(),
         gate: &step,
@@ -154,40 +155,45 @@ fn offer(
         || card.to.is_some()
         || card.report.is_some()
         || card.fit(Some(g), Some(tip), Some(files)) != Fit::Now
-        || !g.allows_inbox_action(action == Action::Land)
     {
-        return None;
+        return Err("Needs an unanswered card for the current work.");
+    }
+    if !g.allows_inbox_action(action == Action::Land) {
+        return Err(stop);
     }
     let gate = matches!(g.status(), Status::Gate { .. });
-    let current = items(g.get("steps")).get(g.step_idx())?;
+    let current = items(g.get("steps")).get(g.step_idx()).ok_or(stop)?;
     let history = reviews::of_stop(s, at);
     if history.iter().any(|r| r.is_open) || !reviews::with_comments(&history).is_empty() {
-        return None;
+        return Err("Finish open reviews and resolve comments.");
     }
     if action == Action::Land || g.needs_review(&s.kernel) {
-        let last = history.last()?;
+        let review = "Review the whole change at this commit.";
+        let last = history.last().ok_or(review)?;
         if !last.ended(How::Nothing)
             || last.record.subject.to != tip
             || last.record.subject.part.is_some()
             || last.record.tool != reviews::tool_name(s)
         {
-            return None;
+            return Err(review);
         }
     }
     let (program, contents) = match action {
-        Action::Land if gate => local(s, g)?,
+        Action::Land if gate => {
+            local(s, g).ok_or("Needs the shipped local land step and target.")?
+        }
         Action::Retry
             if gate
                 || (matches!(g.status(), Status::Park { .. })
                     && step == "suite"
                     && current["prompt_file"] == "suite.md") =>
         {
-            runner(s, g)?
+            runner(s, g).ok_or("No test runner.")?
         }
-        _ => return None,
+        _ => return Err(stop),
     };
     let records: Vec<_> = history.iter().map(|r| json!([r.dir, r.record])).collect();
-    Some(Offer {
+    Ok(Offer {
         action,
         goal: g.id().into(),
         step,
@@ -208,6 +214,7 @@ fn offer(
 
 pub(crate) fn show(s: &Settings, g: &Goal, card: &Card, tip: &str, files: &str, entry: &mut Value) {
     if entry["answered"].is_object() {
+        entry["land_unavailable"] = "Already answered.".into();
         return;
     }
     if let Some(since) = Stop::of(g).and_then(|stop| stop.since)
@@ -222,34 +229,41 @@ pub(crate) fn show(s: &Settings, g: &Goal, card: &Card, tip: &str, files: &str, 
     {
         entry["action_note"] =
             "Action pending. Use a to write a correction before execution.".into();
+        entry["land_unavailable"] = "Action pending. Text corrects it before execution.".into();
         for key in ["yes", "no", "ask"] {
             entry["keys"][key] = false.into();
         }
         return;
     }
     for (key, action) in [("land", Action::Land), ("retry", Action::Retry)] {
-        if let Some(o) = offer(s, g, card, tip, files, action) {
-            let path = o.pending(s);
-            if !(action == Action::Retry && path.with_extension("spent").exists())
-                && !o.result(s).exists()
-            {
-                entry["keys"][key] = true.into();
-                entry[key] = json!(o);
+        match offer(s, g, card, tip, files, action) {
+            Ok(o) => {
+                let path = o.pending(s);
+                if !(action == Action::Retry && path.with_extension("spent").exists())
+                    && !o.result(s).exists()
+                {
+                    entry["keys"][key] = true.into();
+                    entry[key] = json!(o);
+                } else if action == Action::Land {
+                    entry["land_unavailable"] = "Action already processed.".into();
+                }
             }
+            Err(why) if action == Action::Land => entry["land_unavailable"] = why.into(),
+            Err(_) => {}
         }
     }
 }
 
 fn unchanged(s: &Settings, o: &Offer, g: &Goal) -> bool {
-    offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action).as_ref() == Some(o)
+    offer(s, g, &o.card, &o.commit, &facts::artifacts(s, g), o.action).as_ref() == Ok(o)
 }
 
-pub(crate) fn record(
+fn checked<'a>(
     s: &Settings,
-    cards: &Cards,
+    cards: &'a Cards,
     entry: &Value,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<(Offer, crate::cards::Locked<'a>), String> {
     let key = match action {
         Action::Land => "land",
         Action::Retry => "retry",
@@ -263,7 +277,15 @@ pub(crate) fn record(
     if o.action != action || !unchanged(s, &o, g) || facts::hear_branch_tip(s, g)? != o.commit {
         return Err(changed.into());
     }
-    let _cards = cards.lock(|| true)?;
+    if action == Action::Land {
+        if !reviewed(&reviews::known(s, g), &o.commit) {
+            return Err("Review the whole change against the usual base.".into());
+        }
+        if !clean(s, g, &o.commit) {
+            return Err("Needs a clean worktree at the reviewed commit.".into());
+        }
+    }
+    let held = cards.lock(|| true)?;
     if crate::daemon::running(&s.home).is_none() {
         return Err("Start the daemon before recording an action.".into());
     }
@@ -271,7 +293,6 @@ pub(crate) fn record(
         return Err(changed.into());
     }
     s.check_home()?;
-    files::create_dir(&dir(s))?;
     let path = o.pending(s);
     if path.exists()
         || (action == Action::Retry && path.with_extension("spent").exists())
@@ -279,7 +300,22 @@ pub(crate) fn record(
     {
         return Err("This action was already recorded.".into());
     }
-    save(&path, &json!(o)).map_err(|e| e.to_string())?;
+    Ok((o, held))
+}
+
+pub(crate) fn preview_land(s: &Settings, cards: &Cards, entry: &Value) -> Result<(), String> {
+    checked(s, cards, entry, Action::Land).map(drop)
+}
+
+pub(crate) fn record(
+    s: &Settings,
+    cards: &Cards,
+    entry: &Value,
+    action: Action,
+) -> Result<Value, String> {
+    let (o, _held) = checked(s, cards, entry, action)?;
+    files::create_dir(&dir(s))?;
+    save(&o.pending(s), &json!(o)).map_err(|e| e.to_string())?;
     Ok(json!({"said":"Recorded for the next round. Write a correction before it runs to cancel."}))
 }
 
@@ -380,6 +416,18 @@ pub(crate) fn apply(engine: &Engine) {
     }
 }
 
+fn clean(s: &Settings, g: &Goal, commit: &str) -> bool {
+    facts::changes(s, g) == Some(0) && facts::head(s, g) == commit
+}
+
+fn reviewed(known: &pefleet_kernel::review::Reviews, commit: &str) -> bool {
+    known.change == Change::Some
+        && known
+            .whole
+            .as_ref()
+            .is_some_and(|r| r.commit == commit && !r.comments && r.base.is_none())
+}
+
 fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
     let s = &engine.settings;
     let path = o.pending(s);
@@ -404,12 +452,7 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
     }
     let known = if o.action == Action::Land || g.needs_review(&s.kernel) {
         let known = reviews::known(s, g);
-        if known.change != Change::Some
-            || !known
-                .whole
-                .as_ref()
-                .is_some_and(|r| r.commit == o.commit && !r.comments && r.base.is_none())
-        {
+        if !reviewed(&known, &o.commit) {
             return refused();
         }
         Some(known)
@@ -434,8 +477,7 @@ fn apply_one(engine: &Engine, cards: &Cards, o: &Offer) -> Option<String> {
         None
     };
     let review_lock = reviews::lock_reviews(s, &o.goal).ok()?;
-    if facts::changes(s, g) != Some(0)
-        || facts::head(s, g) != o.commit
+    if !clean(s, g, &o.commit)
         || facts::hear_branch_tip(s, g).ok().as_ref() != Some(&o.commit)
         || !unchanged(s, o, g)
     {
