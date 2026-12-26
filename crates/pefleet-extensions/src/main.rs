@@ -17,6 +17,7 @@ mod jq;
 mod json;
 mod land;
 mod linear;
+mod private_history;
 mod review;
 mod run;
 mod split;
@@ -56,6 +57,13 @@ const EXTENSIONS: &[Extension] = &[
         changes: None,
         settings: &[],
         run: changes::list,
+    },
+    Extension {
+        name: "changes/private-history",
+        needs: &["git"],
+        changes: None,
+        settings: &[private_history::FILE],
+        run: private_history::check,
     },
     Extension {
         name: "changes/protected",

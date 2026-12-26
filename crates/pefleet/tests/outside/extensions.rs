@@ -392,3 +392,44 @@ fn the_conditions_want_to_know_the_target() {
         );
     });
 }
+
+#[test]
+fn private_history_parks_before_the_next_check_and_redacts_both_logs() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let file = s.home().join("policy");
+        let write = |pattern: &str| {
+            fs::write(&file, json!({"version":1,"patterns":[pattern]}).to_string()).unwrap();
+            fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+        };
+        write("ORBIT");
+        s.set("PEFLEET_PRIVATE_HISTORY_FILE", file.to_str().unwrap());
+        s.run("add b B");
+        s.behave("b", "commit:ORBIT");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("b"), "done");
+        s.extension("next", "echo reached");
+        s.steps(&json!([{"name":"one","prompt":"x","checks":["changes/private-history","next"]}]));
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:ORBIT");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(
+            reason.contains("message") && !reason.contains("ORBIT"),
+            "{reason}"
+        );
+        let logs = s.home().join("extension-logs");
+        for suffix in ["out", "err"] {
+            let log = logs.join(format!("a.changes.private-history.{suffix}"));
+            assert!(!fs::read_to_string(log).unwrap().contains("ORBIT"));
+        }
+        assert!(!logs.join("a.next.out").exists());
+        write("OTHER");
+        s.run("accept a");
+        assert_eq!(s.status("a"), "done");
+        assert!(logs.join("a.next.out").exists());
+    });
+}

@@ -144,7 +144,8 @@ state of a goal, text and exit codes. Otherwise a shipped extension could do wha
 | `git.rs` | Questions to git, as a person would ask them, so that the repository cannot sway the answer, or about another repository | `answer`, `run`, `world` |
 | `grep.rs` | Which lines fit an extended regular expression. A wrong one is an error, and never "none" | `answer`, `run` |
 | `state.rs` | The files in the state of a goal, such as `prs.json`, `segments.json` and `ask-again.json`. Nothing else knows their form. Also the files in `proposals/` and their lock, which stay values of JSON, because copies of the old scripts change them as well | `answer`, `json`, `run`, `world` |
-| `changes.rs` | What a goal changes, and which paths are protected: `changes/*` | `answer`, `git`, `grep`, `world` |
+| `changes.rs` | What a goal changes, and which paths are protected: `changes/list`, `changes/protected` | `answer`, `git`, `grep`, `world` |
+| `private_history.rs`, `private_history/patch.rs` | `changes/private-history` checks each commit against a local file and reports only positions | `answer`, `git`, `world` |
 | `gate.rs` | The conditions for gates: `gate/*` | The same, and `changes` |
 | `suite.rs`, `trunk.rs` | Checks that ask git: `suite/ran`, `trunk/merged` | `answer`, `git`, `world` |
 | `land.rs`, `land/conflicts.rs`, `land/history.rs`, `land/checkout.rs` | `trunk/land` checks the tested tree, approval, conflict resolutions and other goals’ commits before a local fast-forward. It updates the main checkout with Git when necessary | `answer`, `git`, `state`, `world` |

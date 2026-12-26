@@ -1,0 +1,246 @@
+//! The operator can run only when its local host starts a turn.
+use super::*;
+use crate::common::root;
+use crate::inbox::{goal_at_gate, send, send_later, the_card, write_card};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Stdio};
+use std::sync::mpsc::{self, Receiver};
+
+const OWNER: &str = "00000000-0000-4000-8000-000000000001";
+
+fn gate(s: &mut Scene) {
+    goal_at_gate(s);
+    s.set("CODEX_THREAD_ID", OWNER);
+    s.run("monitor on");
+    let gate = poll(s);
+    assert!(
+        gate["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"] == "gate" && e["goal"] == "search"),
+        "{gate}"
+    );
+    ack(s, &gate);
+    write_card(s, "Ready?");
+    s.run(&format!(
+        "card --goal search --commit {} card.json",
+        s.tip("pefleet/search").trim()
+    ));
+    s.forget("CODEX_THREAD_ID");
+    assert!(s.run("monitor status").contains("Daemon: stopped"));
+}
+
+struct Host(Child, Receiver<String>);
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.0.stdin.take();
+        self.0.wait().unwrap();
+    }
+}
+
+impl Host {
+    fn start(s: &Scene, mode: &str) -> Self {
+        let mut child = s
+            .stage
+            .command("python3", s.terminal)
+            .current_dir(s.dir())
+            .env("PWD", s.dir())
+            .env("CODEX_THREAD_ID", OWNER)
+            .env("PEFLEET_WORKTREE", "1")
+            .arg("-IBu")
+            .arg(root().join("tests/fake-codex-host"))
+            .arg(crate::scene::under_test())
+            .arg(s.home())
+            .arg(mode)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                if tx.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self(child, rx)
+    }
+
+    fn say(&mut self, line: &str) {
+        writeln!(self.0.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    #[track_caller]
+    fn hear(&self, expected: &str) -> String {
+        let line = self
+            .1
+            .recv_timeout(Duration::from_secs(20))
+            .expect("host stopped");
+        let (kind, value) = line.split_once(' ').unwrap_or((&line, ""));
+        assert_eq!(kind, expected, "{line}");
+        value.to_string()
+    }
+}
+
+fn correct(s: &Scene, text: &str) {
+    let (file, mut card) = the_card(s);
+    let answers = card["answers"].as_array_mut().unwrap();
+    answers
+        .push(json!({"answer":"text","text":text,"at":now()+answers.len() as i64,"via":"inbox"}));
+    let temp = file.with_extension("new");
+    write(&temp, &card.to_string());
+    fs::rename(temp, file).unwrap();
+}
+
+#[test]
+fn idle_inbox_reply_reaches_the_same_chat_once_and_rearms() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        let host = Host::start(s, "auto");
+        host.hear("idle");
+        let (mut view, _inbox) = s.view("inbox --here");
+        view.wait_until_it_shows("a write");
+        send(&mut view, "a");
+        view.wait_until_it_shows("To the agent, about");
+        send_later(&mut view, "Why?");
+        send_later(&mut view, "\r");
+        let first = host.hear("wake");
+        assert_eq!(host.hear("chat"), format!("{OWNER} search waits at look"));
+        assert_eq!(host.hear("confirmed"), first);
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("Last collected: {first}"))
+        );
+        host.hear("renewed");
+        correct(s, "Which step?");
+        let next = host.hear("wake");
+        assert_ne!(first, next);
+        assert_eq!(host.hear("chat"), format!("{OWNER} look is step 2"));
+        assert_eq!(host.hear("confirmed"), next);
+        assert_eq!(s.step("search"), "2/3 look");
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("Last collected: {next}"))
+        );
+        s.run("monitor off");
+        host.hear("stopped");
+    });
+}
+
+#[test]
+fn reply_in_gap_waits_for_idle_and_checks_correction_and_changed_work() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::inbox::answer_in_the_file(s);
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+        let mut host = Host::start(s, "busy");
+        host.hear("idle");
+        host.hear("wake");
+        correct(s, "Which step?");
+        host.say("answer");
+        assert_eq!(host.hear("chat"), format!("{OWNER} look is step 2"));
+        host.say("finish");
+        host.hear("confirmed");
+        correct(s, "Why?");
+        host.hear("wake");
+        write(&s.worktree("search").join("work.txt"), "changed");
+        s.git("-C ../repo.worktrees/search commit -qam changed");
+        host.say("changed");
+        host.hear("deferred");
+        host.hear("stopped");
+        assert_eq!(s.step("search"), "2/3 look");
+        // A person sends the work back while the old offer is still pending.
+        let mut again = Host::start(s, "manual");
+        again.hear("idle");
+        let stale = again.hear("wake");
+        s.run("reject search 'Again'");
+        again.say("answer");
+        again.hear("moved");
+        again.hear("stopped");
+        assert_eq!(poll(s)["batch"], stale);
+    });
+}
+
+#[test]
+fn lost_attachment_and_opt_out_leave_the_offer_for_the_owner() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        crate::inbox::answer_in_the_file(s);
+        let failed = Host::start(s, "ambiguous");
+        failed.hear("idle");
+        let offered = failed.hear("uncertain");
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+        let mut host = Host::start(s, "manual");
+        host.hear("idle");
+        let batch = host.hear("wake");
+        assert_eq!(batch, offered);
+        host.say("disconnect");
+        host.hear("stopped");
+        let mut second = Host::start(s, "manual");
+        second.hear("idle");
+        assert_eq!(second.hear("wake"), batch);
+        s.run("monitor off");
+        second.say("off");
+        second.hear("stopped");
+        assert!(s.run("monitor status").contains("Untaken card replies: 1"));
+        assert_eq!(poll(s)["batch"], batch);
+        s.run("monitor on");
+        let mut reader = Host::start(s, "manual");
+        reader.hear("idle");
+        assert_eq!(reader.hear("wake"), batch);
+        reader.say("answer");
+        assert_eq!(reader.hear("chat"), format!("{OWNER} search waits at look"));
+        reader.say("disconnect");
+        reader.hear("stopped");
+        assert!(
+            s.run("monitor status")
+                .contains("Unresolved operator replies: 1")
+        );
+        let replay = Host::start(s, "auto");
+        replay.hear("idle");
+        assert_eq!(replay.hear("wake"), batch);
+        assert_eq!(replay.hear("confirmed"), batch);
+        replay.hear("stopped");
+    });
+}
+
+#[test]
+fn receipt_cannot_cross_an_off_on_cycle() {
+    play_on_one_terminal(|s| {
+        gate(s);
+        s.set("CODEX_THREAD_ID", OWNER);
+        crate::inbox::answer_in_the_file(s);
+        let offer = poll(s);
+        let id = offer["batch"].as_str().unwrap();
+        s.refused("monitor binding /");
+        assert!(!s.home().join("monitor-binding.json").exists());
+        let binding = || {
+            serde_json::from_str::<Value>(&s.run(&format!(
+                "monitor binding '{}'",
+                s.home().canonicalize().unwrap().display()
+            )))
+            .unwrap()
+        };
+        let epoch = binding()["epoch"].as_str().unwrap().to_owned();
+        let ack = format!("monitor ack {id} --if-on {epoch}");
+        s.run("monitor off");
+        s.refused(&ack);
+        s.run("monitor on");
+        let next = binding();
+        assert_ne!(next["epoch"], epoch);
+        s.refused(&ack);
+        assert_eq!(poll(s), offer);
+        s.run(&format!(
+            "monitor ack {id} --if-on {}",
+            next["epoch"].as_str().unwrap()
+        ));
+        assert!(
+            s.run("monitor status")
+                .contains(&format!("Last collected: {id}"))
+        );
+    });
+}

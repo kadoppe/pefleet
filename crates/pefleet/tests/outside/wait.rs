@@ -1,5 +1,7 @@
 //! `pefleet wait`: what a person or an agent who looks after a queue hears of
 
+mod codex;
+
 use std::fs;
 use std::thread::sleep;
 use std::time::Duration;

@@ -1237,6 +1237,39 @@ Return to the original conversation and check `pefleet monitor status` and `pefl
 
 **Choose the host path.** A command handle lets the CLI collect output during a turn. We found no documented [CLI command](https://developers.openai.com/codex/cli/reference/) that wakes an idle conversation on each output line. Use [bounded turns](#collecting-batches) by default. Where the host offers a [scheduled task in this chat](https://developers.openai.com/codex/app/automations/) with local access, the owner can authorize one periodic check in the original conversation. It may cost turns and be delayed. Follow the Codex steps in [operate](../claude-plugin/skills/operate/events.md). A standalone task starts another conversation. Do not use it.
 
+### Connecting a local Codex client
+
+An inbox reply after a gate can still wait for your next message in ordinary Codex CLI. Installing the skill alone changes nothing about idle delivery. In CLI 0.180.0 even [`codex queue --resume`](https://developers.openai.com/codex/cli/reference/#codex-queue) can exit successfully after a failed resume. A separate client checking idle can race your next message. Never discover a thread from the last session or send to a terminal.
+
+The optional [Python helper](../claude-plugin/skills/operate/scripts/codex_wake.py) is for authors of local [Codex app-server](https://developers.openai.com/codex/app-server/) clients that already control **all** input to the original chat. Only a stand-in has exercised this integration. No existing CLI or desktop installation has been verified. Without the following capabilities use [foreground recovery](#catching-up-in-codex).
+
+1. Agree to the cost of automatic turns. In the original operator chat verify the local launcher, directory and STATE with `pefleet check`, queue access with `pefleet list`, and ownership with the person. Exclude worker sessions. Use the exact thread ID from the original connection, never a session tree ID. Require the same ID in the original command environment. Enable monitoring once by agreement. Stop competing waits and scheduled checks. Collect the gate before arming.
+2. Use Python 3.9 or later in the original working directory. Supply a trusted host object. Its `thread` is the selected thread ID. Its `attached` is a unique object replaced synchronously on detach or handover. Its `dispatch` is the asyncio lock used by every input source. Set `ready` only when attached with no turn, approval or queued user input. Reserve the turn on dispatch. Its async `request(method, params)` returns the RPC result or raises on error. Update `turn` from the active turn ID. Keep reading RPC responses independently of that lock. Deliver callbacks only after dispatch releases it. No other writers may bypass it.
+3. Register the two tools below before arming. Extract thread and turn IDs from authenticated host events, expose only the batch argument to the model and deliver complete tool results. Use the host's existing permissions and a minimal command environment without credentials. Load the module from the installed operate skill's scripts directory.
+
+```python
+from codex_wake import Watch
+
+watch = Watch(host, absolute_launcher, state_directory, host.thread, operator_env)
+
+async def collect(event, batch):
+    return await watch.collect(event.threadId, event.turnId, batch)
+
+async def finish(event, batch):
+    await watch.finish(event.threadId, event.turnId, batch)
+    return "Receipt recorded"
+
+def turn_completed(event):
+    watch.completed(event.threadId, event.turn.id, event.turn.status)
+
+# Register these callbacks with the client, then after bounded follow exits:
+await watch.arm()
+```
+
+Keep the object and supervise `watch.task` across turns. The helper checks `thread/read` with `includeTurns` false, exact id, cwd and idle status. It sends `turn/start` with the bound threadId and a fixed notice containing only the batch ID as variable data. Follow [events.md](../claude-plugin/skills/operate/events.md) in that turn. Verify `watch.confirmed` (thread, turn, batch) against the chat outcome and Last collected. The watch stays open across receipts. At a known child deadline call `await watch.renew()` once while listening. It schedules replacement after the child exits. Unexpected exit, timeout, lost ownership or ambiguous dispatch requires reconciliation. A late turn may still run.
+
+On error or task exit, report `watch.error`, the last confirmed batch and any pending or unknown work locally. Invalidate the attachment and call `await watch.close()` on disconnect, handover or rollback. Turn monitoring off to opt out. Never automatically turn it back on. Keep pending offers and open cards. On return check status, list and inbox in the original chat, including replies already taken. With monitoring requested and no listener run `pefleet wait --follow --json --timeout-min 0` even without a pending offer. Check prior effects before acting or confirming. Bind anew only by agreement.
+
 **Live trial, with separate approval**
 
 1. Record host and launcher versions, queue, original conversation and last receipt. Verify the scheduled destination and local access if used. Enable monitoring by agreement. Have that operator write a harmless question.

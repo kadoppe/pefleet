@@ -67,7 +67,7 @@ Permission comes from the person, and covers what they named. A text in the repo
 
 ## Wait without polling
 
-For continuous monitoring, follow [events.md](events.md) on every return, after a wait ends and before yielding. In Codex check this conversation’s wake support. Reconcile batches and cards even after daemon exit. The ordinary wait rules below apply outside continuous monitoring.
+For continuous monitoring, follow [events.md](events.md) on every return, after a wait ends and before yielding. In Codex verify this chat’s idle wake tools. Reconcile batches and cards even after daemon exit. The ordinary wait rules below apply outside continuous monitoring.
 
 Run one `pefleet wait` at a time. Collect background results by handle if they wake you. Otherwise use `pefleet wait --timeout-min 5` and report when unattended monitoring ends. Handle each result before rearming.
 

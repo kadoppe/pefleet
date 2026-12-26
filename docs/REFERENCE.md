@@ -43,7 +43,8 @@
 | `wait --follow --json [--timeout-min N]` | [Subscribe to queue events](OPERATING.md#collecting-batches) with monitoring on. With a limit, return one pending batch or timeout. A bounded call can replay an outstanding batch even after monitoring stops |
 | `monitor watch` | With monitoring on, [send short notices to the operator](OPERATING.md#resuming-in-the-same-conversation) on the exclusive follow subscription. Each line is `pefleet batch ID` |
 | `monitor pending ID` | While monitoring is on, print the matching offer as JSON with `batch` and `events`. Requires the ID from the notice and refuses stale IDs. Reads without moving the cursor or starting a listener |
-| `monitor ack ID` | Confirm that the operator collected this batch. Leaves answers and goals untouched |
+| `monitor binding STATE` | While on, require the canonical absolute STATE directory and return JSON with the queue directory in `state` and a 32-digit hexadecimal `epoch` for this monitoring request. Creates the private `monitor-binding.json` on first use. The epoch expires on off and identifies no person |
+| `monitor ack ID [--if-on EPOCH]` | Confirm that the operator collected this batch. Leaves answers and goals untouched. With `--if-on`, require the uninterrupted request from [the original host](OPERATING.md#connecting-a-local-codex-client). Plain ack still works for deliberate manual recovery while off |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `wait --card NAME [--card NAME]... [--timeout-min N]` | End as soon as the person [has answered](OPERATING.md#reading-an-answer) one of these cards. Needs no queue |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
@@ -293,6 +294,8 @@ Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That fil
 **Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` give a hint for such a line if it begins with the name of a setting and has nothing but plain words after it. This works for most of the settings below. They do not find every such line, for example not `export PEFLEET_WORKTREE_SETUP=npm ci`, one with `&&` or quotes in it, or one whose second word is `exec`, which ends pefleet before it can say anything. If you do want to run a command with such a variable, write `env` before the line.
 
 For the optional [review size check](PIPELINES.md#how-much-there-is-to-review), set `PEFLEET_PR_LINES` (default 500), `PEFLEET_PR_DELETED` (default 0 percent) and `PEFLEET_PR_IGNORE` (paths to skip).
+
+For [`changes/private-history`](EXTENSIONS.md#check-history-for-private-text), `PEFLEET_PRIVATE_HISTORY_FILE` is the absolute path to your private JSON file. It defaults to empty. The optional check requires it when run.
 
 A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` and `PEFLEET_SANDBOX` can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
