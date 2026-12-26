@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::object::{diff, text as text_of};
-use super::{End, Eye, From, INPUT, OUTPUT, ShowDiff, Source};
+use super::{End, Eye, INPUT, OUTPUT, ShowDiff, Source};
 use super::{real_time, until_the_next_second, why_gone};
 use crate::screen::{Depth, Key, Screen, columns, harmless};
 use entries::{Reading, entries, how_many, pages, problems, queue_names};
@@ -105,7 +105,7 @@ pub fn run(
     show_diff: ShowDiff,
     answering: Option<Answering>,
 ) -> Result<End, String> {
-    let mut source = Source::open(From::Looks(eyes))?;
+    let mut source = Source::open(eyes);
     let end = show(&mut source, sandbox, here, local, show_diff, answering)?;
     match source.broken {
         Some(why) if end == End::Left => Err(format!("inbox could not look any more: {why}")),
@@ -123,7 +123,7 @@ fn show(
 ) -> Result<End, String> {
     let env = |name: &str| std::env::var(name).ok();
     let mut screen = Screen::open(INPUT, OUTPUT, Depth::of(env).in_scheme())?;
-    let signs = super::signs(&mut screen, false, env);
+    let signs = super::signs(&mut screen, env);
     let mut reader = Reader {
         can_answer: answering.is_some(),
         ..Reader::default()
@@ -134,7 +134,7 @@ fn show(
         if source.read_again() {
             screen.forget();
         }
-        let objects: Vec<&Value> = source.shown().map(|seen| &seen.object).collect();
+        let objects: Vec<&Value> = source.shown().collect();
         let now = real_time();
         let look = Look {
             size: screen.size(),
@@ -300,8 +300,8 @@ fn show(
 
 /// All entries as text, for whoever has no terminal. Nothing in them can steer the one where this ends up.
 pub fn text(eyes: Vec<Eye>) -> Result<String, String> {
-    let source = Source::open(From::Looks(eyes))?;
-    let objects: Vec<&Value> = source.shown().map(|seen| &seen.object).collect();
+    let source = Source::open(eyes);
+    let objects: Vec<&Value> = source.shown().collect();
     Ok(in_words(&objects, real_time()))
 }
 

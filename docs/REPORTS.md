@@ -361,6 +361,8 @@ All of these keys are always there. They can still change, because they are [not
 
 ## The queue on the whole screen
 
+Both this view and the [browser snapshot](#a-queue-in-the-browser) require the [separate dashboard](INSTALL.md#dashboard). Core forwards the arguments to `pefleet-dashboard top` or calls `pefleet-dashboard html`. It sets `PEFLEET_PROGRAM` to the absolute path of the running core executable. The dashboard calls that executable directly for `state` in the original directory and environment, preserving queue and sandbox selection. File input needs no queue.
+
 `pefleet top` shows how the queue is: who works on what, what needs you, who waits for whom, and how it came to that. It looks again each second, whether or not a daemon runs. It only looks: it changes nothing, takes no lock and asks no terminal. If you want to know what you have to decide and why, [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) shows that.
 
 **It also shows what the workers run.** Such a command can contain a secret, so use `--no-text` if others can see your screen. Reasons and notes stay, and they can quote a worker or the output of a command.
@@ -428,6 +430,8 @@ With `--terminal-colors`, `top` takes the background, the text and the palette t
 
 ## A queue in the browser
 
+This view requires [pefleet-dashboard](INSTALL.md#dashboard).
+
 To see what needs you and which goals hold up others, run these in the project:
 
 ```bash
@@ -456,6 +460,16 @@ $ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
 - If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
 - If it can be read, but [a value in there is wrong](OPERATING.md#the-daemon) or two goals have the same ID, `queue.problem` says where, and all goals wait. `goals` and everything else are there as usual, and the exit code is 0.
 - `--all` prints one object for each of [your queues](#several-queues), each on a line of its own. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
+
+### Live updates for several queues
+
+`pefleet state --all --stream [--work] [--span 3h]` keeps writing complete single-queue objects, one per line, flushing each as it is ready. There is no global order or boundary between rounds. Use the absolute `queue.home` as identity and replace that queue's previous sample. Use ordinary `state --all` for a snapshot. Only `--work` includes tool text. Live `top --all` requests it unless you give `--no-text`.
+
+Core discovers queues and loads settings once at startup. Restart for new queues, settings or a different span. After discovery, each queue updates independently about once a second. A first read taking over three seconds produces a problem object with `queue.problem` set to `no answer yet`. Later delays leave the old `as_of` in effect. Silence alone never removes a queue.
+
+Keep the local queue even when idle. In this stream its `queue.call` is exactly `pefleet`. Treat this field as text and never execute it. Another queue appears while it has a daemon, a problem or a goal whose status differs from `done`. When all three conditions cease, one last object reports that idle state. Remove that row until it becomes active again. If only idle remote queues are known, the stream can stay silent. With no known queues it ends successfully without output. Closing the pipe ends it even during silence. The stream cannot be combined with `--html`.
+
+### State fields
 
 All times are in seconds since 1970, and durations in seconds.
 

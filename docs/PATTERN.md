@@ -2163,6 +2163,13 @@ asks for them, no errand has failed, nothing has to be looked at again, and the 
 `inbox`, `list`, `top` and the first call of `wait` agree, and none of them has a second way to guess. `state` has the
 result as a key of its own beside `needs_person`, because `top` only reads `state`.
 
+The two read-only dashboard views can change on their own release schedule. A single trusted
+program gets the absolute path of the core that called it, so a project's search path cannot
+choose another program for either direction. Inbox stays with the code that checks an answer.
+Ordinary `state --all` waits for a whole snapshot. A live dashboard needs to see each answer
+as it arrives, even if another disk stops answering. The [stream](REPORTS.md#live-updates-for-several-queues)
+sends one last idle sample so that a reader can distinguish a queue that finished from a slow one.
+
 Once everything is merged, the gate has nothing left to ask. Its question was whether the work is good enough, and
 whoever merged it has answered that. So a setting lets the gate open then. It is a setting and no key of the gate,
 unlike conditions, because goals keep the steps that they came with, and those that wait now are the ones that it is

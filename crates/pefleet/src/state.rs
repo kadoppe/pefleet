@@ -242,7 +242,12 @@ pub fn object(
     }
     let work: Vec<&Work> = all.iter().map(|goal| &sessions.0[goal.id()]).collect();
     let waits = queue.waits(&config);
-    let conditions = crate::facts::waits(settings, queue, now);
+    // The initial timeout report in a stream must never wait on card files.
+    let conditions = if all.is_empty() {
+        Vec::new()
+    } else {
+        crate::facts::waits(settings, queue, now)
+    };
     let goals: Vec<Value> = waits
         .all()
         .zip(&work)

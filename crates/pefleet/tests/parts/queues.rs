@@ -1,16 +1,15 @@
-//! Several queues of one user: the note that a daemon leaves about its queue, `state --all` and `top --all`. Each queue
+//! Several queues of one user: the note that a daemon leaves about its queue, `state --all` and `state --all --stream`. Each queue
 //! is found through its repository, without `PEFLEET_HOME`, unless a test is about that.
 
 use crate::common;
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::pty::Pty;
 use common::{Outcome, Stage, Started, executable, outcome, read, repository, run_git, write};
 use serde_json::{Value, json};
 
@@ -112,7 +111,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn one_view_shows_all_queues_and_tab_chooses_one() {
+fn state_shows_all_queues_with_the_local_one_first() {
     let scene = Scene::new();
     scene.queue("web", &["search"]);
     scene.queue("infra", &["dns"]);
@@ -134,52 +133,77 @@ fn one_view_shows_all_queues_and_tab_chooses_one() {
     // The queue of this place comes first, and once, although it has a note too.
     assert_eq!(scene.names("web/sub"), ["web", "infra"]);
     assert_eq!(scene.names("infra"), ["infra", "web"]);
+}
 
-    let mut pty = Pty::new();
-    let mut command = scene.command("web", &["top", "--all", "--still"]);
-    pty.give_to(&mut command);
-    let mut top = Started(command.spawn().unwrap());
-    let screen = pty.wait_until_it_shows("web/search");
-    for text in ["web 0/2", "infra NO DAEMON", "infra/dns", "[tab] queue"] {
-        assert!(screen.contains(text), "no {text:?} in\n{screen}");
+fn stream(
+    scene: &Scene,
+    place: &str,
+) -> (
+    Started,
+    std::sync::mpsc::Receiver<Value>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let mut cmd = scene.command(place, &["state", "--all", "--stream", "--span", "30m"]);
+    let mut child = Started(cmd.stdout(Stdio::piped()).spawn().unwrap());
+    let out = child.0.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (stop, done) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(out).lines() {
+            if done.try_recv().is_ok()
+                || tx
+                    .send(serde_json::from_str(&line.unwrap()).unwrap())
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+    (child, rx, stop)
+}
+
+fn next(
+    rx: &std::sync::mpsc::Receiver<Value>,
+    name: &str,
+    wanted: impl Fn(&Value) -> bool,
+) -> Value {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let row = rx
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+            .unwrap();
+        assert_eq!(row["span"], 1800);
+        assert!(Path::new(row["queue"]["home"].as_str().unwrap()).is_absolute());
+        if row["queue"]["name"] == name && wanted(&row) {
+            return row;
+        }
     }
-    let mut after_tab = |shown: &str, hidden: &str| {
-        pty.keys.write_all(b"\t").unwrap();
-        let screen = pty.wait_until_it_shows(shown);
-        assert!(!screen.contains(hidden), "{hidden:?} is in\n{screen}");
-    };
-    after_tab("web  ● up", "dns");
-    after_tab("infra  ○ NO DAEMON", "search");
-    after_tab("infra/dns", "● up");
-    pty.keys.write_all(b"q").unwrap();
-    assert!(top.wait().unwrap().success());
 }
 
 #[test]
-fn a_queue_goes_away_when_nothing_is_left_to_do_and_comes_back() {
+fn stream_reports_a_final_idle_sample_and_reactivation() {
     let scene = Scene::new();
-    scene.queue("web", &["search"]);
+    scene.queue("web", &[]);
     scene.queue("infra", &["dns"]);
     scene.note("infra");
-    let mut pty = Pty::new();
-    let mut command = scene.command("web", &["top", "--all"]);
-    pty.give_to(&mut command);
-    let mut top = Started(command.spawn().unwrap());
-    pty.wait_until_it_shows("infra/dns");
+    let (mut child, rx, stop) = stream(&scene, "web");
+    let own = next(&rx, "web", |_| true);
+    assert_eq!(own["queue"]["call"], "pefleet");
+    let before = next(&rx, "infra", |v| v["goals"][0]["goal"] == "dns");
     scene.goals("infra", &[]);
-    // With a single queue left, nobody has to say which one it is.
-    let screen = pty.wait_until_it_shows("web  ○ NO DAEMON");
-    assert!(!screen.contains("[tab]"), "{screen}");
+    let last = next(&rx, "infra", |v| {
+        v["goals"] == json!([]) && v["queue"]["problem"].is_null()
+    });
+    assert_eq!(last["queue"], before["queue"]);
     assert_eq!(scene.names("web"), ["web"]);
     scene.goals("infra", &["mail"]);
-    pty.wait_until_it_shows("infra/mail");
-    pty.keys.write_all(b"q").unwrap();
-    assert!(top.wait().unwrap().success());
+    next(&rx, "infra", |v| v["goals"][0]["goal"] == "mail");
+    stop.send(()).unwrap();
+    assert!(child.wait().unwrap().success());
 }
 
-/// What is read can be on a disk that does not answer.
 #[test]
-fn a_queue_without_an_answer_keeps_no_other_one_away() {
+fn stream_keeps_updating_when_another_queue_is_stuck() {
     let scene = Scene::new();
     scene.queue("web", &["search"]);
     scene.queue("infra", &["dns"]);
@@ -189,43 +213,28 @@ fn a_queue_without_an_answer_keeps_no_other_one_away() {
     fs::remove_file(&history).unwrap();
     let made = Command::new("mkfifo").arg(&history).status();
     assert!(made.unwrap().success());
-    let mut pty = Pty::new();
-    let mut command = scene.command("web", &["top", "--all"]);
-    pty.give_to(&mut command);
-    let mut top = Started(command.spawn().unwrap());
-    let screen = pty.wait_until_it_shows("web/search");
-    assert!(screen.contains("✖ infra"), "{screen}");
-    assert!(screen.contains("no answer yet"), "{screen}");
-    pty.keys.write_all(b"q").unwrap();
-    assert!(top.wait().unwrap().success());
+
+    let (mut child, rx, stop) = stream(&scene, "web");
+    next(&rx, "web", |v| v["goals"][0]["goal"] == "search");
+    let stuck = next(&rx, "infra", |v| v["queue"]["problem"] == "no answer yet");
+    assert!(stuck["slots"]["taken"].is_null());
+    assert!(stuck["goals"].is_array());
+    scene.goals("web", &["search", "cart"]);
+    next(&rx, "web", |v| v["goals"][1]["goal"] == "cart");
+    stop.send(()).unwrap();
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]
-fn a_queue_that_stops_answering_does_not_stop_the_view() {
+fn stream_notices_a_closed_pipe_even_when_idle() {
     let scene = Scene::new();
-    scene.queue("web", &["search"]);
     scene.queue("infra", &["dns"]);
     scene.note("infra");
-    let mut pty = Pty::new();
-    let mut command = scene.command("web", &["top", "--all"]);
-    pty.give_to(&mut command);
-    let mut top = Started(command.spawn().unwrap());
-    pty.wait_until_it_shows("infra/dns");
-    let pipe = scene.dir("pipe");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&pipe)
-            .status()
-            .unwrap()
-            .success()
-    );
-    fs::rename(&pipe, scene.dir("infra/.pefleet/daemon.lock")).unwrap();
-    // The next look at it, which comes each second, waits for ever.
-    thread::sleep(Duration::from_millis(1500));
-    scene.goals("web", &["search", "cart"]);
-    pty.wait_until_it_shows("web/cart");
-    pty.keys.write_all(b"q").unwrap();
-    assert!(top.wait().unwrap().success());
+    scene.goals("infra", &[]);
+    let mut cmd = scene.command("elsewhere", &["state", "--all", "--stream"]);
+    let mut child = Started(cmd.stdout(Stdio::piped()).spawn().unwrap());
+    drop(child.0.stdout.take());
+    assert!(child.wait().unwrap().success());
 }
 
 /// The daemon was started with it once. That is no word about files that come later.
@@ -354,12 +363,9 @@ fn a_note_that_leads_nowhere_is_skipped() {
     fs::remove_dir_all(scene.notes()).unwrap();
     let nothing = scene.run("elsewhere", &["state", "--all"]);
     assert_eq!((nothing.code, &*nothing.out), (Some(0), ""));
-    let pty = Pty::new();
-    let mut command = scene.command("elsewhere", &["top", "--all"]);
-    pty.give_to(&mut command);
-    let said = command.stderr(Stdio::piped()).output().unwrap();
-    let said = String::from_utf8(said.stderr).unwrap();
-    assert!(said.contains("no queue is known"), "{said}");
+
+    let empty = scene.run("elsewhere", &["state", "--all", "--stream"]);
+    assert_eq!((empty.code, &*empty.out), (Some(0), ""));
 }
 
 #[test]

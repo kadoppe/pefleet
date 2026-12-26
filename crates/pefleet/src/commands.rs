@@ -1,8 +1,10 @@
 //! The commands, except for `adopt`.
 
 mod add;
-mod dashboard;
+mod dispatch;
+pub use dispatch::dashboard;
 mod planned;
+mod stream;
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -36,8 +38,8 @@ use crate::screen;
 use crate::settings::Settings;
 use crate::{
     adopt, allow, answer, ask, author, card, cards, change, conf, daemon, doctor, facts, files,
-    focus, history, inbox, insights, issues, list, opened, orchestrate, place, policy, queue_check,
-    queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, top, wait,
+    focus, history, inbox, inbox_view, insights, issues, list, opened, orchestrate, place, policy,
+    queue_check, queues, review, reviews, rounds, sent, state, stop, tidy, times, tokens, wait,
 };
 
 /// The help
@@ -154,10 +156,6 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     engine.settings.check_home()?;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
-    if *command == "top" {
-        // A thread that nobody waits for at the end takes the settings along.
-        return show_top(engine, rest);
-    }
     if *command == "inbox" {
         return show_inbox(engine, rest);
     }
@@ -269,99 +267,12 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
     }
 }
 
-fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str =
-        "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii] [--terminal-colors]";
-    let mut options = Options::of(rest, USAGE);
-    let (mut from, mut all, mut texts) = (None, false, true);
-    let mut wishes = top::Wishes {
-        sandbox: engine.settings.sandbox().is_some(),
-        ..top::Wishes::default()
-    };
-    while let Some(option) = options.pop() {
-        match option {
-            "--still" => wishes.still = true,
-            "--ascii" => wishes.ascii = true,
-            "--terminal-colors" => wishes.scheme = true,
-            "--all" => all = true,
-            "--no-text" => texts = false,
-            "--from" => from = Some(options.value_of(option)?),
-            _ => return told(USAGE),
-        }
-    }
-    let git = engine.settings.git();
-    let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
-    let from = match from {
-        Some(_) if all => return told("use either --all or --from"),
-        Some(file) => top::From::File {
-            path: engine.settings.here.join(file),
-            texts,
-        },
-        None => {
-            let own = need_queue(&engine);
-            if !all {
-                own?;
-            }
-            let state = engine
-                .settings
-                .command(if all { "state --all" } else { "state" });
-            if !top::has_terminal() {
-                return told(format!(
-                    "top needs a terminal to show something in. For programs, this prints the same as JSON: {state}"
-                ));
-            }
-            match all {
-                true => top::From::Looks(eyes_for_all(engine, texts)?),
-                false => {
-                    let mut watcher = state::Watcher::new(engine.settings, texts);
-                    top::From::Look(Box::new(move |span| watcher.look(span)))
-                }
-            }
-        }
-    };
-    ended(top::run(from, &wishes, local_time, &show_diff))
-}
-
-fn ended(view: Result<top::End, String>) -> Done {
+fn ended(view: Result<inbox_view::End, String>) -> Done {
     match view {
-        Ok(top::End::Left) => Ok(()),
-        Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
+        Ok(inbox_view::End::Left) => Ok(()),
+        Ok(inbox_view::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
     }
-}
-
-/// One for each queue, that of this place first. All that can ask or say something happens before there is a view.
-fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
-    let others = other_queues(&engine);
-    let own = need_queue(&engine).is_ok().then_some(engine.settings);
-    let mut eyes = Vec::new();
-    let is_own = own.is_some();
-    for (settings, n) in own.into_iter().chain(others).zip(0..) {
-        let name = settings.project_name().into();
-        // As `inbox` has it, because the path tells queues of the same name apart
-        let home = queues::home_of(&settings).unwrap_or_else(|_| settings.home.clone());
-        let home = home.to_string_lossy().into_owned();
-        let mut watcher = state::Watcher::new(settings, texts);
-        let resolved = home.clone();
-        let look = move |span| match watcher.look(span) {
-            mut found if is_own && n == 0 || state::is_alive(&found) => {
-                found["queue"]["home"] = resolved.as_str().into();
-                found
-            }
-            _ => Value::Null,
-        };
-        eyes.push(top::Eye {
-            name,
-            home,
-            look: Box::new(look),
-        });
-    }
-    if eyes.is_empty() {
-        return told(
-            "no queue is known. There is none here, and one elsewhere is known once its daemon has started",
-        );
-    }
-    Ok(eyes)
 }
 
 fn missing_inbox_queue(settings: &Settings) -> String {
@@ -460,23 +371,23 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         queues_here.push((home.clone(), settings.clone()));
         let name = settings.project_name().into();
         let mut watcher = inbox::Watcher::new(settings, home.clone(), cards()?);
-        eyes.push(top::Eye {
+        eyes.push(inbox_view::Eye {
             name,
             home,
-            look: Box::new(move |_| watcher.look()),
+            look: Box::new(move || watcher.look()),
         });
     }
     // The extra watcher includes every card outside the known homes.
     if !here {
         let all = cards()?;
         let homes: Vec<String> = queues_here.iter().map(|(home, _)| home.clone()).collect();
-        eyes.push(top::Eye {
+        eyes.push(inbox_view::Eye {
             name: String::new(),
             home: String::new(),
-            look: Box::new(move |_| inbox::others(&all, &homes)),
+            look: Box::new(move || inbox::others(&all, &homes)),
         });
     }
-    if top::has_terminal() {
+    if screen::has_terminal() {
         let places = answer::Places {
             inbox: engine,
             cards: cards()?,
@@ -492,8 +403,8 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
         };
         let terminal = screen::name_of(libc::STDIN_FILENO).unwrap_or_default();
         let via = format!("inbox {terminal} (pid {})", std::process::id());
-        let give = |entry: &Value, say: top::inbox::Say| {
-            use top::inbox::Say;
+        let give = |entry: &Value, say: inbox_view::Say| {
+            use inbox_view::Say;
             check()?;
             // Answers to ordinary questions go straight to the shared card store.
             if let Some((home, _)) = selected {
@@ -522,7 +433,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             let editor = set("VISUAL").or_else(|| set("EDITOR"));
             answer::edit(editor.as_deref().unwrap_or("vi"), entry, text)
         };
-        let open = |entry: &Value, order: &top::inbox::Order, on_terminal: bool| {
+        let open = |entry: &Value, order: &inbox_view::Order, on_terminal: bool| {
             check()?;
             let which = review::Which {
                 part: order.part.as_deref(),
@@ -531,10 +442,10 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             };
             let opened = review::open(&places, entry, &which, !order.is_chosen, on_terminal)?;
             Ok(match opened {
-                review::Opened::Said(text) => top::inbox::Opened::Said(text),
-                review::Opened::Parts(parts, why) => top::inbox::Opened::Parts(parts, why),
-                review::Opened::Older(question) => top::inbox::Opened::Older(question),
-                review::Opened::NeedsTerminal => top::inbox::Opened::NeedsTerminal,
+                review::Opened::Said(text) => inbox_view::Opened::Said(text),
+                review::Opened::Parts(parts, why) => inbox_view::Opened::Parts(parts, why),
+                review::Opened::Older(question) => inbox_view::Opened::Older(question),
+                review::Opened::NeedsTerminal => inbox_view::Opened::NeedsTerminal,
             })
         };
         let pause = |entry: &Value, on: bool| {
@@ -549,7 +460,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             check()?;
             answer::selection::submit(&places, shown, &via)
         };
-        let answering = (!is_of_agent).then_some(top::inbox::Answering {
+        let answering = (!is_of_agent).then_some(inbox_view::Answering {
             choices: &choices,
             submit: &submit,
             give: &give,
@@ -562,7 +473,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
                 .cards
                 .hold_open(selected.map(|(home, _)| home.as_str()))
         });
-        return ended(top::inbox::run(
+        return ended(inbox_view::run(
             eyes,
             sandbox.is_some(),
             here,
@@ -571,7 +482,7 @@ fn show_inbox(engine: Engine, rest: &[&str]) -> Done {
             answering,
         ));
     }
-    let text = top::inbox::text(eyes)?;
+    let text = inbox_view::text(eyes)?;
     drop(questions);
     if let Some(sandbox) = sandbox {
         say(&format!(
@@ -892,22 +803,15 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 /// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
 /// too, because a program that asks again and again has nothing else to show.
 fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work] [--all] | state --html";
-    if words == ["--html"] {
-        let (found, problem) = state_of(&engine.settings, &state::Ask::default());
-        let page = dashboard::page(&found);
-        let mut out = std::io::stdout().lock();
-        if let Err(error) = out.write_all(page.as_bytes()).and_then(|_| out.flush()) {
-            return told(format!("cannot write the dashboard: {error}"));
-        }
-        return problem.map_or(Ok(()), told);
-    }
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all [--stream]] | state --html";
     let mut ask = state::Ask::default();
+    let mut stream = false;
     let mut all = false;
     let mut words = Options::of(words, USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--work" => ask.texts = true,
+            "--stream" => stream = true,
             "--all" => all = true,
             "--span" => match state::span(words.value_of(word)?) {
                 Some(span) => ask.span = span,
@@ -915,6 +819,13 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
             },
             _ => return told(USAGE),
         }
+    }
+    if stream {
+        return if all {
+            stream::run(engine, &ask)
+        } else {
+            told(USAGE)
+        };
     }
     if !all {
         let (found, problem) = state_of(&engine.settings, &ask);

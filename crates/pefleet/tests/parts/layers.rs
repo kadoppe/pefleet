@@ -96,7 +96,7 @@ const LAYERS: &[&[&str]] = &[
         "issues",
         "orchestrate",
         "sent",
-        "top",
+        "inbox_view",
     ],
     // What opens a review sends its comments, as an answer does
     &["review"],
@@ -106,7 +106,7 @@ const LAYERS: &[&[&str]] = &[
 /// Modules that may use less than their row says: the module, and all that it may use of pefleet.
 const ONLY: &[(&str, &[&str])] = &[
     // It shows an object that anybody can read. What a view needs has to be in there, so that others can build one too
-    ("top", &["screen"]),
+    ("inbox_view", &["screen"]),
 ];
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
@@ -913,7 +913,7 @@ fn a_module_does_not_use_what_is_further_out() {
 
 #[test]
 fn the_view_knows_only_the_object_and_the_screen() {
-    let file = "crates/pefleet/src/top/panels.rs";
+    let file = "crates/pefleet/src/inbox_view/inbox.rs";
     for (text, what) in [
         ("\nuse crate::engine::now;", "`engine`"),
         ("\nuse crate::{screen::Grid, store::Store};", "`store`"),
@@ -923,10 +923,10 @@ fn the_view_knows_only_the_object_and_the_screen() {
     ] {
         assert_told(
             &told(file, text),
-            &["top/panels.rs:2", what, "only use `screen`"],
+            &["inbox_view/inbox.rs:2", what, "only use `screen`"],
         );
     }
-    let fine = "use super::object::text;\nuse crate::{screen::Grid, top::full};";
+    let fine = "use super::object::text;\nuse crate::{screen::Grid, inbox_view::full};";
     assert!(told(file, fine).is_empty());
 }
 
@@ -1117,7 +1117,7 @@ fn a_driver_gets_the_environment_from_the_caller() {
     ] {
         let words = ["drivers/tmux.rs:2", "`env::", "caller", "ENVIRONMENT"];
         assert_told(&told(file, text, &[]), &words);
-        assert!(told("crates/pefleet/src/top.rs", text, &[]).is_empty());
+        assert!(told("crates/pefleet/src/inbox_view.rs", text, &[]).is_empty());
     }
     for fine in [
         "use std::env;\nfn f() { env::split_paths(a); }",
@@ -1174,9 +1174,9 @@ fn modules_do_not_use_each_other_in_a_circle() {
     assert_eq!(problems.len(), 2, "{problems:#?}");
     assert_told(&problems[..1], &["`chain` uses `launch`", "Remove"]);
     let fine = [
-        ("top/panels", "use crate::top::full;"),
-        ("top", "use crate::screen; // and crate::chain"),
-        ("chain", "use crate::top;"),
+        ("inbox_view/inbox", "use crate::inbox_view::full;"),
+        ("inbox_view", "use crate::screen; // and crate::chain"),
+        ("chain", "use crate::inbox_view;"),
     ];
     assert!(told(&fine, &[]).is_empty());
 }

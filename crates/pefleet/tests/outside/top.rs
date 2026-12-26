@@ -1,217 +1,188 @@
-//! `pefleet top`, next to a queue that moves
-
-use std::collections::BTreeMap;
+//! The two dashboard entry points and the public state callback.
 use std::fs;
 use std::io::Write;
-use std::path::Path;
-use std::process;
-use std::thread::sleep;
-use std::time::Duration;
+use std::os::unix::{fs::symlink, process::ExitStatusExt};
+use std::process::Stdio;
 
-use crate::common::{read, write};
-use crate::scene::play_on_one_terminal;
+use crate::common::{Started, script};
+use crate::scene::{play_on_one_terminal, under_test as executable};
 
-#[test]
-fn the_view_follows_the_queue_and_the_daemon() {
-    play_on_one_terminal(|s| {
-        s.set("PEFLEET_WAIT_HUMAN", "1");
-        s.run("add first A");
-        s.run("add second B --after first");
-        s.behave("first", "working");
-        s.behave("second", "human");
-        let (mut view, mut top) = s.top();
-        let screen = view.wait_until_it_shows("no daemon runs");
-        assert!(screen.contains("2 goals are open"), "{screen}");
-        assert!(screen.contains("nobody is at work"), "{screen}");
-
-        let mut daemon = s.daemon();
-        view.wait_until_it_shows("● up");
-        let screen = view.wait_until_it_shows("slots ▮▯ 1/2");
-        assert!(!screen.contains("nobody is at work"), "{screen}");
-        // The slot is taken before the worker has its request.
-        s.wait_until("the worker has its request", || s.has_request("first"));
-        s.finish("first");
-        let screen = view.wait_until_it_shows("NEEDS YOU 1");
-        assert!(screen.contains("done today 1"), "{screen}");
-        assert!(screen.contains("✖ second"), "{screen}");
-
-        s.run("stop");
-        daemon.ends();
-        view.wait_until_it_shows("no daemon runs");
-        view.keys.write_all(b"q").unwrap();
-        assert_eq!(top.ends(), Some(0));
-    });
-}
+const VIEW: &str = r#"#!/bin/sh
+if [ "$1" = --protocol-version ]; then
+    echo hidden >&2
+    printf '1\n'
+    exit 0
+fi
+printf '%s\n' "$PEFLEET_PROGRAM" "$PWD" "$$" "$@"
+echo diagnostic >&2
+cat
+exit 37"#;
 
 #[test]
-fn the_view_comes_back_when_the_queue_can_be_read_again() {
+fn dashboard_preserves_the_process_and_arguments() {
     play_on_one_terminal(|s| {
-        s.run("add first A");
-        let (mut view, mut top) = s.top();
-        view.wait_until_it_shows("first");
-        let queue = s.home().join("queue.json");
-        let whole = read(&queue);
-        write(&queue, &whole[..whole.len() / 2]);
-        view.wait_until_it_shows("the queue cannot be read");
-        assert!(top.is_running());
-        write(&queue, &whole.replace("first", "other"));
-        let screen = view.wait_until_it_shows("other");
-        assert!(!screen.contains("cannot be read"), "{screen}");
-    });
-}
-
-fn files(dir: &Path) -> BTreeMap<String, String> {
-    let files = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap());
-    files
-        .map(|file| (file.file_name().into_string().unwrap(), read(&file.path())))
-        .collect()
-}
-
-#[test]
-fn the_view_changes_nothing_and_waits_for_no_lock() {
-    play_on_one_terminal(|s| {
-        s.run("add first A");
-        s.run("tick");
-        let owner = format!("{}\n", process::id());
-        let lock = s.home().join("queue.json.lock");
-        write(&lock.join("pid"), &owner);
-        let before = files(&s.home());
-        let asked = s.terminal_calls();
-        let (mut view, mut top) = s.top();
-        view.wait_until_it_shows("first");
-        view.keys.write_all(b"t").unwrap();
-        // Some more looks
-        sleep(Duration::from_millis(2500));
-        view.wait_until_it_shows("FLOW");
-        view.keys.write_all(b"q").unwrap();
-        assert_eq!(top.ends(), Some(0));
-        assert_eq!(files(&s.home()), before);
-        assert_eq!(read(&lock.join("pid")), owner);
+        let view = s.dir().join("my view");
+        script(&view, VIEW);
+        let args = [
+            "top",
+            "--from",
+            "my file",
+            "--no-text",
+            "--ascii",
+            "--still",
+            "--terminal-colors",
+        ];
+        let mut cmd = s.stage.command(executable(), "herdr");
+        cmd.current_dir(s.dir())
+            .args(args)
+            .env("PEFLEET_PROGRAM", "wrong")
+            .env("PEFLEET_DASHBOARD", view)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = Started(cmd.spawn().unwrap());
+        let pid = child.0.id();
+        child.0.stdin.take().unwrap().write_all(b"input").unwrap();
+        let out = child.output();
+        assert_eq!(out.status.code(), Some(37), "{out:?}");
+        assert_eq!(out.stderr, b"diagnostic\n");
         assert_eq!(
-            s.terminal_calls(),
-            asked,
-            "it asks the terminal of the workers"
+            String::from_utf8(out.stdout).unwrap(),
+            format!(
+                "{}\n{}\n{pid}\n{}\ninput",
+                executable().canonicalize().unwrap().display(),
+                s.dir().canonicalize().unwrap().display(),
+                args.join("\n")
+            )
         );
-        fs::remove_dir_all(&lock).unwrap();
     });
 }
 
 #[test]
-fn goal_details_show_the_branch_and_recent_events_of_this_goal() {
-    use serde_json::{Value, json};
+fn dashboard_uses_only_the_real_sibling_or_an_explicit_override() {
+    play_on_one_terminal(|s| {
+        let bin = s.dir().join("installed");
+        fs::create_dir(&bin).unwrap();
+        let core = bin.join("pefleet");
+        fs::copy(executable(), &core).unwrap();
+        let link = s.dir().join("alias");
+        symlink(&core, &link).unwrap();
+        let decoy = "#!/bin/sh\ntouch ran\nexit 12";
+        script(&s.dir().join("pefleet-dashboard"), decoy);
+        script(&s.dir().join("pefleet"), decoy);
+        fs::write(
+            s.home().join("pefleet.conf"),
+            "export PEFLEET_DASHBOARD=$PWD/pefleet-dashboard\n",
+        )
+        .unwrap();
+        let mut cmd = s.stage.command(link, "herdr");
+        cmd.current_dir(s.dir())
+            .args(["state", "--html"])
+            .env("PATH", format!(".:{}", s.stage.path().to_string_lossy()));
+        let missing = cmd.output().unwrap();
+        assert_eq!(missing.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("PEFLEET_DASHBOARD"));
+        assert!(missing.stdout.is_empty());
+        script(&bin.join("pefleet-dashboard"), VIEW);
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(37));
+        assert!(out.stdout.ends_with(b"\nhtml\n"));
+        let override_path = s.dir().join("override");
+        script(&override_path, &VIEW.replace("exit 37", "exit 38"));
+        assert_eq!(
+            cmd.env("PEFLEET_DASHBOARD", override_path)
+                .output()
+                .unwrap()
+                .status
+                .code(),
+            Some(38)
+        );
+        for bad in [
+            s.dir().join("absent"),
+            core,
+            s.dir(),
+            "".into(),
+            "./pefleet-dashboard".into(),
+        ] {
+            let out = cmd.env("PEFLEET_DASHBOARD", bad).output().unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            assert!(out.stdout.is_empty());
+        }
+        assert!(!s.dir().join("ran").exists());
+    });
+}
 
+#[test]
+fn dashboard_requires_exact_protocol_and_preserves_signals() {
+    play_on_one_terminal(|s| {
+        let view = s.dir().join("view");
+        let mut cmd = s.stage.command(executable(), "herdr");
+        cmd.env("PEFLEET_DASHBOARD", &view).args(["top", "--all"]);
+        for probe in [
+            "exit 0",
+            "echo 2",
+            "printf 1",
+            "printf '1\\r\\n'",
+            "echo 1; echo extra",
+            "echo 1; exit 1",
+            "exec sleep 20",
+        ] {
+            script(
+                &view,
+                &format!(
+                    "#!/bin/sh\nif [ \"$1\" = --protocol-version ]; then {probe}; exit; fi\nexit 37"
+                ),
+            );
+            let out = Started(
+                cmd.stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            )
+            .output();
+            assert!(out.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("protocol 1"),
+                "{out:?}"
+            );
+            assert_eq!(out.status.code(), Some(1));
+        }
+        script(
+            &view,
+            "#!/bin/sh\nif [ \"$*\" = 'top --all' ]; then kill -TERM $$; fi\necho 1",
+        );
+        assert_eq!(cmd.output().unwrap().status.signal(), Some(libc::SIGTERM));
+    });
+}
+
+#[test]
+fn dashboard_reads_public_state_and_is_unneeded_by_workers_and_inbox() {
     play_on_one_terminal(|s| {
         s.run("add first A");
-        let mut report: Value = serde_json::from_str(&s.run("state")).unwrap();
-        report["goals"][0]["branch"] = json!("feature/search");
-        let now = report["as_of"].as_i64().unwrap();
-        report["wire"] = json!([
-            {"goal":"first","event":"reject","step":"old","at":now-60},
-            {"goal":"first","event":"remove","at":now-50},
-            {"goal":"first","event":"fix","step":"build","at":now-40},
-            {"goal":"first","event":"errand","step":"review","at":now-30},
-            {"goal":"first","event":"return","step":"land","at":now-20},
-            {"goal":"first","event":"reject","step":"impl","at":now-10},
-            {"goal":"other","event":"reject","step":"wrong","at":now}
-        ]);
-        let file = s.dir().join("report.json");
-        write(&file, &report.to_string());
-        let (mut view, _top) = s.view("top --from report.json");
-        view.wait_until_it_shows("first");
-        view.keys.write_all(b"\x1b[B\r").unwrap();
-        let screen = view.wait_until_it_shows("esc back");
-        for line in [
-            "BRANCH   feature/search",
-            "check asked for a fix at build",
-            "returned from errand",
-            "sent back to impl",
-        ] {
-            assert!(screen.contains(line), "{line} missing in\n{screen}");
-        }
-        assert!(!screen.contains("returned from errand at land"));
-        assert!(!screen.contains("started errand at review"));
-        assert!(!screen.contains("sent back to old"));
-        assert!(!screen.contains("sent back to wrong"));
-        report["wire"].as_array_mut().unwrap().truncate(4);
-        report["goals"][0]["next_move"] = json!({"url":"https://example.org/pull/7"});
-        write(&file, &report.to_string());
-        let screen = view.wait_until_it_shows("LINK     https://example.org/pull/7");
-        assert!(!screen.contains("BRANCH"));
-        assert!(screen.contains("started errand at review"));
-        assert!(!screen.contains("sent back to old"));
-    });
-}
-
-#[test]
-fn browser_snapshot_shows_progress_without_private_text_or_writes() {
-    play_on_one_terminal(|s| {
-        s.steps(&serde_json::json!([
-            {"name":"build","prompt":"private-request"},
-            {"name":"review","type":"gate","note":"private-note"}
-        ]));
-        s.run("add first private-prompt --steps-file steps.json");
-        s.run("add active private-prompt --steps-file steps.json");
-        s.run("add later private-prompt --after active");
-        s.behave("active", "working");
+        s.behave("first", "working");
         s.run("tick");
+        s.run("inbox");
+        let view = s.dir().join("view");
+        script(
+            &view,
+            r#"#!/bin/sh
+case "$1" in
+--protocol-version) echo 1 ;;
+html) exec "$PEFLEET_PROGRAM" state ;;
+*) exit 17 ;;
+esac"#,
+        );
+        s.set("PEFLEET_DASHBOARD", view.to_str().unwrap());
+        let state = || serde_json::from_str::<serde_json::Value>(&s.run("state")).unwrap();
+        let before = state();
+        let page: serde_json::Value = serde_json::from_str(&s.run("state --html")).unwrap();
+        assert_eq!(page["queue"], before["queue"]);
+        assert!(page["queue"]["sandbox"].is_string());
+        assert_eq!(page["goals"][0]["goal"], "first");
+        assert_eq!(page["goals"][0]["status"], state()["goals"][0]["status"]);
+        script(&view, "#!/bin/sh\ntouch ran\nexit 1");
         s.run("tick");
-        assert_eq!(s.status("first"), "gate");
-        s.run("add queued private-prompt --after active");
-        s.edit("queued", "status", serde_json::json!("waiting"));
-        s.edit("later", "fits", serde_json::json!("private-credential"));
-        s.edit(
-            "later",
-            "steps",
-            serde_json::json!([{"name":"<img>&","prompt":"private-step"}]),
-        );
-        let queue = s.home().join("queue.json");
-        let before = read(&queue);
-        let page = s.run("state --html");
-        for part in [
-            "Needs you",
-            "Gate decision",
-            "review",
-            "2 of 2",
-            "<td>running</td>",
-            "<td>waiting</td>",
-            "<td>pending</td>",
-            "May be stale",
-            "Elapsed",
-            "0h",
-            "After active",
-            "Unknown",
-            "Snapshot",
-            "No daemon",
-            "default-src 'none'",
-        ] {
-            assert!(page.contains(part), "{part}: {page}");
-        }
-        assert!(page.contains("&lt;img&gt;&amp;"), "{page}");
-        assert!(!page.contains("<img>"));
-        assert!(!page.contains("private-"));
-        assert_eq!(read(&queue), before);
-    });
-}
-
-#[test]
-fn browser_snapshot_warns_when_the_queue_cannot_be_read() {
-    play_on_one_terminal(|s| {
-        let queue = s.home().join("queue.json");
-        s.run("add broken private-prompt");
-        s.edit(
-            "broken",
-            "steps",
-            serde_json::json!([{"name":{"prompt":"private-value"}}]),
-        );
-        let before = read(&queue);
-        let page = s.run("state --html");
-        assert!(!page.contains("private-"), "{page}");
-        assert!(page.contains("Queue unavailable"), "{page}");
-        assert_eq!(read(&queue), before);
-
-        write(&queue, "{");
-        let page = s.refused("state --html");
-        assert!(page.contains("Queue unavailable"), "{page}");
-        assert_eq!(read(&queue), "{");
+        s.run("inbox");
+        assert!(!s.dir().join("ran").exists());
     });
 }

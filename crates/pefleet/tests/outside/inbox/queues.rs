@@ -51,7 +51,8 @@ fn a_queue_has_the_name_of_its_project_in_every_view() {
         s.set("PEFLEET_HOME", home.to_str().unwrap());
         s.run("run");
         s.set("PEFLEET_HOME", "wiki/../shop/.local/pefleet");
-        for (view, second) in [("inbox", "shop/.local/a"), ("top --all", "shop/.loc…/a")] {
+        {
+            let (view, second) = ("inbox", "shop/.local/a");
             let (mut pty, mut view) = s.view(view);
             let screen = pty.wait_until_it_shows("shop/a");
             for name in ["wiki/a", second] {

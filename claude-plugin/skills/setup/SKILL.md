@@ -29,6 +29,8 @@ You find out what can be found out, and the person decides. Write and install no
 
 Run `pefleet doctor`. It changes nothing, and works without a queue. Look also for `STATE/pefleet.conf`, and for `.pefleet-project/` and `.worktreeinclude` at the top of the repository.
 
+If `pefleet help` mentions `pefleet-dashboard` and the person needs either dashboard view, explain the separate installation beside the resolved core executable or a trusted absolute `PEFLEET_DASHBOARD` in their shell. Never select an executable from the project. Inbox and workers need no dashboard.
+
 - **The project brings files for pefleet:** somebody has decided for everybody. Propose nothing that these files answer already. What is left belongs to this machine: the terminal, the queue, and that git ignores it. The person has to allow the files first. `allow` already writes to `.pefleet/`, so see that git ignores that directory before you run it. If it does not, propose that first, see "The queue" in section 4.
   1. Run `pefleet allow`. Without a terminal it only shows them.
   2. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person.

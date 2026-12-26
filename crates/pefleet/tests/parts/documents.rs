@@ -427,6 +427,12 @@ fn commands() -> Vec<String> {
     // So does `main`, which calls each of them `word`.
     let main = read(&root().join("crates/pefleet/src/main.rs"));
     names.extend(between(&main, "word == \"", '"'));
+    let views = read(&root().join("crates/pefleet/src/commands/dispatch.rs"));
+    names.extend(
+        between(&views, "word == \"", '"')
+            .into_iter()
+            .filter(|word| word != "state"),
+    );
     names.extend(["help", "-h", "--help"].map(String::from));
     names
 }

@@ -17,7 +17,7 @@ use crate::facts::{self, At};
 use crate::options::{Done, Options, failure, finish, told};
 use crate::reviews::{self, Begun, How, New, Review, Subject, Tool};
 use crate::settings::Settings;
-use crate::{card, stop, top};
+use crate::{card, screen, stop};
 
 const USAGE: &str = "usage: review <id> [--part NAME] [--base REF] [--again] [--wait] | review <id> --end [--part NAME]";
 /// How long the command waits for the address
@@ -302,7 +302,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     }
     let found = find(settings, id, &which)?;
     let tool = &found.tool.name;
-    if found.tool.terminal && !top::has_terminal() {
+    if found.tool.terminal && !screen::has_terminal() {
         return told(format!("{tool} needs a terminal. Call this in one"));
     }
     if found.tool.terminal && engine.is_of_agent() {

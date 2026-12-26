@@ -6,7 +6,7 @@ use super::super::full::{AMBER, BG, DIM, GREEN, INK, MID, RED};
 use super::super::object::{diff, list, text as text_of};
 use super::super::rows::{Place, cut, flow, keys};
 use super::super::signs::Signs;
-use super::super::{small, too_small};
+use super::super::{DIFF, LEAST, too_small};
 use super::Say;
 use super::entries::{
     CLOSED, Entries, Entry, FOR_OTHERS, FOR_WORKER, PAUSED, entries, how_many, pages, problems,
@@ -190,7 +190,7 @@ pub struct Look<'a> {
 
 pub fn draw(objects: &[&Value], look: &Look, reader: &mut Reader) -> Grid {
     let (width, height) = look.size;
-    let mut grid = if width < small::LEAST.0 || height < small::LEAST.1 {
+    let mut grid = if width < LEAST.0 || height < LEAST.1 {
         reader.reads = false;
         too_small(look.size)
     } else {
@@ -392,7 +392,7 @@ fn help(entries: &Entries, reader: &Reader, both: bool, is_cut: bool) -> Vec<Hel
     help.extend(is_cut.then_some((4, ("space", "more"))));
     help.extend((reader.top > 0 && !is_list).then_some((6, ("b", "up"))));
     let has_diff = chosen.is_some_and(|entry| diff(entry.value).is_some());
-    help.extend(has_diff.then_some((5, small::DIFF)));
+    help.extend(has_diff.then_some((5, DIFF)));
     let what = if reader.shows_all { "hide" } else { "hidden" };
     let has_hidden = entries.elsewhere() != (0, 0, 0);
     help.extend(has_hidden.then_some((1, ("h", what))));

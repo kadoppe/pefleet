@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::{Stage, Started, executable, start_with_usual_signals};
 
-/// What `top` writes first, and last
+/// What `inbox` writes first, and last
 pub const BEGIN: &str = "\x1b[?1049h\x1b[?25l";
 pub const END: &str = "\x1b[?25h\x1b[?1049l";
 
@@ -204,7 +204,7 @@ impl Pty {
     /// With these variables too
     pub fn start_with(&self, stage: &Stage, words: &[&str], more: &[(&str, &str)]) -> Started {
         let mut command: Command = stage.command(executable(), "herdr");
-        command.arg("top").args(words);
+        command.arg("inbox").args(words);
         self.give_to(&mut command);
         command.envs(more.iter().copied());
         start_with_usual_signals(command.stderr(Stdio::piped()))

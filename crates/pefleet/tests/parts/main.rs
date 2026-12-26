@@ -34,6 +34,7 @@ mod facts;
 mod feedback;
 mod for_person;
 mod history;
+mod inbox_terminal;
 mod installed;
 mod layers;
 mod lists;
@@ -59,7 +60,6 @@ mod store;
 mod stories;
 mod terminals;
 mod texts;
-mod top;
 mod upgrade;
 mod wait;
 mod workspace;
@@ -74,7 +74,7 @@ fn signals_reach_what_the_tests_start_however_they_were_started() {
     again.args(["-c", r#"trap '' HUP INT QUIT; exec "$@""#, "sh"]);
     again.arg(env::current_exe().unwrap()).args([
         "--exact",
-        "top::it_gives_the_terminal_back_however_it_ends",
+        "inbox_terminal::it_gives_the_terminal_back_however_it_ends",
         "rounds::an_interrupt_does_not_make_a_worker_look_gone",
     ]);
     // Not a pipe, which would stop it when it says much.

@@ -117,6 +117,21 @@ The same goes for the prompts, pipelines, checks and watchers that come with pef
 
 The [skills for Claude Code](OPERATING.md#skills-for-claude-code) do not come with pefleet, so update them too. An agent that looks after a queue hears of it from its next `pefleet wait`, and asks you.
 
+## Dashboard
+
+**Before upgrading**, install a trusted protocol 1 build of `pefleet-dashboard` if you rely on `pefleet top` (including `--from`) or `pefleet state --html`. Both views have moved out of core. If a compatible build is unavailable, wait to upgrade or use `pefleet state` for JSON and `pefleet inbox` for decisions. Neither needs the dashboard.
+
+Obtain the executable from the separate dashboard project. Put it beside the actual `pefleet` executable, following any links to core first. For installations in different directories, set the full path in your shell, for example
+
+```sh
+export PEFLEET_DASHBOARD="$HOME/.local/bin/pefleet-dashboard"
+"$PEFLEET_DASHBOARD" --protocol-version
+```
+
+Use an installation directory and link targets controlled by you or your administrator, outside project checkouts. The dashboard runs with your permissions and inherits your environment. The override takes precedence, even when empty or broken. Core never searches the working directory or PATH for a dashboard, reads project settings to choose one, or downloads it.
+
+Before each view, core checks that `--protocol-version` succeeds within two seconds and prints exactly `1` followed by a newline. Upgrade the two programs independently while they support the same protocol. If they disagree, install a compatible pair. To remove the dashboard, unset `PEFLEET_DASHBOARD` in your shell and startup files and remove the separately installed program. With neither location available, both view commands fail with installation guidance.
+
 ## If the quick start stops
 
 This is about the [quick start in the README](../README.md#quick-start).

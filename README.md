@@ -42,6 +42,8 @@ brew install kadoppe/tap/pefleet
 
 You can also [download an archive or build pefleet from source](docs/INSTALL.md#install). On an Intel Mac, only building from source is left. After an update, [restart the daemon](docs/INSTALL.md#updating).
 
+For `pefleet top` or `pefleet state --html`, [install the dashboard separately](docs/INSTALL.md#dashboard). Inbox and workers need only core.
+
 ## Quick start
 
 This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking. Run all of it inside a Herdr pane, or in any terminal if you use Rex or tmux. Orca has to [know the new repository](docs/TERMINALS.md#workers-in-orca) first.

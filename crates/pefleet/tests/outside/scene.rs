@@ -345,13 +345,7 @@ impl Scene {
         (command, file.unwrap())
     }
 
-    /// Start `top` in a terminal of 150 x 44. It ends with the test at the latest.
-    #[track_caller]
-    pub fn top(&self) -> (Pty, Daemon) {
-        self.view("top")
-    }
-
-    /// The same with another view
+    /// Start the view in a terminal of 150 x 44.
     #[track_caller]
     pub fn view(&self, name: &str) -> (Pty, Daemon) {
         self.start_view(name, self.pefleet(name))

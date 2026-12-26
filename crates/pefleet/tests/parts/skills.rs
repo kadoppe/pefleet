@@ -44,7 +44,12 @@ const OMITTED: &[Omitted] = &[
     ),
     (
         Kind::Option,
-        &["state --all", "state --span", "state --work"],
+        &[
+            "state --all",
+            "state --span",
+            "state --work",
+            "state --stream",
+        ],
         "withdrawal checks only the current queue and needs no activity history",
     ),
     (

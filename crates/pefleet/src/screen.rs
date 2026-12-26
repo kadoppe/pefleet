@@ -631,6 +631,10 @@ pub fn is_terminal(file: RawFd) -> bool {
     unsafe { libc::isatty(file) == 1 }
 }
 
+pub fn has_terminal() -> bool {
+    is_terminal(libc::STDIN_FILENO) && is_terminal(libc::STDOUT_FILENO)
+}
+
 /// What the system calls the terminal, such as `ttys004`
 pub fn name_of(file: RawFd) -> Option<String> {
     let mut name = [0u8; 256];

@@ -645,10 +645,28 @@ fn texts_of_workers_come_only_if_asked_for() {
     );
     assert_eq!(object["wire"].as_array().unwrap().len(), 4);
 
-    let page = run(&stage, "herdr", &["state", "--html"], "");
-    assert_eq!(page.code, Some(0));
-    assert!(!page.out.contains("SECRET"));
-    assert!(!page.out.contains("PROMPT"));
+    for work in [false, true] {
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+        let mut command = stage.command(common::executable(), "herdr");
+        command.args(["state", "--all", "--stream"]);
+        if work {
+            command.arg("--work");
+        }
+        let mut child = common::Started(command.stdout(Stdio::piped()).spawn().unwrap());
+        let line = BufReader::new(child.0.stdout.take().unwrap())
+            .lines()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(line.contains("SECRET"), work);
+        assert!(!line.contains("PROMPT"));
+        assert_eq!(
+            parsed(&line)["queue"]["sandbox"],
+            object["queue"]["sandbox"]
+        );
+    }
 
     let found = run(&stage, "herdr", &["state", "--work"], "");
     let object = parsed(&found.out);
@@ -756,11 +774,12 @@ fn a_damaged_queue_has_a_problem_and_its_goals() {
 fn wrong_arguments_are_explained() {
     let stage = Stage::new();
     put(&stage, &json!([]));
-    let usage = "usage: state [--span 3h] [--work] [--all] | state --html";
+    let usage = "usage: state [--span 3h] [--work] [--all [--stream]] | state --html";
     let span = "--span has to be a time such as 30m, 3h or 7d";
     for (words, why) in [
         (&["state", "a"][..], usage),
         (&["state", "--every"], usage),
+        (&["state", "--stream"], usage),
         (&["state", "--html", "--work"], usage),
         (&["state", "--all", "--html"], usage),
         (&["state", "--span", "3"], span),

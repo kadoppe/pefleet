@@ -54,6 +54,9 @@ fn main() -> ExitCode {
         say(commands::usage().trim_end());
         return ExitCode::SUCCESS;
     }
+    if let Err(why) = commands::dashboard(&given) {
+        return fail(Failure::Told(why));
+    }
     match Sandbox::of(&given) {
         Ok(None) => {}
         Ok(Some(sandbox)) => {

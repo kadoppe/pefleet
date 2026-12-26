@@ -518,12 +518,7 @@ fn queues_of_one_sandbox_see_each_other() {
     assert!(!scene.trace().exists());
 
     // The views say where they are, also without any queue.
-    for (words, size) in [
-        (&["top", "--all"][..], (150, 44)),
-        (&["inbox"], (150, 44)),
-        (&["top", "--all"], (60, 20)),
-        (&["inbox"], (45, 14)),
-    ] {
+    for (words, size) in [(&["inbox"][..], (150, 44)), (&["inbox"], (45, 14))] {
         let mut pty = Pty::like(Kind {
             columns: size.0,
             lines: size.1,

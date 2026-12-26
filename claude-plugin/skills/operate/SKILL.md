@@ -88,7 +88,7 @@ Run one `pefleet wait` at a time. Collect background results by handle if they w
 
 ## Take over
 
-1. Run `pefleet list`. It shows who needs you now. For a requested browser view, if `pefleet help` lists it, save `pefleet state --html` privately as a static snapshot.
+1. Run `pefleet list`. For a requested snapshot, if `pefleet help` lists it, save `pefleet state --html` privately only on success. If the dashboard is missing, report the installation advice.
 2. **One session for each queue.** `pefleet wait` consumes news for all callers. For status alone use only `pefleet list` and files. Before takeover, ask about another operator unless already clear.
 3. Outside a subscription, run `pefleet wait --timeout-min 0` until `timeout` reports daemon status. Report `left_out` and any gates waiting for others or workers, visible in `pefleet list`. Those gates need no action here.
 4. Report: what needs the person, then what is running, then what is wrong. Look at the goals that wait before you report them, as [gate.md](gate.md) and [parked.md](parked.md) describe. If `pefleet help` lists `focus`, `pefleet focus` shows which themes go first. Say what is in focus, and if none of its goals is open, ask what comes next.
