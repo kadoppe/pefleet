@@ -34,6 +34,7 @@ pub enum Listener {
         previous: bool,
     },
     Broken,
+    CursorUnavailable,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub enum Notice {
     Uncollected,
     Stalled,
     Replies,
+    CollectionUnknown,
 }
 
 /// Time for the owner to handle news before waiting again, in awake seconds.
@@ -118,7 +120,7 @@ pub fn observe(
         Listener::Scan(at) if fresh(queue, at, now) => return (Ready, recovered),
         Listener::Scan(at) => (at, Notice::Stalled),
         Listener::Pending(at) => (at, Notice::Uncollected),
-        Listener::Broken => (now, Notice::Stalled),
+        Listener::Broken | Listener::CursorUnavailable => (now, Notice::Stalled),
         Absent => (now, Notice::Loss),
     };
     let since = since.min(now);
@@ -132,7 +134,11 @@ pub fn observe(
                     since,
                     replies: true,
                 },
-                Notice::Replies,
+                if listener == Listener::CursorUnavailable {
+                    Notice::CollectionUnknown
+                } else {
+                    Notice::Replies
+                },
             );
         }
         Alerted { .. } => return (state, Notice::None),

@@ -116,6 +116,8 @@ In both Codex CLI and Claude Code, **skip these two commands in unattended runs*
 
 ## 3. Find
 
+When the existing allowed insights JSON includes `clarifications.findings`, use its aggregate even if the live conversation has gone. This adds no unattended reads. Counts cover retained distinct decisions across runs. Never add snapshots, manual evidence or the two hosts' counts together. Keep one shared finding per writer and reason at `findings/card-ROLE-REASON`, checking equivalent older notes first. Create exclusively and reread before updating. Preserve declined, known, security, filed and draft states. With one occurrence keep seen. With two distinct occurrences consider one draft through the checks below. Use the fixed suggestion, its fictional regression case and how to check the same reason before and after recorded use. Report incomplete coverage and small samples. Never publish an exchange, identifier or recognizable incident. Nothing here authorizes posting or implementation.
+
 | Where | What can be a sign |
 |---|---|
 | What the person typed | The same request or correction again, "again" or "every time", a short complaint, a question what pefleet is doing, something done by hand (`ran by hand`) that pefleet could do |

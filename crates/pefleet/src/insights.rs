@@ -768,3 +768,30 @@ mod tests {
 }
 
 pub(crate) mod retro;
+
+pub fn with_clarifications(mut text: String, r: &serde_json::Value) -> String {
+    if r["assessed"] == 0 && r["unknown"] == 0 && r["open"] == 0 {
+        return text;
+    }
+    if r["assessed"] == 0 {
+        text.push_str(&format!(
+            "CLARIFICATIONS   No assessable decisions. Unknown: {}, open: {}.\n",
+            r["unknown"], r["open"]
+        ));
+        return text;
+    }
+    text.push_str(&format!("\nCLARIFICATIONS   {} of {} assessed decisions needed explanation. Unknown: {}, open: {}, partial: {}, unknown guidance: {}. Reasons: {}. Counts only, no conclusion from missing or small samples.\n",r["positive"],r["assessed"],r["unknown"],r["open"],r["partial"],r["unknown_exposure"],r["reasons"]));
+    for pair in r["comparisons"].as_array().into_iter().flatten() {
+        let side = |key: &str| format!("{}/{}", pair[key]["same_reason"], pair[key]["assessed"]);
+        text.push_str(&format!(
+            "  {} {} {} before {}, after {} ({})\n",
+            pair["writer"],
+            pair["kind"],
+            pair["reason"],
+            side("before"),
+            side("after"),
+            pair["status"]
+        ));
+    }
+    text
+}

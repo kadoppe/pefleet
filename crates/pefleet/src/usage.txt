@@ -148,10 +148,17 @@ Usage: pefleet <command> [arguments]
   review <id> --end [--part NAME]
                            end the open reviews of a goal
   card --language          say in which language to write cards, see PEFLEET_CARD_LANGUAGE
+  card --guidance worker|operator  show writing checks for this queue
+  card NAME [--revision REV] [--guidance-used STAMP] FILE  record the checks used
+  clarification --pending  list current decision and exchange handles in this queue
+  clarification --record HANDLE LABEL...  record an operator assessment only
   monitor on|off|status    report when nobody waits for queue events, stop reporting or show the state
   monitor watch            wake the host with one short line per batch until monitoring stops
   monitor pending ID       read the matching pending batch as JSON without confirming it
-  monitor ack ID           confirm collection of one pending batch, without taking answers or approving goals
+  monitor binding STATE    verify the canonical queue directory and show its monitoring epoch while on
+  monitor ack ID [--if-on EPOCH]
+                           confirm collection without taking answers or approving goals
+                           --if-on requires the same uninterrupted monitoring request
   wait --follow --json [--timeout-min N]
                            with monitor on, offer batches until stopped. With a limit, return one batch or timeout
   wait [--json] [--timeout-min N]

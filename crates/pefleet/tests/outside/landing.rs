@@ -428,3 +428,30 @@ fn permission_timeout_survives_restart_and_fits_a_narrow_inbox() {
         );
     });
 }
+
+#[test]
+fn a_changed_merge_needs_a_tested_commit_before_it_lands() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        at_the_gate(s, "a");
+        write(&s.dir().join("incoming"), "another goal");
+        s.git("add incoming");
+        s.git("commit -q -m incoming");
+        let target = s.tip("main");
+        s.run("approve a");
+        s.run("tick");
+        assert!(s.last_request("a").contains("compare the tree IDs"));
+        s.git("-C ../repo.worktrees/a merge -q --no-edit main");
+        let merged = s.tip("pefleet/a");
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.tip("main"), target);
+        assert!(s.last_request("a").contains("no record"));
+        write(&s.goal_dir("a").join("tested"), &merged);
+        s.finish("a");
+        s.run("tick");
+        assert_eq!(s.tip("main"), merged);
+        assert!(s.dir().join("incoming").exists());
+        assert!(s.log().contains("suite/ran"));
+    });
+}

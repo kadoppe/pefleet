@@ -1,5 +1,7 @@
 //! `pefleet wait`: what a person or an agent who looks after a queue hears of
 
+mod codex;
+
 use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
@@ -954,6 +956,170 @@ fn unresolved_replies_survive_collection_and_competing_readers() {
     });
 }
 
+fn add_answer(s: &Scene, name: &str, answer: Value) {
+    let file = fs::read_dir(s.stage.dir.join("state/cards"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|path| {
+            path.to_string_lossy()
+                .ends_with(&format!("-card-{name}.json"))
+        })
+        .unwrap();
+    let mut card: Value = serde_json::from_str(&read(&file)).unwrap();
+    if card["answers"].is_null() {
+        card["answers"] = json!([]);
+    }
+    card["answers"].as_array_mut().unwrap().push(answer);
+    write(&file, &card.to_string());
+}
+
+fn reply(s: &Scene, i: usize, at: i64) {
+    add_answer(
+        s,
+        &format!("private{i}"),
+        json!({
+            "answer":"text", "text":"Secret answer", "at":at, "via":"inbox"
+        }),
+    );
+}
+
+fn gated_owner(s: &mut Scene) -> crate::scene::Daemon {
+    s.set("CODEX_THREAD_ID", "owner");
+    s.set("PEFLEET_WAIT_HUMAN", "1");
+    add_gated(s, "a");
+    let daemon = s.daemon();
+    s.wait_until("gate", || s.status("a") == "gate");
+    assert_eq!(news(s), "gate a");
+    crate::inbox::write_card(s, "Secret title");
+    s.run("card private card.json");
+    s.run("monitor on");
+    daemon
+}
+
+fn stalled(s: &Scene) {
+    s.wait_until("cursor error", || {
+        s.log()
+            .lines()
+            .any(|line| line.contains("MONITOR") && line.contains("wait.json"))
+    });
+    s.ahead(180);
+    s.wait_until("stalled", || s.notices_about("stalled queue listener") == 1);
+}
+
+#[test]
+fn monitor_checks_replies_with_a_broken_cursor() {
+    crate::scene::play_with_fake_clock(|s| {
+        let daemon = gated_owner(s);
+        let cursor = s.home().join("wait.json");
+        let good = read(&cursor);
+        let bad = "{ damaged\n";
+        write(&cursor, bad);
+        let alerts = || s.notices_about("check inbox replies");
+        stalled(s);
+        assert_eq!(alerts(), 0);
+        let past = json!({"answer":"text","text":"Past","at":now(),"via":"inbox"});
+        let mut taken = past.clone();
+        taken["taken_at"] = json!(now());
+        add_answer(s, "private", taken);
+        s.run("card program --to x/y card.json");
+        add_answer(s, "program", past.clone());
+        s.run("card fallback card.json");
+        let mut fallback = past;
+        fallback["notified_without_daemon"] = json!(true);
+        add_answer(s, "fallback", fallback);
+        // A new diagnostic proves the daemon sampled the ineligible answers.
+        write(&cursor, "{}");
+        s.wait_until("invalid position", || {
+            s.log()
+                .lines()
+                .any(|line| line.contains("MONITOR invalid") && line.contains("wait.json"))
+        });
+        assert_eq!(alerts(), 0);
+        assert!(s.run("card --take fallback").contains("Past"));
+        assert!(s.run("card --take program --to x/y").contains("Past"));
+        write(&cursor, bad);
+        for i in 0..3 {
+            s.run(&format!("card private{i} card.json"));
+            reply(s, i, now() + 180);
+        }
+        s.wait_until("collection unknown", || alerts() == 1);
+        assert!(s.log().contains("MONITOR pefleet: check inbox replies: Collection is unknown. Return to the original conversation and check pefleet inbox --here. Reconcile earlier actions before acting.\n"));
+        drop(daemon);
+        let waits = s.log().matches("RUN waiting").count();
+        let _daemon = s.daemon();
+        s.wait_until("restart", || s.log().matches("RUN waiting").count() > waits);
+        assert_eq!(alerts(), 1);
+        assert_eq!(read(&cursor), bad);
+        write(&cursor, &good);
+        let batch = poll(s);
+        assert_eq!(
+            batch["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["event"] == "answer")
+                .count(),
+            3
+        );
+        assert_eq!(batch, poll(s));
+        for i in 0..3 {
+            assert!(
+                s.run(&format!("card --take private{i}"))
+                    .contains("Secret answer")
+            );
+        }
+        ack(s, &batch);
+        let listener = s.wait_in_background();
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        assert_eq!(s.notices_about("unread inbox replies"), 0);
+        drop(listener);
+        s.wait_until("new gap", || {
+            read(&s.home().join("monitor.json")).contains("missing")
+        });
+        s.ahead(400);
+        s.wait_until("warning", || s.notices_about("no queue wait") == 1);
+        reply(s, 0, now() + 400);
+        s.wait_until("normal summary", || {
+            s.notices_about("unread inbox replies") == 1
+        });
+        let warnings = || s.log().matches("MONITOR cannot read").count();
+        let before = warnings();
+        write(&cursor, bad);
+        s.wait_until("damaged again", || warnings() > before);
+        assert_eq!(alerts(), 1);
+        assert_eq!(s.status("a"), "gate");
+    });
+}
+
+#[test]
+fn monitor_checks_replies_with_a_newer_pending_offer() {
+    crate::scene::play_with_fake_clock(|s| {
+        let _daemon = gated_owner(s);
+        crate::inbox::answer_in_the_file(s);
+        let batch = poll(s);
+        let cursor = s.home().join("wait.json");
+        let good = read(&cursor);
+        let mut newer: Value = serde_json::from_str(&good).unwrap();
+        newer["delivery"]["version"] = json!(2);
+        let bad = newer.to_string();
+        write(&cursor, &bad);
+        stalled(s);
+        s.refused(&format!("monitor ack {}", batch["batch"].as_str().unwrap()));
+        s.wait_until("collection unknown", || {
+            s.notices_about("check inbox replies") == 1
+        });
+        assert_eq!(read(&cursor), bad);
+        write(&cursor, &good);
+        assert_eq!(poll(s), batch);
+        assert!(s.run("card --take private").contains("Why?"));
+        ack(s, &batch);
+        let _listener = s.wait_in_background();
+        s.wait_until("recovery", || s.notices_about("queue wait resumed") == 1);
+        assert_eq!(s.notices_about("inbox replies"), 1);
+    });
+}
+
 #[test]
 fn monitor_groups_unread_replies_after_the_warning_and_preserves_replay() {
     crate::scene::play_with_fake_clock(|s| {
@@ -974,27 +1140,8 @@ fn monitor_groups_unread_replies_after_the_warning_and_preserves_replay() {
             s.run(&format!("card private{i} card.json"));
         }
         assert_eq!(s.notices_about("unread inbox replies"), 0);
-        let reply = |i, at| {
-            let file = fs::read_dir(s.stage.dir.join("state/cards"))
-                .unwrap()
-                .flatten()
-                .map(|e| e.path())
-                .find(|path| {
-                    path.to_string_lossy()
-                        .ends_with(&format!("-card-private{i}.json"))
-                })
-                .unwrap();
-            let mut card: Value = serde_json::from_str(&read(&file)).unwrap();
-            if card["answers"].is_null() {
-                card["answers"] = json!([]);
-            }
-            card["answers"].as_array_mut().unwrap().push(json!({
-                "answer":"text", "text":"Secret answer", "at":at, "via":"inbox"
-            }));
-            write(&file, &card.to_string());
-        };
         for i in 0..6 {
-            reply(i, now() + 180);
+            reply(s, i, now() + 180);
         }
         let alerts = || s.notices_about("unread inbox replies");
         s.wait_until("one summary", || alerts() == 1);
@@ -1037,7 +1184,7 @@ fn monitor_groups_unread_replies_after_the_warning_and_preserves_replay() {
         s.ahead(400);
         s.wait_until("another warning", || s.notices_about("no queue wait") == 2);
         assert!(s.run("card --take program --to x/y").contains("Why?"));
-        reply(0, now() + 400);
+        reply(s, 0, now() + 400);
         s.wait_until("another summary", || alerts() == 2);
     });
 }

@@ -262,8 +262,11 @@ pub(crate) fn save_checked(
     super::replace(engine, FILE, &record, reader)
 }
 
-pub fn ack(engine: &Engine, id: &str) -> Result<&'static str, String> {
+pub fn ack(engine: &Engine, id: &str, binding: Option<&str>) -> Result<&'static str, String> {
     let _lock = engine.lock()?;
+    if binding.is_some() && super::epoch(&engine.settings.home)?.as_deref() != binding {
+        return Err("Monitoring binding changed".into());
+    }
     let (_, mut d) = load(&engine.settings.home)?;
     if d.collected.as_ref().is_some_and(|r| r.id == id) {
         return Ok("Already collected");

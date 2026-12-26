@@ -14,6 +14,26 @@ pub struct Git {
 }
 
 impl Git {
+    /// Never include Git diagnostics or partial output in a privacy check.
+    pub fn inspect(&self, args: &[&str]) -> Option<Vec<u8>> {
+        let args: Vec<_> = self
+            .before
+            .iter()
+            .cloned()
+            .chain(args.iter().map(OsString::from))
+            .collect();
+        run::quiet_output("git", &args, &self.set, 64 * 1024 * 1024)
+    }
+
+    pub fn private_history(world: &World) -> Result<Self, End> {
+        let mut git = release_history();
+        // Otherwise diff-tree can substitute a worktree file for a missing blob.
+        git.set
+            .push(("GIT_INDEX_FILE", world.shipped()?.join("no-index").into()));
+        git.set.push(("LC_ALL", "C".into()));
+        Ok(git)
+    }
+
     /// As a person would ask it
     pub fn plain() -> Self {
         Git {

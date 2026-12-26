@@ -4,7 +4,7 @@
 pub mod delivery;
 
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -21,8 +21,7 @@ pub const FALLBACK: &str = "notified_without_daemon";
 
 fn outstanding(
     engine: &Engine,
-    position: Option<&delivery::Position>,
-    delivery: &delivery::Delivery,
+    cursor: Option<&(Option<delivery::Position>, delivery::Delivery)>,
 ) -> Option<(Cards, pefleet_kernel::cards::Card)> {
     let cards = Cards::of(engine.settings.given.as_ref()).ok()?;
     let place = Place::of(&engine.settings).ok()?;
@@ -33,12 +32,18 @@ fn outstanding(
         let Some(answer) = card.waiting_answer() else {
             return false;
         };
+        if answer.rest.get(FALLBACK) == Some(&serde_json::Value::Bool(true)) {
+            return false;
+        }
+        // The card still shows an untaken reply even if collection is unknown.
+        let Some((position, delivery)) = cursor else {
+            return true;
+        };
         // An offered answer may already be in the owner's hands. A later
         // answer on the same card has a different key.
         let key = cards::answer_key(card, answer);
         let told = |pos: &delivery::Position| pos.answers.contains_key(&key);
-        answer.rest.get(FALLBACK) != Some(&serde_json::Value::Bool(true))
-            && !position.is_some_and(told)
+        !position.as_ref().is_some_and(told)
             && !delivery
                 .pending
                 .as_ref()
@@ -164,6 +169,47 @@ fn replace(
         })
 }
 
+// Unlike monitor.json, this stays put when the daemon notices a gap.
+// Only hosts that ask for a binding need one.
+const BINDING: &str = "monitor-binding.json";
+
+fn epoch(home: &Path) -> Result<Option<String>, String> {
+    if read(home)? == State::Off {
+        return Err("Monitoring is off".into());
+    }
+    saved_epoch(home)
+}
+
+fn saved_epoch(home: &Path) -> Result<Option<String>, String> {
+    load(home, BINDING)?
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(String::from)
+                .ok_or_else(|| "Invalid monitoring binding".into())
+        })
+        .transpose()
+}
+
+pub fn binding(engine: &Engine) -> Result<serde_json::Value, String> {
+    let _lock = engine.lock()?;
+    let home = &engine.settings.home;
+    let id = match epoch(home)? {
+        Some(id) => id,
+        None => {
+            let mut bytes = [0; 16];
+            fs::File::open("/dev/urandom")
+                .and_then(|mut f| f.read_exact(&mut bytes))
+                .map_err(|e| e.to_string())?;
+            let id = format!("{:032x}", u128::from_ne_bytes(bytes));
+            replace(engine, BINDING, &json!(id), None)?;
+            id
+        }
+    };
+    Ok(json!({"state": home.to_str().ok_or("Non-UTF8 queue directory")?, "epoch": id}))
+}
+
 pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
     let _lock = engine.lock()?;
     let before = read(&engine.settings.home)?;
@@ -173,6 +219,15 @@ pub fn set(engine: &Engine, enabled: bool) -> Result<State, String> {
         (true, state) => state,
     };
     if after != before {
+        // Off already excludes guarded receipts. Discard the previous
+        // epoch before re-enabling so even a damaged file cannot block off.
+        if enabled && saved_epoch(&engine.settings.home)?.is_some() {
+            if engine.has_lost_its_home() {
+                return Err("The queue directory changed".into());
+            }
+            fs::remove_file(engine.settings.home.join(BINDING))
+                .map_err(|error| format!("Cannot invalidate monitoring binding: {error}"))?;
+        }
         save(engine, after)?;
     }
     Ok(after)
@@ -223,8 +278,8 @@ impl Monitor {
             return Ok(Notice::None);
         }
         let revision = delivery::revision(home);
-        let evidence = || -> Result<_, String> {
-            let (position, d) = delivery::load(home)?;
+        let cursor = delivery::load(home);
+        let evidence = |d: &delivery::Delivery| -> Result<_, String> {
             let live = listener(home)?;
             let follow = live == Listener::Present
                 && flock::exclusive(&home.join(WAITING)).map_err(|e| e.to_string())?;
@@ -246,24 +301,31 @@ impl Monitor {
             } else {
                 live
             };
-            let reply = if matches!(before, State::Alerted { replies: false, .. })
-                && seen != Listener::Present
-            {
-                outstanding(engine, position.as_ref(), &d)
-            } else {
-                None
-            };
             Ok((
                 seen,
-                reply,
-                d.pending.map(|p| p.id),
+                d.pending.as_ref().map(|p| p.id.clone()),
                 Some((live == Listener::Present, follow)),
             ))
         };
-        let (seen, reply, pending, reader) = evidence().unwrap_or_else(|why| {
-            *warning = Some(why);
-            (Listener::Broken, None, None, None)
-        });
+        let (seen, pending, reader) = match &cursor {
+            Ok((_, d)) => evidence(d).unwrap_or_else(|why| {
+                *warning = Some(why);
+                (Listener::Broken, None, None)
+            }),
+            Err(why) => {
+                *warning = Some(why.clone());
+                (Listener::CursorUnavailable, None, None)
+            }
+        };
+        let reply = if matches!(before, State::Alerted { replies: false, .. })
+            && !matches!(
+                seen,
+                Listener::Present | Listener::Unknown | Listener::Broken
+            ) {
+            outstanding(engine, cursor.as_ref().ok())
+        } else {
+            None
+        };
         let prior = if self.continuous {
             before
         } else {
@@ -306,9 +368,18 @@ fn report(engine: &Engine, notice: Notice) {
     let command = |words| engine.settings.command(words);
     let (title, body) = match notice {
         Notice::None => return,
-        Notice::Replies => {
-            let title = "pefleet: unread inbox replies";
-            let body = "Return to the original conversation. Check pefleet monitor status and pefleet inbox --here.";
+        Notice::Replies | Notice::CollectionUnknown => {
+            let (title, body) = if notice == Notice::CollectionUnknown {
+                (
+                    "pefleet: check inbox replies",
+                    "Collection is unknown. Return to the original conversation and check pefleet inbox --here. Reconcile earlier actions before acting.",
+                )
+            } else {
+                (
+                    "pefleet: unread inbox replies",
+                    "Return to the original conversation. Check pefleet monitor status and pefleet inbox --here.",
+                )
+            };
             engine.log(&format!("MONITOR {title}: {body}"));
             engine.notify(title, body);
             return;

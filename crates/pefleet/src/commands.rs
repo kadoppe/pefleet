@@ -211,6 +211,7 @@ commands! {engine, command, rest;
         "recap" => crate::recap::run(engine, rest),
         "retro" => insights::retro::run(engine, rest),
         "insights" => show_insights(engine, rest),
+        "clarification" => card::clarification::run(engine,rest),
         "issues" => {
             if rest.contains(&"--project-done") {
                 planned::sync::done::run(engine, rest)
@@ -956,20 +957,45 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
     let cards = cards.ok();
     let look = |period| find(&past, &queue, cards.as_ref(), &settings.kernel, period, now);
     let path = history::path(&settings.home);
+    let attach = |value: &mut Value, period, words: String| {
+        let Some(record) = cards.as_ref() else {
+            return words;
+        };
+        let mut report = pefleet_kernel::card_times::clarification::report(
+            record,
+            period,
+            now,
+            value["why_not"].is_null(),
+        );
+        card::clarification::suggestions(&mut report);
+        if json {
+            value["clarifications"] = report;
+            words
+        } else {
+            insights::with_clarifications(words, &report)
+        }
+    };
     let text = match earlier {
         Some(earlier) => {
             let found = compare(look(earlier), look(period));
-            match json {
-                true => json!(found).to_string(),
-                false => insights::compared_in_words(&found, [earlier, period], &path),
-            }
+            let mut value = json!(found);
+            let words = attach(
+                &mut value["before"],
+                earlier,
+                insights::compared_in_words(&found, [earlier, period], &path),
+            );
+            let words = attach(&mut value["after"], period, words);
+            if json { value.to_string() } else { words }
         }
         None => {
             let found = look(period);
-            match json {
-                true => json!(found).to_string(),
-                false => insights::in_words(&found, period, &path),
-            }
+            let mut value = json!(found);
+            let words = attach(
+                &mut value,
+                period,
+                insights::in_words(&found, period, &path),
+            );
+            if json { value.to_string() } else { words }
         }
     };
     say(text.trim_end_matches('\n'));
@@ -1868,12 +1894,24 @@ fn monitoring(engine: &Engine, words: &[&str]) -> Done {
             say(&serde_json::json!({"batch": offer.id, "events": offer.events}).to_string());
             return Ok(());
         }
-        ["ack", id] => {
+        ["binding", expected] => {
             engine.need_own_home().map_err(failure)?;
-            say(monitor::delivery::ack(engine, id)?);
+            if home.canonicalize().map_err(|e| e.to_string())? != std::path::Path::new(expected) {
+                return told("Wrong monitoring directory");
+            }
+            say(&monitor::binding(engine)?.to_string());
             return Ok(());
         }
-        _ => return told("usage: monitor on|off|status|watch|pending ID|ack ID"),
+        ["ack", id] | ["ack", id, "--if-on", _] => {
+            engine.need_own_home().map_err(failure)?;
+            say(monitor::delivery::ack(engine, id, words.get(3).copied())?);
+            return Ok(());
+        }
+        _ => {
+            return told(
+                "usage: monitor on|off|status|watch|binding STATE|pending ID|ack ID [--if-on EPOCH]",
+            );
+        }
     };
     let phase = match state {
         State::Off => "off".to_string(),

@@ -25,6 +25,38 @@ use crate::flock::{self, flock};
 use crate::queues::{self, fingerprint};
 use crate::screen::harmless;
 use crate::settings::{Given, Settings};
+use pefleet_kernel::card_times::clarification::Evidence;
+
+pub(crate) fn instance(home: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::metadata(home).ok()?;
+    Some(fingerprint(format!("{}-{}", m.dev(), m.ino()).as_bytes()))
+}
+
+/// Observe only a successfully applied inbox verdict on the displayed revision.
+pub(crate) fn applied(settings: &Settings, goal: &str, revision: &str) {
+    let Ok(place) = Place::of(settings) else {
+        return;
+    };
+    let Ok(cards) = Cards::of(settings.given.as_ref()) else {
+        return;
+    };
+    let Ok(lock) = cards.lock(|| true) else {
+        return;
+    };
+    let Ok(mut card) = place.find(&cards, goal, true) else {
+        return;
+    };
+    let Some(mut e) = Evidence::read(&card) else {
+        return;
+    };
+    if e.revision != revision {
+        return;
+    }
+    e.decided = true;
+    e.save(&mut card);
+    let _ = lock.write(&card);
+}
 
 /// How long a card stays that is over, in seconds
 pub const KEPT: i64 = 30 * 86400;
@@ -53,6 +85,7 @@ pub fn id(card: &Card) -> String {
             "wait_scan",
             "wait_park",
             "wait_history",
+            "clarification_v1",
         ] {
             card.shift_remove(key);
         }
@@ -140,9 +173,19 @@ impl Cards {
 
     /// All that are open, the oldest first. What is no card is left out, such as a file that a later version keeps here.
     pub fn all(&self) -> Vec<Card> {
+        self.open_in(None)
+    }
+
+    pub(crate) fn open_in(&self, home: Option<&str>) -> Vec<Card> {
+        let prefix = home.map(|h| format!("{}-", fingerprint(h.as_bytes())));
         let files = fs::read_dir(&self.dir).into_iter().flatten().flatten();
         let cards = files.filter_map(|file| {
             let name = file.file_name().into_string().ok()?;
+            if prefix.as_ref().is_some_and(|p| {
+                !name.starts_with(p) || !file.file_type().is_ok_and(|t| t.is_file())
+            }) {
+                return None;
+            }
             let card = read(&file.path())?;
             // Not a copy, and not one that is being written
             (name == format!("{}.json", key(&card))).then_some(card)
@@ -245,30 +288,67 @@ impl Cards {
 
     /// All that there is about the queue with this home, also what is over. This changes nothing.
     pub fn record(&self, home: &Path, now: Time) -> Result<Record, String> {
-        let is_own = |card: &Card| card.home.as_deref().map(Path::new) == Some(home);
+        let current = instance(home);
+        let is_own = |card: &Card| {
+            card.home.as_deref().map(Path::new) == Some(home)
+                && Evidence::read(card).is_none_or(|e| Some(e.instance) == current)
+        };
+        let prefix = fingerprint(home.as_os_str().as_encoded_bytes());
+        let damaged = std::cell::Cell::new(false);
+        let checked = |file: &Path| {
+            let name = file.file_name()?.to_str()?;
+            if !name.ends_with(".json")
+                || !name
+                    .strip_prefix(&prefix)
+                    .is_some_and(|s| s.starts_with("-card-") || s.starts_with("-goal-"))
+            {
+                return None;
+            }
+            if file.is_symlink() {
+                damaged.set(true);
+                return None;
+            }
+            match try_read(file) {
+                Ok(card) => card.filter(is_own),
+                Err(_) => {
+                    damaged.set(true);
+                    None
+                }
+            }
+        };
         // Read these first: a card that is closed in between is found twice then, and not missed.
         let open = files(&self.dir)?.unwrap_or_default();
         let open = open.iter().filter_map(|file| {
             // Not a copy, and not one that is being written
-            read(file).filter(|card| *file == self.path(&key(card)) && is_own(card))
+            checked(file).filter(|card| *file == self.path(&key(card)))
         });
         let open: Vec<Card> = open.collect();
         let over = files(&self.dir.join("closed"))?;
         let closed = over.iter().flatten().filter_map(|file| {
             let closed_at = closed_at(&file.file_name()?.to_string_lossy())?;
-            let card = read(file).filter(is_own)?;
+            let card = checked(file)?;
             Some(Kept {
                 card,
                 closed_at: Some(closed_at),
             })
         });
         let mut cards: Vec<Kept> = closed.collect();
-        let closed: Vec<String> = cards.iter().map(|kept| id(&kept.card)).collect();
-        let open = open.into_iter().filter(|card| !closed.contains(&id(card)));
+        let identity = |card: &Card| {
+            Evidence::read(card)
+                .map(|e| e.revision)
+                .unwrap_or_else(|| id(card))
+        };
+        let closed: Vec<String> = cards.iter().map(|kept| identity(&kept.card)).collect();
+        let open = open
+            .into_iter()
+            .filter(|card| !closed.contains(&identity(card)));
         cards.extend(open.map(|card| Kept {
             card,
             closed_at: None,
         }));
+        if damaged.get() {
+            return Err("cannot verify the retained cards in this queue".into());
+        }
         Ok(Record {
             // Without the directory, nobody has ever closed one.
             since: over.map(|_| now - KEPT),
@@ -420,8 +500,32 @@ impl Locked<'_> {
             None => Talk::at(goal, home.into()),
         };
         let mut talk = talk.ok_or_else(|| format!("{} is not at a gate any more", goal.id()))?;
+        let replaced = talk.said.iter().position(|s| s.errand == said.errand);
         talk.put(said);
-        self.put(&key, serde_json::to_string_pretty(&talk))
+        self.put(&key, serde_json::to_string_pretty(&talk))?;
+        if goal.get("errand")["inbox_question"] != true {
+            return Ok(());
+        }
+        if let Some(mut card) =
+            read(&self.cards.path(&key_in(home, "goal", goal.id()))).filter(|c| {
+                c.home.as_deref() == Some(home)
+                    && c.goal.as_deref() == Some(goal.id())
+                    && c.fit(Some(goal), None, None) != pefleet_kernel::cards::Fit::Over
+            })
+            && let Some(mut e) = Evidence::read(&card)
+        {
+            if let Some(i) = replaced {
+                e.replies.retain(|n| *n != i);
+                e.incomplete = true;
+            } else if e.questions <= e.replies.len() || talk.said.len() > 32 {
+                e.incomplete = true;
+            } else {
+                e.replies.push(talk.said.len() - 1);
+            }
+            e.save(&mut card);
+            let _ = self.write(&card);
+        }
+        Ok(())
     }
 
     /// Whoever reads the file sees what was there or what is new.
@@ -449,7 +553,15 @@ impl Locked<'_> {
                 ..card.clone()
             })?;
         }
-        self.move_to_closed(&key(card), now)
+        let key = key(card);
+        let closed = self.cards.dir.join("closed");
+        let to = closed.join(format!("{key}.{now}.json"));
+        if to.is_file()
+            && let Some(e) = Evidence::read(card)
+        {
+            let _ = fs::hard_link(&to, closed.join(format!("{key}.{}.{now}.json", e.revision)));
+        }
+        self.move_to_closed(&key, now)
     }
 
     fn move_to_closed(&self, key: &str, now: Time) -> Result<(), String> {
